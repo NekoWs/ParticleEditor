@@ -266,7 +266,6 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 }
 .tex-io { display: flex; gap: 6px; margin-top: 8px; }
 .tex-io .mini { flex: 1; }
-.uv-panel { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
 
 /* UV 数值字段：仿底部时间轴的「文本框 / 后缀」分组风格 */
 .uv-field {

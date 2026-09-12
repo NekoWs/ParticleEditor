@@ -37,6 +37,7 @@
       "icons/icon.ico"
     ],
     "android": {
+      "minSdkVersion": 29,
       "debugApplicationIdSuffix": ".debug"
     }
   }
