@@ -8,8 +8,16 @@ import { modalAlert } from '../ui/ui.js';
 import { pushUndo } from '../state/undo.js';
 import { rebuildPoints, maxMs } from './animation.js';
 import { refreshFunctionPanel } from '../ui/panels.js';
-import { parseProgram, createObjectState, runSetup, runTick, runProcessFrame, runTopLevel } from './script-lang.js';
+import { parseProgram, createObjectState, runSetup, runTick, runProcessFrame, runTopLevel, textValue } from './script-lang.js';
 import { localizeScriptError } from './script-error-i18n.js';
+
+// this.get(资产名)：当前只解析文字对象，返回只读句柄（音频资产加入后在此扩展）。
+// 直接查 state.texts，避免引入 text-objects 模块（其依赖 edit → interaction → scene 的 THREE 链）。
+function assetGet(name) {
+  const tx = (state.texts || []).find(x => x.name === name);
+  if (tx) return textValue(tx);
+  throw new Error(`unknown asset '${name}'`);
+}
 
 // 把各代码段组装成完整源码（拼图关闭时写回 fx.source 使用）。
 export function buildScriptSource(setup, process, tick, funcs, globals) {
@@ -322,6 +330,7 @@ function ensureRuntime(fx) {
     vars: varsAt(fx, st),
     particles: runtime.particles,
     spawn,
+    get: assetGet,
     print: line => fxTerminalPush(fx, line, 'info'),
   };
   runTopLevel(program, objState, setupEnv);
@@ -341,6 +350,7 @@ function makeCtx(fx, runtime, T) {
     vars: varsAt(fx, T),
     particles: runtime.particles,
     spawn: (config) => spawnFor(fx, runtime, config),
+    get: assetGet,
     fastMath: !!fx.fastMath,
     print: line => fxTerminalPush(fx, line, 'info'),
   };
@@ -458,7 +468,7 @@ export function validateFunctionScript(fx, sourceOverride) {
     particles.push(w);
     return w;
   };
-  const env = { t: st, st, duration: fx.duration || 0, maxMs: maxMs(), vars: varsAt(fx, st), particles, spawn, print: () => {} };
+  const env = { t: st, st, duration: fx.duration || 0, maxMs: maxMs(), vars: varsAt(fx, st), particles, spawn, get: assetGet, print: () => {} };
   runTopLevel(program, objState, env);
   runSetup(program, objState, env);
   if (program.tick) runTick(program, objState, env);

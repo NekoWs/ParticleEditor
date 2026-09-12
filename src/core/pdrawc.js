@@ -5,7 +5,7 @@ import { base64ToBytes, bytesToBase64, signData, verifyData } from './crypto.js'
 import { EASING_NONE } from './easing-constants.js';
 
 export const PDRAWC_MAGIC = new Uint8Array([0x50, 0x44, 0x43, 0x31]); // "PDC1"
-export const PDRAWC_VERSION = 14;
+export const PDRAWC_VERSION = 15;
 export const PDRAWC_SIG_LEN = 64;
 export const PDRAWC_PUB_LEN = 32;
 
@@ -313,6 +313,53 @@ function encodeBody(state, texPngOf) {
     w.u8(c.rotSpace === 'world' ? 0 : 1);
   }
 
+  // 文字对象（v15 新增）：生成器源记录，供播放器脚本 this.get(id) 只读访问；
+  // 粒子本体在前面已按普通粒子/组/轨道烘焙。chars 引用粒子索引。
+  const texts = state.texts || [];
+  const TEXT_ALIGNS = ['left', 'center', 'right'];
+  w.varint(texts.length);
+  for (const tx of texts) {
+    w.str(tx.id || '');
+    w.str(tx.name || '');
+    w.str(tx.text || '');
+    w.str(tx.font || '');
+    w.varint(Math.max(1, Math.min(256, Math.round(tx.fontSize || 16))));
+    w.str(tx.weight === 'bold' ? 'bold' : 'normal');
+    const col = tx.color || [1, 1, 1, 1];
+    w.u8(Math.round(col[0] * 255)); w.u8(Math.round(col[1] * 255));
+    w.u8(Math.round(col[2] * 255)); w.u8(Math.round(col[3] * 255));
+    const hasStroke = !!(tx.strokeColor && (tx.strokeWidth || 0) > 0);
+    const hasLife = (tx.life != null && tx.life >= 0);
+    w.u8((tx.italic ? 1 : 0) | (hasStroke ? 2 : 0) | (hasLife ? 4 : 0));
+    if (hasStroke) {
+      const sc = tx.strokeColor;
+      w.u8(Math.round(sc[0] * 255)); w.u8(Math.round(sc[1] * 255));
+      w.u8(Math.round(sc[2] * 255)); w.u8(Math.round(sc[3] * 255));
+      w.varint(Math.max(1, Math.min(32, Math.round(tx.strokeWidth))));
+    }
+    w.u8(TEXT_ALIGNS.indexOf(tx.align) >= 0 ? TEXT_ALIGNS.indexOf(tx.align) : 0);
+    w.f32(Number.isFinite(tx.lineHeight) ? tx.lineHeight : 1);
+    w.f32(Number.isFinite(tx.letterSpacing) ? tx.letterSpacing : 0);
+    w.varint(tx.st || 0);
+    if (hasLife) w.varint(tx.life);
+    const chars = tx.chars || [];
+    w.varint(chars.length);
+    for (const c of chars) {
+      w.varint(c.index | 0);
+      w.varint(c.code | 0);
+      const pos = c.pos || [0, 0, 0];
+      w.f32(pos[0]); w.f32(pos[1]); w.f32(pos[2]);
+      const size = c.size || [0, 0];
+      w.f32(size[0]); w.f32(size[1]);
+      const idxs = [];
+      for (const id of (c.particles || [])) {
+        if (particleIndex.has(id)) idxs.push(particleIndex.get(id));
+      }
+      w.varint(idxs.length);
+      for (const ix of idxs) w.varint(ix);
+    }
+  }
+
   // 轨道（非函数对象轨道）
   const tracks = state.tracks.filter(tr => !tr.fx);
   const outTracks = [];
@@ -537,6 +584,45 @@ export async function decodePdrawc(bytes) {
     cameras.push({ id, name, pos, target, roll, fov, rotLocal: (cflags & 1) !== 0 });
   }
 
+  // 文字对象（v15 新增）：源记录 + 每字符粒子索引（解码为索引，由播放器解析成 id）
+  const TEXT_ALIGN_BY = ['left', 'center', 'right'];
+  const textCount = br.varint();
+  const texts = [];
+  for (let i = 0; i < textCount; i++) {
+    const id = br.str();
+    const name = br.str();
+    const text = br.str();
+    const font = br.str();
+    const fontSize = br.varint();
+    const weight = br.str();
+    const color = [br.u8() / 255, br.u8() / 255, br.u8() / 255, br.u8() / 255];
+    const flags = br.u8();
+    const italic = !!(flags & 1);
+    let strokeColor = null, strokeWidth = 0;
+    if (flags & 2) {
+      strokeColor = [br.u8() / 255, br.u8() / 255, br.u8() / 255, br.u8() / 255];
+      strokeWidth = br.varint();
+    }
+    const align = TEXT_ALIGN_BY[br.u8()] || 'left';
+    const lineHeight = br.f32();
+    const letterSpacing = br.f32();
+    const st = br.varint();
+    const life = (flags & 4) !== 0 ? br.varint() : -1;
+    const charCount = br.varint();
+    const chars = [];
+    for (let j = 0; j < charCount; j++) {
+      const index = br.varint();
+      const code = br.varint();
+      const pos = [br.f32(), br.f32(), br.f32()];
+      const size = [br.f32(), br.f32()];
+      const pn = br.varint();
+      const particleIndices = [];
+      for (let k = 0; k < pn; k++) particleIndices.push(br.varint());
+      chars.push({ index, code, pos, size, particleIndices });
+    }
+    texts.push({ id, name, text, font, fontSize, weight, italic, color, strokeColor, strokeWidth, align, lineHeight, letterSpacing, st, life, chars });
+  }
+
   const trackCount = br.varint();
   const tracks = [];
   for (let i = 0; i < trackCount; i++) {
@@ -556,7 +642,7 @@ export async function decodePdrawc(bytes) {
 
   if (br.remaining !== 0) throw new Error('pdrawc: trailing bytes in body');
 
-  return { loop, textures, particles, groups, groupSpinLocal, groupRotLocal, groupUV, functions, cameras, tracks, pubKeyBytes };
+  return { loop, textures, particles, groups, groupSpinLocal, groupRotLocal, groupUV, functions, cameras, texts, tracks, pubKeyBytes };
 }
 
 /** 从完整 .pdrawc 提取公钥 base64（用于验签）。 */

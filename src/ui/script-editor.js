@@ -38,7 +38,7 @@ export const SCRIPT_THIS_FIELDS = [
 ];
 
 const THIS_FIELD_SET = new Set(SCRIPT_THIS_FIELDS);
-const THIS_METHOD_SET = new Set(['spawn']);
+const THIS_METHOD_SET = new Set(['spawn', 'get']);
 
 const PARTICLE_FIELD_TYPES = {
   position: 'vec3', color: 'color', velocity: 'vec3', scale: 'num',
@@ -900,7 +900,7 @@ export function scriptCompletionSource(fx) {
           from: context.pos - partial.length,
           options: [
             ...SCRIPT_THIS_FIELDS.map((name) => ({ label: name, type: 'property', detail: 'this' })),
-            ...['spawn'].map((name) => ({ label: name, type: 'method', detail: 'this' })),
+            ...['spawn', 'get'].map((name) => ({ label: name, type: 'method', detail: 'this' })),
           ],
           validFor: /^\w*$/,
         };

@@ -1,0 +1,35 @@
+/* 文字工具：内置像素字体（SIL OFL，见 fonts/OFL-PressStart2P.txt）与样式编辑弹窗 */
+
+@font-face {
+  font-family: 'Press Start 2P';
+  src: url('../fonts/PressStart2P-Regular.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* 时间轴文字对象行 */
+.tt-text .tt-label { color: #d98ecb; }
+.tt-text-icon {
+  flex: 0 0 auto; font-size: 11px; font-weight: 700; line-height: 1;
+  margin-right: 2px; color: #d98ecb;
+}
+
+/* 文字样式编辑弹窗 */
+.text-form {
+  display: flex; flex-direction: column; gap: 6px;
+  min-width: 340px; max-width: 420px;
+}
+.text-form-row {
+  display: flex; align-items: center; gap: 8px; justify-content: space-between;
+}
+.text-form-row > span { flex: 0 0 84px; color: var(--text); font-size: 13px; }
+.text-form-input {
+  flex: 1 1 auto; min-width: 0;
+  background: var(--panel-3); border: 1px solid var(--border); color: var(--text);
+  border-radius: 6px; padding: 5px 8px; font-size: 13px;
+}
+.text-form-input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+.text-form-input:disabled { opacity: 0.45; }
+.text-form-textarea { min-height: 52px; resize: vertical; }
+.text-form-check { flex: 0 0 auto; width: 15px; height: 15px; accent-color: var(--accent); }

@@ -186,6 +186,8 @@ export const state = {
   cameras: [],           // 摄像机对象数组：{ id,name,pos:[x,y,z],target:[x,y,z],roll(度),fov }
   activeCamera: null,    // 当前锁定的摄像机 id（null = 默认/自由视角）
   selectedCamera: null,  // 在底部时间轴树选中的摄像机 id（与 activeCamera 视角切换分离）
+  texts: [],             // 文字对象数组（生成器源记录，见 core/text-objects.js；粒子本身在 particles/groups）
+  selectedText: null,    // 在底部时间轴树选中的文字对象 id
 };
 
 export function setDirty(v) {
@@ -199,6 +201,7 @@ export function clearObjectState() {
   state.particles = []; state.tracks = []; state.groups = {}; state.functions = [];
   state.textures = {}; state.currentTexture = null; state.groupUV = {}; state.groupSpinSpace = {}; state.groupRotSpace = {};
   state.cameras = []; state.activeCamera = null; state.selectedCamera = null;
+  state.texts = []; state.selectedText = null;
   state.selected.clear(); state.selectedGroup = null; state.selectedFunction = null;
   state.expandedParticles.clear(); state.expandedProps.clear();
   state.time = 0;

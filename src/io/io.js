@@ -211,6 +211,57 @@ export function parseFunction(o) {
   };
 }
 
+// —— 文字对象序列化（生成器源记录；粒子本体走 p/g/t）——
+export function serializeText(tx) {
+  const o = {
+    id: tx.id, name: tx.name, text: tx.text || '', font: tx.font || '',
+    size: tx.fontSize || 16, weight: tx.weight || 'normal', align: tx.align || 'left',
+    lineHeight: r3(tx.lineHeight || 1), letterSpacing: r3(tx.letterSpacing || 0),
+    st: tx.st || 0,
+  };
+  if (tx.italic) o.italic = 1;
+  if (tx.life != null && tx.life >= 0) o.life = tx.life;
+  if (tx.plane && tx.plane !== 'XZ') o.plane = tx.plane;
+  if (!isDefaultColor(tx.color)) o.color = roundArr(tx.color);
+  if (tx.strokeColor && tx.strokeWidth > 0) {
+    o.strokeColor = roundArr(tx.strokeColor);
+    o.strokeWidth = r3(tx.strokeWidth);
+  }
+  if (tx.groupName) o.group = tx.groupName;
+  o.chars = (tx.chars || []).map(c => ({
+    i: c.index, c: c.code, pos: c.pos.map(r3), sz: c.size.map(r3), p: (c.particles || []).slice(),
+  }));
+  return o;
+}
+export function parseText(o) {
+  return {
+    id: String(o.id || ''),
+    name: o.name || '',
+    text: o.text != null ? String(o.text) : '',
+    font: o.font != null ? String(o.font) : '',
+    fontSize: Number.isFinite(Number(o.size)) ? Number(o.size) : 16,
+    weight: o.weight === 'bold' ? 'bold' : 'normal',
+    italic: !!o.italic,
+    align: ['left', 'center', 'right'].includes(o.align) ? o.align : 'left',
+    lineHeight: Number.isFinite(Number(o.lineHeight)) ? Number(o.lineHeight) : 1,
+    letterSpacing: Number.isFinite(Number(o.letterSpacing)) ? Number(o.letterSpacing) : 0,
+    color: (o.color || [1, 1, 1, 1]).slice(0, 4),
+    strokeColor: o.strokeColor ? o.strokeColor.slice(0, 4) : null,
+    strokeWidth: Number.isFinite(Number(o.strokeWidth)) ? Number(o.strokeWidth) : 0,
+    st: o.st || 0,
+    life: (o.life != null && o.life >= 0) ? o.life : -1,
+    plane: o.plane === 'XY' || o.plane === 'YZ' ? o.plane : 'XZ',
+    groupName: o.group || null,
+    chars: (o.chars || []).map(c => ({
+      index: c.i | 0,
+      code: c.c | 0,
+      pos: (c.pos || [0, 0, 0]).map(Number).slice(0, 3),
+      size: (c.sz || [0, 0]).map(Number).slice(0, 2),
+      particles: (c.p || []).map(String),
+    })),
+  };
+}
+
 // 导出工程（.pdraw）：独立粒子 + 非派生轨道 + 函数对象定义
 export function exportProject() {
   const p = state.particles.filter(pt => !pt.fx).map(serializeParticle);
@@ -240,7 +291,7 @@ export function exportProject() {
   for (const [name, space] of Object.entries(state.groupSpinSpace || {})) if (space === 'local') gss[name] = 1;
   const grs = {};
   for (const [name, space] of Object.entries(state.groupRotSpace || {})) if (space === 'local') grs[name] = 1;
-  const result = { v: 14, loop: state.loop, g, p, t, f, tex, guv };
+  const result = { v: 15, loop: state.loop, g, p, t, f, tex, guv };
   if (Object.keys(gss).length > 0) result.gss = gss;
   if (Object.keys(grs).length > 0) result.grs = grs;
   // 默认摄像机不持久化，只存用户新建的摄像机
@@ -255,6 +306,8 @@ export function exportProject() {
   }
   if (state.key) result.key = { alg: KEY_ALG, private: state.key.private, public: state.key.public };
   if (Object.keys(texData).length > 0) result.texData = texData;
+  // 文字对象源记录（v15 新增；粒子本体已在上面的 p/g/t 中）
+  if (state.texts.length > 0) result.texts = state.texts.map(serializeText);
   return result;
 }
 
@@ -323,6 +376,8 @@ export async function importProject(obj) {
   state.textures = {};
   state.currentTexture = null;
   state.selectedFunction = null;
+  state.texts = (obj.texts || []).map(parseText).filter(tx => tx.id);
+  state.selectedText = null;
   document.getElementById('tl-loop').checked = state.loop;
   updateLoopIndicator();
   state.selected.clear(); state.selectedGroup = null; state.selectedCamera = null; state.time = 0;
@@ -367,7 +422,7 @@ export async function loadFile(file) {
   const text = await file.text();
   const obj = JSON.parse(text);
   if (file.name.toLowerCase().endsWith('.pdraw') || obj.f || obj.v >= 2) {
-    if (obj.v !== 14) {
+    if (obj.v !== 15) {
       modalAlert(t('filePicker.oldVersionTitle'), t('filePicker.oldVersionMsg'));
       return;
     }

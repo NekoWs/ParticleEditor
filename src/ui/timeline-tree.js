@@ -9,6 +9,8 @@ import {
   state, propComps, COMP_LABELS, GROUP_PROP_DEFS, PARTICLE_TRACK_DEFS, FUNCTION_PROP_DEFS, CAMERA_PROP_DEFS, FUNCTION_PRESETS,
   getParticle, getFunction, getCamera, isDerivedParticle, plainParticleCache,
 } from '../core/constants.js';
+import { getTextObject } from '../core/text-objects.js';
+import { renameTextObjectDirect, showTextContextMenu } from './text-tool.js';
 import { editComponentValue, renameGroup, renameParticle } from '../core/edit.js';
 import { targetComponentValue, startRename } from './tree.js';
 import { pushUndo } from '../state/undo.js';
@@ -151,6 +153,9 @@ function structureSignature() {
     parts.push('C:' + cam.id + ':' + hashStr(cam.name || '', 0));
     parts.push('CR:' + cam.id + ':' + (cam.rotSpace === 'world' ? 'world' : 'local'));
   }
+  for (const tx of state.texts) {
+    parts.push('T:' + tx.id + ':' + hashStr(tx.name || '', 0) + ':' + hashStr(tx.text || '', 0));
+  }
   parts.push('X:' + [...tlTreeState.expanded].sort().join('|'));
   return parts.join(';');
 }
@@ -239,6 +244,11 @@ export function tlTreeFlatRows() {
     for (const prop of CAMERA_PROP_DEFS) pushPropRows(rows, cid, prop, 1, false);
   }
 
+  // 文字对象：顶层资产行（生成器源记录；粒子在对应组内）
+  for (const tx of state.texts) {
+    rows.push({ key: 't:' + tx.id, kind: 'text', txt: tx, expanded: false, depth: 0 });
+  }
+
   return rows;
 }
 
@@ -307,6 +317,22 @@ function renderFlatRow(row) {
       label.textContent = row.cam.name;
       label.title = row.cam.name + ' · ' + t('tree.dblclickRename');
       div.appendChild(label);
+      break;
+    }
+    case 'text': {
+      div.dataset.selkind = 'text';
+      div.dataset.txtid = row.txt.id;
+      if (state.selectedText === row.txt.id) div.classList.add('selected');
+      const icon = el('span', 'tt-text-icon');
+      icon.textContent = 'T';
+      div.appendChild(icon);
+      const label = el('span', 'tt-label');
+      label.textContent = row.txt.name;
+      label.title = row.txt.name + ' · ' + t('tree.dblclickRename') + '\n' + (row.txt.text || '');
+      div.appendChild(label);
+      const count = el('span', 'tt-count');
+      count.textContent = tf('tree.charCount', (row.txt.chars || []).length);
+      div.appendChild(count);
       break;
     }
     case 'vars': {
@@ -522,6 +548,7 @@ export function initTimelineTree() {
     root.addEventListener('click', onTreeClick);
     root.addEventListener('dblclick', onTreeDblClick);
     root.addEventListener('change', onTreeChange);
+    root.addEventListener('contextmenu', onTreeContextMenu);
 
     // 触屏没有可靠的 dblclick：手动识别双击，复用同一处理逻辑（展开/折叠、双击重命名）。
     if (hasTouch()) {
@@ -617,6 +644,7 @@ function onTreeClick(ev) {
     state.selectedGroup = null;
     state.selectedFunction = null;
     state.selectedCamera = null; // 选中其他对象即取消摄像机选中
+    state.selectedText = null;
     tlTreeAnchor = { kind: 'particle', id: pid };
     rebuildPoints();
     syncSelectionClasses();
@@ -629,6 +657,7 @@ function onTreeClick(ev) {
     state.selectedGroup = gname;
     state.selectedFunction = null;
     state.selectedCamera = null; // 选中其他对象即取消摄像机选中
+    state.selectedText = null;
     tlTreeAnchor = { kind: 'group', id: gname };
     rebuildPoints();
     syncSelectionClasses();
@@ -641,6 +670,7 @@ function onTreeClick(ev) {
     state.selectedGroup = null;
     state.selectedFunction = fxid;
     state.selectedCamera = null; // 选中其他对象即取消摄像机选中
+    state.selectedText = null;
     tlTreeAnchor = { kind: 'fx', id: fxid };
     rebuildPoints();
     refreshFunctionPanel();
@@ -655,6 +685,7 @@ function onTreeClick(ev) {
     state.selectedGroup = null;
     state.selectedFunction = null;
     state.selectedCamera = camid;
+    state.selectedText = null;
     tlTreeAnchor = { kind: 'camera', id: camid };
     // 展开该摄像机属性行，便于直接编辑
     tlTreeState.expanded.add('c:' + camid);
@@ -662,6 +693,18 @@ function onTreeClick(ev) {
     syncSelectionClasses();
     // 选中摄像机后立即刷新 gizmo（旋转工具下在看向目标点显示旋转环）
     updateGizmo();
+  }
+  if (selkind === 'text') {
+    const txtid = rowEl.dataset.txtid;
+    if (!txtid) return;
+    state.selected.clear();
+    state.selectedGroup = null;
+    state.selectedFunction = null;
+    state.selectedCamera = null;
+    state.selectedText = txtid;
+    tlTreeAnchor = { kind: 'text', id: txtid };
+    syncSelectionClasses();
+    rebuildPoints();
   }
 }
 
@@ -699,6 +742,13 @@ function onTreeDblClick(ev) {
         return;
       }
     }
+    if (selkind === 'text' && rowEl.dataset.txtid) {
+      const txt = getTextObject(rowEl.dataset.txtid);
+      if (txt) {
+        startRename(nameLabel, (v) => renameTextObjectDirect(txt, v), () => refreshTimelineTree(true));
+        return;
+      }
+    }
     // 未命中的标签双击按普通行处理：继续走展开/折叠
   }
   const tlkey = rowEl.dataset.tlkey;
@@ -723,6 +773,19 @@ export function syncSelectionClasses() {
   root.querySelectorAll('.tt-camera').forEach(r => {
     r.classList.toggle('selected', state.selectedCamera === r.dataset.camid);
   });
+  root.querySelectorAll('.tt-text').forEach(r => {
+    r.classList.toggle('selected', state.selectedText === r.dataset.txtid);
+  });
+}
+
+// 文字行右键菜单：编辑样式 / 重命名 / 删除；其余行不拦截（保持浏览器默认）
+function onTreeContextMenu(ev) {
+  const rowEl = ev.target.closest('.tt-row');
+  if (!rowEl || rowEl.dataset.selkind !== 'text') return;
+  ev.preventDefault();
+  const txt = getTextObject(rowEl.dataset.txtid);
+  if (!txt) return;
+  showTextContextMenu(ev.clientX, ev.clientY, txt);
 }
 
 function onTreeChange(ev) {

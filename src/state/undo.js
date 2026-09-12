@@ -31,6 +31,14 @@ function cloneParticles(particles) {
 function cloneTracks(tracks) {
   return tracks.map(tr => ({ pr: tr.pr, m: tr.m, ids: tr.ids.slice(), kf: tr.kf.map(k => [k[0], k[1], k[2]]) }));
 }
+function cloneTexts(texts) {
+  return (texts || []).map(tx => ({
+    ...tx,
+    color: (tx.color || [1, 1, 1, 1]).slice(),
+    strokeColor: tx.strokeColor ? tx.strokeColor.slice() : null,
+    chars: (tx.chars || []).map(c => ({ ...c, pos: (c.pos || [0, 0, 0]).slice(), size: (c.size || [0, 0]).slice(), particles: (c.particles || []).slice() })),
+  }));
+}
 
 export function snapshot() {
   return {
@@ -49,6 +57,8 @@ export function snapshot() {
     selectedCamera: state.selectedCamera,
     cameras: state.cameras.map(c => ({ id: c.id, name: c.name, pos: c.pos.slice(), target: (c.target || [0, 0, 0]).slice(), roll: c.roll || 0, fov: c.fov, rotSpace: c.rotSpace || 'local' })),
     activeCamera: state.activeCamera,
+    texts: cloneTexts(state.texts),
+    selectedText: state.selectedText,
   };
 }
 
@@ -68,6 +78,8 @@ export function restore(s) {
   state.selectedCamera = s.selectedCamera || null;
   state.cameras = (s.cameras || []).map(c => ({ id: c.id, name: c.name, pos: c.pos.slice(), target: (c.target || [0, 0, 0]).slice(), roll: c.roll || 0, fov: c.fov, rotSpace: c.rotSpace || 'local' }));
   state.activeCamera = s.activeCamera || null;
+  state.texts = cloneTexts(s.texts);
+  state.selectedText = s.selectedText || null;
   document.getElementById('tl-loop').checked = state.loop;
   updateLoopIndicator();
   rebuildPoints();

@@ -18,7 +18,7 @@
 ```
 +--------------------+
 | magic     4 bytes  |  ASCII "PDC1" = 0x50 0x44 0x43 0x31
-| version   varint   |  14（当前）；1..13 = 旧版，已拒绝
+| version   varint   |  15（当前）；1..14 = 旧版，已拒绝
 | pubkey    32 bytes |  Ed25519 公钥（原始字节）
 +--------------------+
 | body（见 §2）      |  ← 签名覆盖范围：从 magic 到压缩 body 末尾
@@ -29,7 +29,8 @@
 ```
 
 **版本**：
-- `v14`（当前）：函数对象新增 `frameSync` 开关（flags bit6）：true=派生粒子按渲染帧精确同步（无 50ms 延迟）；false=按 game tick 同步，与普通粒子渲染一致；读取端**拒绝**旧版。
+- `v15`（当前）：新增**文字对象** `texts` section（生成器源记录：文本/样式/字符→粒子映射，供脚本 `this.get(id)` 只读访问；粒子本体已按普通粒子烘焙）；读取端**拒绝**旧版。
+- `v14`（旧版）：函数对象新增 `frameSync` 开关（flags bit6）：true=派生粒子按渲染帧精确同步（无 50ms 延迟）；false=按 game tick 同步，与普通粒子渲染一致；读取端**拒绝**旧版。
 - `v11`（旧版）：函数对象改为 spawn 模型（`func setup()` / `func tick()` / `func process(param)`；移除 `count`，新增 `tick`/`processParam`）；读取端**拒绝**旧版。
 - `v10`（旧版）：UV 字段（`uvStart`/`uvSize`/`uvStep`/`fps`/`maxFrame`）支持 script-lang 单行表达式（§3.1）；读取端**拒绝**。
 - `v9`（旧版）：脚本语言改为 `this` 对象模型（`this.position` 等；旧 `i/n/[x,y,z]=...` 语法移除）；读取端**拒绝**。
@@ -60,6 +61,7 @@ groups                       组（成员引用粒子索引）
 groupUV                      组级 UV（引用组索引）
 functions                    函数对象定义
 cameras                      摄像机对象（v6）
+texts                        文字对象（v15）
 tracks                       分量级轨道
 ```
 
@@ -164,7 +166,7 @@ count × {
 }
 ```
 
-摄像机的位置/目标/FOV/旋转关键帧走 §2.7 tracks（轨道 id 为 `c:<id>`，pr 为
+摄像机的位置/目标/FOV/旋转关键帧走 §2.8 tracks（轨道 id 为 `c:<id>`，pr 为
 `pos.x`/`target.y`/`rot.z`/`fov` 等；`roll` 无轨道）。播放端**不自动改变玩家相机**，
 仅按 id 查询姿态数据（见 §6 运行时合成 id）。
 姿态 = `lookAt(pos, target)`（up=(0,1,0)）+ 绕视线方向翻滚 `roll`；
@@ -172,7 +174,50 @@ count × {
 局部空间以 `lookAt+roll` 自身朝向为局部坐标系做 intrinsic XYZ 旋转
 （等价 M = M_look · M_localOrbit · M_lookᵀ，与粒子「局部公转跟随自转姿态」同构）。
 
-### 2.7 tracks
+### 2.7 texts（v15）
+
+```
+count                       varint
+count × {
+  idLen                     varint
+  id                        idLen 字节 UTF-8（编辑器用户可见 id，如 "txt1"）
+  nameLen                   varint
+  name                      nameLen 字节 UTF-8（编辑器用户可见名称）
+  textLen                   varint
+  text                      textLen 字节 UTF-8（文本内容，可含换行）
+  fontLen                   varint
+  font                      fontLen 字节 UTF-8（CSS font-family）
+  fontSize                  varint：字号（光栅化像素；1..256）
+  weightLen                 varint
+  weight                    weightLen 字节 UTF-8："normal" | "bold"
+  color                     4 bytes：R,G,B,A（0..255，填充色）
+  flags                     1 byte：bit0=italic, bit1=hasStroke, bit2=hasFiniteLife
+  [strokeColor]             仅 flags.hasStroke 时存在：4 bytes R,G,B,A（0..255）
+  [strokeWidth]             仅 flags.hasStroke 时存在：varint（1..32）
+  align                     1 byte：0=left, 1=center, 2=right
+  lineHeight                float32：行距（字号倍数）
+  letterSpacing             float32：字间距（像素）
+  st                        varint：入场 tick
+  [life]                    varint：仅 flags.hasFiniteLife 时存在；>=0
+  charCount                 varint
+  charCount × {
+    index                   varint：字符在文本中的序号（从 0 起，不含换行）
+    code                    varint：Unicode 码点
+    pos                     3 × float32：[x,y,z]（字符盒中心世界坐标，生成时计算）
+    size                    2 × float32：[w,h]（字符盒世界尺寸）
+    particleCount           varint
+    particleCount × particleIdx  varint：该字符覆盖的粒子索引（0-based，指向 particles）
+  }
+}
+```
+
+- 文字对象是**编辑器生成器的源记录**：粒子本体已在 `particles`/`groups`/`tracks` 中
+  按普通粒子烘焙，播放器**不需要**光栅化；`texts` 仅供脚本经 `this.get(id)` 只读访问
+  （`chars`/每字符 `particles` 列表等）。
+- `particleIdx` 指向的粒子即该字符光栅化时生成的像素粒子；播放端据此还原
+  「字符 → 粒子」映射。缺失的粒子索引（生成后被删除）编码时已跳过。
+
+### 2.8 tracks
 
 ```
 count                       varint
@@ -288,7 +333,7 @@ index                       varint：对应数组的 0-based 索引
 
 ## 7. 版本与拒绝语义
 
-- 魔数不是 `PDC1`、版本不是 14、或数据截断/越界 → **拒绝**。
+- 魔数不是 `PDC1`、版本不是 15、或数据截断/越界 → **拒绝**。
 - 签名验证失败 → **拒绝播放**。
 - raw DEFLATE 解压失败 → **拒绝**。
 - 未知 `pr` 枚举、未知 UV mode、未知 easing tag 等 → 视为损坏数据拒绝。

@@ -56,6 +56,10 @@ const EQ_TOLERANCE = 1e-6;          // 数组 find/includes/unique 相等容差
 const particleValue = (w) => (w._pv || (w._pv = { t: 'particle', w }));
 const particleList = (list) => ({ t: 'particleList', list });
 
+// 资产句柄（文字对象 / 字符）。由宿主经 ctx.get 注入，只读：成员读取走 textGetField/textCharGetField。
+export const textValue = (w) => ({ t: 'text', w });
+export const textCharValue = (w) => ({ t: 'textChar', w });
+
 const isNum = (v) => typeof v === 'number';
 const isBool = (v) => typeof v === 'boolean';
 const isFunc = (v) => v != null && v.t === 'func';
@@ -64,6 +68,8 @@ const isCallable = (v) => isFunc(v) || isLambda(v);
 const isObj = (v) => v != null && v.t === 'obj';
 const isParticle = (v) => v != null && v.t === 'particle';
 const isParticleList = (v) => v != null && v.t === 'particleList';
+const isText = (v) => v != null && v.t === 'text';
+const isTextChar = (v) => v != null && v.t === 'textChar';
 
 // 无参 lambda 调用时的内部哨兵：绑定为 it 的占位，访问时抛错。
 const IT_NOT_BOUND = Symbol('it-not-bound');
@@ -77,7 +83,7 @@ function typeName(v) {
   if (v == null) return 'null';
   if (v.t === 'vec2' || v.t === 'vec3' || v.t === 'vec4' || v.t === 'mat3' || v.t === 'mat4' ||
       v.t === 'func' || v.t === 'lambda' || v.t === 'obj' || v.t === 'color' ||
-      v.t === 'particle' || v.t === 'particleList') return v.t;
+      v.t === 'particle' || v.t === 'particleList' || v.t === 'text' || v.t === 'textChar') return v.t;
   return 'unknown';
 }
 
@@ -932,6 +938,8 @@ class Runtime {
     const obj = this.evalExpr(node.object);
     if (isParticle(obj)) return particleGetField(obj, field, node);
     if (isObj(obj)) return obj.fields.get(field);
+    if (isText(obj)) return textGetField(obj, field, node);
+    if (isTextChar(obj)) return textCharGetField(obj, field, node);
     throw runtimeError(`member '.${field}' requires a particle or object, got ${typeName(obj)}`, node);
   }
 
@@ -971,6 +979,22 @@ class Runtime {
   }
 
   evalMethod(node) {
+    // this.get(资产名)：取文字对象等资产句柄（只读，宿主注入）
+    if (node.object.type === 'var' && node.object.name === CTX_NAME && node.method === 'get') {
+      if (node.args.length !== 1) {
+        throw runtimeError('this.get expects exactly 1 argument', node);
+      }
+      const fx = fxRuntime(this);
+      if (!fx || typeof fx.get !== 'function') {
+        throw runtimeError('this.get is not available here', node);
+      }
+      const name = this.evalExpr(node.args[0]);
+      if (typeof name !== 'string') {
+        throw runtimeError(`this.get expects an asset name string, got ${typeName(name)}`, node);
+      }
+      return fx.get(name);
+    }
+
     // this.spawn(config)
     if (node.object.type === 'var' && node.object.name === CTX_NAME && node.method === 'spawn') {
       const fx = fxRuntime(this);
@@ -1362,6 +1386,31 @@ function particleKill(pv, node) {
   const w = pv.w;
   if (typeof w.kill === 'function') w.kill();
   else w.alive = false;
+}
+
+// 文字对象句柄（只读）。chars 返回字符句柄数组，每字符的 particles 为粒子 id 字符串数组。
+function textGetField(v, field, node) {
+  const w = v.w;
+  switch (field) {
+    case 'name': return String(w.name != null ? w.name : '');
+    case 'text': return String(w.text != null ? w.text : '');
+    case 'st': return w.st || 0;
+    case 'life': return w.life != null ? w.life : -1;
+    case 'chars': return (w.chars || []).map(textCharValue);
+    default: throw runtimeError(`text has no field '.${field}'`, node);
+  }
+}
+
+function textCharGetField(v, field, node) {
+  const w = v.w;
+  switch (field) {
+    case 'index': return w.index | 0;
+    case 'code': return w.code | 0;
+    case 'pos': return vec3(w.pos[0], w.pos[1], w.pos[2]);
+    case 'size': return vec2(w.size[0], w.size[1]);
+    case 'particles': return (w.particles || []).slice();
+    default: throw runtimeError(`char has no field '.${field}'`, node);
+  }
 }
 
 // apply 块的接收者作用域：裸名按粒子字段读写，粒子无该字段时回退外层作用域。
@@ -2168,6 +2217,8 @@ function formatValue(v, depth = 0) {
   if (isFunc(v)) return `func ${v.name}`;
   if (isLambda(v)) return `lambda(${v.params.join(', ')})`;
   if (isColor(v)) return `color(${v.r}, ${v.g}, ${v.b}, ${v.a})`;
+  if (isText(v)) return `text(${v.w.name})`;
+  if (isTextChar(v)) return `char(${v.w.index})`;
   if (isObj(v)) {
     const parts = [];
     for (const [k, val] of v.fields) parts.push(`${k}: ${formatValue(val, depth + 1)}`);
@@ -2197,6 +2248,7 @@ const OP = {
   STORE_LOCAL_FORCE: 40,
   STORE_LOCAL_COMP: 41,
   OBJ: 42, WHEN_EQ: 43, RT_EXPR: 44,
+  CTX_GET: 45,
 };
 
 const UNARY_OPS = ['-', '!'];
@@ -2438,6 +2490,12 @@ class Compiler {
         this.compileCall(node);
         return;
       case 'method': {
+        if (node.object.type === 'var' && node.object.name === CTX_NAME && node.method === 'get') {
+          if (node.args.length !== 1) throw runtimeError('this.get expects exactly 1 argument', node);
+          this.compileExpr(node.args[0]);
+          this.emit1(OP.CTX_GET, node);
+          return;
+        }
         if (node.object.type === 'var' && node.object.name === CTX_NAME && node.method === 'spawn') {
           for (const a of node.args) this.compileExpr(a);
           this.emit2(OP.SPAWN, node.args.length, node);
@@ -3788,6 +3846,8 @@ class Vm {
           const field = this.names[code[this.pc++]];
           const obj = stack.pop();
           if (isObj(obj)) { stack.push(obj.fields.get(field)); break; }
+          if (isText(obj)) { stack.push(textGetField(obj, field, node)); break; }
+          if (isTextChar(obj)) { stack.push(textCharGetField(obj, field, node)); break; }
           if (!isParticle(obj)) throw runtimeError(`member '.${field}' requires a particle or object, got ${typeName(obj)}`, node);
           stack.push(particleGetField(obj, field, node));
           break;
@@ -3871,6 +3931,14 @@ class Vm {
           const w = fx.spawn(argCount === 1 ? args[0] : undefined);
           if (!w) throw runtimeError('spawn failed', node);
           stack.push(particleValue(w));
+          break;
+        }
+        case OP.CTX_GET: {
+          const name = stack.pop();
+          const fx = fxRuntime(this.rt);
+          if (!fx || typeof fx.get !== 'function') throw runtimeError('this.get is not available here', node);
+          if (typeof name !== 'string') throw runtimeError(`this.get expects an asset name string, got ${typeName(name)}`, node);
+          stack.push(fx.get(name));
           break;
         }
         case OP.ENTER_SCOPE: this.rt.pushScope(new Map()); break;

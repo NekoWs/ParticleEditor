@@ -13,7 +13,7 @@
 
 帧调度（`evaluateFxFrame`）：`T < st` 只保证 setup 已执行；超过 `duration` 不再跑 tick/process。正常帧先按经过毫秒连续递减粒子寿命，再补跑 `(cursorMs, T]` 内每个 50ms 边界的 `tick()`（边界为绝对毫秒的 50 倍数且 ≥ `fx.st`），最后跑一次 `process()`。向后 seek 重建运行时（清空粒子、重跑 setup）。
 
-工程格式为 `.pdraw v14`、`.pdrawc v14`；旧版本一律拒绝打开，不自动迁移。
+工程格式为 `.pdraw v15`、`.pdrawc v15`；旧版本一律拒绝打开，不自动迁移。
 
 ## 2. `this` 上下文
 
@@ -24,6 +24,8 @@
 - `this.animTime`：整个动画的全局播放毫秒（绝对时间轴位置）。
 - `this.particles`：当前函数对象的粒子列表（`particleList`，可 `for...of`、`[i]` 下标、`.size()`）。
 - `this.spawn(config)`：创建并返回一个新 `particle`，立即加入列表（§3）。
+- `this.get(资产名)`：按名称取工程级资产句柄（当前支持**文字对象**，返回 `text`，§4.9）。
+  资产不存在或名称不是字符串时抛错；句柄只读，不含在 UV 单行表达式中（expr 阶段无此方法）。
 
 `fx.vars` 中的外部变量按变量名只读注入（§11）。
 
@@ -78,7 +80,7 @@ p.apply {
 
 ## 4. 值类型
 
-`num`、`bool`、`string`、`vec2/3/4`、`mat3/4`、`color`、`array`、`obj`、`func`、`lambda`、`particle`、`particleList`、`undefined`。
+`num`、`bool`、`string`、`vec2/3/4`、`mat3/4`、`color`、`array`、`obj`、`func`、`lambda`、`particle`、`particleList`、`text`、`textChar`、`undefined`。
 
 - `let x;` 初始为 `undefined`；`undefined` 为假值，可 `x == undefined` 判断；参与算术/比较等运算报错。
 - 没有 `null`；未声明变量、越界访问、类型错误均抛错。
@@ -105,6 +107,38 @@ p.apply {
 - `color(r, g, b, a)`，分量 0..1。
 - 分量 `.r/.g/.b/.a` 与别名 `.x/.y/.z/.w`、`.alpha`；分量写入返回新 color 并钳制 0..1。
 - 与 vec4 是不同类型：粒子颜色字段写入时两者都接受（§3）。手动转换用 `vec4(c.r, c.g, c.b, c.a)` 与 `color(v.x, v.y, v.z, v.w)`；HSV 往返用 `c.toHSV()` / `c.toRGB()`（§8）。
+
+### text / textChar（文字对象句柄，只读）
+
+`this.get("名称")` 返回 `text` 句柄，对应工程里的文字对象（`docs/pdraw-format.md` §5.2）。全部只读：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `t.name` | string | 对象名称（this.get 的查找键） |
+| `t.text` | string | 文本内容（可含换行） |
+| `t.st` | num | 入场时间（毫秒） |
+| `t.life` | num | 寿命（毫秒；-1 = 无限） |
+| `t.chars` | array | 字符句柄数组（按文本顺序，不含换行） |
+
+`t.chars` 元素为 `textChar` 句柄：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `c.index` | num | 字符序号（0 起） |
+| `c.code` | num | Unicode 码点 |
+| `c.pos` | vec3 | 字符盒中心世界坐标（生成时计算） |
+| `c.size` | vec2 | 字符盒世界尺寸 [w,h] |
+| `c.particles` | array | 该字符覆盖的粒子 id 字符串数组（可为空，如空白字符） |
+
+```js
+let t = this.get("标题")
+for (const c of t.chars) {
+  print(c.index, c.code, c.pos, c.size, c.particles.size())
+}
+```
+
+句柄与 `particle` 不同：所有字段只读，无方法；写字段抛错。文字对象本身的粒子是普通粒子
+（有轨道），不经脚本读写。`print` 显示为 `text(名称)` / `char(序号)`。
 
 ## 5. 词法
 
@@ -288,4 +322,4 @@ color(1, 0, 0, 1).red(0.25).alpha(0.5)
 
 ## 14. 旧版兼容
 
-旧 `setup {}` / `process {}` 块语法、`this.count/index/delta/uv`、`this.position` 等输出字段、`static` 关键字、`fx.count/fx.step`、tick 单位（20 tick/秒）均不再支持。`.pdraw ≤ v13`、`.pdrawc ≤ v13` 拒绝加载。
+旧 `setup {}` / `process {}` 块语法、`this.count/index/delta/uv`、`this.position` 等输出字段、`static` 关键字、`fx.count/fx.step`、tick 单位（20 tick/秒）均不再支持。`.pdraw ≤ v14`、`.pdrawc ≤ v14` 拒绝加载。

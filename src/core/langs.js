@@ -168,7 +168,22 @@ export var LANGS = {
     // —— 悬浮窗 ——
     'fwin.minimize': '最小化',
     // —— 默认命名 ——
-    'default.particleName': '粒子', 'default.groupName': '组', 'default.cameraName': '摄像机',
+    'default.particleName': '粒子', 'default.groupName': '组', 'default.cameraName': '摄像机', 'default.textName': '文字',
+    // —— 文字对象 ——
+    'tool.text': '文字（点按放置）',
+    'textObj.createTitle': '新建文字', 'textObj.editTitle': '编辑文字样式', 'textObj.renameTitle': '重命名文字对象',
+    'textObj.text': '文本', 'textObj.textPlaceholder': '输入文本，可多行', 'textObj.textEmpty': '文本不能为空',
+    'textObj.font': '字体', 'textObj.fontCustom': '自定义…', 'textObj.fontCustomPlaceholder': '输入字体名，如 Arial',
+    'textObj.fontPixel': '像素字体', 'textObj.fontSans': '无衬线（系统中文字体）', 'textObj.fontMono': '等宽', 'textObj.fontSerif': '衬线',
+    'textObj.fontSize': '字号', 'textObj.weight': '粗细', 'textObj.weightNormal': '常规', 'textObj.weightBold': '粗体',
+    'textObj.italic': '斜体', 'textObj.color': '颜色', 'textObj.stroke': '描边', 'textObj.strokeWidth': '描边宽度', 'textObj.strokeColor': '描边颜色',
+    'textObj.align': '对齐', 'textObj.alignLeft': '左对齐', 'textObj.alignCenter': '居中', 'textObj.alignRight': '右对齐',
+    'textObj.lineHeight': '行距', 'textObj.letterSpacing': '字间距',
+    'textObj.editStyle': '编辑样式（重新生成）', 'textObj.regenWarn': '重新生成会删除当前粒子及其关键帧，继续？',
+    'textObj.deleteTitle': '删除文字对象', 'textObj.deleteMsg': '删除「{0}」将连同其生成的所有粒子一起删除，确定？',
+    'textObj.errTitle': '文字生成失败', 'textObj.namePlaceholder': '新的名称', 'textObj.nameEmpty': '名称不能为空',
+    'textObj.nameTaken': '已存在同名对象「{0}」',
+    'tree.charCount': '{0} 字符',
     // —— 摄像机 ——
     'tool.camera': '新建摄像机（点按放置）',
     'cam.default': '默认',
@@ -591,7 +606,22 @@ export var LANGS = {
     // —— 悬浮窗 ——
     'fwin.minimize': 'Minimize',
     // —— 默认命名 ——
-    'default.particleName': 'Particle', 'default.groupName': 'Group', 'default.cameraName': 'Camera',
+    'default.particleName': 'Particle', 'default.groupName': 'Group', 'default.cameraName': 'Camera', 'default.textName': 'Text',
+    // —— 文字对象 ——
+    'tool.text': 'Text (click to place)',
+    'textObj.createTitle': 'New Text', 'textObj.editTitle': 'Edit Text Style', 'textObj.renameTitle': 'Rename Text Object',
+    'textObj.text': 'Text', 'textObj.textPlaceholder': 'Type text, multiple lines allowed', 'textObj.textEmpty': 'Text cannot be empty',
+    'textObj.font': 'Font', 'textObj.fontCustom': 'Custom…', 'textObj.fontCustomPlaceholder': 'Enter a font name, e.g. Arial',
+    'textObj.fontPixel': 'Pixel font', 'textObj.fontSans': 'Sans (system CJK font)', 'textObj.fontMono': 'Monospace', 'textObj.fontSerif': 'Serif',
+    'textObj.fontSize': 'Size', 'textObj.weight': 'Weight', 'textObj.weightNormal': 'Normal', 'textObj.weightBold': 'Bold',
+    'textObj.italic': 'Italic', 'textObj.color': 'Color', 'textObj.stroke': 'Outline', 'textObj.strokeWidth': 'Outline width', 'textObj.strokeColor': 'Outline color',
+    'textObj.align': 'Align', 'textObj.alignLeft': 'Left', 'textObj.alignCenter': 'Center', 'textObj.alignRight': 'Right',
+    'textObj.lineHeight': 'Line height', 'textObj.letterSpacing': 'Letter spacing',
+    'textObj.editStyle': 'Edit style (regenerate)', 'textObj.regenWarn': 'Regenerating deletes the current particles and their keyframes. Continue?',
+    'textObj.deleteTitle': 'Delete Text Object', 'textObj.deleteMsg': 'Delete "{0}" and all particles generated from it?',
+    'textObj.errTitle': 'Text Generation Failed', 'textObj.namePlaceholder': 'New name', 'textObj.nameEmpty': 'Name cannot be empty',
+    'textObj.nameTaken': 'An object named "{0}" already exists',
+    'tree.charCount': '{0} chars',
     // —— 摄像机 ——
     'tool.camera': 'New camera (click to place)',
     'cam.default': 'Default',

@@ -55,7 +55,7 @@ function touchGizmoHit(ev) {
 }
 
 function shouldHandleTouch(ev) {
-  if (['pencil', 'line', 'circle', 'rect', 'freehand', 'camera'].includes(state.tool)) return true;
+  if (['pencil', 'line', 'circle', 'rect', 'freehand', 'camera', 'text'].includes(state.tool)) return true;
   if (state.tool === 'select') return pickParticleAt(ev.clientX, ev.clientY) >= 0;
   if (state.tool === 'move' || state.tool === 'rotate') {
     if (touchGizmoHit(ev)) return true;
@@ -1087,6 +1087,13 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
       state.cameras.push(cam);
       refreshCameraTabs();
       refreshTimelineTree();
+    }
+    return;
+  }
+  if (state.tool === 'text') {
+    const pt = planePointAt(ev.clientX, ev.clientY);
+    if (pt) {
+      import('../ui/text-tool.js').then(({ openTextCreate }) => openTextCreate(pt));
     }
     return;
   }
