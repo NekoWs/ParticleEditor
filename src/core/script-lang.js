@@ -20,6 +20,7 @@ import {
   color, isColor, colorComponent, colorWithComponent,
   COLOR_METHODS,
 } from './script/color.js';
+import { audioValueAt, AUDIO_BANDS } from './audio-assets.js';
 export { parseProgram, parseExpression };
 
 // this 只读字段（setup/tick/process 通用）：
@@ -56,9 +57,11 @@ const EQ_TOLERANCE = 1e-6;          // 数组 find/includes/unique 相等容差
 const particleValue = (w) => (w._pv || (w._pv = { t: 'particle', w }));
 const particleList = (list) => ({ t: 'particleList', list });
 
-// 资产句柄（文字对象 / 字符）。由宿主经 ctx.get 注入，只读：成员读取走 textGetField/textCharGetField。
+// 资产句柄（文字对象 / 字符 / 音频）。由宿主经 ctx.get 注入，只读。
 export const textValue = (w) => ({ t: 'text', w });
 export const textCharValue = (w) => ({ t: 'textChar', w });
+// at = 动画全局毫秒（取值基准），playing 由宿主注入（编辑器 = 播放/scrub 状态）
+export const audioValue = (w, at, playing) => ({ t: 'audio', w, at, playing });
 
 const isNum = (v) => typeof v === 'number';
 const isBool = (v) => typeof v === 'boolean';
@@ -70,6 +73,7 @@ const isParticle = (v) => v != null && v.t === 'particle';
 const isParticleList = (v) => v != null && v.t === 'particleList';
 const isText = (v) => v != null && v.t === 'text';
 const isTextChar = (v) => v != null && v.t === 'textChar';
+const isAudio = (v) => v != null && v.t === 'audio';
 
 // 无参 lambda 调用时的内部哨兵：绑定为 it 的占位，访问时抛错。
 const IT_NOT_BOUND = Symbol('it-not-bound');
@@ -83,7 +87,7 @@ function typeName(v) {
   if (v == null) return 'null';
   if (v.t === 'vec2' || v.t === 'vec3' || v.t === 'vec4' || v.t === 'mat3' || v.t === 'mat4' ||
       v.t === 'func' || v.t === 'lambda' || v.t === 'obj' || v.t === 'color' ||
-      v.t === 'particle' || v.t === 'particleList' || v.t === 'text' || v.t === 'textChar') return v.t;
+      v.t === 'particle' || v.t === 'particleList' || v.t === 'text' || v.t === 'textChar' || v.t === 'audio') return v.t;
   return 'unknown';
 }
 
@@ -940,6 +944,7 @@ class Runtime {
     if (isObj(obj)) return obj.fields.get(field);
     if (isText(obj)) return textGetField(obj, field, node);
     if (isTextChar(obj)) return textCharGetField(obj, field, node);
+    if (isAudio(obj)) return audioGetField(obj, field, node);
     throw runtimeError(`member '.${field}' requires a particle or object, got ${typeName(obj)}`, node);
   }
 
@@ -1030,6 +1035,13 @@ class Runtime {
     }
     if (isVec(obj)) return callVecMethod(obj, method, args, node);
     if (isColor(obj)) return callColorMethod(obj, method, args, node);
+    if (isAudio(obj)) {
+      if (method === 'band') {
+        if (args.length !== 1) throw runtimeError("'band' expects exactly 1 argument", node);
+        return audioBand(obj, args[0], node);
+      }
+      throw runtimeError(`audio has no method '.${method}()'`, node);
+    }
     if (isObj(obj)) {
       throw runtimeError(`objects have no method '.${method}()'`, node);
     }
@@ -1411,6 +1423,39 @@ function textCharGetField(v, field, node) {
     case 'particles': return (w.particles || []).slice();
     default: throw runtimeError(`char has no field '.${field}'`, node);
   }
+}
+
+// 音频句柄（只读）。随时间变化的字段按帧时查表 + 线性插值（audioValueAt）。
+// band(i) 是方法（0..15 对数频带）。
+function audioLocalMs(v) {
+  const st = v.w.st || 0;
+  return Math.min(Math.max(v.at - st, 0), v.w.durMs || 0);
+}
+
+function audioGetField(v, field, node) {
+  const w = v.w;
+  switch (field) {
+    case 'name': return String(w.name != null ? w.name : '');
+    case 'st': return w.st || 0;
+    case 'length': return w.durMs || 0;
+    case 'progress': return audioLocalMs(v);
+    case 'playing': return !!v.playing;
+    case 'bpm': return Number.isFinite(w.bpm) ? w.bpm : 0;
+    case 'beats': return (w.beats || []).slice();
+    case 'loud': return audioValueAt(w, audioLocalMs(v)).rms;
+    case 'peak': return audioValueAt(w, audioLocalMs(v)).peak;
+    case 'onset': return audioValueAt(w, audioLocalMs(v)).onset;
+    case 'centroid': return audioValueAt(w, audioLocalMs(v)).centroid;
+    case 'rolloff': return audioValueAt(w, audioLocalMs(v)).rolloff;
+    default: throw runtimeError(`audio has no field '.${field}'`, node);
+  }
+}
+
+function audioBand(v, idx, node) {
+  if (!isNum(idx) || !Number.isInteger(idx) || idx < 0 || idx >= AUDIO_BANDS) {
+    throw runtimeError(`band requires an integer 0..${AUDIO_BANDS - 1}, got ${typeName(idx)}`, node);
+  }
+  return audioValueAt(v.w, audioLocalMs(v)).bands[idx];
 }
 
 // apply 块的接收者作用域：裸名按粒子字段读写，粒子无该字段时回退外层作用域。
@@ -2219,6 +2264,7 @@ function formatValue(v, depth = 0) {
   if (isColor(v)) return `color(${v.r}, ${v.g}, ${v.b}, ${v.a})`;
   if (isText(v)) return `text(${v.w.name})`;
   if (isTextChar(v)) return `char(${v.w.index})`;
+  if (isAudio(v)) return `audio(${v.w.name})`;
   if (isObj(v)) {
     const parts = [];
     for (const [k, val] of v.fields) parts.push(`${k}: ${formatValue(val, depth + 1)}`);
@@ -3833,6 +3879,13 @@ class Vm {
             stack.push(callVecMethod(obj, method, args, node));
           } else if (isColor(obj)) {
             stack.push(callColorMethod(obj, method, args, node));
+          } else if (isAudio(obj)) {
+            if (method === 'band') {
+              if (args.length !== 1) throw runtimeError("'band' expects exactly 1 argument", node);
+              stack.push(audioBand(obj, args[0], node));
+            } else {
+              throw runtimeError(`audio has no method '.${method}()'`, node);
+            }
           } else if (isObj(obj)) {
             throw runtimeError(`objects have no method '.${method}()'`, node);
           } else if (Array.isArray(obj)) {
@@ -3848,6 +3901,7 @@ class Vm {
           if (isObj(obj)) { stack.push(obj.fields.get(field)); break; }
           if (isText(obj)) { stack.push(textGetField(obj, field, node)); break; }
           if (isTextChar(obj)) { stack.push(textCharGetField(obj, field, node)); break; }
+          if (isAudio(obj)) { stack.push(audioGetField(obj, field, node)); break; }
           if (!isParticle(obj)) throw runtimeError(`member '.${field}' requires a particle or object, got ${typeName(obj)}`, node);
           stack.push(particleGetField(obj, field, node));
           break;

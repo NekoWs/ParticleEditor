@@ -27,6 +27,7 @@ import { applyWorkspaceState } from './ui/blocks-ui.js';
 import { initTooltip } from './ui/tooltip.js';
 import { initMobileUI } from './ui/mobile.js';
 import { initImportMenu } from './ui/import-image.js';
+import { initAudioImportMenu } from './ui/audio-tool.js';
 import { showWelcome } from './ui/welcome.js';
 import { initWorkspace } from './ui/workspace.js';
 import { initTitleBar } from './ui/titlebar.js';
@@ -36,6 +37,7 @@ import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
 import { getCamera, DEFAULT_CAMERA_ID } from './core/constants.js';
 import { lockCamera, unlockCamera, applyCameraPose } from './core/cameras.js';
+import { updateAudioPlayback, stopAudio } from './core/audio-playback.js';
 
 // 时间轴数值变化后的统一刷新：粒子状态、时间 UI、函数变量插值显示。
 // 多处 scrub / 播放头拖动路径共用，避免漏刷某一项。
@@ -223,6 +225,7 @@ export function initUI() {
   initTooltip();
   initMobileUI();
   initImportMenu();
+  initAudioImportMenu();
   syncPlayButton();
   const tlEase = document.getElementById('tl-easing');
   tlEase.innerHTML = easingCurveSVG(state.defaultEasing);
@@ -507,6 +510,7 @@ export function initUI() {
 export function clearAll() {
   pushUndo();
   clearObjectState();
+  stopAudio();
   if (tlTreeState && tlTreeState.expanded) tlTreeState.expanded.clear();
   updateTimeUI(); rebuildPoints(); refreshTimelineTree(); refreshFunctionPanel();
   refreshPresetPanel();
@@ -651,6 +655,8 @@ export function animate(now) {
   // 标尺与图层区每帧重绘（播放头推进、粒子增删/拖拽都依赖；canvas 开销可忽略）
   drawTimeline();
   drawTimelineLayers();
+  // 音频资产：播放头驱动的播放/暂停与变速 scrub（内部按状态去重，开销可忽略）
+  updateAudioPlayback();
   controls.update();
   updateGizmoFrame();
   // 切到某摄像机时：视口相机跟随该摄像机在当前 time 的关键帧姿态（运镜预览）

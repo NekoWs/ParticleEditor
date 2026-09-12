@@ -11,6 +11,7 @@ import {
 } from '../core/constants.js';
 import { getTextObject } from '../core/text-objects.js';
 import { renameTextObjectDirect, showTextContextMenu } from './text-tool.js';
+import { renameAudioAssetDirect, showAudioContextMenu } from './audio-tool.js';
 import { editComponentValue, renameGroup, renameParticle } from '../core/edit.js';
 import { targetComponentValue, startRename } from './tree.js';
 import { pushUndo } from '../state/undo.js';
@@ -156,6 +157,9 @@ function structureSignature() {
   for (const tx of state.texts) {
     parts.push('T:' + tx.id + ':' + hashStr(tx.name || '', 0) + ':' + hashStr(tx.text || '', 0));
   }
+  for (const a of state.audios) {
+    parts.push('A:' + a.id + ':' + hashStr(a.name || '', 0));
+  }
   parts.push('X:' + [...tlTreeState.expanded].sort().join('|'));
   return parts.join(';');
 }
@@ -249,6 +253,11 @@ export function tlTreeFlatRows() {
     rows.push({ key: 't:' + tx.id, kind: 'text', txt: tx, expanded: false, depth: 0 });
   }
 
+  // 音频资产：顶层资产行（波形在 lane 画布上）
+  for (const a of state.audios) {
+    rows.push({ key: 'a:' + a.id, kind: 'audio', a, expanded: false, depth: 0 });
+  }
+
   return rows;
 }
 
@@ -332,6 +341,22 @@ function renderFlatRow(row) {
       div.appendChild(label);
       const count = el('span', 'tt-count');
       count.textContent = tf('tree.charCount', (row.txt.chars || []).length);
+      div.appendChild(count);
+      break;
+    }
+    case 'audio': {
+      div.dataset.selkind = 'audio';
+      div.dataset.audid = row.a.id;
+      if (state.selectedAudio === row.a.id) div.classList.add('selected');
+      const icon = el('span', 'tt-audio-icon');
+      icon.textContent = '♪';
+      div.appendChild(icon);
+      const label = el('span', 'tt-label');
+      label.textContent = row.a.name;
+      label.title = row.a.name + ' · ' + t('tree.dblclickRename');
+      div.appendChild(label);
+      const count = el('span', 'tt-count');
+      count.textContent = tf('audioObj.rowInfo', ((row.a.durMs || 0) / 1000).toFixed(1), row.a.bpm || 0);
       div.appendChild(count);
       break;
     }
@@ -645,6 +670,7 @@ function onTreeClick(ev) {
     state.selectedFunction = null;
     state.selectedCamera = null; // 选中其他对象即取消摄像机选中
     state.selectedText = null;
+    state.selectedAudio = null;
     tlTreeAnchor = { kind: 'particle', id: pid };
     rebuildPoints();
     syncSelectionClasses();
@@ -658,6 +684,7 @@ function onTreeClick(ev) {
     state.selectedFunction = null;
     state.selectedCamera = null; // 选中其他对象即取消摄像机选中
     state.selectedText = null;
+    state.selectedAudio = null;
     tlTreeAnchor = { kind: 'group', id: gname };
     rebuildPoints();
     syncSelectionClasses();
@@ -671,6 +698,7 @@ function onTreeClick(ev) {
     state.selectedFunction = fxid;
     state.selectedCamera = null; // 选中其他对象即取消摄像机选中
     state.selectedText = null;
+    state.selectedAudio = null;
     tlTreeAnchor = { kind: 'fx', id: fxid };
     rebuildPoints();
     refreshFunctionPanel();
@@ -686,6 +714,7 @@ function onTreeClick(ev) {
     state.selectedFunction = null;
     state.selectedCamera = camid;
     state.selectedText = null;
+    state.selectedAudio = null;
     tlTreeAnchor = { kind: 'camera', id: camid };
     // 展开该摄像机属性行，便于直接编辑
     tlTreeState.expanded.add('c:' + camid);
@@ -702,7 +731,21 @@ function onTreeClick(ev) {
     state.selectedFunction = null;
     state.selectedCamera = null;
     state.selectedText = txtid;
+    state.selectedAudio = null;
     tlTreeAnchor = { kind: 'text', id: txtid };
+    syncSelectionClasses();
+    rebuildPoints();
+  }
+  if (selkind === 'audio') {
+    const audid = rowEl.dataset.audid;
+    if (!audid) return;
+    state.selected.clear();
+    state.selectedGroup = null;
+    state.selectedFunction = null;
+    state.selectedCamera = null;
+    state.selectedText = null;
+    state.selectedAudio = audid;
+    tlTreeAnchor = { kind: 'audio', id: audid };
     syncSelectionClasses();
     rebuildPoints();
   }
@@ -749,6 +792,13 @@ function onTreeDblClick(ev) {
         return;
       }
     }
+    if (selkind === 'audio' && rowEl.dataset.audid) {
+      const a = state.audios.find(x => x.id === rowEl.dataset.audid);
+      if (a) {
+        startRename(nameLabel, (v) => renameAudioAssetDirect(a, v), () => refreshTimelineTree(true));
+        return;
+      }
+    }
     // 未命中的标签双击按普通行处理：继续走展开/折叠
   }
   const tlkey = rowEl.dataset.tlkey;
@@ -776,16 +826,28 @@ export function syncSelectionClasses() {
   root.querySelectorAll('.tt-text').forEach(r => {
     r.classList.toggle('selected', state.selectedText === r.dataset.txtid);
   });
+  root.querySelectorAll('.tt-audio').forEach(r => {
+    r.classList.toggle('selected', state.selectedAudio === r.dataset.audid);
+  });
 }
 
-// 文字行右键菜单：编辑样式 / 重命名 / 删除；其余行不拦截（保持浏览器默认）
+// 文字/音频行右键菜单；其余行不拦截（保持浏览器默认）
 function onTreeContextMenu(ev) {
   const rowEl = ev.target.closest('.tt-row');
-  if (!rowEl || rowEl.dataset.selkind !== 'text') return;
-  ev.preventDefault();
-  const txt = getTextObject(rowEl.dataset.txtid);
-  if (!txt) return;
-  showTextContextMenu(ev.clientX, ev.clientY, txt);
+  if (!rowEl) return;
+  if (rowEl.dataset.selkind === 'text') {
+    ev.preventDefault();
+    const txt = getTextObject(rowEl.dataset.txtid);
+    if (!txt) return;
+    showTextContextMenu(ev.clientX, ev.clientY, txt);
+    return;
+  }
+  if (rowEl.dataset.selkind === 'audio') {
+    ev.preventDefault();
+    const a = state.audios.find(x => x.id === rowEl.dataset.audid);
+    if (!a) return;
+    showAudioContextMenu(ev.clientX, ev.clientY, a);
+  }
 }
 
 function onTreeChange(ev) {

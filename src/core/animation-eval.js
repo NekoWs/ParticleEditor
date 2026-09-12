@@ -739,6 +739,19 @@ export function maxMs() {
     const end = (fx.st || 0) + extent;
     if (end > m) m = end;
   }
+  // 文字对象与音频资产也计入动画总长（时间轴顶层资产行）
+  for (const tx of state.texts) {
+    const s = tx.st || 0;
+    if (s > m) m = s;
+    const life = typeof tx.life === 'number' ? tx.life : -1;
+    if (life >= 0 && s + life > m) m = s + life;
+  }
+  for (const a of state.audios) {
+    const s = a.st || 0;
+    if (s > m) m = s;
+    const end = s + (a.durMs || 0);
+    if (end > m) m = end;
+  }
   _maxMsCache = Math.ceil(m);
   _maxMsValid = true;
   return _maxMsCache;

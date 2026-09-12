@@ -184,6 +184,15 @@ export var LANGS = {
     'textObj.errTitle': '文字生成失败', 'textObj.namePlaceholder': '新的名称', 'textObj.nameEmpty': '名称不能为空',
     'textObj.nameTaken': '已存在同名对象「{0}」',
     'tree.charCount': '{0} 字符',
+    // —— 音频资产 ——
+    'default.audioName': '音频',
+    'audioObj.import': '导入音频',
+    'audioObj.errTitle': '音频导入失败', 'audioObj.tooBig': '音频文件超过 50MB 上限',
+    'audioObj.badFormat': '仅支持 OGG 与 WAV 格式', 'audioObj.decodeFail': '无法解码该音频文件',
+    'audioObj.renameTitle': '重命名音频', 'audioObj.namePlaceholder': '新的名称',
+    'audioObj.nameEmpty': '名称不能为空', 'audioObj.nameTaken': '已存在同名对象「{0}」',
+    'audioObj.deleteTitle': '删除音频资产', 'audioObj.deleteMsg': '删除「{0}」吗？引用它的脚本将报错。',
+    'audioObj.rowInfo': '{0}s · {1} BPM',
     // —— 摄像机 ——
     'tool.camera': '新建摄像机（点按放置）',
     'cam.default': '默认',
@@ -622,6 +631,15 @@ export var LANGS = {
     'textObj.errTitle': 'Text Generation Failed', 'textObj.namePlaceholder': 'New name', 'textObj.nameEmpty': 'Name cannot be empty',
     'textObj.nameTaken': 'An object named "{0}" already exists',
     'tree.charCount': '{0} chars',
+    // —— 音频资产 ——
+    'default.audioName': 'Audio',
+    'audioObj.import': 'Import Audio',
+    'audioObj.errTitle': 'Audio Import Failed', 'audioObj.tooBig': 'Audio file exceeds the 50MB limit',
+    'audioObj.badFormat': 'Only OGG and WAV formats are supported', 'audioObj.decodeFail': 'Unable to decode this audio file',
+    'audioObj.renameTitle': 'Rename Audio', 'audioObj.namePlaceholder': 'New name',
+    'audioObj.nameEmpty': 'Name cannot be empty', 'audioObj.nameTaken': 'An object named "{0}" already exists',
+    'audioObj.deleteTitle': 'Delete Audio Asset', 'audioObj.deleteMsg': 'Delete "{0}"? Scripts referencing it will fail.',
+    'audioObj.rowInfo': '{0}s · {1} BPM',
     // —— 摄像机 ——
     'tool.camera': 'New camera (click to place)',
     'cam.default': 'Default',

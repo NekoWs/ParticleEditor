@@ -5,7 +5,7 @@ import { base64ToBytes, bytesToBase64, signData, verifyData } from './crypto.js'
 import { EASING_NONE } from './easing-constants.js';
 
 export const PDRAWC_MAGIC = new Uint8Array([0x50, 0x44, 0x43, 0x31]); // "PDC1"
-export const PDRAWC_VERSION = 15;
+export const PDRAWC_VERSION = 16;
 export const PDRAWC_SIG_LEN = 64;
 export const PDRAWC_PUB_LEN = 32;
 
@@ -360,6 +360,39 @@ function encodeBody(state, texPngOf) {
     }
   }
 
+  // 音频资产（v16 新增）：元数据 + 量化特征列（u16/u8 原始小端字节）+ 原始音频字节。
+  // 列布局与 .pdraw 的 base64 列、播放器 ScriptAudio 逐位一致。
+  const audios = state.audios || [];
+  const u16le = (arr) => (arr && arr.length ? new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength) : new Uint8Array(0));
+  w.varint(audios.length);
+  for (const a of audios) {
+    w.str(a.id || '');
+    w.str(a.name || '');
+    w.u8(a.fmt === 'wav' ? 1 : 0);
+    w.varint(a.st || 0);
+    w.varint(a.durMs || 0);
+    const hopCount = a.hopCount || 0;
+    if (hopCount > 2000000) throw new Error('pdrawc: audio hopCount too large');
+    w.varint(hopCount);
+    w.f32(a.bpm || 0);
+    w.f32(a.beatOffsetMs || 0);
+    w.f32(a.onsetMax || 1);
+    const beats = a.beats || [];
+    w.varint(beats.length);
+    for (const b of beats) w.varint(Math.round(b));
+    const data = a.data || null;
+    if (data && data.length) { w.varint(data.length); w.bytes(data); }
+    else w.varint(0);
+    if (hopCount > 0) {
+      w.bytes(u16le(a.rms));
+      w.bytes(u16le(a.peak));
+      w.bytes(u16le(a.centroid));
+      w.bytes(a.onset || new Uint8Array(0));
+      w.bytes(a.rolloff || new Uint8Array(0));
+      w.bytes(a.bands || new Uint8Array(0));
+    }
+  }
+
   // 轨道（非函数对象轨道）
   const tracks = state.tracks.filter(tr => !tr.fx);
   const outTracks = [];
@@ -623,6 +656,39 @@ export async function decodePdrawc(bytes) {
     texts.push({ id, name, text, font, fontSize, weight, italic, color, strokeColor, strokeWidth, align, lineHeight, letterSpacing, st, life, chars });
   }
 
+  // 音频资产（v16 新增）：元数据 + 量化特征列 + 原始音频字节
+  const audioCount = br.varint();
+  const audios = [];
+  for (let i = 0; i < audioCount; i++) {
+    const id = br.str();
+    const name = br.str();
+    const fmt = br.u8() === 1 ? 'wav' : 'ogg';
+    const st = br.varint();
+    const durMs = br.varint();
+    const hopCount = br.varint();
+    if (hopCount > 2000000) throw new Error('pdrawc: audio hopCount too large');
+    const bpm = br.f32();
+    const beatOffsetMs = br.f32();
+    const onsetMax = br.f32();
+    const beatCount = br.varint();
+    const beats = [];
+    for (let b = 0; b < beatCount; b++) beats.push(br.varint());
+    const dataLen = br.varint();
+    const data = br.bytes(dataLen);
+    let rms = new Uint16Array(0), peak = new Uint16Array(0), centroid = new Uint16Array(0);
+    let onset = new Uint8Array(0), rolloff = new Uint8Array(0), bands = new Uint8Array(0);
+    if (hopCount > 0) {
+      const u16of = (raw) => new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2);
+      rms = u16of(br.bytes(hopCount * 2));
+      peak = u16of(br.bytes(hopCount * 2));
+      centroid = u16of(br.bytes(hopCount * 2));
+      onset = br.bytes(hopCount);
+      rolloff = br.bytes(hopCount);
+      bands = br.bytes(hopCount * 16);
+    }
+    audios.push({ id, name, fmt, data, st, durMs, hopCount, bpm, beatOffsetMs, onsetMax, beats, rms, peak, centroid, onset, rolloff, bands });
+  }
+
   const trackCount = br.varint();
   const tracks = [];
   for (let i = 0; i < trackCount; i++) {
@@ -642,7 +708,7 @@ export async function decodePdrawc(bytes) {
 
   if (br.remaining !== 0) throw new Error('pdrawc: trailing bytes in body');
 
-  return { loop, textures, particles, groups, groupSpinLocal, groupRotLocal, groupUV, functions, cameras, texts, tracks, pubKeyBytes };
+  return { loop, textures, particles, groups, groupSpinLocal, groupRotLocal, groupUV, functions, cameras, texts, audios, tracks, pubKeyBytes };
 }
 
 /** 从完整 .pdrawc 提取公钥 base64（用于验签）。 */

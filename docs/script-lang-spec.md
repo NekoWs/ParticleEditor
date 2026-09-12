@@ -13,7 +13,7 @@
 
 帧调度（`evaluateFxFrame`）：`T < st` 只保证 setup 已执行；超过 `duration` 不再跑 tick/process。正常帧先按经过毫秒连续递减粒子寿命，再补跑 `(cursorMs, T]` 内每个 50ms 边界的 `tick()`（边界为绝对毫秒的 50 倍数且 ≥ `fx.st`），最后跑一次 `process()`。向后 seek 重建运行时（清空粒子、重跑 setup）。
 
-工程格式为 `.pdraw v15`、`.pdrawc v15`；旧版本一律拒绝打开，不自动迁移。
+工程格式为 `.pdraw v16`、`.pdrawc v16`；旧版本一律拒绝打开，不自动迁移。
 
 ## 2. `this` 上下文
 
@@ -24,7 +24,7 @@
 - `this.animTime`：整个动画的全局播放毫秒（绝对时间轴位置）。
 - `this.particles`：当前函数对象的粒子列表（`particleList`，可 `for...of`、`[i]` 下标、`.size()`）。
 - `this.spawn(config)`：创建并返回一个新 `particle`，立即加入列表（§3）。
-- `this.get(资产名)`：按名称取工程级资产句柄（当前支持**文字对象**，返回 `text`，§4.9）。
+- `this.get(资产名)`：按名称取工程级资产句柄（**文字对象**返回 `text`，§4.9；**音频资产**返回 `audio`，§4.10）。
   资产不存在或名称不是字符串时抛错；句柄只读，不含在 UV 单行表达式中（expr 阶段无此方法）。
 
 `fx.vars` 中的外部变量按变量名只读注入（§11）。
@@ -80,7 +80,7 @@ p.apply {
 
 ## 4. 值类型
 
-`num`、`bool`、`string`、`vec2/3/4`、`mat3/4`、`color`、`array`、`obj`、`func`、`lambda`、`particle`、`particleList`、`text`、`textChar`、`undefined`。
+`num`、`bool`、`string`、`vec2/3/4`、`mat3/4`、`color`、`array`、`obj`、`func`、`lambda`、`particle`、`particleList`、`text`、`textChar`、`audio`、`undefined`。
 
 - `let x;` 初始为 `undefined`；`undefined` 为假值，可 `x == undefined` 判断；参与算术/比较等运算报错。
 - 没有 `null`；未声明变量、越界访问、类型错误均抛错。
@@ -139,6 +139,38 @@ for (const c of t.chars) {
 
 句柄与 `particle` 不同：所有字段只读，无方法；写字段抛错。文字对象本身的粒子是普通粒子
 （有轨道），不经脚本读写。`print` 显示为 `text(名称)` / `char(序号)`。
+
+### audio（音频资产句柄，只读）
+
+`this.get("名称")` 返回 `audio` 句柄，对应工程里的音频资产（`docs/pdraw-format.md` §5.3）。
+随时间变化的字段按**当前帧时刻**查表 + 线性插值（特征表 hop 宽 512/44100 ≈ 11.61ms），
+编辑器与播放器用同一量化与插值公式（`audioValueAt` / `ScriptAudio.valueAt`），结果逐位一致。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `a.name` | string | 资产名称（this.get 的查找键） |
+| `a.st` | num | 时间轴起点（毫秒） |
+| `a.length` | num | 时长（毫秒） |
+| `a.progress` | num | 当前播放位置（毫秒，= clamp(当前全局毫秒 − st, 0, length)） |
+| `a.playing` | bool | 是否正在播放（编辑器 = 播放/scrub 且播放头在区间内；播放器 = 播放头在区间内） |
+| `a.loud` | num | 响度（RMS，0..1 量级） |
+| `a.peak` | num | 峰值幅度（0..1） |
+| `a.onset` | num | 瞬态强度（谱通量，按文件最大值归一） |
+| `a.centroid` | num | 频谱质心（Hz） |
+| `a.rolloff` | num | 频谱滚降点（Hz，99% 能量） |
+| `a.bpm` | num | 整曲 BPM（检测失败为 0） |
+| `a.beats` | array | 逐拍毫秒事件表（BPM 网格 + 首拍偏移） |
+| `a.band(i)` | 方法 | 第 i 个对数频带（0..15，带内平均幅度 0..1） |
+
+```js
+let a = this.get("bgm")
+for (const p of this.particles) {
+  p.scale = 1 + a.loud * 2              // 随响度跳动
+  p.color.a = clamp(a.band(0) * 4, 0, 1) // 低频带驱动透明度
+}
+```
+
+句柄只读：写字段抛错；`band(i)` 参数须为 0..15 整数。`print` 显示为 `audio(名称)`。
 
 ## 5. 词法
 

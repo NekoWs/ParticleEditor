@@ -18,7 +18,7 @@
 ```
 +--------------------+
 | magic     4 bytes  |  ASCII "PDC1" = 0x50 0x44 0x43 0x31
-| version   varint   |  15（当前）；1..14 = 旧版，已拒绝
+| version   varint   |  16（当前）；1..15 = 旧版，已拒绝
 | pubkey    32 bytes |  Ed25519 公钥（原始字节）
 +--------------------+
 | body（见 §2）      |  ← 签名覆盖范围：从 magic 到压缩 body 末尾
@@ -29,7 +29,8 @@
 ```
 
 **版本**：
-- `v15`（当前）：新增**文字对象** `texts` section（生成器源记录：文本/样式/字符→粒子映射，供脚本 `this.get(id)` 只读访问；粒子本体已按普通粒子烘焙）；读取端**拒绝**旧版。
+- `v16`（当前）：新增**音频资产** audio section（元数据 + 量化特征列 + 原始音频字节，供游戏内播放与脚本 `this.get(id)` 只读访问）；读取端**拒绝**旧版。
+- `v15`（旧版）：新增**文字对象** `texts` section（生成器源记录：文本/样式/字符→粒子映射，供脚本 `this.get(id)` 只读访问；粒子本体已按普通粒子烘焙）；读取端**拒绝**旧版。
 - `v14`（旧版）：函数对象新增 `frameSync` 开关（flags bit6）：true=派生粒子按渲染帧精确同步（无 50ms 延迟）；false=按 game tick 同步，与普通粒子渲染一致；读取端**拒绝**旧版。
 - `v11`（旧版）：函数对象改为 spawn 模型（`func setup()` / `func tick()` / `func process(param)`；移除 `count`，新增 `tick`/`processParam`）；读取端**拒绝**旧版。
 - `v10`（旧版）：UV 字段（`uvStart`/`uvSize`/`uvStep`/`fps`/`maxFrame`）支持 script-lang 单行表达式（§3.1）；读取端**拒绝**。
@@ -62,6 +63,7 @@ groupUV                      组级 UV（引用组索引）
 functions                    函数对象定义
 cameras                      摄像机对象（v6）
 texts                        文字对象（v15）
+audios                       音频资产（v16）
 tracks                       分量级轨道
 ```
 
@@ -217,7 +219,45 @@ count × {
 - `particleIdx` 指向的粒子即该字符光栅化时生成的像素粒子；播放端据此还原
   「字符 → 粒子」映射。缺失的粒子索引（生成后被删除）编码时已跳过。
 
-### 2.8 tracks
+### 2.8 audios（v16）
+
+```
+count                       varint
+count × {
+  idLen                     varint
+  id                        idLen 字节 UTF-8（编辑器用户可见 id，如 "aud1"）
+  nameLen                   varint
+  name                      nameLen 字节 UTF-8（this.get 的查找键）
+  fmt                       1 byte：0=ogg, 1=wav
+  st                        varint：时间轴起点（毫秒）
+  durMs                     varint：时长（毫秒）
+  hopCount                  varint：特征 hop 数（≤ 2,000,000）
+  bpm                       float32
+  beatOffsetMs              float32
+  onsetMax                  float32：onset 列归一化上限
+  beatCount                 varint
+  beatCount × beatMs        varint：逐拍毫秒
+  dataLen                   varint
+  data                      dataLen 字节原始音频（OGG/WAV）
+  [hopCount > 0 时：]
+  rms                       hopCount × u16（小端）
+  peak                      hopCount × u16（小端）
+  centroid                  hopCount × u16（小端；0..65535 映射 0..22050Hz）
+  onset                     hopCount × u8（0..255 映射 0..onsetMax）
+  rolloff                   hopCount × u8（0..255 映射 0..22050Hz）
+  bands                     hopCount × 16 × u8（对数频带平均幅度 0..1）
+}
+```
+
+- 特征列为编辑器导入时烘焙的量化数据，与 `.pdraw` 的 base64 列、播放器
+  `ScriptAudio.valueAt` 的插值公式逐位一致；hop 宽固定 512/44100 ≈ 11.61ms
+  （`durMs ≈ hopCount × 11.61`）。
+- 原始音频供游戏内播放（`AudioStreamPlayer`：STB Vorbis / 手写 WAV 解码 + OpenAL
+  队列流式）；脚本 `this.get(id)` 只读访问特征（`loud/peak/band(i)/onset/centroid/rolloff/
+  playing/progress/length/st/bpm/beats`）。
+- 音频 asset 解码失败（不支持声道数/位深）时该资产不出声，脚本读特征不受影响。
+
+### 2.9 tracks
 
 ```
 count                       varint
@@ -333,7 +373,7 @@ index                       varint：对应数组的 0-based 索引
 
 ## 7. 版本与拒绝语义
 
-- 魔数不是 `PDC1`、版本不是 15、或数据截断/越界 → **拒绝**。
+- 魔数不是 `PDC1`、版本不是 16、或数据截断/越界 → **拒绝**。
 - 签名验证失败 → **拒绝播放**。
 - raw DEFLATE 解压失败 → **拒绝**。
 - 未知 `pr` 枚举、未知 UV mode、未知 easing tag 等 → 视为损坏数据拒绝。

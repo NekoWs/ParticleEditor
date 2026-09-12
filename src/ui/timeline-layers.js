@@ -66,6 +66,11 @@ export function rowSpan(r) {
     const life = txt.life != null && txt.life >= 0 ? txt.life : -1;
     return [s, life < 0 ? Infinity : s + life];
   }
+  if (r.kind === 'audio') {
+    const a = r.a;
+    const s = a.st || 0;
+    return [s, s + Math.max(1, a.durMs || 0)];
+  }
   const s = r.p.st || 0, e = particleLifeEnd(r.p);
   return [s, e];
 }
@@ -74,6 +79,7 @@ function barRowFor(row) {
   if (row.kind === 'group') return { kind: 'group', name: row.name, members: row.members };
   if (row.kind === 'particle') return { kind: 'particle', p: row.p };
   if (row.kind === 'text') return { kind: 'text', txt: row.txt };
+  if (row.kind === 'audio') return { kind: 'audio', a: row.a };
   return { kind: 'fx', fx: row.fx };
 }
 
@@ -142,8 +148,29 @@ function drawBarLane(ctx, row, y, w, rowH, X) {
   const bw = inf ? Math.max(4, w - bx) : Math.max(4, X(e) - X(s));
   const bh = rowH - 6;
 
-  ctx.fillStyle = row.kind === 'group' ? '#c9a24b' : row.kind === 'fx' ? '#7e6bc9' : row.kind === 'text' ? '#d98ecb' : '#4b7ec9';
+  ctx.fillStyle = row.kind === 'group' ? '#c9a24b' : row.kind === 'fx' ? '#7e6bc9' : row.kind === 'text' ? '#d98ecb' : row.kind === 'audio' ? '#d9844b' : '#4b7ec9';
   ctx.fillRect(bx, y + 3, bw, bh);
+
+  // 音频行：用响度列画波形包络（逐像素采样，列缺失时跳过）
+  if (row.kind === 'audio' && r.a.rms && r.a.rms.length > 0) {
+    const pxPerMs = TL_PX_PER_MS;
+    const hopCount = r.a.rms.length;
+    const durMs = Math.max(1, r.a.durMs || 0);
+    const st = r.a.st || 0;
+    const x0 = Math.max(bx, 0), x1 = Math.min(bx + bw, w);
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.beginPath();
+    for (let px = Math.floor(x0); px <= x1; px++) {
+      const t = timelineViewStart + px / pxPerMs;
+      const localMs = Math.min(Math.max(t - st, 0), durMs);
+      const idx = Math.min(hopCount - 1, Math.floor(localMs / durMs * hopCount));
+      const v = (r.a.rms[idx] / 65535) * (bh / 2);
+      const cy = y + 3 + bh / 2;
+      ctx.moveTo(px + 0.5, cy - v);
+      ctx.lineTo(px + 0.5, cy + v);
+    }
+    ctx.stroke();
+  }
 
   if (inf) {
     const grad = ctx.createLinearGradient(w - 60, 0, w, 0);
@@ -179,7 +206,7 @@ function drawLaneRow(ctx, row, y, w, rowH, X) {
   ctx.lineTo(w, y + rowH - 0.5);
   ctx.stroke();
 
-  if (row.kind === 'group' || row.kind === 'particle' || row.kind === 'fx' || row.kind === 'text') {
+  if (row.kind === 'group' || row.kind === 'particle' || row.kind === 'fx' || row.kind === 'text' || row.kind === 'audio') {
     drawBarLane(ctx, row, y, w, rowH, X);
   } else if (row.kind === 'prop') {
     drawPropLane(ctx, row, y, w, rowH, X);
@@ -266,6 +293,7 @@ export function setRowStart(r, v) {
   if (r.kind === 'particle' || r.kind === 'member') r.p.st = v;
   else if (r.kind === 'fx') r.fx.st = v;
   else if (r.kind === 'text') r.txt.st = v;
+  else if (r.kind === 'audio') r.a.st = v;
 }
 
 export function setParticleLife(p, v) {
@@ -477,6 +505,10 @@ export function tlInitLayerEvents() {
       } else if (hit.r.kind === 'text') {
         // 文字行寿命终点手柄：同步拉长/缩短记录与成员粒子寿命
         tlLayerState.drag = { kind: 'textlife', r: hit.r, lastTick: ptrTick };
+      } else if (hit.r.kind === 'audio') {
+        // 音频行终点手柄：调整时长（起点不变）
+        const [s, e] = rowSpan(hit.r);
+        tlLayerState.drag = { kind: 'audiodur', a: hit.r.a, grabOff: ptrTick - Math.max(1, e - s) };
       } else {
         const p = hit.r.p;
         const end = particleLifeEnd(p);
@@ -484,7 +516,7 @@ export function tlInitLayerEvents() {
         tlLayerState.drag = { kind: 'life', p, grabOff: ptrTick - curLife };
       }
     } else {
-      const cur = hit.r.kind === 'fx' ? (hit.r.fx.st || 0) : hit.r.kind === 'text' ? (hit.r.txt.st || 0) : (hit.r.p.st || 0);
+      const cur = hit.r.kind === 'fx' ? (hit.r.fx.st || 0) : hit.r.kind === 'text' ? (hit.r.txt.st || 0) : hit.r.kind === 'audio' ? (hit.r.a.st || 0) : (hit.r.p.st || 0);
       tlLayerState.drag = hit.r.kind === 'text'
         ? { kind: 'textshift', r: hit.r, lastTick: ptrTick }
         : { kind: 'start', r: hit.r, grabOff: ptrTick - cur };
@@ -582,6 +614,8 @@ export function tlInitLayerEvents() {
       // 否则缩短时长后 state.tracks 残留毫秒 > duration 的旧派生关键帧，maxMs() 仍取旧长度，
       // 编辑器预览会「设置 50 却播放到 100」。与 varkf 分支一致地重建。
       commitFunctionRebuild(d.fx);
+    } else if (d.kind === 'audiodur') {
+      d.a.durMs = Math.max(1, Math.round(ptrTick - d.grabOff));
     } else if (d.kind === 'grouplife') {
       const t = Math.round(ptrTick);
       const delta = t - d.lastTick;
@@ -632,7 +666,7 @@ export function tlInitLayerEvents() {
 
   const handleLaneDblClick = (ev) => {
     const res = tlLayerHitAt(ev.clientX, ev.clientY);
-    if (!res || res.hit.r.kind === 'group' || res.hit.r.kind === 'fx' || res.hit.r.kind === 'text') return;
+    if (!res || res.hit.r.kind === 'group' || res.hit.r.kind === 'fx' || res.hit.r.kind === 'text' || res.hit.r.kind === 'audio') return;
     if (res.zone !== 'life' && !(res.hit.inf && res.zone === 'body')) return;
     const p = res.hit.r.p;
     pushUndo();

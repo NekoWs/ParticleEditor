@@ -10,6 +10,10 @@
 
 /* 时间轴文字对象行 */
 .tt-text .tt-label { color: #d98ecb; }
+
+/* 时间轴音频资产行 */
+.tt-audio .tt-label { color: #e0a15b; }
+.tt-audio-icon { flex: 0 0 auto; font-size: 11px; line-height: 1; margin-right: 2px; color: #e0a15b; }
 .tt-text-icon {
   flex: 0 0 auto; font-size: 11px; font-weight: 700; line-height: 1;
   margin-right: 2px; color: #d98ecb;

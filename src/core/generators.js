@@ -8,14 +8,17 @@ import { modalAlert } from '../ui/ui.js';
 import { pushUndo } from '../state/undo.js';
 import { rebuildPoints, maxMs } from './animation.js';
 import { refreshFunctionPanel } from '../ui/panels.js';
-import { parseProgram, createObjectState, runSetup, runTick, runProcessFrame, runTopLevel, textValue } from './script-lang.js';
+import { parseProgram, createObjectState, runSetup, runTick, runProcessFrame, runTopLevel, textValue, audioValue } from './script-lang.js';
 import { localizeScriptError } from './script-error-i18n.js';
+import { audioWindowAt } from './audio-assets.js';
 
-// this.get(资产名)：当前只解析文字对象，返回只读句柄（音频资产加入后在此扩展）。
-// 直接查 state.texts，避免引入 text-objects 模块（其依赖 edit → interaction → scene 的 THREE 链）。
-function assetGet(name) {
+// this.get(资产名)：解析文字对象与音频资产，返回只读句柄。t = 取值基准（动画全局毫秒）；
+// playing = 当前是否在推进（编辑器播放/scrub 且播放头在音频区间内）。句柄按 ctx 临时构造，不缓存。
+function assetGet(name, t, enginePlaying) {
   const tx = (state.texts || []).find(x => x.name === name);
   if (tx) return textValue(tx);
+  const au = (state.audios || []).find(x => x.name === name);
+  if (au) return audioValue(au, t, !!enginePlaying && audioWindowAt(au, t));
   throw new Error(`unknown asset '${name}'`);
 }
 
@@ -330,7 +333,7 @@ function ensureRuntime(fx) {
     vars: varsAt(fx, st),
     particles: runtime.particles,
     spawn,
-    get: assetGet,
+    get: (name) => assetGet(name, st, false),
     print: line => fxTerminalPush(fx, line, 'info'),
   };
   runTopLevel(program, objState, setupEnv);
@@ -350,7 +353,7 @@ function makeCtx(fx, runtime, T) {
     vars: varsAt(fx, T),
     particles: runtime.particles,
     spawn: (config) => spawnFor(fx, runtime, config),
-    get: assetGet,
+    get: (name) => assetGet(name, T, state.playing || state.scrubbing),
     fastMath: !!fx.fastMath,
     print: line => fxTerminalPush(fx, line, 'info'),
   };
@@ -468,7 +471,7 @@ export function validateFunctionScript(fx, sourceOverride) {
     particles.push(w);
     return w;
   };
-  const env = { t: st, st, duration: fx.duration || 0, maxMs: maxMs(), vars: varsAt(fx, st), particles, spawn, get: assetGet, print: () => {} };
+  const env = { t: st, st, duration: fx.duration || 0, maxMs: maxMs(), vars: varsAt(fx, st), particles, spawn, get: (name) => assetGet(name, st, false), print: () => {} };
   runTopLevel(program, objState, env);
   runSetup(program, objState, env);
   if (program.tick) runTick(program, objState, env);

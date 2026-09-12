@@ -188,6 +188,8 @@ export const state = {
   selectedCamera: null,  // 在底部时间轴树选中的摄像机 id（与 activeCamera 视角切换分离）
   texts: [],             // 文字对象数组（生成器源记录，见 core/text-objects.js；粒子本身在 particles/groups）
   selectedText: null,    // 在底部时间轴树选中的文字对象 id
+  audios: [],            // 音频资产数组（见 core/audio-assets.js：原始字节 + 量化特征列 + 拍点表）
+  selectedAudio: null,   // 在底部时间轴树选中的音频资产 id
 };
 
 export function setDirty(v) {
@@ -202,6 +204,7 @@ export function clearObjectState() {
   state.textures = {}; state.currentTexture = null; state.groupUV = {}; state.groupSpinSpace = {}; state.groupRotSpace = {};
   state.cameras = []; state.activeCamera = null; state.selectedCamera = null;
   state.texts = []; state.selectedText = null;
+  state.audios = []; state.selectedAudio = null;
   state.selected.clear(); state.selectedGroup = null; state.selectedFunction = null;
   state.expandedParticles.clear(); state.expandedProps.clear();
   state.time = 0;

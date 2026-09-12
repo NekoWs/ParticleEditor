@@ -262,6 +262,53 @@ export function parseText(o) {
   };
 }
 
+// —— 音频资产序列化（原始字节 + 量化特征列，base64；播放端 .pdrawc 用同列布局）——
+function u16ToB64(arr) {
+  if (!arr) return '';
+  const b = new Uint8Array(arr.length * 2);
+  const dv = new DataView(b.buffer);
+  for (let i = 0; i < arr.length; i++) dv.setUint16(i * 2, arr[i], true);
+  return bytesToBase64(b);
+}
+function b64ToU16(b64) {
+  if (!b64) return new Uint16Array(0);
+  const b = base64ToBytes(b64);
+  return new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length - (b.length % 2)));
+}
+function u8ToB64(arr) { return arr ? bytesToBase64(arr) : ''; }
+function b64ToU8(b64) { return b64 ? base64ToBytes(b64) : new Uint8Array(0); }
+
+export function serializeAudioAsset(a) {
+  return {
+    id: a.id, name: a.name, fmt: a.fmt === 'wav' ? 'wav' : 'ogg',
+    st: a.st || 0,
+    durMs: a.durMs || 0,
+    hopCount: a.hopCount || 0,
+    bpm: r3(a.bpm || 0),
+    beatOffsetMs: r3(a.beatOffsetMs || 0),
+    onsetMax: r3(a.onsetMax || 1),
+    beats: (a.beats || []).map(r3),
+    rms: u16ToB64(a.rms), peak: u16ToB64(a.peak), centroid: u16ToB64(a.centroid),
+    onset: u8ToB64(a.onset), rolloff: u8ToB64(a.rolloff), bands: u8ToB64(a.bands),
+  };
+}
+export function parseAudioAsset(o) {
+  return {
+    id: String(o.id || ''), name: o.name || '',
+    fmt: o.fmt === 'wav' ? 'wav' : 'ogg',
+    data: null,   // 原始音频字节从 audioData 读入
+    st: o.st || 0,
+    durMs: o.durMs || 0,
+    hopCount: o.hopCount || 0,
+    bpm: Number(o.bpm) || 0,
+    beatOffsetMs: Number(o.beatOffsetMs) || 0,
+    onsetMax: Number(o.onsetMax) || 1,
+    beats: (o.beats || []).map(Number),
+    rms: b64ToU16(o.rms), peak: b64ToU16(o.peak), centroid: b64ToU16(o.centroid),
+    onset: b64ToU8(o.onset), rolloff: b64ToU8(o.rolloff), bands: b64ToU8(o.bands),
+  };
+}
+
 // 导出工程（.pdraw）：独立粒子 + 非派生轨道 + 函数对象定义
 export function exportProject() {
   const p = state.particles.filter(pt => !pt.fx).map(serializeParticle);
@@ -291,7 +338,7 @@ export function exportProject() {
   for (const [name, space] of Object.entries(state.groupSpinSpace || {})) if (space === 'local') gss[name] = 1;
   const grs = {};
   for (const [name, space] of Object.entries(state.groupRotSpace || {})) if (space === 'local') grs[name] = 1;
-  const result = { v: 15, loop: state.loop, g, p, t, f, tex, guv };
+  const result = { v: 16, loop: state.loop, g, p, t, f, tex, guv };
   if (Object.keys(gss).length > 0) result.gss = gss;
   if (Object.keys(grs).length > 0) result.grs = grs;
   // 默认摄像机不持久化，只存用户新建的摄像机
@@ -308,6 +355,14 @@ export function exportProject() {
   if (Object.keys(texData).length > 0) result.texData = texData;
   // 文字对象源记录（v15 新增；粒子本体已在上面的 p/g/t 中）
   if (state.texts.length > 0) result.texts = state.texts.map(serializeText);
+  // 音频资产（v16 新增）：元数据 + 量化特征列；原始音频字节进 audioData
+  if (state.audios.length > 0) {
+    result.audios = state.audios.map(serializeAudioAsset);
+    result.audioData = {};
+    for (const a of state.audios) {
+      if (a.data && a.data.length) result.audioData[a.name] = bytesToBase64(a.data);
+    }
+  }
   return result;
 }
 
@@ -378,6 +433,15 @@ export async function importProject(obj) {
   state.selectedFunction = null;
   state.texts = (obj.texts || []).map(parseText).filter(tx => tx.id);
   state.selectedText = null;
+  state.audios = (obj.audios || []).map(parseAudioAsset).filter(a => a.id);
+  state.selectedAudio = null;
+  // 原始音频字节（base64）写回资产
+  if (obj.audioData && typeof obj.audioData === 'object') {
+    for (const a of state.audios) {
+      const b64 = obj.audioData[a.name];
+      if (typeof b64 === 'string') a.data = base64ToBytes(b64);
+    }
+  }
   document.getElementById('tl-loop').checked = state.loop;
   updateLoopIndicator();
   state.selected.clear(); state.selectedGroup = null; state.selectedCamera = null; state.time = 0;
@@ -422,7 +486,7 @@ export async function loadFile(file) {
   const text = await file.text();
   const obj = JSON.parse(text);
   if (file.name.toLowerCase().endsWith('.pdraw') || obj.f || obj.v >= 2) {
-    if (obj.v !== 15) {
+    if (obj.v !== 16) {
       modalAlert(t('filePicker.oldVersionTitle'), t('filePicker.oldVersionMsg'));
       return;
     }
