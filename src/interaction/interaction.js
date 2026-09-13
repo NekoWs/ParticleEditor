@@ -19,6 +19,7 @@ import { texUndo, texRedo, texActive } from '../ui/texture-editor.js';
 import { togglePlay, refreshCameraTabs } from '../main.js';
 import { saveFile, openFile, newFile } from '../io/io.js';
 import { nextCameraId, nextCameraName } from '../core/constants.js';
+import { paletteNum } from '../core/palette.js';
 import { createCameraAt, camOrientationQuaternion, cameraPoseAt } from '../core/cameras.js';
 import { buildTextObject } from '../core/text-objects.js';
 
@@ -1046,7 +1047,13 @@ export function viewRingDistance(clientX, clientY) {
   return Math.abs(Math.hypot(px - center.x, py - center.y) - r);
 }
 
-export const AXIS_COLORS = { X: 0xff5555, Y: 0x55ff55, Z: 0x5588ff };
+// 三轴语义色（箭头/面移动器/提示线用）：与旋转环同源，色值只在 core/palette.js 定义；
+// getter 实时取值，主题切换后不留旧色。
+export const AXIS_COLORS = {
+  get X() { return AXIS_RING_COLORS.X; },
+  get Y() { return AXIS_RING_COLORS.Y; },
+  get Z() { return AXIS_RING_COLORS.Z; },
+};
 // 悬停时变亮，使用白色 30% 混合
 export function hoverColor(c) { return new THREE.Color(c).lerp(new THREE.Color(1, 1, 1), 0.3); }
 export function setGizmoHover(arrowAxis, ringAxis, faceKey, viewRingHover) {
@@ -1055,7 +1062,7 @@ export function setGizmoHover(arrowAxis, ringAxis, faceKey, viewRingHover) {
     const col = ringAxis === ax ? hoverColor(AXIS_RING_COLORS[ax]) : AXIS_RING_COLORS[ax];
     for (const seg of gizmoRingSegs[ax]) if (seg.visible) seg.material.color.set(col);
   }
-  setMatColor(gizmoViewRing.material, viewRingHover ? 0xffffff : 0xe4e8f2);
+  setMatColor(gizmoViewRing.material, viewRingHover ? paletteNum('accent') : paletteNum('text'));
   for (const [ax, a] of Object.entries(gizmoArrows)) {
     const col = arrowAxis === ax ? hoverColor(AXIS_COLORS[ax]) : AXIS_COLORS[ax];
     setMatColor(a.shaft.material, col);

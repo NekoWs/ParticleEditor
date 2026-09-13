@@ -9,6 +9,7 @@ import { shiftHeld } from './input-state.js';
 import { camera, controls, renderer, raycaster, pointer, pointsPick, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoAxisHint, AXIS_RING_COLORS, RING_NORMALS, RING_SEG_ARC, GIZMO_FACE_DEFS, setWorldAxisVisible, setWorldAxisGlow, resetWorldAxisState, setMatColor } from '../scene/scene.js';
 import { AXIS_COLORS, AXIS_VECTORS, modal, setGizmoHover, selectedOwnerId, selectedCameraForRotate, selectionHasDerived, derivedFxIdFromSelection, fxCurrentPos, hoverColor, currentSpinTarget, currentRotTarget, spinQuaternion } from './interaction.js';
 import { currentVisual, orbitCenterAt, spinVectorAt } from '../core/animation.js';
+import { paletteNum } from '../core/palette.js';
 import { ownerCurrentCentroid } from '../ui/tree.js';
 import { cameraPoseAt, camOrientationQuaternion } from '../core/cameras.js';
 export function snapValue(v) {
@@ -214,7 +215,7 @@ export function updateGizmoFrame() {
     setRingTubeWidths(RING_TUBE_BASE, VIEW_TUBE_BASE);
   }
   gizmoRotateGroup.scale.setScalar(1);
-  // 外部白色视图环：始终正对摄像头（环面垂直于视线）
+  // 外部视图环：始终正对摄像头（环面垂直于视线）
   gizmoViewRing.lookAt(camera.position);
   // 面移动器：固定朝向该面（构建时已设定），不做 billboard
 
@@ -242,9 +243,10 @@ export function updateGizmoFrame() {
       }
     }
     gizmoViewRing.visible = showRotate && viewDragging;
-    setMatColor(gizmoViewRing.material, viewDragging ? 0xffffff : 0xe4e8f2);
+    // 视图环：拖拽中高亮用强调色，平时用前景色
+    setMatColor(gizmoViewRing.material, viewDragging ? paletteNum('accent') : paletteNum('text'));
   } else if (isGrab) {
-    // 移动拖拽：选中箭头/面高亮；环与白环隐藏
+    // 移动拖拽：选中箭头/面高亮；环与视图环隐藏
     for (const ax of ['X', 'Y', 'Z']) for (const seg of gizmoRingSegs[ax]) seg.visible = false;
     gizmoViewRing.visible = false;
     for (const ax of ['X', 'Y', 'Z']) {

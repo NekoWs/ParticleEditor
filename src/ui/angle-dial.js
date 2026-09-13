@@ -3,7 +3,7 @@
 // - createAngleControl({ value, onChange })：行内控件（图标+数值°），点击弹出大表盘精调。
 // - openAngleDial / closeAngleDial / angleDialOpen：单例弹出表盘，拖动指针或数字输入设角（0..359）。
 
-import { cssVar } from '../core/theme.js';
+import { palette } from '../core/palette.js';
 
 const normDeg = (v) => { const n = Math.round(Number(v)); return ((n % 360) + 360) % 360; };
 
@@ -15,7 +15,7 @@ export function dialSvg(deg, size = 16) {
   const y = (c - r * Math.cos(a)).toFixed(2);
   return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '">' +
     '<circle cx="' + c + '" cy="' + c + '" r="' + r + '" fill="none" stroke="currentColor" stroke-width="1.3"/>' +
-    '<line x1="' + c + '" y1="' + c + '" x2="' + x + '" y2="' + y + '" stroke="' + (cssVar('--accent', '#5b9dff').trim() || '#5b9dff') + '" stroke-width="1.6" stroke-linecap="round"/>' +
+    '<line x1="' + c + '" y1="' + c + '" x2="' + x + '" y2="' + y + '" stroke="' + palette('accent') + '" stroke-width="1.6" stroke-linecap="round"/>' +
     '</svg>';
 }
 
@@ -64,9 +64,9 @@ export function openAngleDial({ x, y, value, onInput }) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, SIZE, SIZE);
     const cx = SIZE / 2, cy = SIZE / 2;
-    const border = cssVar('--border', '#39414e').trim() || '#39414e';
-    const muted = cssVar('--muted', '#8e98ac').trim() || '#8e98ac';
-    const accent = cssVar('--accent', '#5b9dff').trim() || '#5b9dff';
+    const border = palette('border');
+    const muted = palette('muted');
+    const accent = palette('accent');
     // 每 30° 刻度
     ctx.strokeStyle = border;
     ctx.lineWidth = 1;

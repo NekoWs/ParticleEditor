@@ -4,7 +4,7 @@
 
 
 import {t, tf} from '../core/i18n.js';
-import { cssColor } from '../core/theme.js';
+import { palette, paletteRgba } from '../core/palette.js';
 import {
   autoFramesFor,
   defaultUV,
@@ -31,9 +31,9 @@ import {openColorPicker} from './color-picker.js';
 import {isNarrowLayout} from '../core/device.js';
 
 // UV 预览描边 / 选区描边 / 动画帧范围线框：随主题取色
-export function texUvColor() { return cssColor('--accent', '#5b9dff'); }
-export function texSelColor() { return cssColor('--accent', '#5b9dff'); }
-export function texCellColor() { return cssColor('--tex-cell', '#20242c'); }
+export function texUvColor() { return palette('accent'); }
+export function texSelColor() { return palette('accent'); }
+export function texCellColor() { return palette('texCell'); }
 
 export const texState = {
   tool: 'select',           // select | pencil | eraser | bucket | picker
@@ -492,7 +492,7 @@ export function updateTexMagnifier(x, y) {
   ctx.drawImage(magSrc, 0, 0, size, size, 0, 0, el.width, el.height);
 
   // 邻域网格线
-  ctx.strokeStyle = cssColor('--border', 'rgba(255,255,255,0.12)');
+  ctx.strokeStyle = paletteRgba('text', 0.12);
   ctx.lineWidth = 1;
   for (let i = 1; i < size; i++) {
     const p = Math.round(i * TEX_MAG_CELL) + 0.5;
@@ -501,7 +501,7 @@ export function updateTexMagnifier(x, y) {
   }
   // 中心当前像素高亮框
   const c0 = Math.round(half * TEX_MAG_CELL);
-  ctx.strokeStyle = '#ffcc55';
+  ctx.strokeStyle = palette('playhead');
   ctx.lineWidth = 1.5;
   ctx.strokeRect(c0 + 0.75, c0 + 0.75, TEX_MAG_CELL - 1.5, TEX_MAG_CELL - 1.5);
 

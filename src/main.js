@@ -21,10 +21,12 @@ import { createFunctionObject } from './core/generators.js';
 import { syncFunctionVarValues, drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel, refreshPropPanel } from './ui/panels.js';
 import { drawTimelineLayers, tlInitLayerEvents } from './ui/timeline-layers.js';
 import { initTimelineTree, refreshTimelineTree, tlTreeState } from './ui/timeline-tree.js';
+import { initObjectTree, refreshObjectTree } from './ui/object-tree.js';
 import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive } from './ui/texture-editor.js';
 import { applyWorkspaceState } from './ui/blocks-ui.js';
 import { initTooltip } from './ui/tooltip.js';
 import { initMobileUI } from './ui/mobile.js';
+import { initRowScale } from './ui/row-scale.js';
 import { initImportMenu } from './ui/import-image.js';
 import { initAudioImportMenu } from './ui/audio-tool.js';
 import { showWelcome } from './ui/welcome.js';
@@ -194,7 +196,7 @@ function handleCameraTabDblClick(ev) {
   const input = document.createElement('input');
   input.type = 'text';
   input.value = cam.name;
-  input.style.cssText = 'width:80px;height:18px;font-size:12px;border:1px solid var(--accent);border-radius:3px;padding:0 4px;';
+  input.style.cssText = 'width:80px;height:var(--h-input-xs);font-size:var(--row-fs);border:1px solid var(--accent);border-radius:var(--r-xs);padding:0 var(--sp-2);';
   tab.textContent = '';
   tab.appendChild(input);
   input.focus();
@@ -223,6 +225,7 @@ export function initUI() {
   void ensureProjectKey(); // 启动时就把密钥建好，没点「新建」直接编辑保存也能带私钥
   initTooltip();
   initMobileUI();
+  initRowScale();
   initImportMenu();
   initAudioImportMenu();
   syncPlayButton();
@@ -288,6 +291,7 @@ export function initUI() {
     refreshFxPresetOptions();
     refreshFunctionPanel();
     refreshTimelineTree();
+    refreshObjectTree(true);
     drawTimelineLayers();
     refreshCameraTabs();
     refreshPresetPanel();
@@ -315,14 +319,14 @@ export function initUI() {
     tlEase.innerHTML = easingCurveSVG(state.defaultEasing);
     updateThemeChecks();
   });
-  document.getElementById('btn-new').addEventListener('click', async () => { closeMenus(); await newFile(); refreshCameraTabs(); refreshTimelineTree(); });
+  document.getElementById('btn-new').addEventListener('click', async () => { closeMenus(); await newFile(); refreshCameraTabs(); refreshTimelineTree(); refreshObjectTree(true); });
   document.getElementById('btn-open').addEventListener('click', () => { closeMenus(); void openFile(); });
   document.getElementById('btn-save').addEventListener('click', () => { closeMenus(); void saveFile(); });
   document.getElementById('btn-saveas').addEventListener('click', () => { closeMenus(); void saveFileAs(); });
   document.getElementById('btn-export').addEventListener('click', () => { closeMenus(); void exportAnimation(); });
   document.getElementById('btn-clear').addEventListener('click', () => { closeMenus(); clearAll(); });
-  document.getElementById('btn-undo').addEventListener('click', () => { closeMenus(); undo(); refreshPresetPanel(); });
-  document.getElementById('btn-redo').addEventListener('click', () => { closeMenus(); redo(); refreshPresetPanel(); });
+  document.getElementById('btn-undo').addEventListener('click', () => { closeMenus(); undo(); refreshPresetPanel(); refreshObjectTree(true); });
+  document.getElementById('btn-redo').addEventListener('click', () => { closeMenus(); redo(); refreshPresetPanel(); refreshObjectTree(true); });
   document.getElementById('btn-selall').addEventListener('click', () => { closeMenus(); selectAll(); });
   document.getElementById('btn-delete-selected').addEventListener('click', () => { closeMenus(); deleteSelected(); });
   document.getElementById('btn-group').addEventListener('click', () => { closeMenus(); createGroup(); });
@@ -374,6 +378,7 @@ export function initUI() {
   document.getElementById('tl-loop').addEventListener('change', (ev) => { state.loop = ev.target.checked; updateLoopIndicator(); });
   tlInitLayerEvents();
   initTimelineTree();
+  initObjectTree();
 
   // 文件导入
   document.getElementById('file-import').addEventListener('change', (ev) => {

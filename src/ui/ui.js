@@ -35,7 +35,7 @@ export function rgbaToHex(r, g, b, a) {
 export function rgbaGradientCss(rgba) {
   const r = Math.round(rgba[0] * 255), g = Math.round(rgba[1] * 255), b = Math.round(rgba[2] * 255), a = rgba[3];
   const solid = 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
-  return 'linear-gradient(' + solid + ', ' + solid + '), repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px';
+  return 'linear-gradient(' + solid + ', ' + solid + '), repeating-conic-gradient(var(--checker-b) 0 25%, var(--checker-a) 0 50%) 0 0 / 10px 10px';
 }
 
 export let uiModalOverlay = null;

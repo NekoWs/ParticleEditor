@@ -3,6 +3,7 @@
 // document.body，所有交互都在本模块里处理。
 
 import { hexToRgba, rgbaToHex } from './ui.js';
+import { palette, paletteRgba } from '../core/palette.js';
 
 const W = 172, H = 178;
 const SV_X = 8, SV_Y = 8, SV_W = 118, SV_H = 118;
@@ -17,19 +18,6 @@ let hexInput = null;
 let state = null;      // { rgba:[r,g,b,a], h,s,v, left, top, onInput, onClose }
 let drag = null;
 
-function cssVar(name, fallback) {
-  try {
-    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return v || fallback;
-  } catch (e) { return fallback; }
-}
-function theme() {
-  return {
-    panel2: cssVar('--panel-2', '#262a34'),
-    border: cssVar('--border', '#323848'),
-  };
-}
-
 function ensureDom() {
   if (canvas && hexInput) return;
   canvas = document.createElement('canvas');
@@ -39,8 +27,8 @@ function ensureDom() {
   canvas.style.display = 'none';
   canvas.style.width = W + 'px';
   canvas.style.height = H + 'px';
-  canvas.style.borderRadius = '8px';
-  canvas.style.boxShadow = '0 8px 24px rgba(0,0,0,0.45)';
+  canvas.style.borderRadius = 'var(--r-lg)';
+  canvas.style.boxShadow = 'var(--shadow-lg)';
   canvas.style.touchAction = 'none';
   document.body.appendChild(canvas);
   ctx = canvas.getContext('2d');
@@ -103,15 +91,16 @@ function emit(commit) {
   if (commit) draw();
 }
 
-function drawCheckerboard(c, x, y, w, h, size) {
+/** 透明棋盘格：所有 canvas 绘制处共用（CSS 侧对应 .checker / .checker-bg）。 */
+export function drawCheckerboard(c, x, y, w, h, size) {
   const s = size || 6;
   c.save();
   c.beginPath();
   c.rect(x, y, w, h);
   c.clip();
-  c.fillStyle = '#e8ecf4';
+  c.fillStyle = palette('checkerA');
   c.fillRect(x, y, w, h);
-  c.fillStyle = '#9aa3b5';
+  c.fillStyle = palette('checkerB');
   for (let gy = y; gy < y + h; gy += s) {
     for (let gx = x; gx < x + w; gx += s) {
       if (((gx - x) / s + (gy - y) / s) % 2 < 1) continue;
@@ -126,12 +115,12 @@ function draw() {
   const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = theme().panel2;
+  ctx.fillStyle = palette('panel2');
   ctx.fillRect(0, 0, W, H);
 
   const [r, g, b] = hsvToRgb(state.h, state.s, state.v);
 
-  // SV 方块
+  // SV 方块与色相条是纯色彩算法（HSV 空间），颜色随 h/s/v 计算，不走主题调色板
   const hueCss = 'hsl(' + state.h + ',100%,50%)';
   const g1 = ctx.createLinearGradient(SV_X, SV_Y, SV_X + SV_W, SV_Y);
   g1.addColorStop(0, '#ffffff'); g1.addColorStop(1, hueCss);
@@ -144,24 +133,24 @@ function draw() {
   const sx = SV_X + state.s * SV_W;
   const sy = SV_Y + (1 - state.v) * SV_H;
   ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2);
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = palette('onAccent'); ctx.lineWidth = 2; ctx.stroke();
   ctx.beginPath(); ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
-  ctx.strokeStyle = '#111'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.strokeStyle = paletteRgba('bg', 0.9); ctx.lineWidth = 1; ctx.stroke();
 
-  // 色相条（竖直）
+  // 色相条（竖直）：七色是 HSV 色相环本身的常量，不随主题变化
   const hg = ctx.createLinearGradient(HUE_X, HUE_Y, HUE_X, HUE_Y + HUE_H);
   hg.addColorStop(0, '#f00'); hg.addColorStop(0.17, '#ff0'); hg.addColorStop(0.34, '#0f0');
   hg.addColorStop(0.5, '#0ff'); hg.addColorStop(0.67, '#00f'); hg.addColorStop(0.84, '#f0f'); hg.addColorStop(1, '#f00');
   ctx.fillStyle = hg;
   ctx.fillRect(HUE_X, HUE_Y, HUE_W, HUE_H);
   const hy = HUE_Y + (state.h / 360) * HUE_H;
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = palette('onAccent');
   ctx.fillRect(HUE_X - 2, hy - 1, HUE_W + 4, 3);
-  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+  ctx.strokeStyle = paletteRgba('bg', 0.5);
   ctx.lineWidth = 1;
   ctx.strokeRect(HUE_X - 2, hy - 1, HUE_W + 4, 3);
 
-  // 透明度条（竖直，右侧）
+  // 透明度条（竖直，右侧）：渐变端点由当前色计算，属于色彩算法
   drawCheckerboard(ctx, ALPHA_X, ALPHA_Y, ALPHA_W, ALPHA_H, 5);
   const ag = ctx.createLinearGradient(ALPHA_X, ALPHA_Y, ALPHA_X, ALPHA_Y + ALPHA_H);
   ag.addColorStop(0, 'rgba(' + Math.round(r * 255) + ',' + Math.round(g * 255) + ',' + Math.round(b * 255) + ',1)');
@@ -169,28 +158,28 @@ function draw() {
   ctx.fillStyle = ag;
   ctx.fillRect(ALPHA_X, ALPHA_Y, ALPHA_W, ALPHA_H);
   const ay = ALPHA_Y + (1 - state.rgba[3]) * ALPHA_H;
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = palette('onAccent');
   ctx.fillRect(ALPHA_X - 2, ay - 1, ALPHA_W + 4, 3);
-  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+  ctx.strokeStyle = paletteRgba('bg', 0.5);
   ctx.strokeRect(ALPHA_X - 2, ay - 1, ALPHA_W + 4, 3);
 
   // 色块（含透明度棋盘格）
   drawCheckerboard(ctx, SWATCH_X, SWATCH_Y, SWATCH_W, SWATCH_H, 5);
   ctx.fillStyle = 'rgba(' + Math.round(r * 255) + ',' + Math.round(g * 255) + ',' + Math.round(b * 255) + ',' + state.rgba[3] + ')';
   ctx.fillRect(SWATCH_X, SWATCH_Y, SWATCH_W, SWATCH_H);
-  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.strokeStyle = paletteRgba('onAccent', 0.5);
   ctx.lineWidth = 1;
   ctx.strokeRect(SWATCH_X, SWATCH_Y, SWATCH_W, SWATCH_H);
 
   // hex 输入框背景
-  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.fillStyle = paletteRgba('bg', 0.18);
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(HEX_X, HEX_Y, HEX_W, HEX_H, 4);
   else ctx.rect(HEX_X, HEX_Y, HEX_W, HEX_H);
   ctx.fill();
 
   // 外框
-  ctx.strokeStyle = theme().border;
+  ctx.strokeStyle = palette('border');
   ctx.lineWidth = 1;
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(0.5, 0.5, W - 1, H - 1, 8);

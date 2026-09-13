@@ -4,7 +4,7 @@
 // 画布，与上方 #timeline 标尺共享 timelineViewStart / TL_PX_PER_MS；垂直滚动由 #tl-tree 驱动。
 
 import { t } from '../core/i18n.js';
-import { cssColor, cssColorAlpha } from '../core/theme.js';
+import { palette, paletteRgba } from '../core/palette.js';
 import { addLongPress, hasTouch } from '../core/device.js';
 import { state, propComps, compPr, getParticle } from '../core/constants.js';
 import { TL_PX_PER_MS, timelineViewStart, setTimelineViewStart, setTLPxPerMs, drawTimeline, scrubAutoPan, tlNiceStep, commitFunctionRebuild } from './panels.js';
@@ -21,11 +21,11 @@ export const tlLayerState = { scroll: 0, drag: null, hit: [], selectedKf: null }
 const TL_KF_HIT_PX = 6;
 let laneKfHits = [];
 
-// 分量关键帧菱形配色（与旧的 .comp-timeline 视觉一致）
-const LANE_KF_COLORS = {
-  x: '#ffcc55', y: '#5b9dff', z: '#6bd489',
-  r: '#ff7b6b', g: '#6bd489', b: '#5b9dff', a: '#e57fae',
-};
+// 分量关键帧菱形配色（与左侧标签轨的 CSS class 同名令牌一致）
+const LANE_KF_KEYS = { x: 'kfX', y: 'kfY', z: 'kfZ', r: 'kfR', g: 'kfG', b: 'kfB', a: 'kfA' };
+function laneKfColor(comp) {
+  return palette(LANE_KF_KEYS[comp] || 'kfDefault');
+}
 
 export function particleLifeEnd(p) {
   const life = typeof p.life === 'number' ? p.life : -1;
@@ -99,7 +99,7 @@ function drawKfsForTrack(ctx, tr, id, prop, comp, w, cy, color, X) {
     const pr = compPr(prop, comp);
     const sel = tlLayerState.selectedKf && tlLayerState.selectedKf.kind === 'track' &&
       tlLayerState.selectedKf.id === id && tlLayerState.selectedKf.pr === pr && tlLayerState.selectedKf.ms === kf[0];
-    drawDiamond(ctx, x, cy, 4, sel ? cssColor('--accent', '#5b9dff') : color);
+    drawDiamond(ctx, x, cy, 4, sel ? palette('accent') : color);
     laneKfHits.push({ kind: 'track', x, y: cy, id, pr, ms: kf[0], kf, tr });
   }
 }
@@ -109,20 +109,20 @@ function drawPropLane(ctx, row, y, w, rowH, X) {
   if (row.prop === 'fov') {
     // FOV 标量行：无分量，直接画 fov 轨道菱形
     const tr = findTrackByPr('fov', row.id);
-    if (tr) drawKfsForTrack(ctx, tr, row.id, 'fov', '', w, cy, '#ffcc55', X);
+    if (tr) drawKfsForTrack(ctx, tr, row.id, 'fov', '', w, cy, palette('kfDefault'), X);
     return;
   }
   for (const comp of propComps(row.id, row.prop)) {
     const tr = findTrackByPr(compPr(row.prop, comp), row.id);
     if (!tr) continue;
-    drawKfsForTrack(ctx, tr, row.id, row.prop, comp, w, cy, LANE_KF_COLORS[comp] || '#ffcc55', X);
+    drawKfsForTrack(ctx, tr, row.id, row.prop, comp, w, cy, laneKfColor(comp), X);
   }
 }
 
 function drawCompLane(ctx, row, y, w, rowH, X) {
   const tr = findTrackByPr(compPr(row.prop, row.comp), row.id);
   if (!tr) return;
-  drawKfsForTrack(ctx, tr, row.id, row.prop, row.comp, w, y + rowH / 2, LANE_KF_COLORS[row.comp] || '#ffcc55', X);
+  drawKfsForTrack(ctx, tr, row.id, row.prop, row.comp, w, y + rowH / 2, laneKfColor(row.comp), X);
 }
 
 function drawVarLane(ctx, row, y, w, rowH, X) {
@@ -134,10 +134,13 @@ function drawVarLane(ctx, row, y, w, rowH, X) {
     if (x < -6 || x > w + 6) continue;
     const sel = tlLayerState.selectedKf && tlLayerState.selectedKf.kind === 'var' &&
       tlLayerState.selectedKf.fxId === row.fx.id && tlLayerState.selectedKf.name === row.name && tlLayerState.selectedKf.ms === kf[0];
-    drawDiamond(ctx, x, cy, 4, sel ? cssColor('--accent', '#5b9dff') : '#ffcc55');
+    drawDiamond(ctx, x, cy, 4, sel ? palette('accent') : palette('kfDefault'));
     laneKfHits.push({ kind: 'var', x, y: cy, fxId: row.fx.id, name: row.name, ms: kf[0], kf, v, fx: row.fx });
   }
 }
+
+// 对象条底色：视觉语义与左轨同名（组/函数对象/粒子/文字/音频/摄像机）
+const BAR_KEYS = { group: 'barGroup', fx: 'barFx', particle: 'barParticle', text: 'barText', audio: 'barAudio', camera: 'barCamera' };
 
 function drawBarLane(ctx, row, y, w, rowH, X) {
   const r = barRowFor(row);
@@ -147,7 +150,7 @@ function drawBarLane(ctx, row, y, w, rowH, X) {
   const bw = inf ? Math.max(4, w - bx) : Math.max(4, X(e) - X(s));
   const bh = rowH - 6;
 
-  ctx.fillStyle = row.kind === 'group' ? '#c9a24b' : row.kind === 'fx' ? '#7e6bc9' : row.kind === 'text' ? '#d98ecb' : row.kind === 'audio' ? '#d9844b' : '#4b7ec9';
+  ctx.fillStyle = palette(BAR_KEYS[row.kind] || 'barDefault');
   ctx.fillRect(bx, y + 3, bw, bh);
 
   // 音频行：用响度列画波形包络（逐像素采样，列缺失时跳过）
@@ -157,7 +160,7 @@ function drawBarLane(ctx, row, y, w, rowH, X) {
     const durMs = Math.max(1, r.a.durMs || 0);
     const st = r.a.st || 0;
     const x0 = Math.max(bx, 0), x1 = Math.min(bx + bw, w);
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.strokeStyle = paletteRgba('onAccent', 0.55);
     ctx.beginPath();
     for (let px = Math.floor(x0); px <= x1; px++) {
       const t = timelineViewStart + px / pxPerMs;
@@ -173,24 +176,24 @@ function drawBarLane(ctx, row, y, w, rowH, X) {
 
   if (inf) {
     const grad = ctx.createLinearGradient(w - 60, 0, w, 0);
-    grad.addColorStop(0, cssColorAlpha('--lane-bg', '#181b22', 0));
-    grad.addColorStop(1, cssColor('--lane-bg', '#181b22'));
+    grad.addColorStop(0, paletteRgba('laneBg', 0));
+    grad.addColorStop(1, palette('laneBg'));
     ctx.fillStyle = grad;
     ctx.fillRect(Math.max(bx, w - 60), y + 3, w - Math.max(bx, w - 60), bh);
     if (bw > 26) {
-      ctx.fillStyle = cssColor('--muted', '#aab3c5');
+      ctx.fillStyle = palette('muted');
       ctx.font = '10px sans-serif';
       ctx.textBaseline = 'middle';
       ctx.fillText('∞', Math.min(w - 14, bx + bw - 12), y + rowH / 2);
     }
   } else {
-    ctx.fillStyle = cssColor('--text', '#dfe6f2');
+    ctx.fillStyle = palette('text');
     ctx.fillRect(X(e) - 1.5, y + 2, 3, rowH - 4);   // 寿命终点手柄
   }
-  ctx.fillStyle = cssColor('--text', '#e8ecf5');
+  ctx.fillStyle = palette('text');
   ctx.fillRect(bx - 1.5, y + 2, 3, rowH - 4);       // 起点(入场)手柄
   if (state.time < s) {
-    ctx.fillStyle = cssColorAlpha('--lane-bg', '#181b22', 0.55);
+    ctx.fillStyle = paletteRgba('laneBg', 0.55);
     ctx.fillRect(bx, y + 3, Math.max(0, w - bx), bh);
   }
 
@@ -199,7 +202,7 @@ function drawBarLane(ctx, row, y, w, rowH, X) {
 
 function drawLaneRow(ctx, row, y, w, rowH, X) {
   // 行分隔线（HTML 侧行高一致，这里画一条淡线增强对齐感）
-  ctx.strokeStyle = cssColor('--border-soft', '#232833');
+  ctx.strokeStyle = palette('laneLine');
   ctx.beginPath();
   ctx.moveTo(0, y + rowH - 0.5);
   ctx.lineTo(w, y + rowH - 0.5);
@@ -227,7 +230,7 @@ export function drawTimelineLayers() {
 
   const ctx = canvas.getContext('2d');
   const { w, h } = fitCanvasDpr(canvas, ctx);
-  ctx.fillStyle = cssColor('--lane-bg', '#181b22');
+  ctx.fillStyle = palette('laneBg');
   ctx.fillRect(0, 0, w, h);
 
   const pxPerMs = TL_PX_PER_MS;
@@ -239,7 +242,7 @@ export function drawTimelineLayers() {
   const minor = major / 5;
   const start = Math.max(0, Math.floor(timelineViewStart / minor) * minor);
   const count = Math.ceil((viewEnd - start) / minor) + 1;
-  ctx.strokeStyle = cssColor('--border-soft', '#262b34');
+  ctx.strokeStyle = palette('laneLine');
   for (let i = 0; i < count; i++) {
     const t = start + i * minor;
     if (t < 0 || t > viewEnd + minor) continue;
@@ -260,7 +263,7 @@ export function drawTimelineLayers() {
 
   // 播放头（贯穿全部 lane）
   const phx = X(state.time);
-  ctx.strokeStyle = 'rgba(255,204,85,0.5)';
+  ctx.strokeStyle = paletteRgba('playhead', 0.5);
   ctx.beginPath();
   ctx.moveTo(phx, 0);
   ctx.lineTo(phx, h);

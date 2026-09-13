@@ -1,48 +1,112 @@
-/* 亮色主题：仅覆盖与暗色不同的变量。 */
+/* 亮色主题：只覆盖与暗色不同的颜色令牌。 */
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --bg: #f7faff;
-  --panel: #ffffff;
-  --panel-2: #f4f5f8;
-  --panel-3: #edf4ff;
-  --border: #dcdcdc;
-  --border-soft: #efefef;
-  --text: #000000;
-  --muted: #000000;
-  --accent: #256af1;
-  --accent-hover: #1e5fd9;
-  --accent-soft: rgb(39 112 255 / 17%);
-  --orange: #c96f16;
-  --orange-soft: rgba(201, 111, 22, 0.14);
-  --danger: #d93025;
-  --danger-soft: rgba(217, 48, 37, 0.10);
+  --bg: #ffffff;
+  --panel: #f7f8fa;
+  --panel-2: #eef0f3;
+  --panel-3: #e4e7ec;
+  --panel-4: #d6dae1;
+  --border: #d4d7dc;
+  --border-soft: #e6e8eb;
+  --border-strong: #b8bcc4;
 
-  --shadow: 0 10px 36px rgba(15, 23, 42, 0.16);
-  --shadow-sm: 0 2px 10px rgba(15, 23, 42, 0.10);
-  --focus-ring: 0 0 0 3px rgba(47, 111, 237, 0.20);
+  --text: #1f2329;
+  --muted: #6c707e;
+  --text-on-accent: #ffffff;
+  --ink: #1f2329;
 
-  --scrollbar-thumb: #c3c9d2;
-  --scrollbar-thumb-hover: #aeb6c2;
+  --accent: #3574f0;
+  --accent-hover: #2b64d9;
+  --accent-active: #2456bd;
+  --accent-soft: rgba(53, 116, 240, 0.12);
+  --accent-selected: rgba(53, 116, 240, 0.20);
+
+  --hover: rgba(31, 35, 41, 0.06);
+  --selected: rgba(53, 116, 240, 0.16);
+
+  --orange: #b8741a;
+  --orange-soft: rgba(184, 116, 26, 0.14);
+  --danger: #c7222d;
+  --danger-soft: rgba(199, 34, 45, 0.12);
+  --success: #2e7d32;
+  --success-soft: rgba(46, 125, 50, 0.12);
+
+  --shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.10);
+  --shadow-lg: 0 16px 48px rgba(15, 23, 42, 0.20);
+  --focus-ring: 0 0 0 2px rgba(53, 116, 240, 0.40);
   --slider-ring: #ffffff;
-  /* 3D 场景视口用偏暗的灰白，保证白色粒子在亮色模式下可见 */
+  --slider-track: #c9ccd1;
+
+  --scrollbar-thumb: #c3c7cf;
+  --scrollbar-thumb-hover: #a9aeb8;
+
+  /* 3D 视口用偏灰的底色，保证白色粒子可见 */
+  --stage-clear: #b7bdc6;
   --stage-grad-1: #aeb5bf;
   --stage-grad-2: #b9bfc8;
+  --grid-color: #8f97a3;
+  --grid-dot: rgba(20, 30, 50, 0.12);
+  /* 轴色两套主题一致：轴球上的深色字要在亮色球面上可读，世界轴线在灰底视口上也要醒目 */
+  --axis-x: #e05c5c;
+  --axis-y: #5fad65;
+  --axis-z: #4a83f2;
+  --cam-widget: #2b8f77;
+  --cam-widget-active: #b8741a;
+
+  --lane-bg: #eef0f3;
+  --lane-line: #dde0e5;
+  --playhead: #b8741a;
+  --kf-x: #b8741a;
+  --kf-y: #2b62bd;
+  --kf-z: #2e7d4f;
+  --kf-r: #c0503d;
+  --kf-g: #2e7d4f;
+  --kf-b: #2b62bd;
+  --kf-a: #a04f96;
+  --kf-default: #6c707e;
+  --bar-group: #a8801f;
+  --bar-fx: #6a55c9;
+  --bar-particle: #3d74b8;
+  --bar-text: #a85f9c;
+  --bar-audio: #a86a2b;
+  --bar-camera: #2b8f77;
+  --bar-default: #3d6fc0;
+
   --tex-bg: #e8eaee;
   --tex-cell: #c7cdd6;
-  --lane-bg: #eef0f4;
+  --checker-a: #ffffff;
+  --checker-b: #dde1e6;
+
   --code-bg: #ffffff;
   --terminal-bg: #f4f6f9;
-  --stage-clear: #b7bdc6;
-  --grid-color: #8f97a3;
   --ee-bg: #ffffff;
   --ee-grid: #eef0f4;
   --ee-grid-major: #d4d9e0;
-  --grid-dot: rgba(20, 30, 50, 0.10);
-  --tooltip-bg: rgba(30, 35, 45, 0.92);
+
+  --tooltip-bg: #2b2d30;
   --tooltip-text: #f2f5fa;
 
-  /* CodeMirror 脚本编辑器配色（亮色，复刻 JetBrains Light.icls） */
+  /* 积木分类色与暗色主题一致（积木是自成一套的色编码，不随主题变浅） */
+  --blk-pos: #328053;
+  --blk-color: #9a5bc4;
+  --blk-appearance: #a86a22;
+  --blk-math: #3568bd;
+  --blk-vec: #7b5bd9;
+  --blk-mat: #26788d;
+  --blk-var: #a8621f;
+  --blk-const: #6b7280;
+  --blk-logic: #96731a;
+  --blk-array: #b04a6d;
+  --blk-raw: #f7f8fa;
+  --blk-comment: #8a9199;
+  --blk-ctl: #edeff2;
+  --blk-start: #547a3a;
+  --blk-frag: #7d6e40;
+  --blk-text: #ffffff;
+
+  /* CodeMirror（复刻 JetBrains Light.icls） */
   --cm-bg: #ffffff;
   --cm-gutter: #ffffff;
   --cm-gutter-text: #aeb3c2;

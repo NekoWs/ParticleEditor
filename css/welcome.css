@@ -1,12 +1,14 @@
-/* 欢迎面板：无项目时的全屏起始页。z-index 低于 ui-modal(200)，项目命名/未保存确认可叠在其上。 */
+/* 欢迎面板：未打开项目时的全屏起始页，像 IDE 欢迎屏一样大留白、少强调色。
+   层级走 --z-welcome（低于 --z-modal，项目命名/未保存确认可叠在其上）。
+   顶部给 Windows 自定义标题栏让位的规则在 css/layout.css（body.win-titlebar）。 */
 .welcome-overlay {
   position: fixed;
   inset: 0;
-  z-index: 180;
-  background: var(--bg);
+  z-index: var(--z-welcome);
   display: flex;
   flex-direction: column;
   overflow: auto;
+  background: var(--bg);
   color: var(--text);
 }
 
@@ -14,52 +16,60 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--sp-6);
   flex-wrap: wrap;
-  padding: 20px 28px 14px;
+  padding: var(--sp-7) var(--sp-8) var(--sp-6);
 }
 
-.welcome-title { font-size: 20px; font-weight: 700; }
-.welcome-subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; }
+.welcome-title { font-size: var(--fs-xl); font-weight: var(--fw-strong); }
+.welcome-subtitle { margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-md); }
 
+/* 预设预览卡片：256×256 预览图 + 名称。
+   列宽 274px = 预览 256 + 卡片内边距与边框，保证预览按 1:1 渲染且不缩水。 */
 .welcome-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
-  gap: 16px;
-  padding: 8px 28px 32px;
+  grid-template-columns: repeat(auto-fill, minmax(274px, 1fr));
+  gap: var(--sp-6);
   width: 100%;
   max-width: 1120px;
+  /* 顶部 8px 与头部留白相接，底部留出滚动余量 */
+  padding: var(--sp-4) var(--sp-8) var(--sp-8);
   margin: 0 auto;
 }
 
 .welcome-card {
-  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--sp-3); /* 8px 内边距只是留白，预览图本身固定 256×256 */
+  background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 10px;
-  cursor: pointer;
-  text-align: center;
+  border-radius: var(--r-lg);
   color: var(--text);
   font-family: inherit;
-  transition: border-color 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color var(--dur-2) var(--ease), transform var(--dur-2) var(--ease),
+    box-shadow var(--dur-2) var(--ease);
 }
 
 .welcome-card:hover,
 .welcome-card:focus-visible {
   border-color: var(--accent);
   transform: translateY(-2px);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow);
   outline: none;
 }
 
+/* 预览图：由 ui/welcome.js 求值预设后写入 data URL；未出图时露出底色 */
 .welcome-card-preview {
   width: 100%;
   aspect-ratio: 1 / 1;
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   background-color: var(--stage-clear);
-  background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
+  background-size: cover;
 }
 
-.welcome-card-name { margin-top: 8px; font-size: 13px; }
+.welcome-card-name { margin-top: var(--sp-4); font-size: var(--fs-md); }

@@ -1,54 +1,121 @@
-/* 暗色主题：默认配色。变量被 base/layout/components/puzzle 等样式表消费。 */
+/* 暗色主题（默认）：只定义颜色令牌，尺度令牌在 css/tokens.css。 */
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bg: #0f1218;
-  --panel: #171b23;
-  --panel-2: #1e242e;
-  --panel-3: #29303c;
-  --border: #2b3341;
-  --border-soft: #232a36;
-  --text: #e9edf5;
-  --muted: #8e98ac;
-  --accent: #5b9dff;
-  --accent-hover: #78b0ff;
-  --accent-soft: rgba(91, 157, 255, 0.14);
-  --orange: #f6a75f;
-  --orange-soft: rgba(246, 167, 95, 0.16);
-  --danger: #ff6b6b;
-  --danger-soft: rgba(255, 107, 107, 0.14);
+  /* 表面层级：bg 编辑器/视口底 → panel 工具窗 → panel-2 悬停 → panel-3 输入/选中面 → panel-4 强调面 */
+  --bg: #1e1f22;
+  --panel: #2b2d30;
+  --panel-2: #313438;
+  --panel-3: #393b40;
+  --panel-4: #43454a;
+  --border: #393b40;
+  --border-soft: #303236;
+  --border-strong: #4b4d52;
 
-  --radius: 8px;
-  --radius-sm: 8px;
-  --radius-lg: 12px;
-  --shadow: 0 10px 36px rgba(0, 0, 0, 0.46);
-  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.32);
-  --focus-ring: 0 0 0 3px rgba(91, 157, 255, 0.28);
+  --text: #dfe1e5;
+  --muted: #9da0a8;
+  --text-on-accent: #ffffff;
+  /* 浅色底（轴球、白色高亮块）上的深色字 */
+  --ink: #1e1f22;
 
-  --scrollbar-thumb: #39414f;
-  --scrollbar-thumb-hover: #4a5466;
-  --slider-ring: #0d1016;
-  --stage-grad-1: #252c3a;
-  --stage-grad-2: #0f1218;
-  --tex-bg: #0d0f14;
-  --tex-cell: #20242c;
-  --lane-bg: #141821;
-  --code-bg: #181a1d;
-  --terminal-bg: #101216;
-  --stage-clear: #14161c;
-  --grid-color: #2c3342;
-  --ee-bg: #171a20;
-  --ee-grid: #252b36;
-  --ee-grid-major: #323848;
+  --accent: #3574f0;
+  --accent-hover: #4a83f2;
+  --accent-active: #2b64d9;
+  --accent-soft: rgba(53, 116, 240, 0.16);
+  --accent-selected: rgba(53, 116, 240, 0.28);
+
+  --hover: rgba(255, 255, 255, 0.06);
+  --selected: rgba(53, 116, 240, 0.22);
+
+  --orange: #e0a03f;
+  --orange-soft: rgba(224, 160, 63, 0.16);
+  --danger: #db5c5c;
+  --danger-soft: rgba(219, 92, 92, 0.16);
+  --success: #5fad65;
+  --success-soft: rgba(95, 173, 101, 0.16);
+
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.55);
+  --focus-ring: 0 0 0 2px rgba(53, 116, 240, 0.55);
+  --slider-ring: #1e1f22;
+  --slider-track: #43454a;
+
+  --scrollbar-thumb: #4a4d53;
+  --scrollbar-thumb-hover: #5e6167;
+
+  /* 3D 视口 */
+  --stage-clear: #1e1f22;
+  --stage-grad-1: #2a2c30;
+  --stage-grad-2: #1e1f22;
+  --grid-color: #393b40;
   --grid-dot: rgba(255, 255, 255, 0.10);
-  --tooltip-bg: rgba(0, 0, 0, 0.82);
-  --tooltip-text: #eceff5;
+  --axis-x: #e05c5c;
+  --axis-y: #5fad65;
+  --axis-z: #4a83f2;
+  --cam-widget: #4fbfa0;
+  --cam-widget-active: #e09a3f;
 
-  /* CodeMirror 脚本编辑器配色 */
-  --cm-bg: #181a1d;
-  --cm-gutter: #181a1d;
-  --cm-gutter-text: #4e5157;
+  /* 时间轴：轨道底、关键帧分量、对象条 */
+  --lane-bg: #232427;
+  --lane-line: #303236;
+  --playhead: #e0a03f;
+  --kf-x: #e0a03f;
+  --kf-y: #5a9cf8;
+  --kf-z: #57b98a;
+  --kf-r: #e0705f;
+  --kf-g: #57b98a;
+  --kf-b: #5a9cf8;
+  --kf-a: #c97fc0;
+  --kf-default: #9da0a8;
+  --bar-group: #d0a650;
+  --bar-fx: #9484e8;
+  --bar-particle: #6e9fd8;
+  --bar-text: #d08fc4;
+  --bar-audio: #d08a4b;
+  --bar-camera: #5fbfa0;
+  --bar-default: #5b8fd6;
+
+  /* 贴图与透明棋盘格 */
+  --tex-bg: #1e1f22;
+  --tex-cell: #2b2d30;
+  --checker-a: #3a3d42;
+  --checker-b: #2e3136;
+
+  /* 代码与终端 */
+  --code-bg: #1e1f22;
+  --terminal-bg: #1e1f22;
+  --ee-bg: #232427;
+  --ee-grid: #303236;
+  --ee-grid-major: #3d4045;
+
+  --tooltip-bg: #393b40;
+  --tooltip-text: #dfe1e5;
+
+  /* 拼图积木：保留分类色相，明度压到白字可读（对比度 ≥4.3），饱和度收进新色板 */
+  --blk-pos: #328053;
+  --blk-color: #9a5bc4;
+  --blk-appearance: #a86a22;
+  --blk-math: #3568bd;
+  --blk-vec: #7b5bd9;
+  --blk-mat: #26788d;
+  --blk-var: #a8621f;
+  --blk-const: #6b7280;
+  --blk-logic: #96731a;
+  --blk-array: #b04a6d;
+  --blk-raw: #2b2d30;
+  --blk-comment: #6e7681;
+  --blk-ctl: #313438;
+  --blk-start: #547a3a;
+  --blk-frag: #7d6e40;
+  /* 积木上的文字：分类色都是中低明度，两种主题下都用白字 */
+  --blk-text: #ffffff;
+
+  /* CodeMirror 脚本编辑器（Darcula 语法色 + New UI 底色） */
+  --cm-bg: #1e1f22;
+  --cm-gutter: #1e1f22;
+  --cm-gutter-text: #5a5d63;
   --cm-text: #bcbec4;
   --cm-keyword: #cf8e6d;
   --cm-string: #6aab73;
@@ -59,13 +126,13 @@
   --cm-property: #c77dbb;
   --cm-atom: #cf8e6d;
   --cm-operator: #bcbec4;
-  --cm-selection: #373b39;
-  --cm-active-line: #252629;
+  --cm-selection: #2e436e;
+  --cm-active-line: #26282c;
   --cm-selection-match: rgba(84, 138, 247, 0.25);
-  --cm-tooltip-bg: #2b2d30;
+  --cm-tooltip-bg: #393b40;
   --cm-tooltip-text: #bcbec4;
-  --cm-tooltip-border: #3c3f41;
-  --cm-tooltip-selected: #25324d;
-  --cm-tooltip-selected-text: #bcbec4;
+  --cm-tooltip-border: #4b4d52;
+  --cm-tooltip-selected: #2e436e;
+  --cm-tooltip-selected-text: #dfe1e5;
   --cm-highlight: #548af7;
 }

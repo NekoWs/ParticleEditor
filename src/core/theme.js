@@ -11,6 +11,10 @@ export function getTheme() { return THEME; }
 
 export function applyThemeDom() {
   document.documentElement.dataset.theme = THEME;
+  // 通知 canvas/Three.js 侧重新读取配色（core/palette.js 监听此事件）
+  if (typeof window !== 'undefined' && window.dispatchEvent) {
+    window.dispatchEvent(new CustomEvent('pdraw-theme-change', { detail: THEME }));
+  }
 }
 
 export function setTheme(theme) {

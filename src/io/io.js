@@ -485,6 +485,7 @@ export async function importProject(obj) {
   state.hasProject = true;
   updateTimeUI(); rebuildPoints();
   refreshCameraTabs();
+  refreshTreePanels();
   setDirty(false);
 }
 
@@ -661,6 +662,12 @@ async function resetProjectState(name) {
   updateLoopIndicator();
 }
 
+// 项目结构整体变化后刷新底部标签轨与左侧工程结构树（两个模块都按需动态加载）。
+function refreshTreePanels() {
+  import('../ui/timeline-tree.js').then((m) => { if (m.refreshTimelineTree) m.refreshTimelineTree(); }).catch(() => {});
+  import('../ui/object-tree.js').then((m) => { if (m.refreshObjectTree) m.refreshObjectTree(true); }).catch(() => {});
+}
+
 // 以给定名称创建空白动画（不询问、不确认，只执行新建）。
 export async function createBlankProject(name) {
   await resetProjectState(name);
@@ -671,6 +678,7 @@ export async function createBlankProject(name) {
     const { refreshTimelineTree } = await import('../ui/timeline-tree.js');
     if (typeof refreshTimelineTree === 'function') refreshTimelineTree();
   } catch (_) { /* 动态加载失败不影响新建流程 */ }
+  refreshTreePanels();
   setDirty(false);
 }
 
@@ -702,6 +710,7 @@ export async function createProjectFromPreset(presetId, name) {
     if (typeof refreshTimelineTree === 'function') refreshTimelineTree();
   } catch (_) { /* 动态加载失败不影响新建流程 */ }
   createFunctionObject(presetId); // 内部会重建粒子并把项目标为未保存
+  refreshTreePanels();
   updateTimeUI(); // 在函数对象加入后刷新时长显示（createFunctionObject 内部已重建索引）
 }
 

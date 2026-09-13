@@ -4,7 +4,8 @@
 
 import {t, tf, LANG} from '../core/i18n.js';
 import {getFunction} from '../core/constants.js';
-import {openColorPicker, closeColorPicker} from './color-picker.js';
+import {palette, paletteRgba, paletteRgbaParts} from '../core/palette.js';
+import {openColorPicker, closeColorPicker, drawCheckerboard} from './color-picker.js';
 import {
   ALL_OPERATORS,
   ARRAY_METHODS,
@@ -75,22 +76,23 @@ const VARS_PAD = 10, VARS_GAP = 8, VARS_ROW_H = 30;
 const CTL_KINDS = new Set(['if', 'repeat', 'repeat_n', 'repeat_until', 'for_of', 'while', 'for', 'do']);
 const SIMPLE_CTL = new Set(['global', 'break', 'continue', 'return']);
 
-const CLS_COLORS = {
-  'blk-pos': '#1f9d55',
-  'blk-color': '#9d3fbf',
-  'blk-appearance': '#d98a1f',
-  'blk-math': '#1f6fd9',
-  'blk-vec': '#7a3fd9',
-  'blk-mat': '#0f8fae',
-  'blk-var': '#d97a1f',
-  'blk-const': '#4a5568',
-  'blk-logic': '#e0a01f',
-  'blk-array': '#d9537f',
-  'blk-raw': '#1b1f28',
-  'blk-comment': '#4f5d75',
-  'blk-ctl': '#202838',
-  'blk-start': '#6a8f3c',
-  'blk-frag': '#7a6a3c',
+// 积木分类 → 调色板语义名（每个分类一种色相，随主题切换）
+const CLS_PALETTE = {
+  'blk-pos': 'blkPos',
+  'blk-color': 'blkColor',
+  'blk-appearance': 'blkAppearance',
+  'blk-math': 'blkMath',
+  'blk-vec': 'blkVec',
+  'blk-mat': 'blkMat',
+  'blk-var': 'blkVar',
+  'blk-const': 'blkConst',
+  'blk-logic': 'blkLogic',
+  'blk-array': 'blkArray',
+  'blk-raw': 'blkRaw',
+  'blk-comment': 'blkComment',
+  'blk-ctl': 'blkCtl',
+  'blk-start': 'blkStart',
+  'blk-frag': 'blkFrag',
 };
 
 // —— 运行状态 ——
@@ -132,24 +134,10 @@ const S = {
 
 // —— 小工具 ——
 
-function cssVar(name, fallback) {
-  try {
-    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return v || fallback;
-  } catch (e) { return fallback; }
-}
-function theme() {
-  return {
-    bg: cssVar('--bg', '#12141a'),
-    panel: cssVar('--panel', '#1c1f27'),
-    panel2: cssVar('--panel-2', '#262a34'),
-    panel3: cssVar('--panel-3', '#2f3440'),
-    border: cssVar('--border', '#323848'),
-    text: cssVar('--text', '#e8ecf4'),
-    muted: cssVar('--muted', '#8b93a7'),
-    accent: cssVar('--accent', '#5b9dff'),
-    danger: cssVar('--danger', '#ff6b6b'),
-  };
+// 浮层底色需要半透明（面板令牌本身不透明），这里按当前主题色换算 rgba。
+function panelRgba(key, alpha) {
+  const [r, g, b] = paletteRgbaParts(key);
+  return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
 }
 
 function textW(ctx, text, font) {
@@ -165,8 +153,9 @@ function typeLabel(type) {
 }
 
 function blockColor(cls) {
-  for (const k in CLS_COLORS) if ((cls || '').includes(k)) return CLS_COLORS[k];
-  return '#2a4d78';
+  const s = cls || '';
+  for (const k in CLS_PALETTE) if (s.includes(k)) return palette(CLS_PALETTE[k]);
+  return palette('barDefault');
 }
 function stmtCls(s) {
   if (CTL_KINDS.has(s.kind) || SIMPLE_CTL.has(s.kind)) return 'blk-ctl';
@@ -1435,7 +1424,7 @@ function layoutPalette(contentW) {
 function drawSegments(ctx, segs, color) {
   for (const s of segs || []) {
     ctx.font = s.font || FONT;
-    ctx.fillStyle = color || '#fff';
+    ctx.fillStyle = color || palette('blkText');
     ctx.textAlign = s.align || 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(s.text, s.x, s.y);
@@ -1458,7 +1447,7 @@ function strokeRegionPath(ctx, r, pad) {
 
 function drawHighlight(ctx, region, color, scale) {
   ctx.save();
-  ctx.strokeStyle = color || 'rgba(255,255,255,0.5)';
+  ctx.strokeStyle = color || paletteRgba('blkText', 0.5);
   ctx.lineWidth = (scale || 1) * 2;
   strokeRegionPath(ctx, region, 3);
   ctx.stroke();
@@ -1467,8 +1456,8 @@ function drawHighlight(ctx, region, color, scale) {
 
 function drawErrorMark(ctx, region, scale) {
   ctx.save();
-  ctx.fillStyle = 'rgba(255,80,90,0.16)';
-  ctx.strokeStyle = 'rgba(255,90,100,0.95)';
+  ctx.fillStyle = paletteRgba('danger', 0.16);
+  ctx.strokeStyle = paletteRgba('danger', 0.95);
   ctx.lineWidth = 2 / (scale || 1);
   rrPath(ctx, region.x - 3, region.y - 3, region.w + 6, region.h + 6, 8);
   ctx.fill();
@@ -1508,13 +1497,13 @@ function drawErrorTooltip(ctx, msg) {
   let y = r.top - cRect.top - 6;
   if (x + w > cw - 6) x = Math.max(6, r.left - cRect.left - w - 10);
   if (y + h > ch - VARS_H - 6) y = Math.max(6, ch - VARS_H - h - 6);
-  ctx.fillStyle = cssVar('--panel-3', 'rgba(47,52,64,0.97)');
+  ctx.fillStyle = panelRgba('panel3', 0.97);
   rrPath(ctx, x, y, w, h, 6);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,120,130,0.6)';
+  ctx.strokeStyle = paletteRgba('danger', 0.6);
   ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.fillStyle = '#ffe1e3';
+  ctx.fillStyle = palette('danger');
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   lines.forEach((ln, i) => ctx.fillText(ln, x + 10, y + 12 + i * lh));
@@ -1532,7 +1521,7 @@ function drawExprRegion(ctx, r) {
   ctx.save();
   if (S.edit && S.edit.region === r) {
     // 数字等表达式进入编辑态时，使用与文本输入框一致的样式：灰底小圆角 + 下虚线 + 光标
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillStyle = paletteRgba('bg', 0.22);
     rrPath(ctx, r.x, r.y, r.w, r.h, 4);
     ctx.fill();
     drawInlineEditContent(ctx, r, S.edit.buffer);
@@ -1543,7 +1532,7 @@ function drawExprRegion(ctx, r) {
   if (r.shape === 'bool') hexPath(ctx, r.x, r.y, r.w, r.h);
   else capsulePath(ctx, r.x, r.y, r.w, r.h);
   ctx.fill();
-  strokeRegionSegments(ctx, r, 'rgba(0,0,0,0.25)', '#fff');
+  strokeRegionSegments(ctx, r, paletteRgba('bg', 0.25), palette('blkText'));
 }
 
 function drawStmtRegion(ctx, r) {
@@ -1554,11 +1543,11 @@ function drawStmtRegion(ctx, r) {
   else if (r.shape === 'hat') hatPath(ctx, r.x, r.y, r.w, r.h);
   else stmtPath(ctx, r.x, r.y, r.w, r.h, !!r.noBump);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+  ctx.strokeStyle = paletteRgba('bg', 0.25);
   ctx.lineWidth = 1;
   ctx.stroke();
   if (S.edit && S.edit.region === r) drawInlineEditContent(ctx, r, S.edit.buffer, (r.cls === 'blk-comment') ? '// ' : '');
-  else drawSegments(ctx, r.segments, '#fff');
+  else drawSegments(ctx, r.segments, palette('blkText'));
   ctx.restore();
 }
 
@@ -1569,45 +1558,45 @@ function drawHeadRegion(ctx, r) {
   ctx.fillStyle = color;
   hatPath(ctx, r.x, r.y, r.w, r.h);
   ctx.fill();
-  strokeRegionSegments(ctx, r, 'rgba(0,0,0,0.25)', '#fff');
+  strokeRegionSegments(ctx, r, paletteRgba('bg', 0.25), palette('blkText'));
 }
 
 function drawSlotRegion(ctx, r) {
   if (r.shape === 'slot-hidden') return;
   ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.14)';
+  ctx.fillStyle = paletteRgba('bg', 0.14);
   rrPath(ctx, r.x, r.y, r.w, r.h, 7);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.strokeStyle = paletteRgba('text', 0.28);
   ctx.setLineDash([4, 3]);
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.setLineDash([]);
-  drawSegments(ctx, r.segments, 'rgba(255,255,255,0.6)');
+  drawSegments(ctx, r.segments, paletteRgba('text', 0.6));
   ctx.restore();
 }
 
 function drawOpRegion(ctx, r) {
   ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.2)';
+  ctx.fillStyle = paletteRgba('bg', 0.2);
   rrPath(ctx, r.x, r.y, r.w, r.h, 5);
   ctx.fill();
-  drawSegments(ctx, r.segments, '#fff');
+  drawSegments(ctx, r.segments, palette('blkText'));
   ctx.restore();
 }
 
 function drawDdRegion(ctx, r) {
   ctx.save();
   // 函数名/运算符/数组方法/上下文：背景稍微加深，右侧带下三角，表示可下拉切换。
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillStyle = paletteRgba('bg', 0.3);
   rrPath(ctx, r.x, r.y, r.w, r.h, 5);
   ctx.fill();
-  ctx.strokeStyle = cssVar('--border', 'rgba(255,255,255,0.22)');
+  ctx.strokeStyle = palette('border');
   ctx.lineWidth = 1;
   rrPath(ctx, r.x, r.y, r.w, r.h, 5);
   ctx.stroke();
-  drawSegments(ctx, r.segments, '#fff');
-  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  drawSegments(ctx, r.segments, palette('blkText'));
+  ctx.fillStyle = paletteRgba('text', 0.85);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = FONT;
@@ -1617,13 +1606,13 @@ function drawDdRegion(ctx, r) {
 
 function drawAppendRegion(ctx, r) {
   ctx.save();
-  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  ctx.fillStyle = paletteRgba('text', 0.12);
   rrPath(ctx, r.x, r.y, r.w, r.h, 5);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.strokeStyle = paletteRgba('text', 0.4);
   ctx.lineWidth = 1;
   ctx.stroke();
-  drawSegments(ctx, r.segments, '#fff');
+  drawSegments(ctx, r.segments, palette('blkText'));
   ctx.restore();
 }
 
@@ -1633,20 +1622,20 @@ function drawArrayAppendRegion(ctx, r) {
 
 function drawParamAddRegion(ctx, r) {
   ctx.save();
-  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  ctx.fillStyle = paletteRgba('text', 0.14);
   rrPath(ctx, r.x, r.y, r.w, r.h, 5);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.strokeStyle = paletteRgba('text', 0.4);
   ctx.lineWidth = 1;
   ctx.stroke();
-  drawSegments(ctx, r.segments, '#fff');
+  drawSegments(ctx, r.segments, palette('blkText'));
   ctx.restore();
 }
 
 function drawInlineEditContent(ctx, r, text, prefix) {
   const p = prefix || '';
   ctx.font = (r.segments && r.segments[0] && r.segments[0].font) || FONT;
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = palette('blkText');
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   const tx = r.x + 4;
@@ -1658,16 +1647,16 @@ function drawInlineEditContent(ctx, r, text, prefix) {
     if (s0 !== s1) {
       const w0 = ctx.measureText(text.slice(0, s0)).width;
       const w1 = ctx.measureText(text.slice(0, s1)).width;
-      ctx.fillStyle = 'rgba(91,157,255,0.45)';
+      ctx.fillStyle = paletteRgba('accent', 0.45);
       ctx.fillRect(tx + prefixW + w0, r.y + 2, w1 - w0, r.h - 4);
     }
   }
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = palette('blkText');
   ctx.fillText(p + text, tx, ty);
   if (S.edit && S.edit.region === r && (typeof Date === 'undefined' || Math.floor(Date.now() / 500) % 2 === 0)) {
     const cursor = Math.min(text.length, S.edit.selEnd);
     const cw = ctx.measureText(text.slice(0, cursor)).width;
-    ctx.strokeStyle = '#fff';
+    ctx.strokeStyle = palette('blkText');
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(tx + prefixW + cw + 1, r.y + 3);
@@ -1675,7 +1664,7 @@ function drawInlineEditContent(ctx, r, text, prefix) {
     ctx.stroke();
   }
   ctx.beginPath();
-  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.strokeStyle = paletteRgba('text', 0.35);
   ctx.setLineDash([3, 2]);
   ctx.lineWidth = 1;
   ctx.moveTo(r.x + 3, r.y + r.h - 2);
@@ -1686,7 +1675,7 @@ function drawInlineEditContent(ctx, r, text, prefix) {
 
 function drawEditRegion(ctx, r) {
   ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.fillStyle = paletteRgba('bg', 0.22);
   rrPath(ctx, r.x, r.y, r.w, r.h, 4);
   ctx.fill();
   const text = (S.edit && S.edit.region === r) ? S.edit.buffer : ((r.segments && r.segments[0]) ? r.segments[0].text : '');
@@ -1696,23 +1685,23 @@ function drawEditRegion(ctx, r) {
 
 function drawAttrRegion(ctx, r) {
   ctx.save();
-  ctx.fillStyle = 'rgba(255,255,255,0.1)';
+  ctx.fillStyle = paletteRgba('text', 0.1);
   rrPath(ctx, r.x, r.y, r.w, r.h, 5);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.strokeStyle = paletteRgba('text', 0.25);
   ctx.lineWidth = 1;
   ctx.stroke();
-  drawSegments(ctx, r.segments, '#fff');
+  drawSegments(ctx, r.segments, palette('blkText'));
   ctx.restore();
 }
 
 function drawToggleRegion(ctx, r) {
   const on = r.toggle && r.toggle.stmt && r.toggle.stmt.on;
   ctx.save();
-  ctx.fillStyle = on ? 'rgba(255,255,255,0.9)' : 'rgba(0,0,0,0.25)';
+  ctx.fillStyle = on ? paletteRgba('text', 0.9) : paletteRgba('bg', 0.25);
   rrPath(ctx, r.x, r.y, r.w, r.h, 8);
   ctx.fill();
-  drawSegments(ctx, r.segments, on ? '#222' : 'rgba(255,255,255,0.9)');
+  drawSegments(ctx, r.segments, on ? palette('bg') : paletteRgba('text', 0.9));
   ctx.restore();
 }
 
@@ -1720,23 +1709,11 @@ function drawColorRegion(ctx, r) {
   const rgba = (r.color && r.color.rgba ? r.color.rgba() : [0.5, 0.5, 0.5, 1]);
   ctx.save();
   // 半透明色块下铺棋盘格，便于识别透明度。
-  ctx.beginPath();
-  rrPath(ctx, r.x, r.y, r.w, r.h, 4);
-  ctx.clip();
-  ctx.fillStyle = '#e8ecf4';
-  ctx.fillRect(r.x, r.y, r.w, r.h);
-  ctx.fillStyle = '#9aa3b5';
-  const s = 5;
-  for (let gy = r.y; gy < r.y + r.h; gy += s) {
-    for (let gx = r.x; gx < r.x + r.w; gx += s) {
-      if (((gx - r.x) / s + (gy - r.y) / s) % 2 < 1) continue;
-      ctx.fillRect(gx, gy, Math.min(s, r.x + r.w - gx), Math.min(s, r.y + r.h - gy));
-    }
-  }
+  drawCheckerboard(ctx, r.x, r.y, r.w, r.h, 5);
   ctx.fillStyle = 'rgba(' + Math.round(rgba[0] * 255) + ',' + Math.round(rgba[1] * 255) + ',' + Math.round(rgba[2] * 255) + ',' + rgba[3] + ')';
   ctx.fillRect(r.x, r.y, r.w, r.h);
   ctx.restore();
-  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.strokeStyle = paletteRgba('text', 0.4);
   ctx.lineWidth = 1;
   rrPath(ctx, r.x, r.y, r.w, r.h, 4);
   ctx.stroke();
@@ -1744,17 +1721,17 @@ function drawColorRegion(ctx, r) {
 
 function drawCompRegion(ctx, r) {
   ctx.save();
-  drawSegments(ctx, r.segments, '#fff');
+  drawSegments(ctx, r.segments, palette('blkText'));
   ctx.restore();
 }
 
 function drawPlaceholderRegion(ctx, r) {
   const target = (r.placeholderKind === 'target');
   ctx.save();
-  ctx.fillStyle = target ? 'rgba(91,157,255,0.18)' : 'rgba(148,158,178,0.20)';
+  ctx.fillStyle = target ? paletteRgba('accent', 0.18) : paletteRgba('muted', 0.2);
   stmtPath(ctx, r.x, r.y, r.w, r.h, !!r.noBump);
   ctx.fill();
-  ctx.strokeStyle = target ? 'rgba(91,157,255,0.9)' : 'rgba(148,158,178,0.75)';
+  ctx.strokeStyle = target ? paletteRgba('accent', 0.9) : paletteRgba('muted', 0.75);
   ctx.setLineDash([5, 4]);
   ctx.lineWidth = 1.5;
   ctx.stroke();
@@ -1767,8 +1744,8 @@ function drawDropRegion(ctx, r, th) {
   const active = th && th.region === r;
   if (!active) return;
   ctx.save();
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+  ctx.fillStyle = paletteRgba('text', 0.16);
+  ctx.strokeStyle = paletteRgba('text', 0.8);
   ctx.setLineDash([4, 3]);
   ctx.lineWidth = 1;
   rrPath(ctx, r.x, r.y, r.w, r.h, 3);
@@ -1781,19 +1758,20 @@ function drawDropRegion(ctx, r, th) {
 function drawVarRowRegion(ctx, r) {
   ctx.save();
   const disabled = r.varRow && r.varRow.disabled;
-  ctx.fillStyle = disabled ? 'rgba(0,0,0,0.18)' : cssVar('--panel-3', 'rgba(47,52,64,0.9)');
+  // 禁用行：底色压向背景并降低文字对比（用 muted + 降透明度表示灰态）
+  ctx.fillStyle = disabled ? paletteRgba('bg', 0.18) : panelRgba('panel3', 0.9);
   rrPath(ctx, r.x, r.y, r.w, r.h, 6);
   ctx.fill();
-  ctx.strokeStyle = cssVar('--border-soft', 'rgba(255,255,255,0.08)');
+  ctx.strokeStyle = palette('borderSoft');
   ctx.lineWidth = 1;
   ctx.stroke();
-  drawSegments(ctx, r.segments, disabled ? 'rgba(139,147,167,0.9)' : '#fff');
+  drawSegments(ctx, r.segments, disabled ? paletteRgba('muted', 0.6) : palette('blkText'));
   ctx.restore();
 }
 
 function drawTitleRegion(ctx, r) {
   ctx.save();
-  drawSegments(ctx, r.segments, 'rgba(139,147,167,1)');
+  drawSegments(ctx, r.segments, palette('muted'));
   ctx.restore();
 }
 
@@ -1820,7 +1798,7 @@ function drawRegion(ctx, r, th) {
     case 'attr-var': drawAttrRegion(ctx, r); break;
     case 'pal-title': drawTitleRegion(ctx, r); break;
     case 'pal-item': drawPalItemRegion(ctx, r); break;
-    case 'text': drawSegments(ctx, r.segments, '#fff'); break;
+    case 'text': drawSegments(ctx, r.segments, palette('blkText')); break;
   }
 }
 
@@ -1841,10 +1819,10 @@ function drawPalItemRegion(ctx, r) {
     ctx.fillStyle = blockColor('blk-math');
     capsulePath(ctx, r.x, r.y, r.w, r.h);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.strokeStyle = paletteRgba('bg', 0.25);
     ctx.lineWidth = 1;
     ctx.stroke();
-    drawSegments(ctx, [{ text: item.op, x: r.x + r.w / 2, y: r.y + r.h / 2, font: FONT, align: 'center' }], '#fff');
+    drawSegments(ctx, [{ text: item.op, x: r.x + r.w / 2, y: r.y + r.h / 2, font: FONT, align: 'center' }], palette('blkText'));
     ctx.restore();
     return;
   }
@@ -1853,10 +1831,10 @@ function drawPalItemRegion(ctx, r) {
     ctx.fillStyle = blockColor('blk-start');
     hatPath(ctx, r.x, r.y, r.w, r.h);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.strokeStyle = paletteRgba('bg', 0.25);
     ctx.lineWidth = 1;
     ctx.stroke();
-    drawSegments(ctx, [{ text: item.label, x: r.x + 14, y: r.y + r.h / 2, font: FONT }], '#fff');
+    drawSegments(ctx, [{ text: item.label, x: r.x + 14, y: r.y + r.h / 2, font: FONT }], palette('blkText'));
     ctx.restore();
     return;
   }
@@ -1865,10 +1843,10 @@ function drawPalItemRegion(ctx, r) {
     ctx.fillStyle = blockColor('blk-ctl');
     stmtPath(ctx, r.x, r.y, r.w, r.h, false);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.strokeStyle = paletteRgba('bg', 0.25);
     ctx.lineWidth = 1;
     ctx.stroke();
-    drawSegments(ctx, [{ text: item.label, x: r.x + 12, y: r.y + r.h / 2, font: FONT }], '#fff');
+    drawSegments(ctx, [{ text: item.label, x: r.x + 12, y: r.y + r.h / 2, font: FONT }], palette('blkText'));
     ctx.restore();
     return;
   }
@@ -1877,10 +1855,10 @@ function drawPalItemRegion(ctx, r) {
     ctx.fillStyle = blockColor('blk-array');
     stmtPath(ctx, r.x, r.y, r.w, r.h, false);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.strokeStyle = paletteRgba('bg', 0.25);
     ctx.lineWidth = 1;
     ctx.stroke();
-    drawSegments(ctx, [{ text: '.' + item.method + '()', x: r.x + 12, y: r.y + r.h / 2, font: FONT }], '#fff');
+    drawSegments(ctx, [{ text: '.' + item.method + '()', x: r.x + 12, y: r.y + r.h / 2, font: FONT }], palette('blkText'));
     ctx.restore();
     return;
   }
@@ -1929,10 +1907,9 @@ function palScrollbarGeom() {
 function renderPaletteCanvas() {
   const ctx = S.palCtx, c = S.palCanvas;
   if (!ctx || !c) return;
-  const th = theme();
   const cw = c.clientWidth || c.width;
   const ch = c.clientHeight || c.height;
-  clearCanvas(ctx, c, th.panel2);
+  clearCanvas(ctx, c, palette('panel2'));
   if (!H || !H.getBctx()) return;
   layoutPalette(cw / PAL_SCALE);
   ctx.setTransform(S.dpr * PAL_SCALE, 0, 0, S.dpr * PAL_SCALE, S.dpr * (PAL_LEFT - S.palScrollX), S.dpr * (PAL_TOP - S.palScroll));
@@ -1947,7 +1924,7 @@ function renderPaletteCanvas() {
   if (S.hover && S.hover.kind === 'pal-item') {
     const r = S.hover;
     const item = r.item;
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.strokeStyle = paletteRgba('text', 0.35);
     ctx.lineWidth = 1.5;
     if (item.type === 'hat') hatPath(ctx, r.x - 2, r.y - 2, r.w + 4, r.h + 4);
     else if (item.type === 'if-branch' || item.type === 'method' || item.type === 'stmt') stmtPath(ctx, r.x - 2, r.y - 2, r.w + 4, r.h + 4, false);
@@ -1958,21 +1935,21 @@ function renderPaletteCanvas() {
   const sb = palScrollbarGeom();
   if (sb) {
     ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
-    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    ctx.fillStyle = paletteRgba('scrollbarThumb', 0.35);
     rrPath(ctx, sb.trackX, sb.trackTop, sb.trackW, sb.trackH, 3);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.38)';
+    ctx.fillStyle = paletteRgba('scrollbarThumb', 0.9);
     rrPath(ctx, sb.trackX, sb.thumbTop, sb.trackW, sb.thumbH, 3);
     ctx.fill();
   }
   // 拖动起始块/函数起始块到调色板时显示删除高亮
   if (S.trashOver) {
     ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
-    ctx.strokeStyle = 'rgba(255,107,107,0.95)';
+    ctx.strokeStyle = paletteRgba('danger', 0.95);
     ctx.lineWidth = 2;
     rrPath(ctx, 3, 3, cw - 6, ch - 6, 8);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,107,107,0.10)';
+    ctx.fillStyle = paletteRgba('danger', 0.1);
     rrPath(ctx, 3, 3, cw - 6, ch - 6, 8);
     ctx.fill();
   }
@@ -1981,10 +1958,9 @@ function renderPaletteCanvas() {
 function renderWorkCanvas() {
   const ctx = S.workCtx, c = S.workCanvas;
   if (!ctx || !c) return;
-  const th = theme();
   const cw = c.clientWidth || c.width;
   const ch = c.clientHeight || c.height;
-  clearCanvas(ctx, c, th.bg);
+  clearCanvas(ctx, c, palette('bg'));
   if (!H || !H.getBctx()) return;
   const bctx = H.getBctx();
   S.errors = H.getErrors ? H.getErrors() : [];
@@ -1993,7 +1969,7 @@ function renderWorkCanvas() {
 
   ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
   const gs = 22 * scale;
-  ctx.fillStyle = 'rgba(255,255,255,0.10)';
+  ctx.fillStyle = palette('gridDot');
   const ox = ((v.x % gs) + gs) % gs;
   const oy = ((v.y % gs) + gs) % gs;
   for (let gx = ox; gx < cw; gx += gs) {
@@ -2015,7 +1991,7 @@ function renderWorkCanvas() {
 
   if (S.dropHover && S.dropHover.region && S.dropHover.region.kind !== 'drop') {
     const r = S.dropHover.region;
-    drawHighlight(ctx, r, S.dropHover.valid ? 'rgba(255,255,255,0.85)' : 'rgba(255,107,107,0.9)', 1 / scale);
+    drawHighlight(ctx, r, S.dropHover.valid ? paletteRgba('text', 0.85) : paletteRgba('danger', 0.9), 1 / scale);
   }
 
   // 落点预览占位已并入布局（layoutWorkspace 会按 S.dropPreview 在目标位置插入占位块），
@@ -2026,7 +2002,7 @@ function renderWorkCanvas() {
     }
   }
 
-  renderVars(ctx, cw, ch, th);
+  renderVars(ctx, cw, ch);
 
   // 悬停报错积木时显示错误气泡（屏幕坐标，盖在最上层）
   ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
@@ -2036,12 +2012,12 @@ function renderWorkCanvas() {
   }
 }
 
-function renderVars(ctx, cw, ch, th) {
+function renderVars(ctx, cw, ch) {
   const varTop = ch - VARS_H;
   ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
-  ctx.fillStyle = cssVar('--panel', 'rgba(18,20,26,0.88)');
+  ctx.fillStyle = panelRgba('panel', 0.88);
   ctx.fillRect(0, varTop, cw, VARS_H);
-  ctx.strokeStyle = th.border;
+  ctx.strokeStyle = palette('border');
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, varTop + 0.5);
@@ -2078,10 +2054,9 @@ function echoCodeText() {
 function renderEchoCanvas() {
   const ctx = S.echoCtx, c = S.echoCanvas;
   if (!ctx || !c) return;
-  const th = theme();
   const cw = c.clientWidth || c.width;
   const ch = c.clientHeight || c.height;
-  clearCanvas(ctx, c, th.panel);
+  clearCanvas(ctx, c, palette('panel'));
   if (!H || !H.getBctx()) return;
   const code = echoCodeText() || '';
   ctx.font = FONT_MONO;
@@ -2106,7 +2081,7 @@ function renderEchoCanvas() {
   ctx.rect(0, 0, cw, ch);
   ctx.clip();
   ctx.translate(0, -S.echoScroll);
-  ctx.fillStyle = th.muted;
+  ctx.fillStyle = palette('muted');
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   lines.forEach((ln, i) => ctx.fillText(ln, 10, 10 + i * lh));
@@ -2141,13 +2116,13 @@ function renderGhost() {
       const vw = window.innerWidth || 1200, vh = window.innerHeight || 800;
       if (bx + wBox > vw - 8) bx = Math.max(8, S.altHover.x - wBox - 14);
       if (by + hBox > vh - 8) by = Math.max(8, S.altHover.y - hBox - 14);
-      ctx.fillStyle = cssVar('--panel-3', 'rgba(47,52,64,0.97)');
+      ctx.fillStyle = panelRgba('panel3', 0.97);
       rrPath(ctx, bx, by, wBox, hBox, 6);
       ctx.fill();
-      ctx.strokeStyle = cssVar('--border', 'rgba(255,255,255,0.22)');
+      ctx.strokeStyle = palette('border');
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.fillStyle = '#fff';
+      ctx.fillStyle = palette('text');
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       lines.forEach((ln, i) => ctx.fillText(ln, bx + 10, by + 12 + i * lh));
@@ -2176,7 +2151,7 @@ function renderGhost() {
     ctx.fillStyle = blockColor('blk-math');
     capsulePath(ctx, 0, 0, tw, EXPR_H);
     ctx.fill();
-    drawSegments(ctx, [{ text: op, x: tw / 2, y: EXPR_H / 2, font: FONT, align: 'center' }], '#fff');
+    drawSegments(ctx, [{ text: op, x: tw / 2, y: EXPR_H / 2, font: FONT, align: 'center' }], palette('blkText'));
   } else if (d.source.type === 'expr') {
     const tmp = [];
     layoutExpr(d.source.node, 0, 0, tmp, ctx);
@@ -2193,17 +2168,17 @@ function renderGhost() {
     ctx.fillStyle = blockColor('blk-start');
     hatPath(ctx, 0, 0, w, HAT_H);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.strokeStyle = paletteRgba('bg', 0.25);
     ctx.lineWidth = 1;
     ctx.stroke();
-    drawSegments(ctx, [{ text: label, x: 14, y: HAT_H / 2, font: FONT }], '#fff');
+    drawSegments(ctx, [{ text: label, x: 14, y: HAT_H / 2, font: FONT }], palette('blkText'));
   } else if (d.source.type === 'if-branch') {
     const label = d.source.branch === 'else' ? t('blk.stmt.else') : t('blk.stmt.else_if');
     const w = textW(ctx, label, FONT) + 26;
     ctx.fillStyle = blockColor('blk-ctl');
     stmtPath(ctx, 0, 0, w, 26, false);
     ctx.fill();
-    drawSegments(ctx, [{ text: label, x: 12, y: 13, font: FONT }], '#fff');
+    drawSegments(ctx, [{ text: label, x: 12, y: 13, font: FONT }], palette('blkText'));
   } else if (d.source.type === 'method') {
     const node = H.newExprNodeFromTemplate(d.source.template || { kind: 'method', method: d.source.method });
     const tmp = [];

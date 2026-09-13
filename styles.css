@@ -1,11 +1,14 @@
+@import './css/tokens.css';
 @import './css/themes/dark.css';
 @import './css/themes/light.css';
 @import './css/base.css';
 @import './css/layout.css';
 @import './css/components.css';
+@import './css/object-tree.css';
+@import './css/workspace.css';
 @import './css/welcome.css';
 @import './css/puzzle.css';
 @import './css/preset.css';
-@import './css/mobile.css';
-@import './css/workspace.css';
 @import './css/text-tool.css';
+/* 断点与触屏覆盖放最后，窄屏下优先于桌面规则 */
+@import './css/mobile.css';

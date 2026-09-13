@@ -1,10 +1,16 @@
-/* 全局基础：重置、选区、焦点、滚动条、滑块 */
+/* 全局基础：重置、排版、选区、焦点、滚动条、滑块 */
 
 * { box-sizing: border-box; }
 
-::selection { background: var(--accent-soft); color: var(--text); }
+::selection { background: var(--accent-selected); color: var(--text); }
 
-button:focus-visible, .menu-btn:focus-visible, .dd-item:focus-visible, .cm-item:focus-visible, .csel-item:focus-visible {
+button:focus-visible,
+.menu-btn:focus-visible,
+.dd-item:focus-visible,
+.cm-item:focus-visible,
+.csel-item:focus-visible,
+input:focus-visible,
+select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -14,12 +20,17 @@ html, body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, "PingFang SC", sans-serif;
-  font-size: 13px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  line-height: var(--lh);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   user-select: none;
 }
+
+/* 数值、代码与时间码用等宽字体，列对齐更稳 */
+input[type="number"], code, pre, kbd, .mono { font-family: var(--font-mono); }
+
 input, textarea, .kf-v, .rename-input { user-select: text; }
 
 /* 隐藏数字输入框的上下调整按钮 */
@@ -29,27 +40,42 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 
 body {
   display: grid;
-  /* 第二行 = 主工作区（图标栏/侧边槽位/视口/底部坞全部在其中，底部坞高度由 --tl-h 驱动） */
-  grid-template-rows: 44px 1fr;
+  /* 第一行 = 合并后的顶栏；第二行 = 主工作区（图标栏/侧边槽位/视口/底部坞） */
+  grid-template-rows: var(--h-topbar) 1fr;
   overflow: hidden;
 }
 
 /* 滚动条 */
-::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--r-pill);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
 ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); background-clip: content-box; }
 ::-webkit-scrollbar-corner { background: transparent; }
 
 /* 滑块统一风格 */
 input[type="range"] { -webkit-appearance: none; appearance: none; height: 18px; background: transparent; cursor: pointer; }
-input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--panel-3); }
+input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: var(--r-pill); background: var(--slider-track); }
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px;
   border-radius: 50%; background: var(--accent); border: 2px solid var(--slider-ring);
-  box-shadow: 0 0 0 1px var(--accent); transition: transform 0.1s ease;
+  box-shadow: 0 0 0 1px var(--accent); transition: transform var(--dur-1) var(--ease);
 }
 input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.15); }
-input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--panel-3); }
+input[type="range"]::-moz-range-track { height: 4px; border-radius: var(--r-pill); background: var(--slider-track); }
 input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 2px solid var(--slider-ring); }
 
+/* 透明背景棋盘格（取色器 / 渐变条 / 贴图缩略图 / 色块共用同一组令牌） */
+.checker,
+.checker-bg {
+  background-image:
+    linear-gradient(45deg, var(--checker-b) 25%, transparent 25%, transparent 75%, var(--checker-b) 75%),
+    linear-gradient(45deg, var(--checker-b) 25%, transparent 25%, transparent 75%, var(--checker-b) 75%);
+  background-color: var(--checker-a);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
+}

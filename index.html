@@ -13,10 +13,19 @@
         var t = localStorage.getItem('pdraw-theme');
         document.documentElement.dataset.theme = (t === 'light' || t === 'dark') ? t : 'dark';
       } catch (e) { document.documentElement.dataset.theme = 'dark'; }
+      try {
+        // 表格行高（Ctrl+滚轮缩放）也要在首屏前生效，避免时间轴先按默认行高画一遍。
+        var h = parseFloat(localStorage.getItem('pdraw-row-h'));
+        if (!(h >= 20 && h <= 48)) h = matchMedia('(pointer: coarse)').matches ? 32 : 28;
+        h = Math.max(20, Math.min(48, Math.round(h)));
+        document.documentElement.style.setProperty('--row-h', h + 'px');
+        document.documentElement.style.setProperty('--row-fs', Math.max(10, Math.min(18, Math.round(13 + (h - 28) * 0.2))) + 'px');
+      } catch (e) { /* 拿不到 localStorage 时交给 ui/row-scale.js */ }
     })();
   </script>
 </head>
 <body>
+  <!-- 顶栏：菜单栏 + 工程名（窗口拖动区）+ 设置/帮助 + Windows 窗口按钮，合并为一行 -->
   <header class="topbar" data-tauri-drag-region>
     <nav class="menubar">
       <div class="menu">
@@ -50,43 +59,41 @@
           <button id="btn-group" class="dd-item"><span data-i18n="menu.group">建立组</span><kbd>Ctrl+G</kbd></button>
         </div>
       </div>
+    </nav>
+    <span id="topbar-title" data-tauri-drag-region>my_animation.pdraw</span>
+    <div class="topbar-actions">
       <div class="menu">
-        <button class="menu-btn" data-menu="lang" data-i18n="menu.lang">语言</button>
-        <div class="dropdown" id="menu-lang">
-          <button class="dd-item" data-lang="zh">中文</button>
-          <button class="dd-item" data-lang="en">English</button>
-        </div>
-      </div>
-      <div class="menu">
-        <button class="menu-btn" data-menu="theme" data-i18n="menu.theme">配色</button>
-        <div class="dropdown" id="menu-theme">
+        <button class="menu-btn icon-btn" data-menu="theme" data-i18n-title="menu.theme" title="配色" aria-label="theme">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="6.25"/><path d="M9 2.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <div class="dropdown dropdown-right" id="menu-theme">
           <button class="dd-item" data-theme="dark"><span data-i18n="theme.dark">暗色</span><span class="dd-check" id="theme-check-dark">✓</span></button>
           <button class="dd-item" data-theme="light"><span data-i18n="theme.light">亮色</span><span class="dd-check" id="theme-check-light">✓</span></button>
         </div>
       </div>
       <div class="menu">
-        <button class="menu-btn" data-menu="about" id="btn-about" data-i18n="menu.about">关于</button>
+        <button class="menu-btn icon-btn" data-menu="lang" data-i18n-title="menu.lang" title="语言" aria-label="language">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="6.25"/><path d="M2.75 9h12.5"/><path d="M9 2.75c1.7 1.7 2.6 3.9 2.6 6.25S10.7 13.55 9 15.25c-1.7-1.7-2.6-3.9-2.6-6.25S7.3 4.45 9 2.75z"/></svg>
+        </button>
+        <div class="dropdown dropdown-right" id="menu-lang">
+          <button class="dd-item" data-lang="zh">中文</button>
+          <button class="dd-item" data-lang="en">English</button>
+        </div>
       </div>
-    </nav>
-    <div class="mobile-top-actions">
-      <button id="mobile-panel-btn" class="mobile-action-btn" data-i18n-title="mobile.panels" title="属性 / 函数 / 贴图">
-        <svg viewBox="0 0 18 18"><path d="M2.5 5h13M2.5 9h13M2.5 13h13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="6" cy="5" r="1.6" fill="currentColor"/><circle cx="11" cy="9" r="1.6" fill="currentColor"/><circle cx="8" cy="13" r="1.6" fill="currentColor"/></svg>
-      </button>
-      <button id="mobile-timeline-btn" class="mobile-action-btn" data-i18n-title="mobile.timeline" title="时间轴">
-        <svg viewBox="0 0 18 18"><rect x="2" y="4" width="14" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 4v10M9 4v10M13 4v10" stroke="currentColor" stroke-width="1"/><circle cx="7" cy="9" r="1.5" fill="currentColor"/></svg>
+      <button class="icon-btn" id="btn-about" data-i18n-title="menu.about" title="关于" aria-label="about">
+        <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="6.25"/><path d="M7.1 7.05a1.9 1.9 0 1 1 2.5 1.8c-.5.2-.75.6-.75 1.1v.5"/><circle cx="9" cy="12.9" r=".95" fill="currentColor" stroke="none"/></svg>
       </button>
     </div>
-    <span id="topbar-title" data-tauri-drag-region>my_animation.pdraw</span>
     <div class="titlebar-controls" id="titlebar-controls" hidden>
       <button class="tb-btn" id="tb-minimize" type="button" data-i18n-title="titlebar.minimize" title="最小化">
-        <svg viewBox="0 0 10 10"><path d="M0.5 5h9" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>
+        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M0.5 5h9" stroke-linecap="round"/></svg>
       </button>
       <button class="tb-btn" id="tb-maximize" type="button" data-i18n-title="titlebar.maximize" title="最大化">
-        <svg class="tb-icon-max" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1"/></svg>
-        <svg class="tb-icon-restore" viewBox="0 0 10 10"><path d="M2.5 2.5V0.5h7v7h-2" fill="none" stroke="currentColor" stroke-width="1"/><rect x="0.5" y="2.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+        <svg class="tb-icon-max" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><rect x="0.5" y="0.5" width="9" height="9" rx="1"/></svg>
+        <svg class="tb-icon-restore" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M2.5 2.5V0.5h7v7h-2"/><rect x="0.5" y="2.5" width="7" height="7" rx="1"/></svg>
       </button>
       <button class="tb-btn tb-close" id="tb-close" type="button" data-i18n-title="titlebar.close" title="关闭">
-        <svg viewBox="0 0 10 10"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>
+        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M1 1l8 8M9 1l-8 8" stroke-linecap="round"/></svg>
       </button>
     </div>
   </header>
@@ -100,23 +107,36 @@
       <div class="resize-handle-l" id="resize-handle-l"></div>
     </section>
 
-    <section id="viewport" class="viewport">
-      <canvas id="axis-gizmo"></canvas>
-      <div id="box-overlay"></div>
-      <div id="fps-counter" class="fps-counter">60FPS</div>
+    <!-- 视口列：工具条 → 场景选项卡 → 视口 → 播放控制条 -->
+    <section class="view-col" id="view-col">
       <div class="toolbar" id="tools">
-        <button class="tool active" data-tool="select" data-i18n-title="tool.select" title="选择（框选）"><svg viewBox="0 0 18 18"><path d="M4 2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/></svg></button>
-        <button class="tool" data-tool="move" data-i18n-title="tool.move" title="移动"><svg viewBox="0 0 18 18"><path d="M9 3v12M3 9h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M6 6l3-3 3 3M6 12l3 3 3-3M6 6l-3 3 3 3M12 6l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <button class="tool" data-tool="rotate" data-i18n-title="tool.rotate" title="旋转"><svg viewBox="0 0 18 18"><path d="M14.5 9a5.5 5.5 0 1 1-1.6-3.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M13.5 1.5v3.6h-3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <button class="tool" data-tool="pencil" data-i18n-title="tool.pencil" title="铅笔（点按放置）"><svg viewBox="0 0 18 18"><path d="M3 15l1-4 9-9 3 3-9 9-4 1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
-        <button class="tool" data-tool="line" data-i18n-title="tool.line" title="直线"><svg viewBox="0 0 18 18"><path d="M3 15L15 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
-        <button class="tool" data-tool="circle" data-i18n-title="tool.circle" title="圆"><svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
-        <button class="tool" data-tool="rect" data-i18n-title="tool.rect" title="矩形"><svg viewBox="0 0 18 18"><rect x="3" y="4" width="12" height="10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
-        <button class="tool" data-tool="freehand" data-i18n-title="tool.freehand" title="手绘"><svg viewBox="0 0 18 18"><path d="M2 12c2-4 4-4 3-1s-1 5-3 5 1-5 4-5 5 2 2 3-4-1-4-3 3-4 6-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
-        <button class="tool" data-tool="camera" data-i18n-title="tool.camera" title="新建摄像机"><svg viewBox="0 0 18 18"><path d="M2.5 5.5h3l1.2-1.5h4.6l1.2 1.5h3a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="9" cy="9.5" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
-        <button class="tool" data-tool="text" data-i18n-title="tool.text" title="文字"><svg viewBox="0 0 18 18"><path d="M3 4h12M9 4v10M6.5 14h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+        <button class="tool active" data-tool="select" data-i18n-title="tool.select" title="选择（框选）"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.25" y="3.25" width="11.5" height="11.5" rx="1.5" stroke-dasharray="3 2"/></svg></button>
+        <button class="tool" data-tool="move" data-i18n-title="tool.move" title="移动"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v13M2.5 9h13"/><path d="M6.6 4.9L9 2.5l2.4 2.4M6.6 13.1L9 15.5l2.4-2.4M4.9 6.6L2.5 9l2.4 2.4M13.1 6.6L15.5 9l-2.4 2.4"/></svg></button>
+        <button class="tool" data-tool="rotate" data-i18n-title="tool.rotate" title="旋转"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 9a5.5 5.5 0 1 1-1.7-3.9"/><path d="M13.6 1.6v3.6H10"/></svg></button>
+        <button class="tool" data-tool="pencil" data-i18n-title="tool.pencil" title="铅笔（点按放置）"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3.25 14.75l.8-3.1 8.3-8.3 2.3 2.3-8.3 8.3-3.1.8z"/></svg></button>
+        <button class="tool" data-tool="line" data-i18n-title="tool.line" title="直线"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 14.5L14.5 3.5"/></svg></button>
+        <button class="tool" data-tool="circle" data-i18n-title="tool.circle" title="圆"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="6.25"/></svg></button>
+        <button class="tool" data-tool="rect" data-i18n-title="tool.rect" title="矩形"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.25" y="4.25" width="11.5" height="9.5" rx="1"/></svg></button>
+        <button class="tool" data-tool="freehand" data-i18n-title="tool.freehand" title="手绘"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 11.5c1.4-3.4 2.9-3.6 3.9.4s2.6 4 4 .4 2.9-3.4 5-.4"/></svg></button>
+        <button class="tool" data-tool="camera" data-i18n-title="tool.camera" title="新建摄像机"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.5 5.75h3l1-1.25h5l1 1.25h3a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-6.5a1 1 0 0 1 1-1z"/><circle cx="9" cy="9.6" r="2.5"/></svg></button>
+        <button class="tool" data-tool="text" data-i18n-title="tool.text" title="文字"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 4.5h11M9 4.5v9.5M6.75 14h4.5"/></svg></button>
       </div>
       <div class="cam-tabs" id="camera-tabs"></div>
+      <section id="viewport" class="viewport">
+        <canvas id="axis-gizmo"></canvas>
+        <div id="box-overlay"></div>
+        <div id="fps-counter" class="fps-counter">60FPS</div>
+      </section>
+      <div class="transport" id="transport">
+        <button id="btn-play" class="btn">▶ 播放</button>
+        <span class="tl-speed-group"><input id="tl-speed" type="number" min="0.1" step="0.1" value="1" /><span class="ticks">x</span></span>
+        <label class="chk tl-loop"><input id="tl-loop" type="checkbox" /><span data-i18n="timeline.loop">循环</span></label>
+        <button id="tl-easing" class="ease-btn" data-i18n-title="timeline.easing" title="缓动函数"></button>
+        <span class="tl-time-group">
+          <input id="tl-time" type="number" min="0" step="0.001" value="0" />
+          <span class="ticks">s / <span id="tl-max">0</span></span>
+        </span>
+      </div>
     </section>
 
     <section class="side-area" id="area-right">
@@ -132,6 +152,10 @@
   </main>
 
   <div id="panes" hidden>
+    <div class="tab-pane" id="pane-tree">
+      <div id="object-tree" class="object-tree"></div>
+    </div>
+
     <div class="tab-pane" id="pane-props">
       <div id="prop-panel"></div>
     </div>
@@ -147,15 +171,15 @@
     <div class="tab-pane" id="pane-tex-editor">
       <div class="tex-editor">
         <div class="tex-tools" id="tex-tools">
-          <button class="tex-tool active" data-ttool="select" data-i18n-title="tex.tool.select" title="矩形选区"><svg viewBox="0 0 18 18"><path d="M4 3h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2"/></svg></button>
-          <button class="tex-tool" data-ttool="selmove" data-i18n-title="tex.tool.move" title="移动选区（在选区内拖动移动内容）"><svg viewBox="0 0 18 18"><path d="M4 3h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2"/><path d="M9 6v6M6 9h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-          <button class="tex-tool" data-ttool="pencil" data-i18n-title="tex.tool.pencil" title="铅笔"><svg viewBox="0 0 18 18"><path d="M3.5 14.5l.8-3 8-8 2.2 2.2-8 8-3 .8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
-          <button class="tex-tool" data-ttool="eraser" data-i18n-title="tex.tool.eraser" title="橡皮"><svg viewBox="0 0 18 18"><path d="M8.5 14.5L3 9l6.5-6.5 5 5L8.5 14.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M3 9l-1 1 4.5 4.5L12 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
-          <button class="tex-tool" data-ttool="bucket" data-i18n-title="tex.tool.bucket" title="油漆桶"><svg viewBox="0 0 18 18"><path d="M4 14L2.5 9l4-4 3 3-5.5 6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M9.5 5L13 8.5M12 9l-1.5 1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-          <button class="tex-tool" data-ttool="picker" data-i18n-title="tex.tool.picker" title="滴管（按住 Alt 临时切换）"><svg viewBox="0 0 18 18"><path d="M13 3l2 2-6.5 6.5-2.5.5.5-2.5L13 3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M4.5 13.5L2 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+          <button class="tex-tool active" data-ttool="select" data-i18n-title="tex.tool.select" title="矩形选区"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.25" y="3.25" width="11.5" height="11.5" rx="1" stroke-dasharray="2.5 2"/></svg></button>
+          <button class="tex-tool" data-ttool="selmove" data-i18n-title="tex.tool.move" title="移动选区（在选区内拖动移动内容）"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.25" y="3.25" width="11.5" height="11.5" rx="1" stroke-dasharray="2.5 2"/><path d="M9 6.5v5M6.5 9h5" stroke-linecap="round"/></svg></button>
+          <button class="tex-tool" data-ttool="pencil" data-i18n-title="tex.tool.pencil" title="铅笔"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3.5 14.5l.75-2.9 8-8 2.15 2.15-8 8-2.9.75z"/></svg></button>
+          <button class="tex-tool" data-ttool="eraser" data-i18n-title="tex.tool.eraser" title="橡皮"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8.5 14.5L3.25 9.25l6.25-6.25 5 5-6 6.5z"/><path d="M3.25 9.25L2.5 10l4.5 4.5 5-4.5"/></svg></button>
+          <button class="tex-tool" data-ttool="bucket" data-i18n-title="tex.tool.bucket" title="油漆桶"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4 13.75L2.6 9l4-4 3 3-5.5 5.75z"/><path d="M9.6 5L13 8.4M12.1 9.1l-1.4 1.4" stroke-linecap="round"/></svg></button>
+          <button class="tex-tool" data-ttool="picker" data-i18n-title="tex.tool.picker" title="滴管（按住 Alt 临时切换）"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M12.9 3.1l2 2-6.4 6.4-2.5.5.5-2.5 6.4-6.4z"/><path d="M4.5 13.5L2.5 15.5" stroke-linecap="round"/></svg></button>
           <div class="tex-tool-sep"></div>
-          <button class="tex-tool" id="tex-undo" data-i18n-title="common.undo" title="撤回"><svg viewBox="0 0 18 18"><path d="M6 5l-3 3 3 3M3 8h7a4 4 0 0 1 0 8h-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-          <button class="tex-tool" id="tex-redo" data-i18n-title="common.redo" title="重做"><svg viewBox="0 0 18 18"><path d="M12 5l3 3-3 3M15 8H8a4 4 0 0 0 0 8h2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button class="tex-tool" id="tex-undo" data-i18n-title="common.undo" title="撤回"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.25 5.25L3.25 8.25l3 3"/><path d="M3.25 8.25h7a4 4 0 0 1 0 8h-2"/></svg></button>
+          <button class="tex-tool" id="tex-redo" data-i18n-title="common.redo" title="重做"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.75 5.25l3 3-3 3"/><path d="M14.75 8.25h-7a4 4 0 0 0 0 8h2"/></svg></button>
         </div>
         <div class="tex-canvas-wrap" id="tex-canvas-wrap">
           <canvas id="tex-canvas"></canvas>
@@ -167,7 +191,7 @@
           <canvas id="tex-magnifier" class="tex-magnifier"></canvas>
           <button id="tex-color-btn" data-i18n-title="common.color" title="颜色" style="display:none"></button>
         </div>
-        <button id="tex-fullscreen-btn" class="tex-fullscreen-btn" data-i18n-title="tex.fullscreen" title="全屏"><svg viewBox="0 0 18 18"><path d="M3 6V3h3M12 3h3v3M15 12v3h-3M6 15H3v-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button id="tex-fullscreen-btn" class="tex-fullscreen-btn" data-i18n-title="tex.fullscreen" title="全屏"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.25 6.25V3.25h3M11.75 3.25h3v3M14.75 11.75v3h-3M6.25 14.75h-3v-3"/></svg></button>
         <div class="tex-meta" id="tex-meta">16 × 16</div>
       </div>
       <div class="tex-list" id="tex-list"></div>
@@ -190,16 +214,6 @@
     </div>
 
     <div class="tab-pane" id="pane-timeline">
-      <div class="tl-controls">
-        <button id="btn-play" class="btn">▶ 播放</button>
-        <span class="tl-speed-group"><input id="tl-speed" type="number" min="0.1" step="0.1" value="1" /><span class="ticks">x</span></span>
-        <label class="chk tl-loop"><input id="tl-loop" type="checkbox" /><span data-i18n="timeline.loop">循环</span></label>
-        <button id="tl-easing" class="ease-btn" data-i18n-title="timeline.easing" title="缓动函数"></button>
-        <span class="tl-time-group">
-          <input id="tl-time" type="number" min="0" step="0.001" value="0" />
-          <span class="ticks">s / <span id="tl-max">0</span></span>
-        </span>
-      </div>
       <div class="tl-body">
         <div id="tl-tree" class="tl-tree"></div>
         <div class="tl-tree-resize" id="tl-tree-resize"></div>

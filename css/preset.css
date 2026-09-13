@@ -1,204 +1,259 @@
-/* —— 预设修改：面板卡片 + 预览/参数窗口 —— */
+/* 预设：面板卡片 + 预览/参数窗口（左 3D 预览与播放条、右参数表单）。
+   表单行高与字号跟随 --row-h / --row-fs（Ctrl+滚轮缩放），控件尺寸走 tokens.css 的控件令牌。 */
 
 #preset-panel {
-  display: flex; flex-direction: column; gap: 10px;
-  font-size: 12px; padding: 8px 10px;
+  display: flex; flex-direction: column; gap: var(--sp-5);
+  padding: var(--sp-4) var(--sp-5);
+  font-size: var(--fs-sm);
 }
 
-.preset-target {
-  display: flex; align-items: center; gap: 8px; min-width: 0;
-}
+/* —— 面板：目标函数对象选择 —— */
+.preset-target { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; }
 .preset-target > span {
-  color: var(--muted); font-size: 12px; white-space: nowrap;
+  flex: 0 0 auto; color: var(--muted); font-size: var(--fs-sm); white-space: nowrap;
 }
 .preset-target select {
-  flex: 1; min-width: 0; background: var(--panel-3);
-  border: 1px solid var(--border-soft); color: var(--text);
-  border-radius: 6px; padding: 3px 26px 3px 10px; font-size: 12px; height: 24px;
+  flex: 1 1 auto; min-width: 0; height: var(--h-input-sm);
+  padding: 0 26px 0 var(--sp-5); /* 26px = 自定义下拉箭头的让位宽度 */
+  background: var(--panel-3); border: 1px solid var(--border-soft); border-radius: var(--r-sm);
+  color: var(--text); font-size: var(--fs-sm);
+  transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
 }
-.preset-target select:focus { border-color: var(--accent); outline: none; }
-.preset-target .csel { flex: 1; width: auto; min-width: 0; }
+.preset-target select:hover { background: var(--panel-2); }
+.preset-target select:focus { border-color: var(--accent); outline: none; box-shadow: var(--focus-ring); }
+.preset-target .csel { flex: 1 1 auto; width: auto; min-width: 0; }
 
-.preset-list { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+/* —— 面板：按类别分组的预设卡片 —— */
+.preset-list { display: flex; flex-direction: column; gap: var(--sp-5); overflow-y: auto; }
 .preset-cat-title {
-  color: var(--accent); font-size: 12px; font-weight: 600; margin-bottom: 6px;
-  padding-bottom: 4px; border-bottom: 1px solid var(--border-soft);
+  margin-bottom: var(--sp-3); padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--accent); font-size: var(--fs-sm); font-weight: var(--fw-strong);
 }
 .preset-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--sp-4);
 }
 .preset-card {
-  position: relative; display: flex; flex-direction: column; gap: 4px; text-align: left;
-  background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: 10px;
-  padding: 9px 11px; cursor: pointer; color: var(--text);
-  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+  position: relative; display: flex; flex-direction: column; gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-5); text-align: left;
+  background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: var(--r-md);
+  color: var(--text); font-family: inherit; font-size: var(--fs-sm); cursor: pointer;
+  transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease),
+    transform var(--dur-1) var(--ease);
 }
-.preset-card:hover { border-color: var(--accent); background: var(--panel-3); }
-.preset-card:active { transform: scale(0.97); }
-.preset-card-name { font-size: 13px; font-weight: 600; }
-.preset-card-desc { font-size: 11px; color: var(--muted); line-height: 1.45; }
+.preset-card:hover { background: var(--hover); border-color: var(--accent); }
+.preset-card:active { transform: scale(0.98); }
+.preset-card-name { font-size: var(--fs-md); font-weight: var(--fw-strong); }
+.preset-card-desc { color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; }
+/* 已应用角标：淡强调底 + 强调色文字 */
 .preset-card-badge {
-  position: absolute; top: 6px; right: 6px;
-  font-size: 10px; padding: 1px 6px; border-radius: 8px;
+  position: absolute; top: var(--sp-3); right: var(--sp-3);
+  padding: 1px var(--sp-3); border-radius: var(--r-sm);
   background: var(--accent-soft); color: var(--accent);
+  font-size: var(--fs-2xs);
 }
 
-/* —— 窗口 —— */
+/* —— 窗口骨架：标题、主体分栏、底部按钮由 layout.css 的 .ui-modal 家族提供 —— */
 .preset-modal {
   width: 920px; max-width: 96vw; height: min(620px, 88vh);
-  padding: 16px 18px 12px; gap: 10px;
+  padding: var(--sp-6) var(--sp-7) var(--sp-5); gap: var(--sp-4);
 }
-.preset-body { display: flex; gap: 12px; flex: 1; min-height: 0; }
+.preset-body { display: flex; gap: var(--sp-5); flex: 1; min-height: 0; }
+
+/* —— 左：3D 预览 —— */
 .preset-preview {
-  position: relative; flex: 1; min-width: 0; border-radius: 10px; overflow: hidden;
-  background: var(--stage-clear); border: 1px solid var(--border-soft);
+  position: relative; flex: 1 1 auto; min-width: 0;
   display: flex; flex-direction: column;
+  background: var(--stage-clear); border: 1px solid var(--border-soft);
+  border-radius: var(--r-md); overflow: hidden;
 }
-.preset-canvas-wrap { position: relative; flex: 1; min-height: 0; }
+.preset-canvas-wrap { position: relative; flex: 1 1 auto; min-height: 0; }
 .preset-canvas-wrap canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .preset-preview-error {
-  position: absolute; left: 8px; top: 8px; right: 8px; max-height: 40%; overflow: auto;
-  font-size: 11.5px; color: var(--danger); background: rgba(30, 8, 10, 0.82);
-  border: 1px solid var(--danger); border-radius: 8px; padding: 6px 9px;
+  position: absolute; left: var(--sp-4); top: var(--sp-4); right: var(--sp-4); max-height: 40%;
+  overflow: auto; padding: var(--sp-3) var(--sp-4);
+  background: var(--danger-soft); border: 1px solid var(--danger); border-radius: var(--r-sm);
+  color: var(--danger); font-size: var(--fs-xs);
   white-space: pre-wrap; word-break: break-word;
 }
 
-/* —— 播放条（PR 式） —— */
+/* —— 左：PR 式播放条（时间文字 / 五个按钮 / 悬停时间槽 + 细进度条） —— */
 .preset-playbar {
-  flex: none; border-top: 1px solid var(--border-soft);
-  background: var(--panel-2); padding: 3px 10px 5px;
+  flex: none; padding: var(--sp-1) var(--sp-5) var(--sp-3);
+  background: var(--panel-2); border-top: 1px solid var(--border-soft);
 }
-.preset-playrow { display: flex; align-items: center; gap: 8px; height: 20px; }
-.preset-time {
-  flex: 0 0 auto; min-width: 92px; font-size: 11px; color: var(--muted);
-  font-variant-numeric: tabular-nums; white-space: nowrap;
-}
-.preset-btns { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 2px; }
-.preset-pbtn {
-  width: 24px; height: 18px; padding: 0; display: flex; align-items: center; justify-content: center;
-  background: transparent; border: none; border-radius: 5px; color: var(--text);
-  font-size: 13px; line-height: 1; cursor: pointer; transition: background 0.12s ease, color 0.12s ease;
-}
-.preset-pbtn:hover { background: var(--panel-3); color: var(--accent); }
-.preset-pbtn svg { width: 12px; height: 12px; }
+.preset-playrow { display: flex; align-items: center; gap: var(--sp-4); height: var(--h-btn-sm); }
+.preset-time,
 .preset-hover-time {
-  flex: 0 0 58px; min-width: 58px; text-align: right; font-size: 11px; color: var(--muted);
+  flex: 0 0 auto; color: var(--muted); font-size: var(--fs-xs); font-family: var(--font-mono);
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+.preset-time { min-width: 92px; }
+.preset-btns {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; align-items: center; justify-content: center; gap: var(--sp-1);
+}
+.preset-pbtn {
+  display: flex; align-items: center; justify-content: center;
+  width: var(--h-btn-sm); height: var(--h-btn-sm); padding: 0;
+  background: transparent; border: none; border-radius: var(--r-sm);
+  color: var(--text); font-size: var(--fs-md); line-height: 1; cursor: pointer;
+  transition: background var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+}
+.preset-pbtn:hover { background: var(--hover); color: var(--accent); }
+.preset-pbtn svg { width: 12px; height: 12px; }
+.preset-hover-time { flex: 0 0 58px; min-width: 58px; text-align: right; }
+/* 15px 细进度条：轨道、已播放段与播放头由 preset-window.js 按主题色绘制 */
 .preset-seek { display: block; width: 100%; height: 15px; cursor: pointer; touch-action: none; }
 
+/* —— 右：参数表单 —— */
 .preset-params {
-  width: 330px; flex: 0 0 auto; display: flex; flex-direction: column; gap: 7px;
-  overflow-y: auto; padding-right: 4px;
+  flex: 0 0 330px; width: 330px;
+  display: flex; flex-direction: column; gap: var(--sp-3);
+  padding-right: var(--sp-2); overflow-y: auto;
 }
 .preset-section-title {
-  font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: 0.4px;
-}
-.preset-target-row { justify-content: flex-start; }
-.preset-target-name {
-  color: var(--accent); font-weight: 600; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-strong);
+  letter-spacing: var(--ls-label);
 }
 .preset-param-row {
-  display: flex; align-items: center; gap: 8px; justify-content: space-between; min-width: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4);
+  min-width: 0; min-height: var(--row-h); font-size: var(--row-fs);
 }
 .preset-param-label {
-  flex: none; max-width: 55%; color: var(--text); font-size: 12px;
+  flex: 0 1 auto; max-width: 55%; color: var(--text); font-size: var(--row-fs);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.preset-param-row input[type="text"] {
-  flex: 1; min-width: 0; background: var(--panel-3);
-  border: 1px solid var(--border); color: var(--text);
-  border-radius: 6px; padding: 4px 7px; font-size: 12px; height: 24px; box-sizing: border-box;
+.preset-param-row input[type="text"],
+.preset-param-row select {
+  flex: 1 1 auto; min-width: 0; height: calc(var(--row-h) - 8px);
+  padding: 0 var(--sp-3); /* 表单控件统一内边距 */
+  background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text); font-size: var(--row-fs);
+  transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease),
+    box-shadow var(--dur-2) var(--ease);
 }
-.preset-param-row input:focus { border-color: var(--accent); outline: none; box-shadow: var(--focus-ring); }
-.preset-param-row input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); }
+.preset-param-row input[type="text"]:hover,
+.preset-param-row select:hover { background: var(--panel-2); }
+.preset-param-row input[type="text"]:focus,
+.preset-param-row select:focus { border-color: var(--accent); outline: none; box-shadow: var(--focus-ring); }
+.preset-param-row input[type="checkbox"] { flex: none; width: 15px; height: 15px; accent-color: var(--accent); }
+.preset-param-row .csel { flex: 1 1 auto; width: auto; min-width: 0; }
 
-/* 数值参数：滑块拖动为主 + 紧凑数字框 */
-.preset-num { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
-.preset-num input[type="range"] { flex: 1; min-width: 40px; accent-color: var(--accent); height: 18px; }
-.preset-num input[type="number"] {
-  flex: 0 0 auto; width: 56px; background: var(--panel-3);
-  border: 1px solid var(--border); color: var(--text);
-  border-radius: 6px; padding: 4px 6px; font-size: 12px; height: 24px; box-sizing: border-box;
+/* 目标函数对象名：只读展示，不占输入框宽度 */
+.preset-target-row { justify-content: flex-start; }
+.preset-target-name {
+  flex: 1 1 auto; min-width: 0; color: var(--accent); font-weight: var(--fw-strong);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+
+/* 数值参数：滑块拖动为主 + 紧凑数字框精确输入 */
+.preset-num { display: flex; align-items: center; gap: var(--sp-4); flex: 1 1 auto; min-width: 0; }
+.preset-num input[type="range"] { flex: 1 1 auto; min-width: 40px; height: 18px; accent-color: var(--accent); }
+.preset-num input[type="number"] {
+  flex: 0 0 56px; height: calc(var(--row-h) - 8px); padding: 0 var(--sp-3);
+  background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text); font-size: var(--row-fs);
+  transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease),
+    box-shadow var(--dur-2) var(--ease);
+}
+.preset-num input[type="number"]:hover { background: var(--panel-2); }
 .preset-num input[type="number"]:focus { border-color: var(--accent); outline: none; box-shadow: var(--focus-ring); }
 
-/* 渐变条（PS 式：上方外置方形色块 + 指向三角，下方色条） */
-.preset-grad-row { flex-direction: column; align-items: stretch; gap: 6px; }
+/* 十六进制色值 + 取色块 */
+.preset-swatch {
+  flex: 0 0 auto; width: 24px; height: 24px; padding: 0;
+  background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm); cursor: pointer;
+}
+.preset-swatch:hover { border-color: var(--accent); }
+
+/* PS 式渐变条：上方外置色标（方形色块 + 指向三角），下方色条画布。
+   色条、色标与三角的绘制和定位都在 ui/gradient-bar.js，这里只给宿主容器尺寸与层级。 */
+.preset-grad-row { flex-direction: column; align-items: stretch; gap: var(--sp-3); }
 .preset-grad-row .preset-param-label { max-width: none; }
-.preset-grad { display: flex; flex-direction: column; gap: 6px; }
+.preset-grad { display: flex; flex-direction: column; gap: var(--sp-3); }
 .gbar { position: relative; height: 50px; cursor: default; touch-action: none; user-select: none; }
-.gbar-canvas { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 26px; display: block; cursor: crosshair; }
+/* 26px = 色条画布高度，与 JS 内的 BAR_PAD / STOP_HALF_W 坐标换算对应 */
+.gbar-canvas {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  width: 100%; height: 26px; display: block; cursor: crosshair;
+}
 .gbar-stops { position: absolute; left: 10px; right: 10px; top: 0; height: 24px; }
 .gbar-stop {
   position: absolute; top: 0; transform: translateX(-50%);
   display: flex; flex-direction: column; align-items: center; cursor: ew-resize;
 }
+/* 色块颜色由 JS 内联写入；描边用 --text 反衬任意底色 */
 .gbar-stop-chip {
-  width: 15px; height: 15px; border-radius: 2px;
-  border: 1px solid rgba(255, 255, 255, 0.92); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  width: 15px; height: 15px; border: 1px solid var(--text); border-radius: var(--r-xs);
+  box-shadow: var(--shadow-sm);
 }
 .gbar-stop.sel .gbar-stop-chip { border-width: 2px; }
 .gbar-stop-arrow {
   width: 0; height: 0; margin-top: -1px;
-  border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 7px solid #fff;
+  border-left: 6px solid transparent; border-right: 6px solid transparent;
+  border-top: 7px solid var(--text); /* JS 只覆盖 border-top-color */
 }
+/* 色标右键菜单：层级高于下拉与浮动面板（--z-popover），低于模态 */
 .gbar-menu {
-  position: fixed; z-index: 3400; min-width: 120px;
-  background: var(--panel-3); border: 1px solid var(--border); border-radius: 8px;
-  box-shadow: var(--shadow); padding: 4px;
+  position: fixed; z-index: 3400; min-width: 120px; padding: var(--sp-2);
+  background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-md);
+  box-shadow: var(--shadow);
 }
 .gbar-menu-item {
-  display: block; width: 100%; text-align: left; background: transparent; border: none;
-  border-radius: 5px; color: var(--text); font-size: 12px; padding: 7px 10px; cursor: pointer;
+  display: block; width: 100%; padding: var(--sp-3) var(--sp-4);
+  background: transparent; border: none; border-radius: var(--r-sm);
+  color: var(--text); font-family: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
+  transition: background var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
 }
-.gbar-menu-item:hover { background: var(--accent-soft); color: var(--accent); }
+.gbar-menu-item:hover { background: var(--hover); color: var(--accent); }
 .gbar-menu-item:disabled { opacity: 0.4; cursor: default; }
 
-/* 角度拨盘（X/Y/Z 三组：图标+数值°） */
-.preset-angle { display: flex; gap: 6px; flex: 1; min-width: 0; }
-.preset-angle-seg { display: flex; align-items: center; gap: 3px; }
-.preset-angle-name { font-size: 11px; color: var(--muted); }
+/* 角度行：X/Y/Z 三组「图标 + 数值°」。
+   表盘刻度与指针由 ui/angle-dial.js 绘制，这里只给控件与弹出层的外形。 */
+.preset-angle { display: flex; gap: var(--sp-3); flex: 1 1 auto; min-width: 0; }
+.preset-angle-seg { display: flex; align-items: center; gap: var(--sp-1); }
+.preset-angle-name { color: var(--muted); font-size: var(--fs-xs); }
 .angle-ctl {
-  display: inline-flex; align-items: center; gap: 3px; height: 24px;
-  background: var(--panel-3); border: 1px solid var(--border); border-radius: 6px;
-  padding: 1px 7px 1px 4px; color: var(--text); cursor: pointer;
+  display: inline-flex; align-items: center; gap: var(--sp-1);
+  height: var(--h-input); padding: 0 var(--sp-3) 0 var(--sp-2);
+  background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text); font-family: inherit; cursor: pointer;
+  transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
 }
-.angle-ctl:hover { border-color: var(--accent); background: var(--panel-2); }
+.angle-ctl:hover { background: var(--panel-2); border-color: var(--accent); }
 .angle-ctl-icon { display: inline-flex; }
-.angle-ctl-val { font-size: 11.5px; font-variant-numeric: tabular-nums; min-width: 30px; text-align: right; }
-.angle-dial-pop {
-  position: fixed; z-index: 3400; background: var(--panel-2);
-  border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow);
-  padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+.angle-ctl-val {
+  min-width: 30px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; text-align: right;
 }
+.angle-dial-pop {
+  position: fixed; z-index: 3400; /* 与 .gbar-menu 同层，见上 */
+  display: flex; flex-direction: column; align-items: center; gap: var(--sp-3);
+  padding: var(--sp-4);
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+}
+/* 132px = 表盘 canvas 逻辑尺寸，与 angle-dial.js 的 SIZE 常量一致 */
 .angle-dial-pop canvas { width: 132px; height: 132px; cursor: crosshair; touch-action: none; }
-.angle-dial-input { display: flex; align-items: center; gap: 4px; }
+.angle-dial-input { display: flex; align-items: center; gap: var(--sp-2); }
 .angle-dial-input input {
-  width: 56px; background: var(--panel-3); border: 1px solid var(--border); color: var(--text);
-  border-radius: 6px; padding: 3px 6px; font-size: 12px; height: 24px; box-sizing: border-box;
+  width: 56px; height: var(--h-input-sm); padding: 0 var(--sp-3);
+  background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text); font-size: var(--fs-sm);
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
 .angle-dial-input input:focus { border-color: var(--accent); outline: none; box-shadow: var(--focus-ring); }
-.angle-dial-input span { color: var(--muted); font-size: 12px; }
-.preset-param-row select {
-  flex: 1; min-width: 0; background: var(--panel-3);
-  border: 1px solid var(--border); color: var(--text);
-  border-radius: 6px; padding: 2px 6px; font-size: 12px; height: 24px;
-}
-.preset-param-row select:focus { border-color: var(--accent); outline: none; }
-.preset-param-row .csel { flex: 1; width: auto; min-width: 0; }
-.preset-swatch {
-  flex: 0 0 auto; width: 24px; height: 24px; border-radius: 6px;
-  border: 1px solid var(--border); cursor: pointer; padding: 0;
-}
-.preset-swatch:hover { border-color: var(--accent); }
+.angle-dial-input span { color: var(--muted); font-size: var(--fs-sm); }
+
+/* 高级参数折叠区：默认收起，「更多参数」按钮切换 .open */
 .preset-more-toggle {
-  align-self: flex-start; background: transparent; border: none; color: var(--accent);
-  font-size: 12px; padding: 2px 0; cursor: pointer;
+  align-self: flex-start; padding: var(--sp-1) 0;
+  background: transparent; border: none; color: var(--accent);
+  font-family: inherit; font-size: var(--fs-sm); cursor: pointer;
+  transition: color var(--dur-2) var(--ease);
 }
 .preset-more-toggle:hover { color: var(--accent-hover); text-decoration: underline; }
-.preset-advanced { display: none; flex-direction: column; gap: 7px; }
+.preset-advanced { display: none; flex-direction: column; gap: var(--sp-3); }
 .preset-advanced.open { display: flex; }
 
 /* 窄屏：预览在上、参数在下 */
@@ -206,5 +261,5 @@
   .preset-modal { height: min(92vh, 800px); }
   .preset-body { flex-direction: column; }
   .preset-preview { flex: 1 1 45%; }
-  .preset-params { width: auto; flex: 1 1 auto; overflow-y: auto; }
+  .preset-params { flex: 1 1 auto; width: auto; overflow-y: auto; }
 }

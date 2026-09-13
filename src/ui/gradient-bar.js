@@ -4,7 +4,8 @@
 // 选中色标高亮，颜色由宿主（预设窗口）用取色器编辑。状态变更/选中通过回调上报。
 
 import { t } from '../core/i18n.js';
-import { cssVar } from '../core/theme.js';
+import { palette } from '../core/palette.js';
+import { drawCheckerboard } from './color-picker.js';
 import { finishStops } from '../core/presets.js';
 
 const STOP_HALF_W = 9;    // 色标命中/拖动半宽（CSS px）
@@ -128,13 +129,7 @@ export function createGradientBar({ stops, onChange, onSelect, onEditColor }) {
     ctx.roundRect(0, 0, w, h, 6);
     ctx.clip();
     // 透明棋盘格
-    const cs = 6;
-    for (let y = 0; y < h; y += cs) {
-      for (let x = 0; x < w; x += cs) {
-        ctx.fillStyle = ((x / cs + y / cs) & 1) ? '#8d95a3' : '#5d6470';
-        ctx.fillRect(x, y, cs, cs);
-      }
-    }
+    drawCheckerboard(ctx, 0, 0, w, h, 6);
     // 渐变：画布原生线性插值（含透明度），颜色区与指示层坐标一致
     const span = spanOf(w);
     const grad = ctx.createLinearGradient(0, 0, w, 0);
@@ -149,8 +144,7 @@ export function createGradientBar({ stops, onChange, onSelect, onEditColor }) {
   // —— 外置色标（方形色块 + 三角箭头） ——
   function renderIndicators() {
     layer.textContent = '';
-    let accent = '#5b9dff';
-    try { accent = cssVar('--accent', '#5b9dff').trim() || accent; } catch (e) { /* 用默认 */ }
+    const accent = palette('accent');
     state.forEach((s, i) => {
       const el = document.createElement('div');
       el.className = 'gbar-stop' + (i === sel ? ' sel' : '');

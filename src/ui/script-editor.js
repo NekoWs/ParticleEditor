@@ -242,7 +242,7 @@ const scriptTheme = EditorView.theme({
   '.cm-activeLine': { backgroundColor: PALETTE.activeLine },
   '.cm-activeLineGutter': { backgroundColor: PALETTE.activeLine },
   '.cm-matchingBracket': { backgroundColor: PALETTE.selection, outline: `1px solid ${PALETTE.text}` },
-  '.cm-nonmatchingBracket': { backgroundColor: '#f75464' },
+  '.cm-nonmatchingBracket': { backgroundColor: 'var(--danger)' },
   '.cm-selectionMatch': { backgroundColor: 'var(--cm-selection-match)' },
   '.cm-tooltip': {
     backgroundColor: PALETTE.tooltipBg,

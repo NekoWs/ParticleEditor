@@ -1,0 +1,113 @@
+/* 设计令牌：字体、尺度、动效与层级。与主题无关；颜色令牌见 themes/dark.css 与 themes/light.css。 */
+
+/* Inter / JetBrains Mono 可变字体（SIL OFL，许可见 fonts/OFL-*.txt）。
+   中文不在这两个子集内，按 --font-ui 的栈回退到系统中文字体。 */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../fonts/inter-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../fonts/inter-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('../fonts/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('../fonts/jetbrains-mono-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  --font-ui: 'Inter', 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Cascadia Mono', monospace;
+
+  --fs-2xs: 10px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 18px;
+  --fs-2xl: 22px;
+  --lh-tight: 1.2;
+  --lh: 1.45;
+  --fw-normal: 400;
+  --fw-medium: 500;
+  --fw-strong: 600;
+  --ls-label: 0.4px;
+
+  --sp-1: 2px;
+  --sp-2: 4px;
+  --sp-3: 6px;
+  --sp-4: 8px;
+  --sp-5: 12px;
+  --sp-6: 16px;
+  --sp-7: 20px;
+  --sp-8: 24px;
+
+  --r-xs: 3px;
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+  --r-xl: 12px;
+  --r-pill: 999px;
+
+  /* 框架尺寸 */
+  --h-topbar: 40px;
+  --h-toolbar: 36px;
+  --h-transport: 34px;
+  --h-pane-head: 32px;
+  --h-statusbar: 24px;
+  --w-strip: 44px;
+
+  /* 控件尺寸 */
+  --h-input: 28px;
+  --h-input-sm: 24px;
+  --h-input-xs: 20px;
+  --h-btn: 28px;
+  --h-btn-sm: 24px;
+  --h-btn-xs: 20px;
+  --w-field-num: 62px;
+
+  /* 表格行（时间轴左轨 / lane 画布 / 属性面板，由 ui/row-scale.js 用 Ctrl+滚轮整体缩放） */
+  --row-h: 28px;
+  --row-fs: 13px;
+  --row-h-min: 20px;
+  --row-h-max: 48px;
+
+  --dur-1: 0.08s;
+  --dur-2: 0.14s;
+  --dur-3: 0.22s;
+  --ease: cubic-bezier(0.3, 0, 0.2, 1);
+
+  /* 层级：与浮动面板/弹层顺序对应 */
+  --z-view: 10;
+  --z-topbar: 20;
+  --z-dropdown: 30;
+  --z-drawer: 90;
+  --z-float: 140;
+  --z-welcome: 180;
+  --z-titlebar: 190;
+  --z-modal: 200;
+  --z-dropzone: 500;
+  --z-puzzle: 900;
+  --z-popover: 3200;
+  --z-tooltip: 9999;
+}

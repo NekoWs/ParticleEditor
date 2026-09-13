@@ -3,17 +3,15 @@
 
 import * as THREE from 'three';
 import { OrbitControls, state } from '../core/constants.js';
-import { cssVar } from '../core/theme.js';
+import { paletteNum, onPaletteChange } from '../core/palette.js';
 
-// 读取主题色（十六进制字符串）并转为 THREE 数值颜色。
-function themeHex(name, fallback) {
-  const c = cssVar(name, fallback).replace('#', '');
-  return parseInt(c, 16);
-}
+// 三轴语义色：色值只在 core/palette.js 定义，这里只做「轴 → 语义名」映射。
+const AXIS_COLOR_KEY = { X: 'axisX', Y: 'axisY', Z: 'axisZ' };
+function axisColorNum(axis) { return paletteNum(AXIS_COLOR_KEY[axis]); }
 
 export const viewport = document.getElementById('viewport');
 export const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
-renderer.setClearColor(themeHex('--stage-clear', '#14161c'), 1);
+renderer.setClearColor(paletteNum('stageClear'), 1);
 viewport.appendChild(renderer.domElement);
 // 触屏上必须禁止浏览器原生手势，否则 OrbitControls 与编辑器手势会同时被滚动/缩放打断。
 renderer.domElement.style.touchAction = 'none';
@@ -82,25 +80,39 @@ export const grid = (function makeGrid() {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-  return new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: themeHex('--grid-color', '#2c3342'), transparent: true, opacity: 0.9 }));
+  return new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: paletteNum('gridColor'), transparent: true, opacity: 0.9 }));
 })();
 grid.position.y = 0;
 scene.add(grid);
 
-// 主题切换时更新场景底色与地面网格颜色（粒子/坐标轴/gizmo 保持语义色不变）。
+// 主题切换时更新场景底色、地面网格与轴线配色：材质色是构建时的快照，这里统一重读调色板。
 export function applySceneTheme() {
-  renderer.setClearColor(themeHex('--stage-clear', '#14161c'), 1);
-  setMatColor(grid.material, themeHex('--grid-color', '#2c3342'));
+  renderer.setClearColor(paletteNum('stageClear'), 1);
+  setMatColor(grid.material, paletteNum('gridColor'));
+  selectedMaterial.uniforms.uOutline.value.setHex(paletteNum('orange'));
+  for (const key of Object.keys(WORLD_AXIS_DEFS)) {
+    const w = worldAxes[key];
+    if (!w) continue;
+    setMatColor(w.mesh.material, axisColorNum(key));
+    w.baseColor.setHex(axisColorNum(key)); // setWorldAxisGlow 的变亮插值基准
+  }
+  CAM_WIDGET_COLOR = paletteNum('camWidget');
+  CAM_WIDGET_ACTIVE_COLOR = paletteNum('camWidgetActive');
+  for (const w of Object.values(cameraWidgetMap)) setMatColor(w.mat, CAM_WIDGET_COLOR);
+  // 面移动器的描边只在构建时写一次，这里同步
+  for (const f of Object.values(gizmoFaces)) if (f.userData.edgeMat) setMatColor(f.userData.edgeMat, paletteNum('onAccent'));
 }
+// 主题事件直接刷新一次，避免调用方漏掉 applySceneTheme。
+onPaletteChange(applySceneTheme);
 
 // —— 底部世界三轴指示器（无限长，双向） ——
 // 默认只显示 X/Z（与底部网格同面）；操作 Y 轴（移动/旋转拖拽）时才显示 Y。
 // 平时 depthTest:true 正常被遮挡（不穿透）；操作中由 setWorldAxisGlow 改为穿透显示。
 export const WORLD_AXIS_LEN = 3000; // 半长：轴向从 -3000 延伸到 +3000
 export const WORLD_AXIS_DEFS = {
-  X: { dir: new THREE.Vector3(1, 0, 0), color: 0xff5555 },
-  Y: { dir: new THREE.Vector3(0, 1, 0), color: 0x55ff55 },
-  Z: { dir: new THREE.Vector3(0, 0, 1), color: 0x5588ff },
+  X: { dir: new THREE.Vector3(1, 0, 0) },
+  Y: { dir: new THREE.Vector3(0, 1, 0) },
+  Z: { dir: new THREE.Vector3(0, 0, 1) },
 };
 export const worldAxes = {};
 (function buildWorldAxes() {
@@ -112,7 +124,7 @@ export const worldAxes = {};
       new THREE.Vector3(0, WORLD_AXIS_LEN, 0),
     ]);
     // 默认 depthTest:true：不穿透，被物体正常遮挡；操作中才由 setWorldAxisGlow 改为穿透
-    const mat = new THREE.LineBasicMaterial({ color: def.color, transparent: true, opacity: 1.0, depthTest: true, depthWrite: false });
+    const mat = new THREE.LineBasicMaterial({ color: axisColorNum(key), transparent: true, opacity: 1.0, depthTest: true, depthWrite: false });
     const line = new THREE.Line(geo, mat);
     line.quaternion.setFromUnitVectors(up, def.dir);
     // 双向：中心位于原点（-LEN ~ +LEN），与地面网格同面（网格中心线已移除，不会重合）
@@ -120,7 +132,7 @@ export const worldAxes = {};
     line.renderOrder = 20;
     line.visible = key !== 'Y'; // 默认只显示 X/Z
     line.scale.set(1, 1, 1);
-    worldAxes[key] = { mesh: line, baseColor: new THREE.Color(def.color) };
+    worldAxes[key] = { mesh: line, baseColor: new THREE.Color(axisColorNum(key)) };
     scene.add(line);
   }
 })();
@@ -160,11 +172,13 @@ function makeCanvasTexture(size, draw) {
 
 // 方形贴图（2D 广告牌，始终朝向摄像头）
 export function makeSquareTexture() {
+  // 纯白是不参与调色的乘法单位元（片元里与粒子色 vColor 相乘），不能换成主题色。
   return makeCanvasTexture(16, (ctx, s) => { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, s, s); });
 }
 
 // 选中描边用方框贴图（中心透明，露出粒子本色，形状与粒子一致）
 export function makeRingTexture() {
+  // 只用描边的 alpha 做遮罩（描边颜色由片元着色器给出），RGB 必须为纯白。
   return makeCanvasTexture(32, (ctx, s) => { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.strokeRect(1, 1, s - 2, s - 2); });
 }
 
@@ -343,9 +357,9 @@ export function rebuildAtlas() {
   pointsMaterial.uniforms.uMap.value = texAtlasTexture;
 }
 
-// 选中描边（方形边框，中心透明露出粒子本色）
+// 选中描边（方形边框，中心透明露出粒子本色）；描边色用 uniform 传入，随主题切换
 export const selectedMaterial = new THREE.ShaderMaterial({
-  uniforms: { uMap: { value: makeRingTexture() }, uOpacity: { value: 1.0 } },
+  uniforms: { uMap: { value: makeRingTexture() }, uOpacity: { value: 1.0 }, uOutline: { value: new THREE.Color(paletteNum('orange')) } },
   vertexShader: `
     attribute vec3 aSize;
     attribute vec3 aPosition;
@@ -374,10 +388,11 @@ export const selectedMaterial = new THREE.ShaderMaterial({
   fragmentShader: `
     uniform sampler2D uMap;
     uniform float uOpacity;
+    uniform vec3 uOutline;
     varying vec2 vUv;
     void main() {
       vec4 tex = texture2D(uMap, vUv);
-      gl_FragColor = vec4(1.0, 0.6, 0.25, 1.0) * tex.a * uOpacity;
+      gl_FragColor = vec4(uOutline, 1.0) * tex.a * uOpacity;
     }
   `,
   transparent: true,
@@ -418,8 +433,13 @@ export const GIZMO_ARROW_RENDER_ORDER = 52;
 
 // —— 旋转控制器（Blender 风格，世界朝向） ——
 // 三个轴的圆环用分段弧拼成，只显示「从相机能看到」的一半（渲染上像放了个球体，环是球面的可见部分）；
-// 外面的白色圆环绕视线方向旋转。
-export const AXIS_RING_COLORS = { X: 0xff5555, Y: 0x55ff55, Z: 0x5588ff };
+// 外面的视图环绕视线方向旋转。
+// 环/箭头/面移动器与轴语义色同源：用 getter 实时取色，主题切换后不留旧色。
+export const AXIS_RING_COLORS = {
+  get X() { return axisColorNum('X'); },
+  get Y() { return axisColorNum('Y'); },
+  get Z() { return axisColorNum('Z'); },
+};
 // 各轴环的环面法线 = 旋转轴方向（世界朝向）
 export const RING_NORMALS = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] };
 export const RING_SEGMENTS = 72;                       // 每环分段数（提高弧线精度）
@@ -451,10 +471,10 @@ export const gizmoRingSegDirs = {};                     // 各段中点方向（
     gizmoRingSegDirs[axis] = dirs;
   }
 })();
-// 外部白色视图环（绕视线方向旋转）
+// 外部视图环（绕视线方向旋转）
 export const gizmoViewRing = new THREE.Mesh(
   new THREE.TorusGeometry(0.62, 0.008, 10, 96),
-  new THREE.MeshBasicMaterial({ color: 0xe4e8f2, depthWrite: false, depthTest: false, transparent: true, side: THREE.DoubleSide })
+  new THREE.MeshBasicMaterial({ color: paletteNum('text'), depthWrite: false, depthTest: false, transparent: true, side: THREE.DoubleSide })
 );
 gizmoViewRing.renderOrder = GIZMO_RING_RENDER_ORDER - 1;
 gizmoViewRing.userData.view = true;
@@ -463,9 +483,9 @@ gizmoGroup.add(gizmoViewRing);
 // —— 面移动器：三轴之间的矩形，悬浮在该面上，始终正对相机（billboard） ——
 // 矩形固定朝向该面（法线沿该面正对的轴），颜色 = 该面正对的轴的颜色（如 XZ 面正对 Y 轴 → 绿色）
 export const GIZMO_FACE_DEFS = {
-  XY: { pos: [0.38, 0.38, 0], normal: [0, 0, 1], color: 0x5588ff },    // 正对 Z → 蓝，位于 XY 面（z=0）
-  XZ: { pos: [0.38, 0, 0.38], normal: [0, 1, 0], color: 0x55ff55 },    // 正对 Y → 绿，位于 XZ 面（y=0）
-  YZ: { pos: [0, 0.38, 0.38], normal: [1, 0, 0], color: 0xff5555 },    // 正对 X → 红，位于 YZ 面（x=0）
+  XY: { pos: [0.38, 0.38, 0], normal: [0, 0, 1], get color() { return axisColorNum('Z'); } },    // 正对 Z → 蓝，位于 XY 面（z=0）
+  XZ: { pos: [0.38, 0, 0.38], normal: [0, 1, 0], get color() { return axisColorNum('Y'); } },    // 正对 Y → 绿，位于 XZ 面（y=0）
+  YZ: { pos: [0, 0.38, 0.38], normal: [1, 0, 0], get color() { return axisColorNum('X'); } },    // 正对 X → 红，位于 YZ 面（x=0）
 };
 export const gizmoFaces = {};
 (function buildFacePlanes() {
@@ -483,10 +503,11 @@ export const gizmoFaces = {};
     // 描边（跟随 mesh 的变换）
     const edge = new THREE.LineSegments(
       new THREE.EdgesGeometry(geo),
-      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false })
+      new THREE.LineBasicMaterial({ color: paletteNum('onAccent'), transparent: true, opacity: 0.9, depthWrite: false, depthTest: false })
     );
     edge.renderOrder = GIZMO_FACE_RENDER_ORDER + 1;
     mesh.add(edge);
+    mesh.userData.edgeMat = edge.material; // 供 applySceneTheme 在切主题时重写描边色
     gizmoFaces[name] = mesh;
     gizmoGroup.add(mesh);
   }
@@ -494,7 +515,7 @@ export const gizmoFaces = {};
 // 移动控制器：柱身 + 锥头
 export const gizmoArrows = {};
 (function buildMoveArrows() {
-  const defs = { X: [1, 0, 0, 0xff5555], Y: [0, 1, 0, 0x55ff55], Z: [0, 0, 1, 0x5588ff] };
+  const defs = { X: [1, 0, 0, axisColorNum('X')], Y: [0, 1, 0, axisColorNum('Y')], Z: [0, 0, 1, axisColorNum('Z')] };
   const up = new THREE.Vector3(0, 1, 0);
   const shaftLen = 0.9, shaftR = 0.008, headH = 0.16, headR = 0.05;
   for (const [axis, [x, y, z, color]] of Object.entries(defs)) {
@@ -516,9 +537,10 @@ export const gizmoArrows = {};
 })();
 
 // 操作轴提示线：拖拽移动/旋转的某个轴时，在 gizmo 中心画一条高亮轴线（与移动线同粗）
+// 显示前 gizmo.js 会写入轴高亮色，这里的初值只取中性前景色。
 export const gizmoAxisHint = new THREE.Mesh(
   new THREE.CylinderGeometry(0.008, 0.008, 100.0, 6, 1, true), // 无限长（双向 ±50，乘 gizmo scale 后远超屏幕）
-  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false, depthTest: false })
+  new THREE.MeshBasicMaterial({ color: paletteNum('text'), transparent: true, opacity: 0.95, depthWrite: false, depthTest: false })
 );
 gizmoAxisHint.renderOrder = GIZMO_ARROW_RENDER_ORDER + 1;
 gizmoAxisHint.visible = false;
@@ -533,9 +555,9 @@ export function setPlanePulse(v) { planePulse = v; }
 // —— 摄像机可视化（Blender 风格线框：机身 + 顶部把手 + 视锥线） ——
 // 每个用户新建的摄像机一个 widget，局部坐标「前向 = -Z」（与 THREE 相机一致），姿态由 render.js 的
 // updateCameraWidgets 按 cameraPoseAt 每帧写入；视锥张角随 fov 变化，远端取景框随 fov/视口宽高比变化。
-// 普通青色，当前激活的摄像机橙色高亮。
-export const CAM_WIDGET_COLOR = 0x63c9a1;        // 普通摄像机线框
-export const CAM_WIDGET_ACTIVE_COLOR = 0xff9940; // 激活摄像机高亮（与选中粒子描边橙一致）
+// 普通青色，当前激活的摄像机橙色高亮（切主题时由 applySceneTheme 重写）。
+export let CAM_WIDGET_COLOR = paletteNum('camWidget');             // 普通摄像机线框
+export let CAM_WIDGET_ACTIVE_COLOR = paletteNum('camWidgetActive'); // 激活摄像机高亮（与选中粒子描边橙同色系）
 
 export const cameraWidgets = new THREE.Group();
 scene.add(cameraWidgets);

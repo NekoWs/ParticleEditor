@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { state, DEFAULT_CAMERA_ID } from '../core/constants.js';
 import { camera, renderer, controls, grid, worldAxes, setWorldAxisVisible, camTransition, setCamTransition } from '../scene/scene.js';
+import { palette, paletteHex, paletteRgba } from '../core/palette.js';
 export const gizmoCanvas = document.getElementById('axis-gizmo');
 export const gizmoCtx = gizmoCanvas.getContext('2d');
 
@@ -27,14 +28,15 @@ export const AXIS_DIRS = {
   Z: new THREE.Vector3(0, 0, 1),
 };
 
-// 六轴球：正轴实心（红X/绿Y/蓝Z），负轴填充半透明 + 描边（同轴色）
+// 六轴球：正轴实心（红X/绿Y/蓝Z），负轴填充半透明 + 描边（同轴色）。
+// color 用 getter 实时读调色板，主题切换后不留旧色。
 export const AXIS_DEFS = [
-  { key: '+X', axis: 'X', dir: new THREE.Vector3(1, 0, 0), color: '#ff5555', sign: +1 },
-  { key: '-X', axis: 'X', dir: new THREE.Vector3(-1, 0, 0), color: '#ff5555', sign: -1 },
-  { key: '+Y', axis: 'Y', dir: new THREE.Vector3(0, 1, 0), color: '#55ff55', sign: +1 },
-  { key: '-Y', axis: 'Y', dir: new THREE.Vector3(0, -1, 0), color: '#55ff55', sign: -1 },
-  { key: '+Z', axis: 'Z', dir: new THREE.Vector3(0, 0, 1), color: '#5588ff', sign: +1 },
-  { key: '-Z', axis: 'Z', dir: new THREE.Vector3(0, 0, -1), color: '#5588ff', sign: -1 },
+  { key: '+X', axis: 'X', dir: new THREE.Vector3(1, 0, 0), get color() { return paletteHex('axisX'); }, sign: +1 },
+  { key: '-X', axis: 'X', dir: new THREE.Vector3(-1, 0, 0), get color() { return paletteHex('axisX'); }, sign: -1 },
+  { key: '+Y', axis: 'Y', dir: new THREE.Vector3(0, 1, 0), get color() { return paletteHex('axisY'); }, sign: +1 },
+  { key: '-Y', axis: 'Y', dir: new THREE.Vector3(0, -1, 0), get color() { return paletteHex('axisY'); }, sign: -1 },
+  { key: '+Z', axis: 'Z', dir: new THREE.Vector3(0, 0, 1), get color() { return paletteHex('axisZ'); }, sign: +1 },
+  { key: '-Z', axis: 'Z', dir: new THREE.Vector3(0, 0, -1), get color() { return paletteHex('axisZ'); }, sign: -1 },
 ];
 
 export let gizmoHovering = false;   // 鼠标是否悬停在 gizmo 上（决定白圆）
@@ -88,9 +90,9 @@ export function drawAxisGizmo() {
   const cx = GIZMO_CENTER, cy = GIZMO_CENTER;
   c.clearRect(0, 0, GIZMO_SIZE, GIZMO_SIZE);
 
-  // 悬停白圆（覆盖 gizmo，底层）
+  // 悬停高亮圆（覆盖 gizmo，底层）：前景色半透明，两种主题下都与球面形成对比
   if (gizmoHovering) {
-    c.fillStyle = 'rgba(255,255,255,' + HOVER_ALPHA + ')';
+    c.fillStyle = paletteRgba('text', HOVER_ALPHA);
     c.beginPath(); c.arc(cx, cy, SPHERE_R + BALL_R, 0, PI2); c.fill();
   }
 
@@ -128,7 +130,7 @@ export function drawAxisBall(def, p) {
     c.fillStyle = def.color;
     c.beginPath(); c.arc(p.x, p.y, r, 0, PI2); c.fill();
     c.lineWidth = 1.5;
-    c.strokeStyle = 'rgba(0,0,0,0.35)';
+    c.strokeStyle = paletteRgba('bg', 0.35); // 底色描边：把轴球与视口背景分开
     c.stroke();
   } else {
     // 负轴球：填充半透明轴色 + 不透明描边
@@ -147,14 +149,14 @@ export function drawAxisLabel(def, p) {
   const base = depthAlpha(p.z);
   const isSnap = snappedAxis === def.key;
   if (def.sign > 0) {
-    // 正轴球：默认黑字，吸附变白（文字在球内）
+    // 正轴球用轴色填充：平时压深色字，吸附时球面提亮改用白字
     c.globalAlpha = base;
-    c.fillStyle = isSnap ? '#ffffff' : '#0c0e12';
+    c.fillStyle = isSnap ? palette('onAccent') : palette('ink');
     c.fillText(def.axis, p.x, p.y + 0.5);
   } else if (isSnap) {
-    // 负轴球：吸附时在球内显示白色 -X/-Y/-Z
+    // 负轴球：吸附时在球内显示 -X/-Y/-Z
     c.globalAlpha = base;
-    c.fillStyle = '#ffffff';
+    c.fillStyle = palette('onAccent');
     c.fillText('-' + def.axis, p.x, p.y + 0.5);
   }
 }

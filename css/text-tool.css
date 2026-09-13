@@ -1,4 +1,5 @@
-/* 文字工具：内置像素字体（SIL OFL，见 fonts/OFL-PressStart2P.txt）与样式编辑弹窗 */
+/* 文字工具：内置像素字体注册，以及时间轴文字/音频行与属性面板文字样式区的样式。
+   属性行高与字号统一走 --row-h / --row-fs，随 Ctrl+滚轮缩放。 */
 
 @font-face {
   font-family: 'Press Start 2P';
@@ -8,88 +9,88 @@
   font-display: swap;
 }
 
-/* 时间轴文字对象行 */
-.tt-text .tt-label { color: #d98ecb; }
+/* —— 时间轴左侧标签轨：文字 / 音频对象行 —— */
+.tt-text .tt-label { color: var(--bar-text); }
+.tt-audio .tt-label { color: var(--bar-audio); }
 
-/* 时间轴音频资产行 */
-.tt-audio .tt-label { color: #e0a15b; }
-.tt-audio-icon { flex: 0 0 auto; font-size: 11px; line-height: 1; margin-right: 2px; color: #e0a15b; }
-.tt-text-icon {
-  flex: 0 0 auto; font-size: 11px; font-weight: 700; line-height: 1;
-  margin-right: 2px; color: #d98ecb;
-}
+/* —— 文字样式区（属性面板）——
+   文本 / 字体 / 字号 / 粗细 / 斜体 / 颜色 / 描边 / 对齐 / 行距 / 字间距。
+   行外壳用 layout.css 的 .row / #prop-panel .row，这里补齐 section 与专用控件。 */
+#prop-panel { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-1) 0; }
+#prop-panel .hint { padding: var(--sp-4); color: var(--muted); font-size: var(--fs-md); }
 
-/* 文字样式编辑弹窗 */
-.text-form {
-  display: flex; flex-direction: column; gap: 6px;
-  min-width: 340px; max-width: 420px;
+.pp-section {
+  display: flex; flex-direction: column; gap: var(--sp-2);
+  margin-top: var(--sp-3); padding-top: var(--sp-2);
+  border-top: 1px solid var(--border-soft);
 }
-.text-form-row {
-  display: flex; align-items: center; gap: 8px; justify-content: space-between;
+.pp-section-head {
+  margin-bottom: var(--sp-1); color: var(--muted); font-size: var(--fs-sm); font-weight: var(--fw-strong);
 }
-.text-form-row > span { flex: 0 0 84px; color: var(--text); font-size: 13px; }
-.text-form-input {
-  flex: 1 1 auto; min-width: 0;
-  background: var(--panel-3); border: 1px solid var(--border); color: var(--text);
-  border-radius: 6px; padding: 5px 8px; font-size: 13px;
-}
-.text-form-input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
-.text-form-input:disabled { opacity: 0.45; }
-.text-form-textarea { min-height: 52px; resize: vertical; }
-.text-form-check { flex: 0 0 auto; width: 15px; height: 15px; accent-color: var(--accent); }
-
-/* 动态属性面板（prop-panel.js）：轨道菱形 + 属性行 */
-#prop-panel { display: flex; flex-direction: column; gap: 2px; padding: 2px 0; }
-#prop-panel .hint { color: var(--muted); font-size: 13px; padding: 8px; }
-.pp-section { border-top: 1px solid var(--border-soft); margin-top: 6px; padding-top: 4px; display: flex; flex-direction: column; gap: 4px; }
-.pp-section-head { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 2px; }
 .pp-textarea {
-  width: 100%; min-height: 56px; resize: vertical;
-  background: var(--panel-3); border: 1px solid var(--border); color: var(--text);
-  border-radius: 6px; padding: 6px 8px; font-size: 13px; box-sizing: border-box;
+  width: 100%; min-height: 56px; /* 56px：多行文本的三行最小可视高度，无对应令牌 */
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text); font-family: var(--font-ui); font-size: var(--row-fs); line-height: var(--lh);
+  resize: vertical;
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
-.pp-textarea:focus { border-color: var(--accent); outline: none; }
-.prow { display: flex; flex-direction: column; gap: 2px; padding: 1px 0; }
-.prow-head { display: flex; align-items: center; gap: 6px; }
-.prow-label { flex: 0 0 auto; color: var(--text); font-size: 12px; }
-.prow .vec3 { display: flex; gap: 4px; padding-left: 18px; }
+.pp-textarea:focus { border-color: var(--accent); outline: none; box-shadow: var(--focus-ring); }
+.pp-textarea:disabled { opacity: 0.45; }
+
+/* —— 轨道属性行（菱形 + 标签 + 数值/颜色） —— */
+.prow { display: flex; flex-direction: column; gap: var(--sp-1); padding: 1px 0; }
+.prow-head { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--row-h); }
+.prow-label { flex: 0 0 auto; color: var(--text); font-size: var(--row-fs); }
+.prow .vec3 { display: flex; gap: var(--sp-2); padding-left: 18px; /* 18px：与菱形图标列对齐的缩进 */ }
 .prow .vec3-seg input {
-  width: 100%; min-width: 0;
-  background: var(--panel-3); border: 1px solid var(--border); color: var(--text);
-  border-radius: 4px; padding: 3px 5px; font-size: 12px; box-sizing: border-box;
+  width: 100%; min-width: 0; height: calc(var(--row-h) - 8px); padding: 0 var(--sp-2);
+  background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text); font-size: var(--row-fs);
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
-.prow .vec3-seg input:focus { border-color: var(--accent); outline: none; }
+.prow .vec3-seg input:focus { border-color: var(--accent); outline: none; box-shadow: var(--focus-ring); }
 .prow .vec3-seg input:disabled { opacity: 0.4; }
+.prow-color { display: flex; align-items: center; gap: var(--sp-3); padding-left: 18px; /* 18px：与菱形图标列对齐的缩进 */ }
+.prow-color input.pp-color {
+  flex: 1 1 auto; min-width: 0; height: var(--h-input-sm); padding: 0 var(--sp-3);
+  background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text); font-family: var(--font-mono); font-size: var(--fs-sm);
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+}
+.prow-color input.pp-color:focus { border-color: var(--accent); outline: none; box-shadow: var(--focus-ring); }
+.prow-color input.pp-color:disabled { opacity: 0.45; }
+
+/* 轨道开关菱形与自转/公转空间按钮 */
 .pp-diamond {
-  flex: 0 0 auto; width: 16px; height: 16px; padding: 0; line-height: 1;
-  border: none; background: none; cursor: pointer;
-  color: var(--muted); font-size: 12px; opacity: 0.7;
+  flex: 0 0 auto; width: 16px; height: 16px; padding: 0;
+  background: none; border: none; color: var(--muted); font-size: var(--fs-sm); line-height: 1;
+  opacity: 0.7; cursor: pointer;
+  transition: color var(--dur-2) var(--ease), opacity var(--dur-2) var(--ease);
 }
 .pp-diamond:hover { opacity: 1; }
-.pp-diamond.on { color: var(--accent); opacity: 1; text-shadow: 0 0 4px var(--accent); }
+.pp-diamond.on { color: var(--accent); opacity: 1; text-shadow: 0 0 4px currentColor; }
 .pp-space {
-  flex: 0 0 auto; width: 20px; height: 17px; padding: 0; line-height: 1;
-  border: 1px solid var(--border); background: var(--panel-3); color: var(--text);
-  border-radius: 4px; font-size: 10px; cursor: pointer;
+  flex: 0 0 auto; width: 20px; height: 17px; padding: 0;
+  background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text); font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1;
+  cursor: pointer;
+  transition: border-color var(--dur-2) var(--ease);
 }
 .pp-space:hover { border-color: var(--accent); }
-.prow-color { display: flex; gap: 6px; align-items: center; padding-left: 18px; }
-.prow-color input.pp-color {
-  flex: 1 1 auto; min-width: 0; height: 22px;
-  background: var(--panel-3); border: 1px solid var(--border); color: var(--text);
-  border-radius: 4px; padding: 3px 6px; font-size: 12px;
+
+/* #prop-panel 内的 .row 由 layout.css 排布，这里只管行内控件的尺寸 */
+#prop-panel .row input.pp-num,
+#prop-panel .row select {
+  min-width: 0; height: calc(var(--row-h) - 8px); padding: 0 var(--sp-3);
+  background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text); font-size: var(--row-fs);
 }
-.prow-color input.pp-color:focus { border-color: var(--accent); outline: none; }
-#prop-panel .row { display: flex; align-items: center; gap: 8px; }
-#prop-panel .row > span:first-child { flex: 0 0 72px; color: var(--text); font-size: 12px; }
-#prop-panel .row.chk { gap: 6px; }
-#prop-panel .row.chk > span { flex: 0 0 auto; }
-#prop-panel .row input.pp-num, #prop-panel .row select {
-  background: var(--panel-3); border: 1px solid var(--border); color: var(--text);
-  border-radius: 4px; padding: 3px 6px; font-size: 12px; min-width: 0;
-}
-#prop-panel .row input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--accent); }
+#prop-panel .row input[type="checkbox"] { flex: none; width: 15px; height: 15px; accent-color: var(--accent); }
 #prop-panel .row input[type="range"] { flex: 1 1 auto; }
+/* 色块统一 24×24 点击目标（覆盖 layout.css 里按行高缩放的 .color-swatch） */
 #prop-panel .color-swatch {
-  width: 20px; height: 20px; border: 1px solid var(--border); border-radius: 4px; cursor: pointer;
+  flex: none; width: 24px; height: 24px; padding: 0;
+  border: 1px solid var(--border); border-radius: var(--r-sm); cursor: pointer;
 }
+#prop-panel .color-swatch:hover { border-color: var(--accent); }

@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { t } from '../core/i18n.js';
 import { state, FUNCTION_PRESETS, PRESET_PREVIEW_OVERRIDES, PARTICLE_SIZE_FACTOR } from '../core/constants.js';
 import { LANGS } from '../core/langs.js';
-import { cssVar } from '../core/theme.js';
+import { palette, paletteNum, onPaletteChange } from '../core/palette.js';
 import { pointsMaterial, makeParticleQuadGeometry, writePreviewPoint, camera, controls } from '../scene/scene.js';
 import { applyPreset, evaluateFxFrame } from '../core/generators.js';
 import { invalidateMaxMsCache } from '../core/animation.js';
@@ -16,11 +16,6 @@ const PREVIEW_SIZE = 256;
 
 const previewCache = new Map();
 let welcomeEl = null;
-
-function themeHex(name, fallback) {
-  const c = cssVar(name, fallback).replace('#', '');
-  return parseInt(c, 16);
-}
 
 // 与主场景地面网格同款：跳过 x=0 / z=0 中心线（由彩色轴线承担），网格颜色跟随主题。
 function makePreviewGrid() {
@@ -35,18 +30,18 @@ function makePreviewGrid() {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-  const mat = new THREE.LineBasicMaterial({ color: themeHex('--grid-color', '#2c3342'), transparent: true, opacity: 0.9 });
+  const mat = new THREE.LineBasicMaterial({ color: paletteNum('gridColor'), transparent: true, opacity: 0.9 });
   group.add(new THREE.LineSegments(geo, mat));
 
   // 离屏场景没有世界轴，补上 x=0 / z=0 中心线：X 红、Z 蓝，与编辑器世界轴配色一致。
   const xGeo = new THREE.BufferGeometry().setFromPoints([
     new THREE.Vector3(-half, 0, 0), new THREE.Vector3(half, 0, 0),
   ]);
-  group.add(new THREE.Line(xGeo, new THREE.LineBasicMaterial({ color: 0xff5555 })));
+  group.add(new THREE.Line(xGeo, new THREE.LineBasicMaterial({ color: paletteNum('axisX') })));
   const zGeo = new THREE.BufferGeometry().setFromPoints([
     new THREE.Vector3(0, 0, -half), new THREE.Vector3(0, 0, half),
   ]);
-  group.add(new THREE.Line(zGeo, new THREE.LineBasicMaterial({ color: 0x5588ff })));
+  group.add(new THREE.Line(zGeo, new THREE.LineBasicMaterial({ color: paletteNum('axisZ') })));
   return group;
 }
 
@@ -58,12 +53,26 @@ function ensureOffscreen() {
     preserveDrawingBuffer: true,
     antialias: true,
   });
-  offRenderer.setClearColor(themeHex('--stage-clear', '#14161c'), 1);
+  offRenderer.setClearColor(paletteNum('stageClear'), 1);
   offScene = new THREE.Scene();
   offScene.add(makePreviewGrid());
   offCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
   offMaterial = pointsMaterial.clone(); // 预设无贴图，纯色分支即可；复用一个材质避免每张图 clone/dispose
 }
+
+// 主题切换：缓存的预览图与离屏场景都带着旧配色，整体丢弃，下次预览时按新配色重建。
+onPaletteChange(() => {
+  previewCache.clear();
+  if (offScene) {
+    offScene.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+  }
+  if (offMaterial) offMaterial.dispose();
+  if (offRenderer) offRenderer.dispose();
+  offRenderer = null; offScene = null; offCamera = null; offMaterial = null;
+});
 
 function setZeroUV(geo, n) {
   geo.setAttribute('aUV', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
@@ -115,9 +124,9 @@ function renderBlankPreview() {
   const c = document.createElement('canvas');
   c.width = c.height = PREVIEW_SIZE;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = cssVar('--stage-clear', '#14161c');
+  ctx.fillStyle = palette('stageClear');
   ctx.fillRect(0, 0, PREVIEW_SIZE, PREVIEW_SIZE);
-  ctx.fillStyle = cssVar('--muted', '#8e98ac');
+  ctx.fillStyle = palette('muted');
   ctx.font = '600 20px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

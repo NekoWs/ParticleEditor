@@ -10,7 +10,7 @@ import { state, getFunction, PARTICLE_SIZE_FACTOR } from '../core/constants.js';
 import { pointsMaterial, makeParticleQuadGeometry, writePreviewPoint } from '../scene/scene.js';
 import { evaluateFxFrame, rebuildFunctionObject } from '../core/generators.js';
 import { invalidateMaxMsCache, maxMs } from '../core/animation.js';
-import { cssVar } from '../core/theme.js';
+import { palette, paletteNum } from '../core/palette.js';
 import { rgbaToHex, hexToRgba, rgbaGradientCss } from './ui.js';
 import { openColorPicker, closeColorPicker, colorPickerOpen } from './color-picker.js';
 import { customSelect, refreshCustomSelect } from './select.js';
@@ -23,11 +23,6 @@ import { createAngleControl, closeAngleDial, angleDialOpen } from './angle-dial.
 
 const SZF = PARTICLE_SIZE_FACTOR;
 let current = null; // 单例窗口
-
-function themeHex(name, fallback) {
-  const c = cssVar(name, fallback).replace('#', '');
-  return parseInt(c, 16);
-}
 
 function cloneFx(fx, source) {
   return {
@@ -393,7 +388,7 @@ export function openPresetWindow(fxId, presetId) {
   // —— 预览场景 ——
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setClearColor(themeHex('--stage-clear', '#14161c'), 1);
+  renderer.setClearColor(paletteNum('stageClear'), 1);
 
   const scene = new THREE.Scene();
   const gridHalf = 500;
@@ -406,8 +401,12 @@ export function openPresetWindow(fxId, presetId) {
   }
   const gridGeo = new THREE.BufferGeometry();
   gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(gridPts, 3));
-  scene.add(new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({ color: themeHex('--grid-color', '#2c3342'), transparent: true, opacity: 0.9 })));
-  const axisDefs = [[new THREE.Vector3(1, 0, 0), 0xff5555], [new THREE.Vector3(0, 1, 0), 0x55ff55], [new THREE.Vector3(0, 0, 1), 0x5588ff]];
+  scene.add(new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({ color: paletteNum('gridColor'), transparent: true, opacity: 0.9 })));
+  const axisDefs = [
+    [new THREE.Vector3(1, 0, 0), paletteNum('axisX')],
+    [new THREE.Vector3(0, 1, 0), paletteNum('axisY')],
+    [new THREE.Vector3(0, 0, 1), paletteNum('axisZ')],
+  ];
   for (const [dir, color] of axisDefs) {
     const g = new THREE.BufferGeometry().setFromPoints([
       dir.clone().multiplyScalar(-gridHalf), dir.clone().multiplyScalar(gridHalf),
@@ -578,12 +577,10 @@ export function openPresetWindow(fxId, presetId) {
     ctx.clearRect(0, 0, w, h);
     const cy = h / 2;
     const bh = 4;
-    let accent = '#5b9dff', track = '#29303c', tick = '#3a4250';
-    try {
-      accent = cssVar('--accent', '#5b9dff').trim() || accent;
-      track = cssVar('--panel-3', '#29303c').trim() || track;
-      tick = cssVar('--border-soft', '#3a4250').trim() || tick;
-    } catch (e) { /* 用默认 */ }
+    // 进度条配色统一取自调色板（轨道用输入面、刻度用弱边框）
+    const accent = palette('accent');
+    const track = palette('panel3');
+    const tick = palette('borderSoft');
     // 轨道
     ctx.fillStyle = track;
     ctx.beginPath();
@@ -608,8 +605,8 @@ export function openPresetWindow(fxId, presetId) {
     ctx.beginPath();
     ctx.roundRect(0, cy - bh / 2, Math.max(bh, px), bh, 2);
     ctx.fill();
-    // 播放头
-    ctx.fillStyle = '#ffffff';
+    // 播放头：横跨轨道与进度填充，用前景色保证两套主题下都清晰
+    ctx.fillStyle = palette('playhead');
     ctx.fillRect(px - 1, cy - 6, 2, 12);
   }
   const seekObs = new ResizeObserver(drawSeek);

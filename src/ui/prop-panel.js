@@ -11,11 +11,17 @@ import { currentSelected, selectedGroupName } from '../interaction/interaction.j
 import { targetComponentValue } from './tree.js';
 import { modalConfirm, rgbaToHex, hexToRgba } from './ui.js';
 import { openColorPicker } from './color-picker.js';
+import { palette } from '../core/palette.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '../core/edit.js';
 import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../core/text-objects.js';
 
 const FONT_CUSTOM = '__custom__';
+
+// 半透明色块底衬：与 .checker-bg 同一组令牌（色板覆盖其上时用）
+function checkerBg() {
+  return `repeating-conic-gradient(${palette('checkerA')} 0 25%, ${palette('checkerB')} 0 50%) 0 0 / 10px 10px`;
+}
 
 function el(tag, cls) {
   const node = document.createElement(tag);
@@ -196,8 +202,8 @@ function colorRow(body, kind, key, title, onColor) {
   const updSwatch = () => {
     const rgba = hexToRgba(inp.value);
     sw.style.background = rgba
-      ? 'linear-gradient(' + rgbaToHex(...rgba) + ', ' + rgbaToHex(...rgba) + '), repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px'
-      : 'repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px';
+      ? 'linear-gradient(' + rgbaToHex(...rgba) + ', ' + rgbaToHex(...rgba) + '), ' + checkerBg()
+      : checkerBg();
   };
   inp.addEventListener('input', () => { beginContinuous(); onColor(hexToRgba(inp.value)); updSwatch(); });
   inp.addEventListener('change', () => { endContinuous(); updSwatch(); });
@@ -498,8 +504,8 @@ function buildTextSection(body, tx) {
   const updColSw = () => {
     const rgba = hexToRgba(colInp.value);
     colSw.style.background = rgba
-      ? 'linear-gradient(' + rgbaToHex(...rgba) + ', ' + rgbaToHex(...rgba) + '), repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px'
-      : 'repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px';
+      ? 'linear-gradient(' + rgbaToHex(...rgba) + ', ' + rgbaToHex(...rgba) + '), ' + checkerBg()
+      : checkerBg();
   };
   colInp.addEventListener('input', () => { const rgba = hexToRgba(colInp.value); if (rgba) textStyleApply(tx, { color: rgba }); updColSw(); });
   colInp.addEventListener('change', () => { textStyleEnd(); updColSw(); });
@@ -753,8 +759,8 @@ function updatePropPanelValues(panel) {
     if (colSw && (!colInp || document.activeElement !== colInp)) {
       const rgba = hexToRgba(colInp ? colInp.value : rgbaToHex(tx.color[0], tx.color[1], tx.color[2], tx.color[3]));
       colSw.style.background = rgba
-        ? 'linear-gradient(' + rgbaToHex(rgba[0], rgba[1], rgba[2], rgba[3]) + ', ' + rgbaToHex(rgba[0], rgba[1], rgba[2], rgba[3]) + '), repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px'
-        : 'repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px';
+        ? 'linear-gradient(' + rgbaToHex(rgba[0], rgba[1], rgba[2], rgba[3]) + ', ' + rgbaToHex(rgba[0], rgba[1], rgba[2], rgba[3]) + '), ' + checkerBg()
+        : checkerBg();
     }
     // W/L 空间按钮回显
     panel.querySelectorAll('.pp-space').forEach(b => {

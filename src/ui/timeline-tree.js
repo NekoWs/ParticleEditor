@@ -23,15 +23,13 @@ import { refreshFunctionPanel, refreshPropPanel, commitFunctionRebuild } from '.
 import { camTrackId } from '../core/cameras.js';
 import { refreshCameraTabs } from '../main.js';
 import { updateGizmo } from '../interaction/gizmo.js';
+import { getRowH } from './row-scale.js';
 
-export let TL_TREE_ROW_H = 22;
-// 触屏设备使用更高的行，保证 44px 左右的触控目标；桌面保持紧凑。
+// 行高由 ui/row-scale.js 统一管理（Ctrl+滚轮缩放；桌面默认 28，触屏默认 32），
+// 标签轨与右侧 lane 画布共用同一个值，避免两边错位。
+export let TL_TREE_ROW_H = getRowH();
 export function updateTLTreeRowH() {
-  try {
-    TL_TREE_ROW_H = (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ? 32 : 22;
-  } catch (e) {
-    TL_TREE_ROW_H = 22;
-  }
+  TL_TREE_ROW_H = getRowH();
 }
 export const tlTreeState = { expanded: new Set() };
 let tlTreeAnchor = null; // Shift 连续选择锚点（粒子 id 或组名/函数对象 key）
