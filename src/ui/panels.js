@@ -2,23 +2,18 @@
 // 底部播放进度标尺与 scrub 自动平移、函数对象属性面板与变量关键帧编辑。
 
 
-import { t, tf, LANG } from '../core/i18n.js';
+import { t } from '../core/i18n.js';
 import { cssColor } from '../core/theme.js';
 import { localizeScriptError } from '../core/script-error-i18n.js';
-import { state, getFunction, isDerivedParticle, propComps, COMP_LABELS, COMP_INDEX, isPropEnabled, setPropEnabled, enabledPropsOf } from '../core/constants.js';
-import { currentVisual, rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints, invalidateMaxMsCache, maxMs, trackValueAt, findTrackByPr } from '../core/animation.js';
-import { currentSelected, selectedGroupName } from '../interaction/interaction.js';
-import { targetComponentValue, ownerCurrentCentroid } from './tree.js';
-import { modalAlert, modalConfirm, rgbToHex, hexToRgb, rgbaToHex, hexToRgba } from './ui.js';
-import { openColorPicker } from './color-picker.js';
+import { state, getFunction } from '../core/constants.js';
+import { modalAlert, rgbToHex, hexToRgb } from './ui.js';
+import { pushUndo } from '../state/undo.js';
 import { varKfValue } from '../core/easing.js';
 import { rebuildFunctionObject } from '../core/generators.js';
 import { openBlockDrawer } from './blocks-ui.js';
 import { createScriptEditor } from './script-editor.js';
-import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 import { r3 } from '../io/io.js';
-import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '../core/edit.js';
-import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../core/text-objects.js';
+import { fitCanvasDpr } from './canvas-fit.js';
 // 动态属性面板（菱形启用轨道 / 按选中对象渲染）由 prop-panel.js 提供。
 export { updatePropPanel, refreshPropPanel } from './prop-panel.js';
 export { rgbToHex, hexToRgb };
@@ -44,11 +39,8 @@ export function updateLoopIndicator() {
 export function drawTimeline() {
   const canvas = document.getElementById('timeline');
   if (!canvas) return;
-  const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
-  canvas.width = w * dpr; canvas.height = h * dpr;
   const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const { w, h } = fitCanvasDpr(canvas, ctx);
   ctx.clearRect(0, 0, w, h);
   const pxPerMs = TL_PX_PER_MS;
   const viewEnd = timelineViewStart + w / pxPerMs;
@@ -164,7 +156,7 @@ export function refreshFunctionPanel() {
   const fx = getFunction(state.selectedFunction);
   if (!fx) { box.innerHTML = '<p class="hint">' + t('fx.noSelection') + '</p>'; return; }
   box.innerHTML = '';
-  box.appendChild(buildFunctionPanel(fx));
+  box.appendChild(/** @type {Node} */ (buildFunctionPanel(fx)));
 }
 
 export function commitFunctionRebuild(fx, opts) {
@@ -172,52 +164,12 @@ export function commitFunctionRebuild(fx, opts) {
     rebuildFunctionObject(fx);
   } catch (e) {
     fx._error = e.message;
-    if (!(opts && opts.silent)) modalAlert(t('fx.exprError'), localizeScriptError(e.message));
+    if (!(opts && opts.silent)) void modalAlert(t('fx.exprError'), localizeScriptError(e.message));
   }
   refreshFxTerminal(fx);
 }
 
-// 函数面板的代码块（setup/process/funcs）：标题 + CodeMirror 编辑器，
-// 首次编辑推撤销、实时写回 fx[field]、失焦时重建函数对象。
-function buildCodeBlock(fx, codeBody, field, labelKey, rows) {
-  const group = document.createElement('label');
-  group.className = 'fx-code-group';
-  const label = document.createElement('span');
-  label.className = 'fx-code-headline';
-  label.textContent = t(labelKey);
-  group.appendChild(label);
-
-  const container = document.createElement('div');
-  container.className = 'fx-code';
-  group.appendChild(container);
-
-  let editing = false;
-  const view = createScriptEditor(container, {
-    fx,
-    field,
-    rows,
-    onChange: (value) => {
-      if (!editing) { editing = true; pushUndo(); }
-      fx[field] = value;
-    },
-  });
-
-  // 点击代码组任意位置（含 .fx-code 下方空白）都进入编辑。
-  group.addEventListener('mousedown', (event) => {
-    const target = event.target;
-    if (target instanceof Element && target.closest('.cm-content')) return;
-    event.preventDefault();
-    view.focus();
-  });
-
-  container.addEventListener('focusout', () => {
-    if (!editing) return;
-    editing = false;
-    commitFunctionRebuild(fx);
-  });
-
-  codeBody.appendChild(group);
-}
+// 函数面板：中心点/时长/随机种子/帧级同步 + 完整源码编辑器 + 快速数学开关。
 
 export function buildFunctionPanel(fx) {
   const wrap = document.createElement('div');
@@ -267,7 +219,7 @@ export function buildFunctionPanel(fx) {
   seedLabel.textContent = t('fx.seed');
   seedRow.appendChild(seedLabel);
   const seedIn = document.createElement('input');
-  seedIn.type = 'number'; seedIn.step = '1'; seedIn.value = fx.seed | 0;
+  seedIn.type = 'number'; seedIn.step = '1'; seedIn.value = String(fx.seed | 0);
   seedIn.onchange = () => { pushUndo(); fx.seed = parseInt(seedIn.value) || 0; commitFunctionRebuild(fx); };
   seedRow.appendChild(seedIn);
   wrap.appendChild(seedRow);
@@ -327,7 +279,7 @@ export function buildFunctionPanel(fx) {
   codeBody.appendChild(terminal);
 
   let editing = false;
-  const view = createScriptEditor(sourceContainer, {
+  createScriptEditor(sourceContainer, {
     fx,
     rows: 12,
     onChange: (value) => {

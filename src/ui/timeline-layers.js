@@ -15,6 +15,7 @@ import { applyTimeChange, syncPlayButton } from '../main.js';
 import { pushUndo } from '../state/undo.js';
 import { refreshTimelineTree, tlTreeFlatRows, TL_TREE_ROW_H } from './timeline-tree.js';
 import { openKeyframeEditor, openVarKeyframeEditor, removeVarKeyframe, showContextMenu, drawDiamond } from './tree.js';
+import { fitCanvasDpr } from './canvas-fit.js';
 
 export const tlLayerState = { scroll: 0, drag: null, hit: [], selectedKf: null };
 const TL_KF_HIT_PX = 6;
@@ -224,11 +225,8 @@ export function drawTimelineLayers() {
   const tree = document.getElementById('tl-tree');
   if (tree) tlLayerState.scroll = tree.scrollTop || 0;
 
-  const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
-  canvas.width = w * dpr; canvas.height = h * dpr;
   const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const { w, h } = fitCanvasDpr(canvas, ctx);
   ctx.fillStyle = cssColor('--lane-bg', '#181b22');
   ctx.fillRect(0, 0, w, h);
 
