@@ -5,10 +5,9 @@
 import { t, applyI18nDom, setLanguage } from './core/i18n.js';
 import { setTheme, getTheme, applyThemeDom } from './core/theme.js';
 import { hasCoarsePointer } from './core/device.js';
-import { state, FUNCTION_PRESETS, getParticle, getFunction, isDerivedParticle, updateTopbarTitle, clearObjectState } from './core/constants.js';
+import { state, FUNCTION_PRESETS, updateTopbarTitle, clearObjectState } from './core/constants.js';
 import { setShiftHeld } from './interaction/input-state.js';
-import { showAboutModal, hexToRgba, rgbaToHex } from './ui/ui.js';
-import { openColorPicker } from './ui/color-picker.js';
+import { showAboutModal, hexToRgba, rgbaGradientCss } from './ui/ui.js';
 import { easeInOut } from './core/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
 import { customSelect, refreshCustomSelect } from './ui/select.js';
@@ -16,13 +15,13 @@ import { viewport, renderer, camera, controls, scene, pointsMaterial, camTransit
 import { rebuildPoints, rebuildPointsTime, maxMs, updateAnimatedUV, updateCameraWidgets } from './core/animation.js';
 import { editSelectionUniform, editSelectionRotationUniform } from './core/edit.js';
 import { pushUndo, undo, redo, beginContinuous, endContinuous } from './state/undo.js';
-import { currentSelected, selectedGroupName, deleteSelected, selectAll } from './interaction/interaction.js';
+import { deleteSelected, selectAll } from './interaction/interaction.js';
 import { createGroup } from './ui/tree.js';
 import { createFunctionObject } from './core/generators.js';
-import { syncFunctionVarValues, drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel } from './ui/panels.js';
-import { drawTimelineLayers, tlInitLayerEvents, refreshAllPanelsLight } from './ui/timeline-layers.js';
+import { syncFunctionVarValues, drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel, refreshPropPanel } from './ui/panels.js';
+import { drawTimelineLayers, tlInitLayerEvents } from './ui/timeline-layers.js';
 import { initTimelineTree, refreshTimelineTree, tlTreeState } from './ui/timeline-tree.js';
-import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshTexturePanel } from './ui/texture-editor.js';
+import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive } from './ui/texture-editor.js';
 import { applyWorkspaceState } from './ui/blocks-ui.js';
 import { initTooltip } from './ui/tooltip.js';
 import { initMobileUI } from './ui/mobile.js';
@@ -221,7 +220,7 @@ function handleCameraTabDblClick(ev) {
 
 export function initUI() {
   applyI18nDom();
-  ensureProjectKey(); // 启动时就把密钥建好，没点「新建」直接编辑保存也能带私钥
+  void ensureProjectKey(); // 启动时就把密钥建好，没点「新建」直接编辑保存也能带私钥
   initTooltip();
   initMobileUI();
   initImportMenu();
@@ -292,6 +291,7 @@ export function initUI() {
     drawTimelineLayers();
     refreshCameraTabs();
     refreshPresetPanel();
+    refreshPropPanel();
   });
   // 主题切换（亮/暗配色）
   applyThemeDom();
@@ -316,10 +316,10 @@ export function initUI() {
     updateThemeChecks();
   });
   document.getElementById('btn-new').addEventListener('click', async () => { closeMenus(); await newFile(); refreshCameraTabs(); refreshTimelineTree(); });
-  document.getElementById('btn-open').addEventListener('click', () => { closeMenus(); openFile(); });
-  document.getElementById('btn-save').addEventListener('click', () => { closeMenus(); saveFile(); });
-  document.getElementById('btn-saveas').addEventListener('click', () => { closeMenus(); saveFileAs(); });
-  document.getElementById('btn-export').addEventListener('click', () => { closeMenus(); exportAnimation(); });
+  document.getElementById('btn-open').addEventListener('click', () => { closeMenus(); void openFile(); });
+  document.getElementById('btn-save').addEventListener('click', () => { closeMenus(); void saveFile(); });
+  document.getElementById('btn-saveas').addEventListener('click', () => { closeMenus(); void saveFileAs(); });
+  document.getElementById('btn-export').addEventListener('click', () => { closeMenus(); void exportAnimation(); });
   document.getElementById('btn-clear').addEventListener('click', () => { closeMenus(); clearAll(); });
   document.getElementById('btn-undo').addEventListener('click', () => { closeMenus(); undo(); refreshPresetPanel(); });
   document.getElementById('btn-redo').addEventListener('click', () => { closeMenus(); redo(); refreshPresetPanel(); });
@@ -380,7 +380,7 @@ export function initUI() {
     const f = ev.target.files[0];
     if (!f) return;
     state.fileHandle = null;
-    loadFile(f);
+    void loadFile(f);
     ev.target.value = '';
   });
 
@@ -478,9 +478,7 @@ export function applyColorFromInputs() {
 export function updatePropColorSwatch() {
   const rgba = hexToRgba(document.getElementById('prop-color').value);
   if (rgba) {
-    document.getElementById('prop-color-btn').style.background =
-      'linear-gradient(rgba(' + Math.round(rgba[0] * 255) + ',' + Math.round(rgba[1] * 255) + ',' + Math.round(rgba[2] * 255) + ',' + rgba[3] + '), rgba(' +
-      Math.round(rgba[0] * 255) + ',' + Math.round(rgba[1] * 255) + ',' + Math.round(rgba[2] * 255) + ',' + rgba[3] + ')), repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px';
+    document.getElementById('prop-color-btn').style.background = rgbaGradientCss(rgba);
   }
 }
 
@@ -594,7 +592,7 @@ export function animate(now) {
   drawTimeline();
   drawTimelineLayers();
   // 音频资产：播放头驱动的播放/暂停与变速 scrub（内部按状态去重，开销可忽略）
-  updateAudioPlayback();
+  void updateAudioPlayback();
   controls.update();
   updateGizmoFrame();
   // 切到某摄像机时：视口相机跟随该摄像机在当前 time 的关键帧姿态（运镜预览）
@@ -624,7 +622,7 @@ export function animate(now) {
 
 initWorkspace();
 initUI();
-initTitleBar();
+void initTitleBar();
 updateTopbarTitle();
 if (!state.hasProject) showWelcome();
 requestAnimationFrame(animate);
@@ -649,6 +647,6 @@ import('./io/tauri-bridge.js').then(m => m.installCloseGuard()).catch(() => {});
     if (!file) return;
     if ((await confirmDiscardChanges(t('common.open'))) === 'cancel') return;
     state.fileHandle = null;
-    loadFile(file);
+    void loadFile(file);
   });
 })();

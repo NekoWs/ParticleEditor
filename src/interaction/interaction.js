@@ -6,7 +6,7 @@ import { t } from '../core/i18n.js';
 import { hasTouch, addLongPress } from '../core/device.js';
 import { state, getParticle, getFunction, getCamera, isDerivedParticle, RAD2DEG, ROT_SNAP, PLANES, DEG2RAD, nextGroupName, DEFAULT_CAMERA_ID } from '../core/constants.js';
 import { shiftHeld } from './input-state.js';
-import { camera, renderer, controls, raycaster, pointer, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, AXIS_RING_COLORS, GIZMO_FACE_DEFS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, resetWorldAxisState, focalLengthPx } from '../scene/scene.js';
+import { camera, renderer, controls, raycaster, pointer, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, AXIS_RING_COLORS, GIZMO_FACE_DEFS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, resetWorldAxisState, focalLengthPx, setMatColor } from '../scene/scene.js';
 import { currentVisual, rebuildPoints, setPreview, clearPreview, rotVectorAt, spinVectorAt, orbitCenterAt, trackValueAt, findTrackByPr, groupScaleAt, spinMatrix, mat3VecArray, applyLocalSpinRotation, applyLocalSpinRotationVec, applyLocalOrbitRotation, applyLocalOrbitRotationVec, eulerNearPrevDeg, ownerSpinSpace, ownerRotSpace } from '../core/animation.js';
 import { screenToNdc, planePointAt, worldToUV, computeShapePositions, snapGrid, snapValue, pickParticleAt, particleAt, projectToScreen, distToSegment, planeInfo, selectionCentroid, updateGizmo, updateGizmoFrame } from './gizmo.js';
 import { ownerCurrentCentroid, ownerCentroidValue, deleteGroup, createGroup } from '../ui/tree.js';
@@ -20,6 +20,7 @@ import { togglePlay, refreshCameraTabs } from '../main.js';
 import { saveFile, openFile, newFile } from '../io/io.js';
 import { nextCameraId, nextCameraName } from '../core/constants.js';
 import { createCameraAt, camOrientationQuaternion, cameraPoseAt } from '../core/cameras.js';
+import { buildTextObject } from '../core/text-objects.js';
 
 export let drag = null;
 export let modal = null;
@@ -224,18 +225,7 @@ function snapshotSelection(getValue) {
   return origins;
 }
 
-// 旋转共用：把 origins 中的位置绕 centroid/axis 旋转后写回粒子。
-function rotateOriginsAndCommit(m, axis, angle) {
-  const c = m.centroid;
-  const entries = [];
-  for (const [id, orig] of m.origins) {
-    const rel = [orig[0] - c[0], orig[1] - c[1], orig[2] - c[2]];
-    const r = rotateVector(rel, axis, angle);
-    entries.push([id, [c[0] + r[0], c[1] + r[1], c[2] + r[2]]]);
-  }
-  editParticles(entries, 'pos');
-}
-
+// 罗德里格斯旋转：向量绕单位轴 axis 旋转 angle（弧度）。
 export function rotateVector(v, axis, angle) {
   const c = Math.cos(angle), s = Math.sin(angle);
   const dot = v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
@@ -257,7 +247,7 @@ export function enterGrab(clientX, clientY, axis, face) {
     const c = pose.pos;
     const pt = planePointAt(clientX, clientY);
     modal = { type: 'camera-grab', camId: cam.id, startPos: c, centroid: c, axis: axis || null, axisKey: axis, face: face || null, startWorld: pt ? { x: pt.x, z: pt.z } : null, startClient: { x: clientX, y: clientY }, y: c[1], faceStart: null };
-    setDragAxisHighlight(modal);
+    setDragAxisHighlight();
     controls.enabled = false;
     return;
   }
@@ -268,7 +258,7 @@ export function enterGrab(clientX, clientY, axis, face) {
     const c = fxCurrentPos(fx.id, Math.round(state.time));
     const pt = planePointAt(clientX, clientY);
     modal = { type: 'fx-grab', fxId: fx.id, startDelta, centroid: c, axis: axis || null, axisKey: axis, face: face || null, startWorld: pt ? { x: pt.x, z: pt.z } : null, startClient: { x: clientX, y: clientY }, y: c[1], faceStart: null };
-    setDragAxisHighlight(modal);
+    setDragAxisHighlight();
     controls.enabled = false;
     return;
   }
@@ -278,7 +268,7 @@ export function enterGrab(clientX, clientY, axis, face) {
   const c = gname ? ownerCurrentCentroid(gname, 'pos') : selectionCentroid();
   const pt = planePointAt(clientX, clientY);
   modal = { type: 'grab', groupName: gname, startDelta: gname ? groupPosDeltaAt(gname, Math.round(state.time)) : null, origins, axis: axis || null, axisKey: axis, face: face || null, startWorld: pt ? { x: pt.x, z: pt.z } : null, startClient: { x: clientX, y: clientY }, centroid: c, y: c ? c[1] : 0, faceStart: null };
-  setDragAxisHighlight(modal);
+  setDragAxisHighlight();
   controls.enabled = false;
 }
 
@@ -349,6 +339,18 @@ export function fxCurrentPos(fxId, T) {
   return [fx.center[0] + d[0], fx.center[1] + d[1], fx.center[2] + d[2]];
 }
 
+// 函数对象自转/公转快照（旋转值与空间），轴环拖拽与视图环拖拽共用。
+function fxSpinSnapshot(fx) {
+  const T = Math.round(state.time);
+  return {
+    T,
+    startRot: fxRotationValueAt(fx.id, T),
+    startSpin: spinVectorAt('f:' + fx.id, T),
+    spinSpace: state.rotMode === 'spin' ? (fx.spinSpace === 'local' ? 'local' : 'world') : 'world',
+    rotSpace: state.rotMode === 'orbit' ? (fx.rotSpace === 'local' ? 'local' : 'world') : 'world',
+  };
+}
+
 // 旋转轴 → 正对相机平面的一组正交基（用于平面求交 + 角度测量）。
 // axisVecOverride 可传入世界坐标下的轴向量（局部自转时局部轴已变换到世界）。
 export function rotationBasis(axis, axisVecOverride) {
@@ -385,18 +387,14 @@ export function enterRotate(clientX, clientY, axis) {
     const p0 = rayOnAxisPlane(clientX, clientY, axArr, pivot);
     const startAngle = p0 ? angleInBasis(p0, pivot, u, v) : 0;
     modal = { type: 'camera-rotate', camId: cam.id, centroid: pivot, axis: axArr, axisKey: axis, axisIndex: AXIS_INDEX[axis] ?? 1, startRot, rotSpace, startQ, startDist, u, v, startAngle };
-    setDragAxisHighlight(modal);
+    setDragAxisHighlight();
     controls.enabled = false;
     return;
   }
   const fx = getFunction(state.selectedFunction);
   if (fx) {
     pushUndo();
-    const T = Math.round(state.time);
-    const startRot = fxRotationValueAt(fx.id, T);
-    const startSpin = spinVectorAt('f:' + fx.id, T);
-    const spinSpace = state.rotMode === 'spin' ? (fx.spinSpace === 'local' ? 'local' : 'world') : 'world';
-    const rotSpace = state.rotMode === 'orbit' ? (fx.rotSpace === 'local' ? 'local' : 'world') : 'world';
+    const { T, startRot, startSpin, spinSpace, rotSpace } = fxSpinSnapshot(fx);
     const c = state.rotMode === 'orbit'
       ? orbitCenterAt('f:' + fx.id, state.time)
       : fxCurrentPos(fx.id, T);
@@ -408,7 +406,7 @@ export function enterRotate(clientX, clientY, axis) {
     const p0 = rayOnAxisPlane(clientX, clientY, axArr, c);
     const startAngle = p0 ? angleInBasis(p0, c, u, v) : 0;
     modal = { type: 'fx-rotate', fxId: fx.id, centroid: c, axis: axArr, axisKey: axis, axisIndex: AXIS_INDEX[axis] ?? 1, startRot, startSpin, rotMode: state.rotMode, spinSpace, rotSpace, u, v, startAngle };
-    setDragAxisHighlight(modal);
+    setDragAxisHighlight();
     controls.enabled = false;
     return;
   }
@@ -445,7 +443,7 @@ export function enterRotate(clientX, clientY, axis) {
       axisIndex: AXIS_INDEX[axis] ?? 1, rotMode: state.rotMode, u, v, startAngle, startRots,
     };
   }
-  setDragAxisHighlight(modal);
+  setDragAxisHighlight();
   controls.enabled = false;
 }
 
@@ -512,14 +510,10 @@ export function enterViewRotate(clientX, clientY) {
   const fx = getFunction(state.selectedFunction);
   if (fx) {
     pushUndo();
+    const { T, startRot, startSpin, spinSpace, rotSpace } = fxSpinSnapshot(fx);
     const c = state.rotMode === 'orbit'
       ? orbitCenterAt('f:' + fx.id, state.time)
-      : fxCurrentPos(fx.id, Math.round(state.time));
-    const T = Math.round(state.time);
-    const startRot = fxRotationValueAt(fx.id, T);
-    const startSpin = spinVectorAt('f:' + fx.id, T);
-    const spinSpace = state.rotMode === 'spin' ? (fx.spinSpace === 'local' ? 'local' : 'world') : 'world';
-    const rotSpace = state.rotMode === 'orbit' ? (fx.rotSpace === 'local' ? 'local' : 'world') : 'world';
+      : fxCurrentPos(fx.id, T);
     modal = { type: 'fx-view-rotate', fxId: fx.id, centroid: c, view: true, lookAxis: viewAxisOf(c), startRot, startSpin, rotMode: state.rotMode, spinSpace, rotSpace, angle: 0, lastAngle: screenAngleAt(clientX, clientY, c) };
     controls.enabled = false;
     return;
@@ -574,7 +568,7 @@ export function updateViewRotate(clientX, clientY) {
     refreshTimelineTree();
     return;
   }
-  if (m.type === 'fx-view-rotate') {
+  if (m.type === 'fx-view-rotate' || m.type === 'group-view-rotate') {
     const base = prop === 'spin' ? m.startSpin : m.startRot;
     let newRot;
     if (prop === 'spin' && m.spinSpace === 'local') {
@@ -589,25 +583,7 @@ export function updateViewRotate(clientX, clientY) {
     } else {
       newRot = applyWorldRotation(base, a, angle);
     }
-    editRotationVector('f:' + m.fxId, prop, newRot);
-    return;
-  }
-  if (m.type === 'group-view-rotate') {
-    const base = prop === 'spin' ? m.startSpin : m.startRot;
-    let newRot;
-    if (prop === 'spin' && m.spinSpace === 'local') {
-      const q = spinQuaternion(base, 'local');
-      const localAxis = new THREE.Vector3(a[0], a[1], a[2]).applyQuaternion(q.clone().conjugate());
-      newRot = applyLocalSpinRotationVec(base, [localAxis.x, localAxis.y, localAxis.z], angle);
-    } else if (prop === 'rot' && m.rotSpace === 'local') {
-      const spinBase = m.startSpin;
-      const q = spinQuaternion(spinBase, m.spinSpace || 'local');
-      const localAxis = new THREE.Vector3(a[0], a[1], a[2]).applyQuaternion(q.clone().conjugate());
-      newRot = applyLocalOrbitRotationVec(base, [localAxis.x, localAxis.y, localAxis.z], angle);
-    } else {
-      newRot = applyWorldRotation(base, a, angle);
-    }
-    editRotationVector(m.gname, prop, newRot);
+    editRotationVector(m.type === 'fx-view-rotate' ? 'f:' + m.fxId : m.gname, prop, newRot);
     return;
   }
   // 普通粒子：写各自的公转轨道（绕各自 center、绕视线轴旋转）。
@@ -686,7 +662,6 @@ export function updateGrab(clientX, clientY) {
   const delta = grabDelta(clientX, clientY, m);
   if (!delta) return;
   if (m.type === 'camera-grab') {
-    const cam = getCamera(m.camId);
     const t = Math.round(state.time);
     ['x', 'y', 'z'].forEach((comp, i) => {
       const v = shiftHeld ? snapValue(m.startPos[i] + delta[i]) : m.startPos[i] + delta[i];
@@ -757,7 +732,7 @@ export function updateRotate(clientX, clientY) {
     refreshTimelineTree();
     return;
   }
-  if (m.type === 'fx-rotate') {
+  if (m.type === 'fx-rotate' || m.type === 'group-rotate') {
     const base = prop === 'spin' ? m.startSpin : m.startRot;
     let newRot;
     if (prop === 'spin' && m.spinSpace === 'local') {
@@ -768,21 +743,7 @@ export function updateRotate(clientX, clientY) {
       newRot = base.slice();
       newRot[m.axisIndex] += angle * RAD2DEG;
     }
-    editRotationVector('f:' + m.fxId, prop, newRot);
-    return;
-  }
-  if (m.type === 'group-rotate') {
-    const base = prop === 'spin' ? m.startSpin : m.startRot;
-    let newRot;
-    if (prop === 'spin' && m.spinSpace === 'local') {
-      newRot = applyLocalSpinRotation(base, m.axisKey, angle);
-    } else if (prop === 'rot' && m.rotSpace === 'local') {
-      newRot = applyLocalOrbitRotation(base, m.axisKey, angle);
-    } else {
-      newRot = base.slice();
-      newRot[m.axisIndex] += angle * RAD2DEG;
-    }
-    editRotationVector(m.gname, prop, newRot);
+    editRotationVector(m.type === 'fx-rotate' ? 'f:' + m.fxId : m.gname, prop, newRot);
     return;
   }
   // 普通粒子：写各自的公转轨道（绕各自 center 旋转），不再直接改位置。
@@ -847,6 +808,42 @@ export function selectAll() {
 
 export let clipboard = null;
 export function copySelected() {
+  const txtId = state.selectedText;
+  if (txtId) {
+    const tx = state.texts.find(x => x.id === txtId);
+    if (!tx) return;
+    const members = [];
+    for (const c of tx.chars || []) for (const id of c.particles || []) {
+      const p = getParticle(id);
+      if (p) members.push(p);
+    }
+    const memberIds = new Set(members.map(m => m.id));
+    const items = members.map(p => ({
+      id: p.id, color: p.color.slice(), scale: (p.scale || [1, 1, 1]).slice(), glow: p.glow,
+      lightLevel: p.lightLevel, pos: currentVisual(p).pos.slice(), vel: (p.vel || [0, 0, 0]).slice(),
+      st: p.st, life: p.life, billboard: p.billboard == null ? true : !!p.billboard, spinSpace: p.spinSpace || 'local',
+    }));
+    const tracks = state.tracks
+      .filter(tr => tr.ids.some(id => id === 't:' + txtId || memberIds.has(id)))
+      .map(tr => ({ pr: tr.pr, m: tr.m, ids: tr.ids.slice(), kf: tr.kf.map(k => [k[0], k[1], k[2]]) }));
+    clipboard = {
+      type: 'text', textId: txtId,
+      style: {
+        text: tx.text, font: tx.font, fontSize: tx.fontSize, weight: tx.weight, italic: tx.italic,
+        color: (tx.color || [1, 1, 1, 1]).slice(), strokeColor: tx.strokeColor ? tx.strokeColor.slice() : null,
+        strokeWidth: tx.strokeWidth, align: tx.align, lineHeight: tx.lineHeight, letterSpacing: tx.letterSpacing,
+        spinSpace: tx.spinSpace, rotSpace: tx.rotSpace, billboard: tx.billboard,
+      },
+      plane: tx.plane || 'XZ', st: tx.st || 0, life: tx.life,
+      items, tracks,
+      chars: (tx.chars || []).map(c => ({
+        index: c.index, code: c.code,
+        pos: (c.pos || [0, 0, 0]).slice(), size: (c.size || [0.2, 0.2]).slice(),
+        particles: (c.particles || []).slice(),
+      })),
+    };
+    return;
+  }
   const gname = selectedGroupName();
   if (gname) {
     const members = (state.groups[gname] || []).map(getParticle).filter(Boolean);
@@ -873,8 +870,54 @@ export function copySelected() {
   };
 }
 export function pasteClipboard() {
-  if (!clipboard || !clipboard.items || clipboard.items.length === 0) return;
+  if (!clipboard || !clipboard.items || clipboard.items.length === 0) {
+    if (clipboard && clipboard.type === 'text') {
+      // 文字对象成员为空（如生成失败的空记录）时也允许粘贴出空文字对象
+      pushUndo();
+      const tx = buildTextObject({ ...clipboard.style, st: clipboard.st, life: clipboard.life });
+      tx.life = clipboard.life;
+      tx.plane = clipboard.plane || 'XZ';
+      tx.chars = [];
+      selectTextObject(tx.id);
+      rebuildPoints();
+      syncSelectionClasses();
+      refreshTimelineTree(true);
+    }
+    return;
+  }
   pushUndo();
+  if (clipboard.type === 'text') {
+    const idMap = {};
+    for (const item of clipboard.items) {
+      const p = addParticle({
+        color: item.color.slice(), scale: item.scale.slice(), glow: item.glow,
+        lightLevel: item.lightLevel, pos: [item.pos[0] + 1, item.pos[1], item.pos[2] + 1], vel: item.vel.slice(),
+        st: item.st, life: item.life, billboard: item.billboard, spinSpace: item.spinSpace,
+      });
+      idMap[item.id] = p.id;
+    }
+    const tx = buildTextObject({ ...clipboard.style, st: clipboard.st, life: clipboard.life });
+    tx.life = clipboard.life; // 保留 -1（无限）语义
+    tx.plane = clipboard.plane || 'XZ';
+    tx.chars = (clipboard.chars || []).map(c => ({
+      index: c.index, code: c.code,
+      pos: [(c.pos || [0, 0, 0])[0] + 1, (c.pos || [0, 0, 0])[1], (c.pos || [0, 0, 0])[2] + 1],
+      size: (c.size || [0.2, 0.2]).slice(),
+      particles: (c.particles || []).map(id => idMap[id]).filter(Boolean),
+    }));
+    for (const tr of clipboard.tracks) {
+      state.tracks.push({
+        pr: tr.pr, m: tr.m,
+        ids: tr.ids.map(id => id === 't:' + clipboard.textId ? 't:' + tx.id : (idMap[id] || id)),
+        kf: tr.kf.map(k => [k[0], k[1], k[2]]),
+      });
+    }
+    selectTextObject(tx.id);
+    rebuildPoints();
+    syncSelectionClasses();
+    refreshTimelineTree(true);
+    return;
+  }
   const idMap = {};
   const newIds = [];
   for (const item of clipboard.items) {
@@ -953,7 +996,7 @@ export function ringHitInfo(clientX, clientY) {
   const viewDir = camera.getWorldDirection(new THREE.Vector3());
   let bestAxis = null, bestDist = Infinity;
   for (const ax of ['X', 'Y', 'Z']) {
-    const n = new THREE.Vector3(...RING_NORMALS[ax]).applyQuaternion(rotQ);
+    const n = new THREE.Vector3().fromArray(RING_NORMALS[ax]).applyQuaternion(rotQ);
     const plane = new THREE.Plane(n, -n.dot(c));
     const hit = new THREE.Vector3();
     if (!raycaster.ray.intersectPlane(plane, hit)) continue;
@@ -964,7 +1007,7 @@ export function ringHitInfo(clientX, clientY) {
     if (screenDist >= bestDist) continue;
     // 最近环段方向（环局部坐标）：用段 0 中点方向 + 轴法线构造平面内正交基
     const dLocal = d.clone().applyQuaternion(invQ).normalize();
-    const nLocal = new THREE.Vector3(...RING_NORMALS[ax]);
+    const nLocal = new THREE.Vector3().fromArray(RING_NORMALS[ax]);
     const e1 = gizmoRingSegDirs[ax][0];
     const e2 = new THREE.Vector3().crossVectors(nLocal, e1);
     let ang = Math.atan2(dLocal.dot(e2), dLocal.dot(e1));
@@ -1012,10 +1055,10 @@ export function setGizmoHover(arrowAxis, ringAxis, faceKey, viewRingHover) {
     const col = ringAxis === ax ? hoverColor(AXIS_RING_COLORS[ax]) : AXIS_RING_COLORS[ax];
     for (const seg of gizmoRingSegs[ax]) if (seg.visible) seg.material.color.set(col);
   }
-  gizmoViewRing.material.color.set(viewRingHover ? 0xffffff : 0xe4e8f2);
+  setMatColor(gizmoViewRing.material, viewRingHover ? 0xffffff : 0xe4e8f2);
   for (const [ax, a] of Object.entries(gizmoArrows)) {
     const col = arrowAxis === ax ? hoverColor(AXIS_COLORS[ax]) : AXIS_COLORS[ax];
-    a.shaft.material.color.set(col);
+    setMatColor(a.shaft.material, col);
     a.head.material.color.set(col);
   }
   for (const [name, f] of Object.entries(gizmoFaces)) {
@@ -1025,7 +1068,7 @@ export function setGizmoHover(arrowAxis, ringAxis, faceKey, viewRingHover) {
 }
 
 // 拖拽时：底部世界三轴中对应的轴显示并高亮（Y 轴默认隐藏，操作 Y 时才显示）
-export function setDragAxisHighlight(m) {
+export function setDragAxisHighlight() {
   // 操作轴提示线由 updateGizmoFrame 在中心显示
   resetWorldAxisState();
 }
@@ -1299,8 +1342,8 @@ window.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey && (k === 'r' || k === 'p')) { ev.preventDefault(); return; }
   // 文本框内：文件级快捷键（保存/打开）依然生效，避免 Ctrl+S 触发浏览器保存对话框
   if (isTextInput) {
-    if (ev.ctrlKey && k === 's') { ev.preventDefault(); saveFile(); return; }
-    if (ev.ctrlKey && k === 'o') { ev.preventDefault(); openFile(); return; }
+    if (ev.ctrlKey && k === 's') { ev.preventDefault(); void saveFile(); return; }
+    if (ev.ctrlKey && k === 'o') { ev.preventDefault(); void openFile(); return; }
     return; // 其余保留默认文本操作（Ctrl+A/C/V/Z/Y 等）
   }
   // 非输入框内 Alt+Left 会触发浏览器后退，屏蔽；输入框内保留按词移动光标。
@@ -1312,9 +1355,9 @@ window.addEventListener('keydown', (ev) => {
   }
   if (ev.ctrlKey && k === 'z') { ev.preventDefault(); if (typeof texActive !== 'undefined' && texActive) { texUndo(); return; } if (ev.shiftKey) redo(); else undo(); return; }
   if (ev.ctrlKey && k === 'y') { ev.preventDefault(); if (typeof texActive !== 'undefined' && texActive) { texRedo(); return; } redo(); return; }
-  if (ev.ctrlKey && k === 'n') { ev.preventDefault(); newFile(); return; }
-  if (ev.ctrlKey && k === 's') { ev.preventDefault(); saveFile(); return; }
-  if (ev.ctrlKey && k === 'o') { ev.preventDefault(); openFile(); return; }
+  if (ev.ctrlKey && k === 'n') { ev.preventDefault(); void newFile(); return; }
+  if (ev.ctrlKey && k === 's') { ev.preventDefault(); void saveFile(); return; }
+  if (ev.ctrlKey && k === 'o') { ev.preventDefault(); void openFile(); return; }
   if (ev.ctrlKey && k === 'g') { ev.preventDefault(); createGroup(); return; }
   if (ev.ctrlKey && k === 'a') { ev.preventDefault(); selectAll(); return; }
   if (ev.ctrlKey && k === 'd') { ev.preventDefault(); state.selected.clear(); state.selectedGroup = null; state.selectedFunction = null; state.selectedCamera = null; rebuildPoints(); syncSelectionClasses(); return; }
@@ -1327,7 +1370,7 @@ window.addEventListener('keydown', (ev) => {
     else if ((modal.type === 'grab' || modal.type === 'fx-grab' || modal.type === 'camera-grab') && (k === 'x' || k === 'y' || k === 'z')) {
       modal.axis = modal.axis === k.toUpperCase() ? null : k.toUpperCase();
       if (modal.axis) modal.face = null; // 切换为单轴约束时放弃面移动
-      setDragAxisHighlight(modal);
+      setDragAxisHighlight();
     }
     return;
   }
@@ -1458,14 +1501,14 @@ export function showDrawCountEditor(cx, cy) {
   box.className = 'draw-count-editor';
   box.innerHTML = '<span class="dce-label">' + t('draw.countLabel') + '</span>';
   const num = document.createElement('input');
-  num.type = 'number'; num.min = '2'; num.max = DRAW_COUNT_MAX; num.value = state.drawCount;
+  num.type = 'number'; num.min = '2'; num.max = String(DRAW_COUNT_MAX); num.value = String(state.drawCount);
   box.appendChild(num);
   const range = document.createElement('input');
-  range.type = 'range'; range.min = '2'; range.max = DRAW_COUNT_MAX; range.value = state.drawCount;
+  range.type = 'range'; range.min = '2'; range.max = String(DRAW_COUNT_MAX); range.value = String(state.drawCount);
   box.appendChild(range);
-  num.addEventListener('input', () => { state.drawCount = clampCount(num.value); range.value = state.drawCount; });
-  num.addEventListener('change', () => { state.drawCount = clampCount(num.value); range.value = state.drawCount; });
-  range.addEventListener('input', () => { state.drawCount = clampCount(range.value); num.value = state.drawCount; });
+  num.addEventListener('input', () => { state.drawCount = clampCount(num.value); range.value = String(state.drawCount); });
+  num.addEventListener('change', () => { state.drawCount = clampCount(num.value); range.value = String(state.drawCount); });
+  range.addEventListener('input', () => { state.drawCount = clampCount(range.value); num.value = String(state.drawCount); });
   // 框内点击不关闭
   box.addEventListener('pointerdown', (e) => e.stopPropagation());
   document.body.appendChild(box);

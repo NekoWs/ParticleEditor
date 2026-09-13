@@ -2,7 +2,7 @@
 // 每个可动画属性行左侧有菱形按钮：点亮 = 该属性轨道出现在下拉时间轴（下拉默认不显示任何轨道）；
 // 再点熄灭 = 移除轨道（有 t>0 关键帧时弹确认删除轨道）。
 // 值编辑语义：播放头恰在该分量关键帧刻度时编辑该帧，否则改基础值（0t 永不建帧）。
-// 面板重建只在选中对象/启用集/语言/样式字段变化时进行；数值回显每帧轻量同步。
+// 面板重建只在选中对象/启用集/语言变化时进行；文字样式与其他非轨道字段在刷新时轻量回显。
 
 import { t, LANG } from '../core/i18n.js';
 import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../core/constants.js';
@@ -102,12 +102,13 @@ function applyNumInput(inp) {
 function spaceBtn(kind, key, which) {
   const b = el('button', 'pp-space');
   b.type = 'button';
+  b.dataset.which = which;
   const set = (world) => {
     if (kind === 'particle') {
       for (const id of state.selected) { const p = getParticle(id); if (p) p.spinSpace = world ? 'world' : 'local'; }
     } else if (kind === 'group') {
       state.groupSpinSpace[key.slice(2)] = world ? 'world' : 'local';
-      if (which === 'rot') { state.groupRotSpace[key.slice(2)] = world ? 'world' : 'local'; return; }
+      if (which === 'rot') state.groupRotSpace[key.slice(2)] = world ? 'world' : 'local';
     } else if (kind === 'text') {
       const tx = getTextObject(key.slice(2));
       if (tx) { if (which === 'rot') tx.rotSpace = world ? 'world' : 'local'; else tx.spinSpace = world ? 'world' : 'local'; }
@@ -200,7 +201,7 @@ function colorRow(body, kind, key, title, onColor) {
   };
   inp.addEventListener('input', () => { beginContinuous(); onColor(hexToRgba(inp.value)); updSwatch(); });
   inp.addEventListener('change', () => { endContinuous(); updSwatch(); });
-  sw.addEventListener('click', (ev) => {
+  sw.addEventListener('click', () => {
     const rgba = hexToRgba(inp.value) || [1, 1, 1, 1];
     const rect = sw.getBoundingClientRect();
     pushUndo();
@@ -234,7 +235,7 @@ function plainRow(body, labelText, ctrl) {
 }
 
 // —— 各对象类型面板区 ——
-function buildTrackRows(body, kind, key, props, opts = {}) {
+function buildTrackRows(body, kind, key, props) {
   for (const prop of props) {
     if (prop === 'col') {
       colorRow(body, kind, key, t('prop.' + prop), (rgba) => {
@@ -263,6 +264,20 @@ function buildTrackRows(body, kind, key, props, opts = {}) {
     });
   }
   return body;
+}
+
+// 寿命行（粒子区与对象区共用结构；change 行为由调用方挂接）
+function lifeRowEl() {
+  const row = el('label', 'row');
+  const lab = el('span', '');
+  lab.textContent = t('props.life');
+  row.appendChild(lab);
+  const inp = el('input', 'pp-num');
+  inp.type = 'number'; inp.min = '-1'; inp.step = '1';
+  inp.id = 'pp-life';
+  inp.title = t('props.lifeHint');
+  row.appendChild(inp);
+  return { row, inp };
 }
 
 function buildParticleSection(body) {
@@ -302,14 +317,7 @@ function buildParticleSection(body) {
   lightRow.appendChild(lightVal);
   body.appendChild(lightRow);
 
-  const lifeRow = el('label', 'row');
-  const lifeLab = el('span', '');
-  lifeLab.textContent = t('props.life');
-  lifeRow.appendChild(lifeLab);
-  const lifeInp = el('input', 'pp-num');
-  lifeInp.type = 'number'; lifeInp.min = '-1'; lifeInp.step = '1';
-  lifeInp.id = 'pp-life';
-  lifeInp.title = t('props.lifeHint');
+  const { row: lifeRow, inp: lifeInp } = lifeRowEl();
   lifeInp.addEventListener('change', () => {
     const v = parseInt(lifeInp.value, 10);
     const life = (isNaN(v) || v < 0) ? -1 : v;
@@ -317,7 +325,6 @@ function buildParticleSection(body) {
     currentSelected().forEach(p => { if (!isDerivedParticle(p)) p.life = life; });
     import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
   });
-  lifeRow.appendChild(lifeInp);
   body.appendChild(lifeRow);
 
   const bbRow = el('label', 'row chk');
@@ -339,14 +346,7 @@ function buildParticleSection(body) {
 function buildOwnerSection(body, kind, key, withLife) {
   buildTrackRows(body, kind, key, ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl']);
   if (withLife) {
-    const lifeRow = el('label', 'row');
-    const lifeLab = el('span', '');
-    lifeLab.textContent = t('props.life');
-    lifeRow.appendChild(lifeLab);
-    const lifeInp = el('input', 'pp-num');
-    lifeInp.type = 'number'; lifeInp.min = '-1'; lifeInp.step = '1';
-    lifeInp.id = 'pp-life';
-    lifeInp.title = t('props.lifeHint');
+    const { row: lifeRow, inp: lifeInp } = lifeRowEl();
     lifeInp.addEventListener('change', () => {
       const v = parseInt(lifeInp.value, 10);
       const life = (isNaN(v) || v < 0) ? -1 : v;
@@ -366,7 +366,6 @@ function buildOwnerSection(body, kind, key, withLife) {
       }
       import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
     });
-    lifeRow.appendChild(lifeInp);
     body.appendChild(lifeRow);
   }
   const bbRow = el('label', 'row chk');
@@ -411,6 +410,7 @@ function buildTextSection(body, tx) {
   sec.appendChild(head);
 
   const ta = el('textarea', 'pp-textarea');
+  ta.id = 'pp-text-text';
   ta.value = tx.text;
   ta.placeholder = t('textObj.textPlaceholder');
   ta.maxLength = 2000;
@@ -419,6 +419,7 @@ function buildTextSection(body, tx) {
   sec.appendChild(ta);
 
   const fontSel = el('select', '');
+  fontSel.id = 'pp-text-font';
   for (const f of FONT_STACKS) {
     const op = document.createElement('option');
     op.value = f.family;
@@ -433,22 +434,26 @@ function buildTextSection(body, tx) {
   if (isCustom) customOpt.selected = true;
   fontSel.appendChild(customOpt);
   const customInp = el('input', '');
+  customInp.id = 'pp-text-font-custom';
   customInp.type = 'text';
   customInp.placeholder = t('textObj.fontCustomPlaceholder');
-  customInp.style.display = isCustom ? '' : 'none';
   if (isCustom) customInp.value = tx.font;
   const fontApply = () => {
     const f = fontSel.value === FONT_CUSTOM ? ((customInp.value || '').trim() || tx.font) : fontSel.value;
-    customInp.style.display = fontSel.value === FONT_CUSTOM ? '' : 'none';
+    customRow.style.display = fontSel.value === FONT_CUSTOM ? '' : 'none';
     textStyleApply(tx, { font: f });
   };
   fontSel.addEventListener('change', fontApply);
   customInp.addEventListener('input', fontApply);
   customInp.addEventListener('change', textStyleEnd);
   plainRow(sec, t('textObj.font'), fontSel);
-  plainRow(sec, t('textObj.fontCustom'), customInp);
+  // 自定义字体行：仅在选择自定义字体时显示
+  const customRow = plainRow(sec, t('textObj.fontCustom'), customInp);
+  customRow.id = 'pp-text-font-row';
+  customRow.style.display = isCustom ? '' : 'none';
 
   const sizeInp = el('input', 'pp-num');
+  sizeInp.id = 'pp-text-size';
   sizeInp.type = 'number'; sizeInp.min = '4'; sizeInp.max = '256'; sizeInp.step = '1';
   sizeInp.value = tx.fontSize;
   sizeInp.addEventListener('input', () => textStyleApply(tx, { fontSize: parseFloat(sizeInp.value) }));
@@ -456,6 +461,7 @@ function buildTextSection(body, tx) {
   plainRow(sec, t('textObj.fontSize'), sizeInp);
 
   const weightSel = el('select', '');
+  weightSel.id = 'pp-text-weight';
   for (const w of WEIGHTS) {
     const op = document.createElement('option');
     op.value = w;
@@ -468,6 +474,7 @@ function buildTextSection(body, tx) {
   plainRow(sec, t('textObj.weight'), weightSel);
 
   const italicChk = el('input', '');
+  italicChk.id = 'pp-text-italic';
   italicChk.type = 'checkbox';
   italicChk.checked = !!tx.italic;
   italicChk.addEventListener('change', () => textStyleApply(tx, { italic: italicChk.checked }));
@@ -479,11 +486,13 @@ function buildTextSection(body, tx) {
   colLab.textContent = t('textObj.color');
   colRow.appendChild(colLab);
   const colInp = el('input', 'pp-color');
+  colInp.id = 'pp-text-col';
   colInp.type = 'text';
   colInp.maxLength = 9;
   colInp.spellcheck = false;
   colInp.value = rgbaToHex(tx.color[0], tx.color[1], tx.color[2], tx.color[3]);
   const colSw = el('button', 'color-swatch');
+  colSw.id = 'pp-text-colsw';
   colSw.type = 'button';
   colSw.title = t('blk.colorPicker');
   const updColSw = () => {
@@ -494,7 +503,7 @@ function buildTextSection(body, tx) {
   };
   colInp.addEventListener('input', () => { const rgba = hexToRgba(colInp.value); if (rgba) textStyleApply(tx, { color: rgba }); updColSw(); });
   colInp.addEventListener('change', () => { textStyleEnd(); updColSw(); });
-  colSw.addEventListener('click', (ev) => {
+  colSw.addEventListener('click', () => {
     const rgba = hexToRgba(colInp.value) || [1, 1, 1, 1];
     const rect = colSw.getBoundingClientRect();
     pushUndo();
@@ -514,6 +523,7 @@ function buildTextSection(body, tx) {
   sec.appendChild(colRow);
 
   const strokeChk = el('input', '');
+  strokeChk.id = 'pp-text-stroke';
   strokeChk.type = 'checkbox';
   strokeChk.checked = !!(tx.strokeColor && tx.strokeWidth > 0);
   strokeChk.addEventListener('change', () => {
@@ -523,6 +533,7 @@ function buildTextSection(body, tx) {
   plainRow(sec, t('textObj.stroke'), strokeChk);
 
   const swInp = el('input', 'pp-num');
+  swInp.id = 'pp-text-sw';
   swInp.type = 'number'; swInp.min = '1'; swInp.max = '32'; swInp.step = '1';
   swInp.value = tx.strokeWidth > 0 ? tx.strokeWidth : 2;
   swInp.disabled = !strokeChk.checked;
@@ -532,6 +543,7 @@ function buildTextSection(body, tx) {
   plainRow(sec, t('textObj.strokeWidth'), swInp);
 
   const scInp = el('input', 'pp-color');
+  scInp.id = 'pp-text-sc';
   scInp.type = 'text';
   scInp.maxLength = 9;
   scInp.spellcheck = false;
@@ -543,6 +555,7 @@ function buildTextSection(body, tx) {
   plainRow(sec, t('textObj.strokeColor'), scInp);
 
   const alignSel = el('select', '');
+  alignSel.id = 'pp-text-align';
   for (const a of ALIGNS) {
     const op = document.createElement('option');
     op.value = a;
@@ -555,6 +568,7 @@ function buildTextSection(body, tx) {
   plainRow(sec, t('textObj.align'), alignSel);
 
   const lhInp = el('input', 'pp-num');
+  lhInp.id = 'pp-text-lh';
   lhInp.type = 'number'; lhInp.min = '0.5'; lhInp.max = '4'; lhInp.step = '0.1';
   lhInp.value = tx.lineHeight;
   lhInp.addEventListener('input', () => textStyleApply(tx, { lineHeight: parseFloat(lhInp.value) }));
@@ -562,6 +576,7 @@ function buildTextSection(body, tx) {
   plainRow(sec, t('textObj.lineHeight'), lhInp);
 
   const lsInp = el('input', 'pp-num');
+  lsInp.id = 'pp-text-ls';
   lsInp.type = 'number'; lsInp.min = '-8'; lsInp.max = '64'; lsInp.step = '1';
   lsInp.value = tx.letterSpacing;
   lsInp.addEventListener('input', () => textStyleApply(tx, { letterSpacing: parseFloat(lsInp.value) }));
@@ -605,7 +620,8 @@ function rebuildPropPanel(panel) {
   else if (o.kind === 'camera') buildCameraSection(panel);
 }
 
-// 面板重建签名（不含文本内容：输入过程中不重建，避免打断打字）
+// 面板重建签名（文字样式字段不入签名：输入过程中不重建，避免打断输入/丢焦点；
+// 样式与 st/life/广告牌等字段由 updatePropPanelValues 在未聚焦时轻量回显）
 let lastSig = null;
 function propPanelSig() {
   const o = propPanelTarget();
@@ -616,13 +632,6 @@ function propPanelSig() {
     s += ';N:' + ids.length;
     s += ';R:' + (ids.some(id => isDerivedParticle(getParticle(id))) ? 1 : 0);
     s += ';P:' + ids.map(id => enabledPropsOf(id).join(',')).join('|');
-  }
-  if (o.kind === 'text') {
-    const tx = getTextObject(o.key.slice(2));
-    if (tx) {
-      s += ';t:' + [tx.font, tx.fontSize, tx.weight, tx.italic, tx.align, tx.lineHeight, tx.letterSpacing, tx.life, tx.billboard,
-        tx.color.join(','), tx.strokeColor ? tx.strokeColor.join(',') : '', tx.strokeWidth, tx.spinSpace, tx.rotSpace].join('|');
-    }
   }
   if (o.kind === 'group') {
     const g = o.key.slice(2);
@@ -645,6 +654,7 @@ function updatePropPanelValues(panel) {
   });
   panel.querySelectorAll('input.pp-num').forEach(inp => {
     if (document.activeElement === inp) return;
+    if (!inp.dataset.prop) return; // 寿命/样式等非轨道数值输入由各对象分支回显
     const prop = inp.dataset.prop, comp = inp.dataset.comp, ikind = inp.dataset.kind;
     if (inp.type === 'range') return; // 光照 slider 单独处理
     let v = null;
@@ -706,14 +716,53 @@ function updatePropPanelValues(panel) {
   if (kind === 'text') {
     const tx = getTextObject(key.slice(2));
     if (!tx) return;
+    const setIfIdle = (inp, val) => { if (inp && document.activeElement !== inp) inp.value = val; };
     const bbEl = panel.querySelector('#pp-billboard');
     if (bbEl && document.activeElement !== bbEl) bbEl.checked = tx.billboard == null ? true : !!tx.billboard;
     const lifeEl = panel.querySelector('#pp-life');
     if (lifeEl && document.activeElement !== lifeEl) { lifeEl.value = tx.life; lifeEl.placeholder = ''; }
     // 样式回显（未聚焦才覆盖，避免打断输入）
-    panel.querySelectorAll('textarea, select').forEach(c => {
-      if (document.activeElement === c) return;
-      if (c.tagName === 'TEXTAREA') c.value = tx.text;
+    setIfIdle(panel.querySelector('#pp-text-text'), tx.text);
+    const fontSel = panel.querySelector('#pp-text-font');
+    const customInp = panel.querySelector('#pp-text-font-custom');
+    const customRow = panel.querySelector('#pp-text-font-row');
+    const isCustomFont = !FONT_STACKS.some(f => f.family === tx.font);
+    if (fontSel && document.activeElement !== fontSel) fontSel.value = isCustomFont ? FONT_CUSTOM : tx.font;
+    // 自定义行的显隐跟随下拉当前值（用户刚切到「自定义」时输入框可能为空，仍要显示行）
+    const customMode = (fontSel ? fontSel.value : (isCustomFont ? FONT_CUSTOM : '')) === FONT_CUSTOM;
+    if (customInp && document.activeElement !== customInp) customInp.value = customMode ? (isCustomFont ? tx.font : '') : '';
+    if (customRow) customRow.style.display = customMode ? '' : 'none';
+    setIfIdle(panel.querySelector('#pp-text-size'), tx.fontSize);
+    setIfIdle(panel.querySelector('#pp-text-weight'), tx.weight);
+    const italicChk = panel.querySelector('#pp-text-italic');
+    if (italicChk && document.activeElement !== italicChk) italicChk.checked = !!tx.italic;
+    setIfIdle(panel.querySelector('#pp-text-align'), tx.align);
+    setIfIdle(panel.querySelector('#pp-text-lh'), tx.lineHeight);
+    setIfIdle(panel.querySelector('#pp-text-ls'), tx.letterSpacing);
+    const strokeChk = panel.querySelector('#pp-text-stroke');
+    const strokeOn = !!(tx.strokeColor && tx.strokeWidth > 0);
+    if (strokeChk && document.activeElement !== strokeChk) strokeChk.checked = strokeOn;
+    const swInp = panel.querySelector('#pp-text-sw');
+    if (swInp) { swInp.disabled = !strokeOn; setIfIdle(swInp, tx.strokeWidth > 0 ? tx.strokeWidth : 2); }
+    const scInp = panel.querySelector('#pp-text-sc');
+    if (scInp) { scInp.disabled = !strokeOn; setIfIdle(scInp, tx.strokeColor ? rgbaToHex(tx.strokeColor[0], tx.strokeColor[1], tx.strokeColor[2], tx.strokeColor[3]) : '#ffffffff'); }
+    const colInp = panel.querySelector('#pp-text-col');
+    if (colInp && document.activeElement !== colInp) colInp.value = rgbaToHex(tx.color[0], tx.color[1], tx.color[2], tx.color[3]);
+    // 色板跟随（取色器拖动期间由 onInput 直接更新，这里只在空闲时同步）
+    const colSw = panel.querySelector('#pp-text-colsw');
+    if (colSw && (!colInp || document.activeElement !== colInp)) {
+      const rgba = hexToRgba(colInp ? colInp.value : rgbaToHex(tx.color[0], tx.color[1], tx.color[2], tx.color[3]));
+      colSw.style.background = rgba
+        ? 'linear-gradient(' + rgbaToHex(rgba[0], rgba[1], rgba[2], rgba[3]) + ', ' + rgbaToHex(rgba[0], rgba[1], rgba[2], rgba[3]) + '), repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px'
+        : 'repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px';
+    }
+    // W/L 空间按钮回显
+    panel.querySelectorAll('.pp-space').forEach(b => {
+      const which = b.dataset.which;
+      if (!which) return;
+      const world = (which === 'rot' ? tx.rotSpace : tx.spinSpace) === 'world';
+      b.textContent = world ? 'W' : 'L';
+      b.title = t(world ? 'rotSpace.world' : 'rotSpace.local');
     });
   }
   if (kind === 'group') {
@@ -724,6 +773,13 @@ function updatePropPanelValues(panel) {
       const same = ps.length > 0 && ps.every(p => (p.billboard == null ? true : !!p.billboard));
       bbEl.checked = same ? (ps[0].billboard == null ? true : !!ps[0].billboard) : false;
       bbEl.indeterminate = !same;
+    }
+    const lifeEl = panel.querySelector('#pp-life');
+    if (lifeEl && document.activeElement !== lifeEl && members.length > 0) {
+      const ps = members.map(getParticle).filter(Boolean);
+      const same = ps.length > 0 && ps.every(p => p.life === ps[0].life);
+      lifeEl.value = same ? ps[0].life : '';
+      lifeEl.placeholder = same ? '' : '-';
     }
   }
 }

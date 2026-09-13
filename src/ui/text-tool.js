@@ -26,7 +26,8 @@ export async function openTextCreate(pos) {
     generateTextParticles(tx, { pos, plane: tx.plane });
   } catch (e) {
     state.texts = state.texts.filter(x => x !== tx);
-    modalAlert(t('textObj.createTitle'), t('textObj.genFailed'));
+    console.warn('[text] generate failed:', e);
+    await modalAlert(t('textObj.createTitle'), t('textObj.genFailed'));
     return;
   }
   selectTextObject(tx.id);
@@ -61,7 +62,7 @@ export function applyTextStyle(tx, patch, continuous = false) {
   } catch (e) {
     // 生成失败（过大/无可见像素）：保留空记录，提示
     tx.chars = [];
-    modalAlert(t('textObj.createTitle'), t('textObj.genFailed'));
+    void modalAlert(t('textObj.createTitle'), t('textObj.genFailed'));
   }
   rebuildPoints();
   refreshTimelineTree();
@@ -120,7 +121,7 @@ export function renameTextObjectDirect(tx, raw) {
   if (!nn || nn === tx.name) { refreshTimelineTree(true); return false; }
   const dup = findTextObjectByName(nn);
   if (dup && dup !== tx) {
-    modalAlert(t('textObj.renameTitle'), tf('textObj.nameTaken', nn));
+    void modalAlert(t('textObj.renameTitle'), tf('textObj.nameTaken', nn));
     refreshTimelineTree(true);
     return false;
   }
