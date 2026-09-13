@@ -110,7 +110,7 @@ function layoutText(tx, ctx) {
     return { chars, widths, width: widths.reduce((a, b) => a + b, 0) };
   });
   let cols = 1;
-  for (const li of lineInfos) cols = Math.max(cols, Math.ceil(li.width));
+  for (const li of lineInfos) cols = Math.max(cols, Math.ceil(Number(li.width)));
   const rows = Math.max(1, lines.length) * lh;
 
   const chars = [];
@@ -124,7 +124,7 @@ function layoutText(tx, ctx) {
     const y = i * lh;
     for (let k = 0; k < li.chars.length; k++) {
       const ch = li.chars[k];
-      const w = Math.max(1, Math.ceil(li.widths[k]));
+      const w = Math.max(1, Math.ceil(Number(li.widths[k])));
       chars.push({ charIndex: charIndex++, ch, code: ch.codePointAt(0), x, y, w, h: lh });
       x += li.widths[k];
     }
@@ -175,7 +175,11 @@ export function generateTextParticles(tx, opts = {}) {
   }
   const plane = PLANES[opts.plane || state.drawPlane] ? (opts.plane || state.drawPlane) : 'XZ';
   const plan = PLANES[plane];
-  const pos = (opts.pos || [0, 0, 0]).slice(0, 3);
+  // opts.pos 允许数组 / {x,y,z} / THREE.Vector3（planePointAt 返回 Vector3）
+  const pin = opts.pos || [0, 0, 0];
+  const pos = Array.isArray(pin) ? pin.slice(0, 3)
+    : typeof pin.toArray === 'function' ? pin.toArray().slice(0, 3)
+      : [pin.x ?? 0, pin.y ?? 0, pin.z ?? 0];
   const { cols, rows, rgba, chars } = rasterizeText(tx);
   if (cols * rows > MAX_TEXT_PARTICLES) {
     throw new Error('text too large: ' + cols + 'x' + rows + ' cells');
