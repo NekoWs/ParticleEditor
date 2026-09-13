@@ -29,7 +29,8 @@
 ```
 
 **版本**：
-- `v16`（当前）：新增**音频资产** audio section（元数据 + 量化特征列 + 原始音频字节，供游戏内播放与脚本 `this.get(id)` 只读访问）；读取端**拒绝**旧版。
+- `v17`（当前）：文字对象**去组**（轨道引用新增 kind=4=文字对象，合成 `t:<id>`）；粒子 flags 新增 bit4=非广告牌、bit5=自转空间 world；文字 flags 新增 bit3=自转空间 world、bit4=公转空间 world、bit5=非广告牌；读取端**拒绝**旧版。
+- `v16`（旧版）：新增**音频资产** audio section（元数据 + 量化特征列 + 原始音频字节，供游戏内播放与脚本 `this.get(id)` 只读访问）；读取端**拒绝**旧版。
 - `v15`（旧版）：新增**文字对象** `texts` section（生成器源记录：文本/样式/字符→粒子映射，供脚本 `this.get(id)` 只读访问；粒子本体已按普通粒子烘焙）；读取端**拒绝**旧版。
 - `v14`（旧版）：函数对象新增 `frameSync` 开关（flags bit6）：true=派生粒子按渲染帧精确同步（无 50ms 延迟）；false=按 game tick 同步，与普通粒子渲染一致；读取端**拒绝**旧版。
 - `v11`（旧版）：函数对象改为 spawn 模型（`func setup()` / `func tick()` / `func process(param)`；移除 `count`，新增 `tick`/`processParam`）；读取端**拒绝**旧版。
@@ -88,7 +89,7 @@ count                       varint
 count × {
   color                     4 bytes：R,G,B,A（0..255）
   scale                     3 × float32：[sx,sy,sz]
-  flags                     1 byte：bit0=glow, bit1=hasUV, bit2=hasEnt, bit3=hasFiniteLife
+  flags                     1 byte：bit0=glow, bit1=hasUV, bit2=hasEnt, bit3=hasFiniteLife, bit4=非广告牌(v17), bit5=自转空间world(v17)
   lightLevel                1 byte：0..15
   pos                       3 × float32：[x,y,z]
   vel                       3 × float32：[vx,vy,vz]
@@ -193,7 +194,7 @@ count × {
   weightLen                 varint
   weight                    weightLen 字节 UTF-8："normal" | "bold"
   color                     4 bytes：R,G,B,A（0..255，填充色）
-  flags                     1 byte：bit0=italic, bit1=hasStroke, bit2=hasFiniteLife
+  flags                     1 byte：bit0=italic, bit1=hasStroke, bit2=hasFiniteLife, bit3=自转空间world(v17), bit4=公转空间world(v17), bit5=非广告牌(v17)
   [strokeColor]             仅 flags.hasStroke 时存在：4 bytes R,G,B,A（0..255）
   [strokeWidth]             仅 flags.hasStroke 时存在：varint（1..32）
   align                     1 byte：0=left, 1=center, 2=right
@@ -343,7 +344,7 @@ tag                        1 byte：
 ## 5. 轨道 id 引用
 
 ```
-kind                        1 byte：0=粒子, 1=组, 2=函数对象, 3=摄像机
+kind                        1 byte：0=粒子, 1=组, 2=函数对象, 3=摄像机, 4=文字对象(v17)
 index                       varint：对应数组的 0-based 索引
 ```
 
@@ -355,6 +356,7 @@ index                       varint：对应数组的 0-based 索引
 | 1 | `g:g<index>` |
 | 2 | `f:fx<index>` |
 | 3 | `c:<cameras[index].id>` |
+| 4 | `t:<texts[index].id>` |
 
 ---
 
@@ -373,7 +375,7 @@ index                       varint：对应数组的 0-based 索引
 
 ## 7. 版本与拒绝语义
 
-- 魔数不是 `PDC1`、版本不是 16、或数据截断/越界 → **拒绝**。
+- 魔数不是 `PDC1`、版本不是 17、或数据截断/越界 → **拒绝**。
 - 签名验证失败 → **拒绝播放**。
 - raw DEFLATE 解压失败 → **拒绝**。
 - 未知 `pr` 枚举、未知 UV mode、未知 easing tag 等 → 视为损坏数据拒绝。

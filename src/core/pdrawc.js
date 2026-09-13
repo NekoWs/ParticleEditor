@@ -5,7 +5,7 @@ import { base64ToBytes, bytesToBase64, signData, verifyData } from './crypto.js'
 import { EASING_NONE } from './easing-constants.js';
 
 export const PDRAWC_MAGIC = new Uint8Array([0x50, 0x44, 0x43, 0x31]); // "PDC1"
-export const PDRAWC_VERSION = 16;
+export const PDRAWC_VERSION = 17;
 export const PDRAWC_SIG_LEN = 64;
 export const PDRAWC_PUB_LEN = 32;
 
@@ -221,6 +221,8 @@ function encodeBody(state, texPngOf) {
     if (hasUV) flags |= 2;
     if (hasEnt) flags |= 4;
     if (hasLife) flags |= 8;
+    if (p.billboard === false) flags |= 16;   // v17：非广告牌
+    if (p.spinSpace === 'world') flags |= 32; // v17：自转空间 world
     w.u8(flags);
     w.u8(p.lightLevel || 0);
     w.f32(p.pos[0]); w.f32(p.pos[1]); w.f32(p.pos[2]);
@@ -330,7 +332,8 @@ function encodeBody(state, texPngOf) {
     w.u8(Math.round(col[2] * 255)); w.u8(Math.round(col[3] * 255));
     const hasStroke = !!(tx.strokeColor && (tx.strokeWidth || 0) > 0);
     const hasLife = (tx.life != null && tx.life >= 0);
-    w.u8((tx.italic ? 1 : 0) | (hasStroke ? 2 : 0) | (hasLife ? 4 : 0));
+    w.u8((tx.italic ? 1 : 0) | (hasStroke ? 2 : 0) | (hasLife ? 4 : 0)
+      | (tx.spinSpace === 'world' ? 8 : 0) | (tx.rotSpace === 'world' ? 16 : 0) | (tx.billboard === false ? 32 : 0));
     if (hasStroke) {
       const sc = tx.strokeColor;
       w.u8(Math.round(sc[0] * 255)); w.u8(Math.round(sc[1] * 255));
@@ -359,6 +362,7 @@ function encodeBody(state, texPngOf) {
       for (const ix of idxs) w.varint(ix);
     }
   }
+  const textIndex = new Map(texts.map((tx, i) => [tx.id, i]));
 
   // 音频资产（v16 新增）：元数据 + 量化特征列（u16/u8 原始小端字节）+ 原始音频字节。
   // 列布局与 .pdraw 的 base64 列、播放器 ScriptAudio 逐位一致。
@@ -410,6 +414,9 @@ function encodeBody(state, texPngOf) {
       } else if (id.startsWith('c:')) {
         const ci = cameraIndex.get(id.slice(2));
         if (ci != null) refs.push([3, ci]);
+      } else if (id.startsWith('t:')) {
+        const ti = textIndex.get(id.slice(2));
+        if (ti != null) refs.push([4, ti]);
       } else {
         const pi = particleIndex.get(id);
         if (pi != null) refs.push([0, pi]);
@@ -552,7 +559,10 @@ export async function decodePdrawc(bytes) {
     const life = (flags & 8) !== 0 ? br.varint() : -1;
     const ent = (flags & 4) !== 0 ? readEnt(br) : null;
     const uv = (flags & 2) !== 0 ? readUV(br) : null;
-    particles.push({ color, scale, glow: !!(flags & 1), lightLevel, pos, vel, st, life, ent, uv });
+    particles.push({
+      color, scale, glow: !!(flags & 1), lightLevel, pos, vel, st, life, ent, uv,
+      billboard: !(flags & 16), spinSpace: (flags & 32) ? 'world' : 'local',
+    });
   }
 
   const groupCount = br.varint();
@@ -653,7 +663,13 @@ export async function decodePdrawc(bytes) {
       for (let k = 0; k < pn; k++) particleIndices.push(br.varint());
       chars.push({ index, code, pos, size, particleIndices });
     }
-    texts.push({ id, name, text, font, fontSize, weight, italic, color, strokeColor, strokeWidth, align, lineHeight, letterSpacing, st, life, chars });
+    texts.push({
+      id, name, text, font, fontSize, weight, italic, color, strokeColor, strokeWidth,
+      align, lineHeight, letterSpacing, st, life, chars,
+      spinSpace: (flags & 8) ? 'world' : 'local',
+      rotSpace: (flags & 16) ? 'world' : 'local',
+      billboard: !(flags & 32),
+    });
   }
 
   // 音频资产（v16 新增）：元数据 + 量化特征列 + 原始音频字节
@@ -699,7 +715,7 @@ export async function decodePdrawc(bytes) {
     const ids = [];
     for (let j = 0; j < idCount; j++) {
       const kind = br.u8();
-      if (kind > 3) throw new Error('pdrawc: unknown ref kind');
+      if (kind > 4) throw new Error('pdrawc: unknown ref kind');
       ids.push({ kind, index: br.varint() });
     }
     const kf = readKf(br);

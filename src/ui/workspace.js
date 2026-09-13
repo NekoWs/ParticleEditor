@@ -441,6 +441,22 @@ function refreshPanelHook(id) {
   else if (id === 'timeline') import('./timeline-layers.js').then((m) => m.drawTimelineLayers()).catch(() => {});
 }
 
+// 确保某面板在停靠区打开（已在其他槽位打开则不动）；供「选中文字对象自动切到属性页」等路径使用。
+export function ensurePanelOpen(id) {
+  if (isOpen(id)) { refreshPanelHook(id); return; }
+  const d = _state.dock[id];
+  if (d === 'float') { dockFloatBack(id); return; }
+  if (d === 'left' || d === 'right') {
+    const arr = _state.open[d];
+    if (!arr.includes(id)) { arr.length = 0; arr.push(id); }
+  } else if (d === 'bottom') {
+    const arr = _state.open.bottom;
+    if (!arr.includes(id)) { if (arr.length >= 2) arr.shift(); arr.push(id); }
+  }
+  refreshPanelHook(id);
+  commit(true);
+}
+
 function dockFloatBack(id) {
   delete _state.floats[id];
   _state.dock[id] = defaultDockFor(id);

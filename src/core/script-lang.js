@@ -29,11 +29,11 @@ const CTX_SETUP_READ = new Set(['count', 'time', 'duration']);
 const CTX_PROCESS_READ = new Set(['index', 'count', 'time', 'delta', 'duration', 'uv']);
 
 // this 输出字段（process 内可读可写）。
-const CTX_OUT_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life']);
-const CTX_VEC_FIELDS = new Set(['position', 'color', 'velocity']);
+const CTX_OUT_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'rotation', 'billboard', 'spinSpace']);
+const CTX_VEC_FIELDS = new Set(['position', 'color', 'velocity', 'rotation']);
 
-// this 字段 → 字节码编号（只读 + 输出共用）。
-const CTX_FIELD_NAMES = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'particles'];
+// this 字段 → 字节码编号（只读 + 输出共用）。新字段追加在尾部，旧编号保持不变。
+const CTX_FIELD_NAMES = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace'];
 const CTX_FIELD_CODE = {};
 CTX_FIELD_NAMES.forEach((n, i) => { CTX_FIELD_CODE[n] = i; });
 const CTX_FIELD_BY_CODE = CTX_FIELD_NAMES;
@@ -1223,6 +1223,9 @@ function ensureOut(ctx) {
   if (!isBool(out.glow)) out.glow = false;
   if (!isNum(out.light)) out.light = 0;
   if (!isNum(out.life)) out.life = -1;
+  if (!Array.isArray(out.rotation)) out.rotation = [0, 0, 0];
+  if (!isBool(out.billboard)) out.billboard = true;
+  if (typeof out.spinSpace !== 'string') out.spinSpace = 'local';
   return out;
 }
 
@@ -1253,6 +1256,9 @@ function ctxRead(field, rt, node) {
       case 'glow': return out.glow;
       case 'light': return out.light;
       case 'life': return out.life;
+      case 'rotation': return vec3(out.rotation[0], out.rotation[1], out.rotation[2]);
+      case 'billboard': return out.billboard;
+      case 'spinSpace': return out.spinSpace;
       default: throw runtimeError(`unknown this field '.${field}'`, node);
     }
   }
@@ -1344,6 +1350,9 @@ function particleGetField(pv, field, node) {
     case 'light': return w.light;
     case 'life': return w.life;
     case 'index': return w.index;
+    case 'rotation': return vec3(w.rotation[0], w.rotation[1], w.rotation[2]);
+    case 'billboard': return w.billboard;
+    case 'spinSpace': return w.spinSpace;
     default: {
       const cf = w.cf;
       return (cf && cf[field] !== undefined) ? cf[field] : undefined;
@@ -1382,6 +1391,24 @@ function particleSetField(pv, field, value, node) {
     case 'life': {
       const v = Math.round(expectNum(value, 'particle.life', node));
       w.life = Number.isFinite(v) ? (v < 0 ? -1 : v) : -1;
+      return;
+    }
+    case 'rotation': {
+      const c = vecFieldValues(value, 3, 'particle.rotation', node);
+      w.rotation[0] = c[0]; w.rotation[1] = c[1]; w.rotation[2] = c[2];
+      return;
+    }
+    case 'billboard':
+      if (!isNum(value) && !isBool(value)) {
+        throw runtimeError(`particle.billboard requires a num/bool, got ${typeName(value)}`, node);
+      }
+      w.billboard = value > 0.5;
+      return;
+    case 'spinSpace': {
+      if (typeof value !== 'string' || (value !== 'local' && value !== 'world')) {
+        throw runtimeError(`particle.spinSpace requires 'local' or 'world', got ${typeName(value)}`, node);
+      }
+      w.spinSpace = value;
       return;
     }
     case 'index':
@@ -1459,7 +1486,7 @@ function audioBand(v, idx, node) {
 }
 
 // apply 块的接收者作用域：裸名按粒子字段读写，粒子无该字段时回退外层作用域。
-const PARTICLE_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'index']);
+const PARTICLE_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'index', 'rotation', 'billboard', 'spinSpace']);
 
 function particleHasField(pv, name) {
   if (PARTICLE_FIELDS.has(name)) return true;

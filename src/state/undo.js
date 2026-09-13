@@ -59,6 +59,7 @@ export function snapshot() {
     activeCamera: state.activeCamera,
     texts: cloneTexts(state.texts),
     selectedText: state.selectedText,
+    tlEnabled: JSON.parse(JSON.stringify(state.tlEnabled || {})),
   };
 }
 
@@ -80,6 +81,7 @@ export function restore(s) {
   state.activeCamera = s.activeCamera || null;
   state.texts = cloneTexts(s.texts);
   state.selectedText = s.selectedText || null;
+  state.tlEnabled = JSON.parse(JSON.stringify(s.tlEnabled || {}));
   document.getElementById('tl-loop').checked = state.loop;
   updateLoopIndicator();
   rebuildPoints();

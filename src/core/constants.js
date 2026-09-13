@@ -60,7 +60,7 @@ export const PARTICLE_SCALE_COMPS = ['x', 'y'];
 // 按对象 id 取属性的可编辑分量列表：粒子 scl 仅 X/Y；fov 无分量（标量）；其余按 TRACK_COMPS
 export function propComps(id, prop) {
   if (prop === 'fov') return []; // 标量，无分量
-  if (prop === 'scl' && id && !id.startsWith('g:') && !id.startsWith('f:') && !id.startsWith('c:')) return PARTICLE_SCALE_COMPS;
+  if (prop === 'scl' && id && !id.startsWith('g:') && !id.startsWith('f:') && !id.startsWith('c:') && !id.startsWith('t:')) return PARTICLE_SCALE_COMPS;
   return TRACK_COMPS[prop];
 }
 
@@ -68,12 +68,10 @@ export function propComps(id, prop) {
 export const PROP_LABELS = { pos: '位置', rot: '公转', spin: '自转', center: '公转中心', vel: '速度', col: '颜色', scl: '缩放', fov: 'FOV', target: '目标' };
 export const COMP_LABELS = { x: 'X', y: 'Y', z: 'Z', r: 'R', g: 'G', b: 'B', a: 'A' };
 
-// 各对象类型可动画的属性（普通粒子无自转，仅有公转与公转中心）
-export const PARTICLE_TRACK_DEFS = ['pos', 'rot', 'center', 'vel', 'col', 'scl'];
-export const GROUP_PROP_DEFS = ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl'];
-export const FUNCTION_PROP_DEFS = ['pos', 'rot', 'spin', 'center', 'scl'];
-// 摄像机可动画属性：位置/旋转(公转)/看向目标点/FOV（朝向由 lookAt(target) 自动计算，roll 为静态基值）
-// 旋转 = 摄像机围绕「看向目标点」公转（与粒子公转同一套 rot 轨道语义），放在位置 XYZ 之后。
+// 通用可动画属性集：粒子/组/函数对象/文字对象统一复用（摄像机除外）。
+// 粒子的自转是四边形朝向（仅非广告牌时可见），组/函数/文字的 self 是绕质心的位置旋转。
+export const COMMON_PROP_DEFS = ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl'];
+// 摄像机专属可动画属性：位置/旋转(公转)/看向目标点/FOV（朝向由 lookAt(target) 自动计算，roll 为静态基值）
 export const CAMERA_PROP_DEFS = ['pos', 'rot', 'target', 'fov'];
 
 // 分量轨道 pr 拼接 / 解析
@@ -176,7 +174,6 @@ export const state = {
   scrubbing: false,   // 正在拖动/输入时间轴：动画贴图帧改由 state.time 驱动
   playSpeed: 1,
   defaultEasing: DEFAULT_EASING,
-  captureKeyframes: true, // 始终开启「捕获关键帧」（按钮已移除）
   dirty: false,
   textures: {},          // { name: { width, height, data(Uint8Array RGBA), fileHandle? } }
   currentTexture: null,  // 当前贴图编辑器正在编辑的贴图名
@@ -186,11 +183,34 @@ export const state = {
   cameras: [],           // 摄像机对象数组：{ id,name,pos:[x,y,z],target:[x,y,z],roll(度),fov }
   activeCamera: null,    // 当前锁定的摄像机 id（null = 默认/自由视角）
   selectedCamera: null,  // 在底部时间轴树选中的摄像机 id（与 activeCamera 视角切换分离）
-  texts: [],             // 文字对象数组（生成器源记录，见 core/text-objects.js；粒子本身在 particles/groups）
+  texts: [],             // 文字对象数组（生成器源记录，见 core/text-objects.js；粒子本身在 particles，轨道属主 't:id'）
   selectedText: null,    // 在底部时间轴树选中的文字对象 id
   audios: [],            // 音频资产数组（见 core/audio-assets.js：原始字节 + 量化特征列 + 拍点表）
   selectedAudio: null,   // 在底部时间轴树选中的音频资产 id
+  tlEnabled: {},         // 下拉时间轴启用集：对象键（'p0' | 'g:名' | 'f:fx0' | 'c:cam1' | 't:txt1'）→ [prop...]
 };
+
+// —— 下拉时间轴启用集（菱形按钮点亮的属性） ——
+export function enabledPropsOf(key) {
+  const arr = state.tlEnabled[key];
+  return Array.isArray(arr) ? arr : [];
+}
+export function isPropEnabled(key, prop) {
+  return enabledPropsOf(key).includes(prop);
+}
+export function setPropEnabled(key, prop, on) {
+  const arr = enabledPropsOf(key).slice();
+  const i = arr.indexOf(prop);
+  if (on && i < 0) arr.push(prop);
+  if (!on && i >= 0) arr.splice(i, 1);
+  if (arr.length === 0) delete state.tlEnabled[key];
+  else state.tlEnabled[key] = arr;
+}
+export function migrateEnabledKey(oldKey, newKey) {
+  if (!(oldKey in state.tlEnabled)) return;
+  state.tlEnabled[newKey] = state.tlEnabled[oldKey].slice();
+  delete state.tlEnabled[oldKey];
+}
 
 export function setDirty(v) {
   state.dirty = v;
@@ -205,6 +225,7 @@ export function clearObjectState() {
   state.cameras = []; state.activeCamera = null; state.selectedCamera = null;
   state.texts = []; state.selectedText = null;
   state.audios = []; state.selectedAudio = null;
+  state.tlEnabled = {};
   state.selected.clear(); state.selectedGroup = null; state.selectedFunction = null;
   state.expandedParticles.clear(); state.expandedProps.clear();
   state.time = 0;

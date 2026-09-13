@@ -35,7 +35,9 @@
 
 `this.spawn()` 返回 `particle` 句柄：
 
-- 可写内建：`position`(vec3)、`color`(color)、`velocity`(vec3)、`scale`(num)、`glow`(bool)、`light`(0..15)、`life`(num)。
+- 可写内建：`position`(vec3)、`color`(color)、`velocity`(vec3)、`scale`(num)、`glow`(bool)、`light`(0..15)、`life`(num)、
+  `rotation`(vec3，自转 XYZ 度，默认 `[0,0,0]`)、`billboard`(bool，默认 `true`)、`spinSpace`(`'local'` | `'world'`，默认 `'local'`)。
+- `billboard === true` 时粒子四边形始终朝向相机，`rotation` 被忽略；`billboard === false` 时四边形静止朝世界 +Z，再按 `rotation`（`spinSpace` 空间）旋转。
 - 只读：`index`（本函数对象内单调递增的 spawn 序号，不复用）。
 - 任意自定义字段：`p.foo = value` 即存即取；未设置的字段读 `undefined`。
 - 分量别名（`x/y/z/w/r/g/b/a/alpha`）对向量与 color 有效（`alpha` 是 `a` 的别名）；写在 `particle` 上时按自定义字段存取（`p.a = 1` 写入自定义字段 `a`）。颜色/位置分量须写 `p.color.a`、`p.color.alpha`、`p.position.x` 等。

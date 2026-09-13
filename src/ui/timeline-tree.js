@@ -6,20 +6,20 @@
 import { t, tf, LANG } from '../core/i18n.js';
 import { hasTouch } from '../core/device.js';
 import {
-  state, propComps, COMP_LABELS, GROUP_PROP_DEFS, PARTICLE_TRACK_DEFS, FUNCTION_PROP_DEFS, CAMERA_PROP_DEFS, FUNCTION_PRESETS,
+  state, propComps, COMP_LABELS, FUNCTION_PRESETS, enabledPropsOf,
   getParticle, getFunction, getCamera, isDerivedParticle, plainParticleCache,
 } from '../core/constants.js';
 import { getTextObject } from '../core/text-objects.js';
 import { renameTextObjectDirect, showTextContextMenu } from './text-tool.js';
 import { renameAudioAssetDirect, showAudioContextMenu } from './audio-tool.js';
-import { editComponentValue, renameGroup, renameParticle } from '../core/edit.js';
+import { editComponentValue, addComponentKeyframe, renameGroup, renameParticle } from '../core/edit.js';
 import { targetComponentValue, startRename } from './tree.js';
 import { pushUndo } from '../state/undo.js';
 import { varKfValue } from '../core/easing.js';
 import { SCRIPT_FUNCTION_NAMES } from '../core/script-lang.js';
 import { modalAlert } from './ui.js';
 import { rebuildPoints } from '../core/animation.js';
-import { refreshFunctionPanel, commitFunctionRebuild } from './panels.js';
+import { refreshFunctionPanel, refreshPropPanel, commitFunctionRebuild } from './panels.js';
 import { camTrackId } from '../core/cameras.js';
 import { refreshCameraTabs } from '../main.js';
 import { updateGizmo } from '../interaction/gizmo.js';
@@ -156,10 +156,16 @@ function structureSignature() {
   }
   for (const tx of state.texts) {
     parts.push('T:' + tx.id + ':' + hashStr(tx.name || '', 0) + ':' + hashStr(tx.text || '', 0));
+    parts.push('TE:' + tx.id + ':' + enabledPropsOf('t:' + tx.id).join(','));
   }
   for (const a of state.audios) {
     parts.push('A:' + a.id + ':' + hashStr(a.name || '', 0));
   }
+  // 下拉时间轴启用集参与结构签名（菱形开关/面板操作后重建）
+  const enKeys = Object.keys(state.tlEnabled).sort();
+  let enH = enKeys.length;
+  for (const k of enKeys) enH = hashStr(k + ':' + state.tlEnabled[k].join(','), enH);
+  parts.push('E:' + enH);
   parts.push('X:' + [...tlTreeState.expanded].sort().join('|'));
   return parts.join(';');
 }
@@ -180,16 +186,18 @@ function pushPropRows(rows, id, prop, depth, readOnly) {
 export function tlTreeFlatRows() {
   const rows = [];
 
-  // 未成组、非派生的独立粒子（左侧列表已移除，这里是它们唯一入口）
+  // 未成组、非派生、不属于文字对象的独立粒子（左侧列表已移除，这里是它们唯一入口）
   const groupedIds = new Set();
   for (const members of Object.values(state.groups)) for (const id of members) groupedIds.add(id);
+  const textIds = new Set();
+  for (const tx of state.texts) for (const c of tx.chars || []) for (const id of c.particles || []) textIds.add(id);
   for (const p of plainParticleCache) {
-    if (groupedIds.has(p.id)) continue;
+    if (groupedIds.has(p.id) || textIds.has(p.id)) continue;
     const pkey = 'p:' + p.id;
     const pexpanded = tlTreeState.expanded.has(pkey);
     rows.push({ key: pkey, kind: 'particle', p, expanded: pexpanded, depth: 0 });
     if (pexpanded) {
-      for (const prop of PARTICLE_TRACK_DEFS) pushPropRows(rows, p.id, prop, 1, isDerivedParticle(p));
+      for (const prop of enabledPropsOf(p.id)) pushPropRows(rows, p.id, prop, 1, isDerivedParticle(p));
     }
   }
 
@@ -200,7 +208,8 @@ export function tlTreeFlatRows() {
     rows.push({ key: gkey, kind: 'group', name, members, expanded: gexpanded, depth: 0 });
     if (!gexpanded) continue;
 
-    for (const prop of GROUP_PROP_DEFS) pushPropRows(rows, 'g:' + name, prop, 1, false);
+    // 组的下拉只列被菱形启用的属性轨道（默认空）
+    for (const prop of enabledPropsOf(gkey)) pushPropRows(rows, gkey, prop, 1, false);
 
     const mkey = gkey + '|@members';
     const mexpanded = tlTreeState.expanded.has(mkey);
@@ -214,7 +223,7 @@ export function tlTreeFlatRows() {
       const pexpanded = tlTreeState.expanded.has(pkey);
       rows.push({ key: pkey, kind: 'particle', p, expanded: pexpanded, depth: 2 });
       if (pexpanded) {
-        for (const prop of PARTICLE_TRACK_DEFS) pushPropRows(rows, p.id, prop, 3, isDerivedParticle(p));
+        for (const prop of enabledPropsOf(p.id)) pushPropRows(rows, p.id, prop, 3, isDerivedParticle(p));
       }
     }
   }
@@ -225,7 +234,7 @@ export function tlTreeFlatRows() {
     rows.push({ key: fkey, kind: 'fx', fx, expanded: fexpanded, depth: 0 });
     if (!fexpanded) continue;
 
-    for (const prop of FUNCTION_PROP_DEFS) pushPropRows(rows, 'f:' + fx.id, prop, 1, false);
+    for (const prop of enabledPropsOf(fkey)) pushPropRows(rows, fkey, prop, 1, false);
 
     const names = Object.keys(fx.vars || {});
     const vkey = 'f:' + fx.id + '|@vars';
@@ -238,19 +247,24 @@ export function tlTreeFlatRows() {
     }
   }
 
-  // 摄像机：顶层对象，展开后显示 pos/rot/fov 属性行
+  // 摄像机：顶层对象，展开后显示被启用的属性行
   for (const cam of state.cameras) {
     const cid = camTrackId(cam.id);
     const ckey = cid;
     const cexpanded = tlTreeState.expanded.has(ckey);
     rows.push({ key: ckey, kind: 'camera', cam, expanded: cexpanded, depth: 0 });
     if (!cexpanded) continue;
-    for (const prop of CAMERA_PROP_DEFS) pushPropRows(rows, cid, prop, 1, false);
+    for (const prop of enabledPropsOf(ckey)) pushPropRows(rows, cid, prop, 1, false);
   }
 
-  // 文字对象：顶层资产行（生成器源记录；粒子在对应组内）
+  // 文字对象：顶层资产行（粒子归文字对象管理，不单独列出）；展开显示被启用的属性轨道
   for (const tx of state.texts) {
-    rows.push({ key: 't:' + tx.id, kind: 'text', txt: tx, expanded: false, depth: 0 });
+    const tkey = 't:' + tx.id;
+    const texpanded = tlTreeState.expanded.has(tkey);
+    rows.push({ key: tkey, kind: 'text', txt: tx, expanded: texpanded, depth: 0 });
+    if (texpanded) {
+      for (const prop of enabledPropsOf(tkey)) pushPropRows(rows, tkey, prop, 1, false);
+    }
   }
 
   // 音频资产：顶层资产行（波形在 lane 画布上）
@@ -332,6 +346,7 @@ function renderFlatRow(row) {
       div.dataset.selkind = 'text';
       div.dataset.txtid = row.txt.id;
       if (state.selectedText === row.txt.id) div.classList.add('selected');
+      div.appendChild(makeArrow(row.key, expanded));
       const icon = el('span', 'tt-text-icon');
       icon.textContent = 'T';
       div.appendChild(icon);
@@ -520,6 +535,9 @@ function renderFlatRow(row) {
 export function drawTimelineTree() {
   const root = document.getElementById('tl-tree');
   if (!root) return;
+  // ◇+ 在 0t 禁用（0t 编辑属基础值，不创建关键帧）
+  const atZero = Math.round(state.time) <= 0;
+  root.querySelectorAll('.tt-add-kf').forEach(b => { b.disabled = atZero; });
   root.querySelectorAll('input.tt-val').forEach(inp => {
     if (document.activeElement === inp) return; // 编辑中不覆盖
     const id = inp.dataset.id;
@@ -617,8 +635,8 @@ function onTreeClick(ev) {
     const id = addKf.dataset.id;
     const prop = addKf.dataset.prop;
     const comp = addKf.dataset.comp;
-    const t = Math.round(state.time);
-    editComponentValue(id, prop, comp, t, targetComponentValue(id, prop, comp, t));
+    if (Math.round(state.time) <= 0) return; // 0t 不建帧（按钮禁用，兜底）
+    addComponentKeyframe(id, prop, comp);
     refreshTimelineTree();
     return;
   }
@@ -673,6 +691,7 @@ function onTreeClick(ev) {
     state.selectedAudio = null;
     tlTreeAnchor = { kind: 'particle', id: pid };
     rebuildPoints();
+    refreshPropPanel();
     syncSelectionClasses();
     return;
   }
@@ -687,6 +706,7 @@ function onTreeClick(ev) {
     state.selectedAudio = null;
     tlTreeAnchor = { kind: 'group', id: gname };
     rebuildPoints();
+    refreshPropPanel();
     syncSelectionClasses();
     return;
   }
@@ -702,6 +722,7 @@ function onTreeClick(ev) {
     tlTreeAnchor = { kind: 'fx', id: fxid };
     rebuildPoints();
     refreshFunctionPanel();
+    refreshPropPanel();
     syncSelectionClasses();
     return;
   }
@@ -719,6 +740,7 @@ function onTreeClick(ev) {
     // 展开该摄像机属性行，便于直接编辑
     tlTreeState.expanded.add('c:' + camid);
     refreshTimelineTree(true);
+    refreshPropPanel();
     syncSelectionClasses();
     // 选中摄像机后立即刷新 gizmo（旋转工具下在看向目标点显示旋转环）
     updateGizmo();
@@ -726,6 +748,8 @@ function onTreeClick(ev) {
   if (selkind === 'text') {
     const txtid = rowEl.dataset.txtid;
     if (!txtid) return;
+    const tx = getTextObject(txtid);
+    if (!tx) return;
     state.selected.clear();
     state.selectedGroup = null;
     state.selectedFunction = null;
@@ -735,6 +759,9 @@ function onTreeClick(ev) {
     tlTreeAnchor = { kind: 'text', id: txtid };
     syncSelectionClasses();
     rebuildPoints();
+    refreshPropPanel();
+    // 选中文字对象即切到属性页编辑样式
+    import('./workspace.js').then(({ ensurePanelOpen }) => ensurePanelOpen('props')).catch(() => {});
   }
   if (selkind === 'audio') {
     const audid = rowEl.dataset.audid;

@@ -1,0 +1,751 @@
+// 动态属性面板：按当前选中对象渲染可调属性。
+// 每个可动画属性行左侧有菱形按钮：点亮 = 该属性轨道出现在下拉时间轴（下拉默认不显示任何轨道）；
+// 再点熄灭 = 移除轨道（有 t>0 关键帧时弹确认删除轨道）。
+// 值编辑语义：播放头恰在该分量关键帧刻度时编辑该帧，否则改基础值（0t 永不建帧）。
+// 面板重建只在选中对象/启用集/语言/样式字段变化时进行；数值回显每帧轻量同步。
+
+import { t, LANG } from '../core/i18n.js';
+import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../core/constants.js';
+import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../core/animation.js';
+import { currentSelected, selectedGroupName } from '../interaction/interaction.js';
+import { targetComponentValue } from './tree.js';
+import { modalConfirm, rgbaToHex, hexToRgba } from './ui.js';
+import { openColorPicker } from './color-picker.js';
+import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
+import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '../core/edit.js';
+import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../core/text-objects.js';
+
+const FONT_CUSTOM = '__custom__';
+
+function el(tag, cls) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  return node;
+}
+function fmt(v) {
+  return (typeof v === 'number' && isFinite(v)) ? String(Math.round(v * 100) / 100) : '';
+}
+
+// —— 当前面板目标 ——
+function propPanelTarget() {
+  if (state.selectedFunction) return { kind: 'fx', key: 'f:' + state.selectedFunction };
+  if (state.selectedText) return { kind: 'text', key: 't:' + state.selectedText };
+  const g = selectedGroupName();
+  if (g) return { kind: 'group', key: 'g:' + g };
+  if (state.selected.size > 0) return { kind: 'particle', key: '' };
+  if (state.selectedCamera) return { kind: 'camera', key: 'c:' + state.selectedCamera };
+  return null;
+}
+
+// —— 菱形（时间轴轨道开关） ——
+function refreshTlAfterToggle() {
+  import('./timeline-tree.js').then(m => m.refreshTimelineTree(true)).catch(() => {});
+  import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
+  updatePropPanel();
+}
+function toggleTrackEnable(key, prop) {
+  if (isPropEnabled(key, prop)) {
+    if (propHasKeyframes(key, prop)) {
+      modalConfirm(t('propPanel.removeTrackTitle'), t('propPanel.removeTrackMsg')).then(ok => {
+        if (!ok) return;
+        pushUndo();
+        removePropTracks(key, prop);
+        setPropEnabled(key, prop, false);
+        refreshTlAfterToggle();
+      });
+      return;
+    }
+    setPropEnabled(key, prop, false);
+  } else {
+    setPropEnabled(key, prop, true);
+  }
+  refreshTlAfterToggle();
+}
+function diamondBtn(key, prop) {
+  const b = el('button', 'pp-diamond' + (isPropEnabled(key, prop) ? ' on' : ''));
+  b.type = 'button';
+  b.textContent = '◆';
+  b.title = t(isPropEnabled(key, prop) ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
+  b.dataset.key = key;
+  b.dataset.prop = prop;
+  b.addEventListener('click', () => toggleTrackEnable(key, prop));
+  return b;
+}
+
+// —— 输入行 ——
+function bindNumInput(inp, kind, key, prop, comp) {
+  inp.dataset.kind = kind;
+  inp.dataset.key = key || '';
+  inp.dataset.prop = prop;
+  inp.dataset.comp = comp;
+  inp.addEventListener('input', () => { beginContinuous(); applyNumInput(inp); });
+  inp.addEventListener('change', () => endContinuous());
+}
+function applyNumInput(inp) {
+  const v = parseFloat(inp.value);
+  if (!isFinite(v)) return;
+  const t = Math.round(state.time);
+  const prop = inp.dataset.prop, comp = inp.dataset.comp, kind = inp.dataset.kind;
+  if (kind === 'particle') {
+    for (const id of state.selected) {
+      const p = getParticle(id);
+      if (!p || isDerivedParticle(p)) continue;
+      editValueAtPlayheadInner(id, prop, comp, v, t);
+    }
+  } else {
+    editValueAtPlayheadInner(inp.dataset.key, prop, comp, v, t);
+  }
+  rebuildPoints();
+}
+
+// 旋转类属性行上的 W/L 空间按钮
+function spaceBtn(kind, key, which) {
+  const b = el('button', 'pp-space');
+  b.type = 'button';
+  const set = (world) => {
+    if (kind === 'particle') {
+      for (const id of state.selected) { const p = getParticle(id); if (p) p.spinSpace = world ? 'world' : 'local'; }
+    } else if (kind === 'group') {
+      state.groupSpinSpace[key.slice(2)] = world ? 'world' : 'local';
+      if (which === 'rot') { state.groupRotSpace[key.slice(2)] = world ? 'world' : 'local'; return; }
+    } else if (kind === 'text') {
+      const tx = getTextObject(key.slice(2));
+      if (tx) { if (which === 'rot') tx.rotSpace = world ? 'world' : 'local'; else tx.spinSpace = world ? 'world' : 'local'; }
+    } else if (kind === 'fx') {
+      const fx = getFunction(key.slice(2));
+      if (fx) { if (which === 'rot') fx.rotSpace = world ? 'world' : 'local'; else fx.spinSpace = world ? 'world' : 'local'; }
+    } else if (kind === 'camera') {
+      const cam = state.cameras.find(c => c.id === key.slice(2));
+      if (cam) cam.rotSpace = world ? 'world' : 'local';
+    }
+  };
+  const current = () => {
+    if (kind === 'particle') {
+      const sel = currentSelected();
+      return sel.length > 0 && sel.every(p => (p.spinSpace || 'local') === 'world');
+    }
+    if (kind === 'group') return (state[which === 'rot' ? 'groupRotSpace' : 'groupSpinSpace'] && state[which === 'rot' ? 'groupRotSpace' : 'groupSpinSpace'][key.slice(2)] === 'world');
+    if (kind === 'text') { const tx = getTextObject(key.slice(2)); return tx && ((which === 'rot' ? tx.rotSpace : tx.spinSpace) === 'world'); }
+    if (kind === 'fx') { const fx = getFunction(key.slice(2)); return fx && ((which === 'rot' ? fx.rotSpace : fx.spinSpace) === 'world'); }
+    if (kind === 'camera') { const cam = state.cameras.find(c => c.id === key.slice(2)); return cam && cam.rotSpace === 'world'; }
+    return false;
+  };
+  const update = () => { b.textContent = current() ? 'W' : 'L'; b.title = t(current() ? 'rotSpace.world' : 'rotSpace.local'); };
+  b.addEventListener('click', () => { pushUndo(); set(!current()); rebuildPoints(); update(); });
+  update();
+  return b;
+}
+
+// 数值属性行（含菱形 + XYZ/标量输入 + 可选 W/L 按钮）
+function numericRow(body, { kind, key, prop, title, comps, withSpace }) {
+  const row = el('div', 'prow');
+  const head = el('div', 'prow-head');
+  head.appendChild(diamondBtn(key, prop));
+  const lab = el('span', 'prow-label');
+  lab.textContent = title;
+  head.appendChild(lab);
+  if (withSpace) head.appendChild(spaceBtn(kind, key, withSpace));
+  row.appendChild(head);
+  const vec = el('div', 'vec3');
+  const mk = (comp) => {
+    const seg = el('div', 'vec3-seg');
+    const inp = el('input', 'pp-num');
+    inp.type = 'number';
+    inp.step = prop === 'pos' || prop === 'center' || prop === 'target' ? '0.1' : '1';
+    bindNumInput(inp, kind, key, prop, comp);
+    seg.appendChild(inp);
+    vec.appendChild(seg);
+  };
+  if (comps.length === 0) {
+    const seg = el('div', 'vec3-seg');
+    const inp = el('input', 'pp-num');
+    inp.type = 'number';
+    inp.step = '1';
+    bindNumInput(inp, kind, key, prop, '');
+    seg.appendChild(inp);
+    vec.appendChild(seg);
+  } else {
+    comps.forEach(mk);
+  }
+  row.appendChild(vec);
+  body.appendChild(row);
+  return row;
+}
+
+// 颜色行（十六进制 + 取色器；rgba 四分量）
+function colorRow(body, kind, key, title, onColor) {
+  const row = el('div', 'prow');
+  const head = el('div', 'prow-head');
+  head.appendChild(diamondBtn(key, 'col'));
+  const lab = el('span', 'prow-label');
+  lab.textContent = title;
+  head.appendChild(lab);
+  row.appendChild(head);
+  const cw = el('div', 'prow-color');
+  const inp = el('input', 'pp-color');
+  inp.type = 'text';
+  inp.maxLength = 9;
+  inp.spellcheck = false;
+  inp.dataset.kind = kind;
+  inp.dataset.key = key || '';
+  inp.dataset.prop = 'col';
+  const sw = el('button', 'color-swatch');
+  sw.type = 'button';
+  sw.title = t('blk.colorPicker');
+  const updSwatch = () => {
+    const rgba = hexToRgba(inp.value);
+    sw.style.background = rgba
+      ? 'linear-gradient(' + rgbaToHex(...rgba) + ', ' + rgbaToHex(...rgba) + '), repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px'
+      : 'repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px';
+  };
+  inp.addEventListener('input', () => { beginContinuous(); onColor(hexToRgba(inp.value)); updSwatch(); });
+  inp.addEventListener('change', () => { endContinuous(); updSwatch(); });
+  sw.addEventListener('click', (ev) => {
+    const rgba = hexToRgba(inp.value) || [1, 1, 1, 1];
+    const rect = sw.getBoundingClientRect();
+    pushUndo();
+    openColorPicker({
+      x: rect.left, y: rect.top,
+      rgba,
+      onInput: (out) => {
+        inp.value = rgbaToHex(out[0], out[1], out[2], out[3]);
+        beginContinuous();
+        onColor([out[0], out[1], out[2], out[3]]);
+        updSwatch();
+      },
+    });
+  });
+  cw.appendChild(inp);
+  cw.appendChild(sw);
+  row.appendChild(cw);
+  body.appendChild(row);
+  return { inp, sw, updSwatch };
+}
+
+// 普通（非动画）行：标签 + 控件
+function plainRow(body, labelText, ctrl) {
+  const row = el('label', 'row');
+  const lab = el('span', '');
+  lab.textContent = labelText;
+  row.appendChild(lab);
+  row.appendChild(ctrl);
+  body.appendChild(row);
+  return row;
+}
+
+// —— 各对象类型面板区 ——
+function buildTrackRows(body, kind, key, props, opts = {}) {
+  for (const prop of props) {
+    if (prop === 'col') {
+      colorRow(body, kind, key, t('prop.' + prop), (rgba) => {
+        if (!rgba) return;
+        const t0 = Math.round(state.time);
+        const comps = ['r', 'g', 'b', 'a'];
+        if (kind === 'particle') {
+          for (const id of state.selected) {
+            const p = getParticle(id);
+            if (!p || isDerivedParticle(p)) continue;
+            comps.forEach((c, i) => editValueAtPlayheadInner(id, 'col', c, rgba[i], t0));
+          }
+        } else {
+          comps.forEach((c, i) => editValueAtPlayheadInner(key, 'col', c, rgba[i], t0));
+        }
+        rebuildPoints();
+      });
+      continue;
+    }
+    const comps = propComps(key || '', prop);
+    numericRow(body, {
+      kind, key, prop,
+      title: prop === 'rot' && kind === 'camera' ? t('prop.rotCam') : t('prop.' + prop),
+      comps,
+      withSpace: prop === 'spin' ? 'spin' : prop === 'rot' ? 'rot' : null,
+    });
+  }
+  return body;
+}
+
+function buildParticleSection(body) {
+  buildTrackRows(body, 'particle', '', ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl']);
+  const glowChk = el('input', 'pp-chk');
+  glowChk.type = 'checkbox';
+  glowChk.id = 'pp-glow';
+  const glowLab = el('label', 'row chk');
+  glowLab.appendChild(glowChk);
+  const glowTxt = el('span', '');
+  glowTxt.textContent = t('props.glow');
+  glowLab.appendChild(glowTxt);
+  glowChk.addEventListener('change', (ev) => {
+    pushUndo();
+    currentSelected().forEach(p => { p.glow = ev.target.checked; });
+    rebuildPoints();
+  });
+  body.appendChild(glowLab);
+
+  const lightRow = el('label', 'row');
+  const lightLab = el('span', '');
+  lightLab.textContent = t('props.light');
+  lightRow.appendChild(lightLab);
+  const lightInp = el('input', 'pp-num');
+  lightInp.type = 'range'; lightInp.min = '0'; lightInp.max = '15'; lightInp.step = '1';
+  lightInp.id = 'pp-light';
+  lightInp.addEventListener('input', (ev) => {
+    beginContinuous();
+    const v = parseInt(ev.target.value, 10);
+    currentSelected().forEach(p => { p.lightLevel = v; });
+    rebuildPoints();
+  });
+  lightInp.addEventListener('change', endContinuous);
+  lightRow.appendChild(lightInp);
+  const lightVal = el('span', '');
+  lightVal.id = 'pp-light-val';
+  lightRow.appendChild(lightVal);
+  body.appendChild(lightRow);
+
+  const lifeRow = el('label', 'row');
+  const lifeLab = el('span', '');
+  lifeLab.textContent = t('props.life');
+  lifeRow.appendChild(lifeLab);
+  const lifeInp = el('input', 'pp-num');
+  lifeInp.type = 'number'; lifeInp.min = '-1'; lifeInp.step = '1';
+  lifeInp.id = 'pp-life';
+  lifeInp.title = t('props.lifeHint');
+  lifeInp.addEventListener('change', () => {
+    const v = parseInt(lifeInp.value, 10);
+    const life = (isNaN(v) || v < 0) ? -1 : v;
+    pushUndo();
+    currentSelected().forEach(p => { if (!isDerivedParticle(p)) p.life = life; });
+    import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
+  });
+  lifeRow.appendChild(lifeInp);
+  body.appendChild(lifeRow);
+
+  const bbRow = el('label', 'row chk');
+  const bbChk = el('input', 'pp-chk');
+  bbChk.type = 'checkbox';
+  bbChk.id = 'pp-billboard';
+  bbChk.addEventListener('change', (ev) => {
+    pushUndo();
+    currentSelected().forEach(p => { if (!isDerivedParticle(p)) p.billboard = ev.target.checked; });
+    rebuildPoints();
+  });
+  bbRow.appendChild(bbChk);
+  const bbTxt = el('span', '');
+  bbTxt.textContent = t('propPanel.billboard');
+  bbRow.appendChild(bbTxt);
+  body.appendChild(bbRow);
+}
+
+function buildOwnerSection(body, kind, key, withLife) {
+  buildTrackRows(body, kind, key, ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl']);
+  if (withLife) {
+    const lifeRow = el('label', 'row');
+    const lifeLab = el('span', '');
+    lifeLab.textContent = t('props.life');
+    lifeRow.appendChild(lifeLab);
+    const lifeInp = el('input', 'pp-num');
+    lifeInp.type = 'number'; lifeInp.min = '-1'; lifeInp.step = '1';
+    lifeInp.id = 'pp-life';
+    lifeInp.title = t('props.lifeHint');
+    lifeInp.addEventListener('change', () => {
+      const v = parseInt(lifeInp.value, 10);
+      const life = (isNaN(v) || v < 0) ? -1 : v;
+      pushUndo();
+      if (kind === 'text') {
+        const tx = getTextObject(key.slice(2));
+        if (tx) {
+          tx.life = life;
+          for (const c of tx.chars || []) for (const id of c.particles || []) {
+            const p = getParticle(id);
+            if (p) p.life = life;
+          }
+        }
+      } else {
+        const members = state.groups[key.slice(2)] || [];
+        for (const id of members) { const p = getParticle(id); if (p) p.life = life; }
+      }
+      import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
+    });
+    lifeRow.appendChild(lifeInp);
+    body.appendChild(lifeRow);
+  }
+  const bbRow = el('label', 'row chk');
+  const bbChk = el('input', 'pp-chk');
+  bbChk.type = 'checkbox';
+  bbChk.id = 'pp-billboard';
+  bbChk.addEventListener('change', (ev) => {
+    pushUndo();
+    if (kind === 'text') {
+      const tx = getTextObject(key.slice(2));
+      if (tx) {
+        tx.billboard = ev.target.checked;
+        for (const c of tx.chars || []) for (const id of c.particles || []) {
+          const p = getParticle(id);
+          if (p) p.billboard = ev.target.checked;
+        }
+      }
+    } else {
+      const members = state.groups[key.slice(2)] || [];
+      for (const id of members) { const p = getParticle(id); if (p) p.billboard = ev.target.checked; }
+    }
+    rebuildPoints();
+  });
+  bbRow.appendChild(bbChk);
+  const bbTxt = el('span', '');
+  bbTxt.textContent = t('propPanel.billboard');
+  bbRow.appendChild(bbTxt);
+  body.appendChild(bbRow);
+}
+
+// —— 文字样式区（改动即时重生成粒子） ——
+function textStyleApply(tx, patch) {
+  import('./text-tool.js').then(({ applyTextStyle }) => applyTextStyle(tx, patch, true)).catch(() => {});
+}
+function textStyleEnd() {
+  import('./text-tool.js').then(({ endTextStyleEdit }) => endTextStyleEdit()).catch(() => {});
+}
+function buildTextSection(body, tx) {
+  const sec = el('div', 'pp-section');
+  const head = el('div', 'pp-section-head');
+  head.textContent = t('textObj.createTitle');
+  sec.appendChild(head);
+
+  const ta = el('textarea', 'pp-textarea');
+  ta.value = tx.text;
+  ta.placeholder = t('textObj.textPlaceholder');
+  ta.maxLength = 2000;
+  ta.addEventListener('input', () => textStyleApply(tx, { text: ta.value }));
+  ta.addEventListener('change', textStyleEnd);
+  sec.appendChild(ta);
+
+  const fontSel = el('select', '');
+  for (const f of FONT_STACKS) {
+    const op = document.createElement('option');
+    op.value = f.family;
+    op.textContent = t(f.key);
+    if (f.family === tx.font) op.selected = true;
+    fontSel.appendChild(op);
+  }
+  const customOpt = document.createElement('option');
+  customOpt.value = FONT_CUSTOM;
+  customOpt.textContent = t('textObj.fontCustom');
+  const isCustom = !FONT_STACKS.some(f => f.family === tx.font);
+  if (isCustom) customOpt.selected = true;
+  fontSel.appendChild(customOpt);
+  const customInp = el('input', '');
+  customInp.type = 'text';
+  customInp.placeholder = t('textObj.fontCustomPlaceholder');
+  customInp.style.display = isCustom ? '' : 'none';
+  if (isCustom) customInp.value = tx.font;
+  const fontApply = () => {
+    const f = fontSel.value === FONT_CUSTOM ? ((customInp.value || '').trim() || tx.font) : fontSel.value;
+    customInp.style.display = fontSel.value === FONT_CUSTOM ? '' : 'none';
+    textStyleApply(tx, { font: f });
+  };
+  fontSel.addEventListener('change', fontApply);
+  customInp.addEventListener('input', fontApply);
+  customInp.addEventListener('change', textStyleEnd);
+  plainRow(sec, t('textObj.font'), fontSel);
+  plainRow(sec, t('textObj.fontCustom'), customInp);
+
+  const sizeInp = el('input', 'pp-num');
+  sizeInp.type = 'number'; sizeInp.min = '4'; sizeInp.max = '256'; sizeInp.step = '1';
+  sizeInp.value = tx.fontSize;
+  sizeInp.addEventListener('input', () => textStyleApply(tx, { fontSize: parseFloat(sizeInp.value) }));
+  sizeInp.addEventListener('change', textStyleEnd);
+  plainRow(sec, t('textObj.fontSize'), sizeInp);
+
+  const weightSel = el('select', '');
+  for (const w of WEIGHTS) {
+    const op = document.createElement('option');
+    op.value = w;
+    op.textContent = t(w === 'bold' ? 'textObj.weightBold' : 'textObj.weightNormal');
+    if (w === tx.weight) op.selected = true;
+    weightSel.appendChild(op);
+  }
+  weightSel.addEventListener('change', () => textStyleApply(tx, { weight: weightSel.value }));
+  weightSel.addEventListener('change', textStyleEnd);
+  plainRow(sec, t('textObj.weight'), weightSel);
+
+  const italicChk = el('input', '');
+  italicChk.type = 'checkbox';
+  italicChk.checked = !!tx.italic;
+  italicChk.addEventListener('change', () => textStyleApply(tx, { italic: italicChk.checked }));
+  italicChk.addEventListener('change', textStyleEnd);
+  plainRow(sec, t('textObj.italic'), italicChk);
+
+  const colRow = el('div', 'row');
+  const colLab = el('span', '');
+  colLab.textContent = t('textObj.color');
+  colRow.appendChild(colLab);
+  const colInp = el('input', 'pp-color');
+  colInp.type = 'text';
+  colInp.maxLength = 9;
+  colInp.spellcheck = false;
+  colInp.value = rgbaToHex(tx.color[0], tx.color[1], tx.color[2], tx.color[3]);
+  const colSw = el('button', 'color-swatch');
+  colSw.type = 'button';
+  colSw.title = t('blk.colorPicker');
+  const updColSw = () => {
+    const rgba = hexToRgba(colInp.value);
+    colSw.style.background = rgba
+      ? 'linear-gradient(' + rgbaToHex(...rgba) + ', ' + rgbaToHex(...rgba) + '), repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px'
+      : 'repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px';
+  };
+  colInp.addEventListener('input', () => { const rgba = hexToRgba(colInp.value); if (rgba) textStyleApply(tx, { color: rgba }); updColSw(); });
+  colInp.addEventListener('change', () => { textStyleEnd(); updColSw(); });
+  colSw.addEventListener('click', (ev) => {
+    const rgba = hexToRgba(colInp.value) || [1, 1, 1, 1];
+    const rect = colSw.getBoundingClientRect();
+    pushUndo();
+    openColorPicker({
+      x: rect.left, y: rect.top,
+      rgba,
+      onInput: (out) => {
+        colInp.value = rgbaToHex(out[0], out[1], out[2], out[3]);
+        textStyleApply(tx, { color: [out[0], out[1], out[2], out[3]] });
+        updColSw();
+      },
+    });
+  });
+  updColSw();
+  colRow.appendChild(colInp);
+  colRow.appendChild(colSw);
+  sec.appendChild(colRow);
+
+  const strokeChk = el('input', '');
+  strokeChk.type = 'checkbox';
+  strokeChk.checked = !!(tx.strokeColor && tx.strokeWidth > 0);
+  strokeChk.addEventListener('change', () => {
+    textStyleApply(tx, strokeChk.checked ? { strokeColor: tx.strokeColor || [1, 1, 1, 1], strokeWidth: tx.strokeWidth > 0 ? tx.strokeWidth : 2 } : { strokeColor: null, strokeWidth: 0 });
+  });
+  strokeChk.addEventListener('change', textStyleEnd);
+  plainRow(sec, t('textObj.stroke'), strokeChk);
+
+  const swInp = el('input', 'pp-num');
+  swInp.type = 'number'; swInp.min = '1'; swInp.max = '32'; swInp.step = '1';
+  swInp.value = tx.strokeWidth > 0 ? tx.strokeWidth : 2;
+  swInp.disabled = !strokeChk.checked;
+  swInp.addEventListener('input', () => textStyleApply(tx, { strokeWidth: parseFloat(swInp.value) }));
+  swInp.addEventListener('change', textStyleEnd);
+  strokeChk.addEventListener('change', () => { swInp.disabled = !strokeChk.checked; });
+  plainRow(sec, t('textObj.strokeWidth'), swInp);
+
+  const scInp = el('input', 'pp-color');
+  scInp.type = 'text';
+  scInp.maxLength = 9;
+  scInp.spellcheck = false;
+  scInp.value = tx.strokeColor ? rgbaToHex(...tx.strokeColor) : '#ffffffff';
+  scInp.disabled = !strokeChk.checked;
+  scInp.addEventListener('input', () => { const rgba = hexToRgba(scInp.value); if (rgba) textStyleApply(tx, { strokeColor: rgba }); });
+  scInp.addEventListener('change', textStyleEnd);
+  strokeChk.addEventListener('change', () => { scInp.disabled = !strokeChk.checked; });
+  plainRow(sec, t('textObj.strokeColor'), scInp);
+
+  const alignSel = el('select', '');
+  for (const a of ALIGNS) {
+    const op = document.createElement('option');
+    op.value = a;
+    op.textContent = t('textObj.align' + a[0].toUpperCase() + a.slice(1));
+    if (a === tx.align) op.selected = true;
+    alignSel.appendChild(op);
+  }
+  alignSel.addEventListener('change', () => textStyleApply(tx, { align: alignSel.value }));
+  alignSel.addEventListener('change', textStyleEnd);
+  plainRow(sec, t('textObj.align'), alignSel);
+
+  const lhInp = el('input', 'pp-num');
+  lhInp.type = 'number'; lhInp.min = '0.5'; lhInp.max = '4'; lhInp.step = '0.1';
+  lhInp.value = tx.lineHeight;
+  lhInp.addEventListener('input', () => textStyleApply(tx, { lineHeight: parseFloat(lhInp.value) }));
+  lhInp.addEventListener('change', textStyleEnd);
+  plainRow(sec, t('textObj.lineHeight'), lhInp);
+
+  const lsInp = el('input', 'pp-num');
+  lsInp.type = 'number'; lsInp.min = '-8'; lsInp.max = '64'; lsInp.step = '1';
+  lsInp.value = tx.letterSpacing;
+  lsInp.addEventListener('input', () => textStyleApply(tx, { letterSpacing: parseFloat(lsInp.value) }));
+  lsInp.addEventListener('change', textStyleEnd);
+  plainRow(sec, t('textObj.letterSpacing'), lsInp);
+
+  body.appendChild(sec);
+}
+
+function buildFxSection(body) {
+  buildTrackRows(body, 'fx', propPanelTarget().key, ['pos', 'rot', 'spin', 'center', 'scl']);
+}
+
+function buildCameraSection(body) {
+  buildTrackRows(body, 'camera', propPanelTarget().key, ['pos', 'rot', 'target', 'fov']);
+}
+
+// —— 面板装配 ——
+function rebuildPropPanel(panel) {
+  const o = propPanelTarget();
+  panel.innerHTML = '';
+  if (!o) {
+    const hint = el('p', 'hint');
+    hint.textContent = t('propPanel.noSelection');
+    panel.appendChild(hint);
+    panel.dataset.kind = 'none';
+    panel.dataset.key = '';
+    return;
+  }
+  panel.dataset.kind = o.kind;
+  panel.dataset.key = o.key;
+  if (o.kind === 'particle') buildParticleSection(panel);
+  else if (o.kind === 'text') {
+    const tx = getTextObject(o.key.slice(2));
+    if (tx) {
+      buildTextSection(panel, tx);
+      buildOwnerSection(panel, 'text', o.key, true);
+    }
+  } else if (o.kind === 'group') buildOwnerSection(panel, 'group', o.key, true);
+  else if (o.kind === 'fx') buildFxSection(panel);
+  else if (o.kind === 'camera') buildCameraSection(panel);
+}
+
+// 面板重建签名（不含文本内容：输入过程中不重建，避免打断打字）
+let lastSig = null;
+function propPanelSig() {
+  const o = propPanelTarget();
+  if (!o) return 'none';
+  let s = o.kind + ':' + o.key + ';L:' + LANG + ';E:' + enabledPropsOf(o.key || '').join(',');
+  if (o.kind === 'particle') {
+    const ids = [...state.selected];
+    s += ';N:' + ids.length;
+    s += ';R:' + (ids.some(id => isDerivedParticle(getParticle(id))) ? 1 : 0);
+    s += ';P:' + ids.map(id => enabledPropsOf(id).join(',')).join('|');
+  }
+  if (o.kind === 'text') {
+    const tx = getTextObject(o.key.slice(2));
+    if (tx) {
+      s += ';t:' + [tx.font, tx.fontSize, tx.weight, tx.italic, tx.align, tx.lineHeight, tx.letterSpacing, tx.life, tx.billboard,
+        tx.color.join(','), tx.strokeColor ? tx.strokeColor.join(',') : '', tx.strokeWidth, tx.spinSpace, tx.rotSpace].join('|');
+    }
+  }
+  if (o.kind === 'group') {
+    const g = o.key.slice(2);
+    s += ';S:' + (state.groupSpinSpace[g] || 'local') + ';R:' + (state.groupRotSpace[g] || 'local');
+  }
+  if (o.kind === 'camera') {
+    const cam = state.cameras.find(c => c.id === o.key.slice(2));
+    if (cam) s += ';R:' + (cam.rotSpace || 'local');
+  }
+  return s;
+}
+
+// 每帧数值回显（编辑中的输入不覆盖）
+function updatePropPanelValues(panel) {
+  const T = state.time;
+  const kind = panel.dataset.kind;
+  const key = panel.dataset.key;
+  panel.querySelectorAll('.pp-diamond').forEach(b => {
+    b.classList.toggle('on', isPropEnabled(b.dataset.key, b.dataset.prop));
+  });
+  panel.querySelectorAll('input.pp-num').forEach(inp => {
+    if (document.activeElement === inp) return;
+    const prop = inp.dataset.prop, comp = inp.dataset.comp, ikind = inp.dataset.kind;
+    if (inp.type === 'range') return; // 光照 slider 单独处理
+    let v = null;
+    if (ikind === 'particle') {
+      const sel = currentSelected();
+      if (sel.length === 0) { inp.value = ''; inp.placeholder = '-'; return; }
+      const vals = sel.map(p => {
+        if (prop === 'pos') return componentValueAt(p, 'pos', comp, T);
+        if (prop === 'col') return particleValueAt(p, 'col', T)[COMP_LABELS_INDEX(comp)];
+        if (prop === 'vel') return componentValueAt(p, 'vel', comp, T);
+        if (prop === 'scl') return componentValueAt(p, 'scl', comp, T);
+        if (prop === 'rot') return rotVectorAt(p.id, T)[COMP_LABELS_INDEX(comp)];
+        if (prop === 'spin') return spinVectorAt(p.id, T)[COMP_LABELS_INDEX(comp)];
+        if (prop === 'center') return orbitCenterAt(p.id, T)[COMP_LABELS_INDEX(comp)];
+        return 0;
+      });
+      const same = vals.every(x => x === vals[0]);
+      v = same ? vals[0] : null;
+    } else {
+      v = targetComponentValue(key, prop, comp, T);
+    }
+    if (v == null) { inp.value = ''; inp.placeholder = '-'; }
+    else { inp.value = fmt(v); inp.placeholder = ''; }
+  });
+  // 粒子/组/文字非动画行回显
+  if (kind === 'particle') {
+    const sel = currentSelected();
+    const glowEl = panel.querySelector('#pp-glow');
+    if (glowEl && document.activeElement !== glowEl) {
+      const same = sel.length > 0 && sel.every(p => p.glow === sel[0].glow);
+      glowEl.checked = same ? !!sel[0].glow : false;
+      glowEl.indeterminate = !same;
+    }
+    const lightEl = panel.querySelector('#pp-light');
+    const lightVal = panel.querySelector('#pp-light-val');
+    if (lightEl && document.activeElement !== lightEl && sel.length > 0) {
+      const same = sel.every(p => p.lightLevel === sel[0].lightLevel);
+      lightEl.value = same ? sel[0].lightLevel : 0;
+      lightVal.textContent = same ? sel[0].lightLevel : '-';
+    }
+    const lifeEl = panel.querySelector('#pp-life');
+    if (lifeEl && document.activeElement !== lifeEl && sel.length > 0) {
+      const same = sel.every(p => (typeof p.life === 'number' ? p.life : -1) === (typeof sel[0].life === 'number' ? sel[0].life : -1));
+      lifeEl.value = same ? (typeof sel[0].life === 'number' ? sel[0].life : -1) : '';
+      lifeEl.placeholder = same ? '' : '-';
+    }
+    const bbEl = panel.querySelector('#pp-billboard');
+    if (bbEl && document.activeElement !== bbEl && sel.length > 0) {
+      const same = sel.every(p => (p.billboard == null ? true : p.billboard) === (sel[0].billboard == null ? true : sel[0].billboard));
+      bbEl.checked = same ? (sel[0].billboard == null ? true : !!sel[0].billboard) : false;
+      bbEl.indeterminate = !same;
+    }
+    // 广告牌开启时自转输入禁用（非广告牌才能看到/编辑自转）
+    const allBB = sel.length > 0 && sel.every(p => (p.billboard == null ? true : !!p.billboard));
+    panel.querySelectorAll('input.pp-num').forEach(inp => {
+      if (inp.dataset.prop === 'spin') inp.disabled = allBB;
+    });
+  }
+  if (kind === 'text') {
+    const tx = getTextObject(key.slice(2));
+    if (!tx) return;
+    const bbEl = panel.querySelector('#pp-billboard');
+    if (bbEl && document.activeElement !== bbEl) bbEl.checked = tx.billboard == null ? true : !!tx.billboard;
+    const lifeEl = panel.querySelector('#pp-life');
+    if (lifeEl && document.activeElement !== lifeEl) { lifeEl.value = tx.life; lifeEl.placeholder = ''; }
+    // 样式回显（未聚焦才覆盖，避免打断输入）
+    panel.querySelectorAll('textarea, select').forEach(c => {
+      if (document.activeElement === c) return;
+      if (c.tagName === 'TEXTAREA') c.value = tx.text;
+    });
+  }
+  if (kind === 'group') {
+    const members = state.groups[key.slice(2)] || [];
+    const bbEl = panel.querySelector('#pp-billboard');
+    if (bbEl && document.activeElement !== bbEl && members.length > 0) {
+      const ps = members.map(getParticle).filter(Boolean);
+      const same = ps.length > 0 && ps.every(p => (p.billboard == null ? true : !!p.billboard));
+      bbEl.checked = same ? (ps[0].billboard == null ? true : !!ps[0].billboard) : false;
+      bbEl.indeterminate = !same;
+    }
+  }
+}
+
+function COMP_LABELS_INDEX(comp) {
+  return { x: 0, y: 1, z: 2, r: 0, g: 1, b: 2, a: 3 }[comp] || 0;
+}
+
+// 主入口（render.js 每帧调用）
+export function updatePropPanel() {
+  const panel = document.getElementById('prop-panel');
+  if (!panel) return;
+  const sig = propPanelSig();
+  if (sig !== lastSig) {
+    lastSig = sig;
+    rebuildPropPanel(panel);
+  }
+  updatePropPanelValues(panel);
+}
+
+// 外部强制刷新（选中变化后立即重建，不必等下一帧）
+export function refreshPropPanel() {
+  lastSig = null;
+  updatePropPanel();
+}

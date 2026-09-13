@@ -102,10 +102,10 @@ function syncRenameWidth(input) {
 
 // —— 数据查询 ——
 
-// 目标分量值（id 可为 'p0' | 'g:g0' | 'f:fx0' | 'c:cam1'）
+// 目标分量值（id 可为 'p0' | 'g:g0' | 't:txt1' | 'f:fx0' | 'c:cam1'）
 export function targetComponentValue(id, prop, comp, T) {
   const pr = compPr(prop, comp);
-  if (id.startsWith('g:') || id.startsWith('f:')) {
+  if (id.startsWith('g:') || id.startsWith('t:') || id.startsWith('f:')) {
     const base = baseValueFor(id, prop, comp);
     const tr = findTrackByPr(pr, id);
     if (!tr || tr.kf.length === 0) return base;
@@ -118,10 +118,23 @@ export function targetComponentValue(id, prop, comp, T) {
   return p ? componentValueAt(p, prop, comp, T) : 0;
 }
 
-export function groupCentroidValue(name, prop) {
+// owner 键（'g:名' | 't:id'）的成员 id 列表
+function ownerMembers(okey) {
+  if (okey.startsWith('g:')) return (state.groups[okey.slice(2)] || []).slice();
+  if (okey.startsWith('t:')) {
+    const tx = state.texts.find(x => x.id === okey.slice(2));
+    const ids = [];
+    if (tx) for (const c of tx.chars || []) for (const id of c.particles || []) ids.push(id);
+    return ids;
+  }
+  return [];
+}
+
+// owner 键的基础值（质心）：组与文字共用（rot/spin/center=0、scl=1、其余取成员平均）
+export function ownerCentroidValue(okey, prop) {
   if (prop === 'rot' || prop === 'spin' || prop === 'center') return [0, 0, 0];
-  if (prop === 'scl') return [1, 1, 1]; // 组缩放基准为 1（整体位置缩放，与粒子大小无关）
-  const members = (state.groups[name] || []).map(getParticle).filter(Boolean);
+  if (prop === 'scl') return [1, 1, 1]; // owner 缩放基准为 1（整体位置缩放，与粒子大小无关）
+  const members = ownerMembers(okey).map(getParticle).filter(Boolean);
   if (members.length === 0) return zeroArray(prop);
   const sum = zeroArray(prop);
   for (const m of members) {
@@ -131,8 +144,11 @@ export function groupCentroidValue(name, prop) {
   return sum.map(v => r3(v / members.length));
 }
 
-export function groupCurrentCentroid(name, prop) {
-  const members = (state.groups[name] || []).map(getParticle).filter(Boolean);
+export function groupCentroidValue(name, prop) { return ownerCentroidValue('g:' + name, prop); }
+
+// owner 键当前时刻质心（含轨道求值）
+export function ownerCurrentCentroid(okey, prop) {
+  const members = ownerMembers(okey).map(getParticle).filter(Boolean);
   if (members.length === 0) return zeroArray(prop);
   const sum = zeroArray(prop);
   for (const m of members) {
@@ -141,6 +157,8 @@ export function groupCurrentCentroid(name, prop) {
   }
   return sum.map(v => r3(v / members.length));
 }
+
+export function groupCurrentCentroid(name, prop) { return ownerCurrentCentroid('g:' + name, prop); }
 
 // —— 关键帧编辑弹窗（底部时间轴 lane 复用） ——
 

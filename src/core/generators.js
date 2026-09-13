@@ -133,6 +133,9 @@ function newParticleWrapper(fx, runtime) {
     glow: false,
     light: 0,
     life: -1,
+    rotation: [0, 0, 0],   // 自转（度）；billboard=true 时忽略
+    billboard: true,       // 广告牌模式（脚本逐粒子可改）
+    spinSpace: 'local',    // 'local' | 'world'
     index: serial,
     cf: Object.create(null),
     alive: true,
@@ -230,6 +233,10 @@ function syncParticleState(p) {
   p.glow = !!w.glow;
   p.lightLevel = Math.max(0, Math.min(15, Math.round(w.light)));
   p.life = Number.isFinite(w.life) ? w.life : -1;
+  p.billboard = !!w.billboard;
+  p.spinSpace = w.spinSpace === 'world' ? 'world' : 'local';
+  if (!Array.isArray(w.rotation)) w.rotation = [0, 0, 0];
+  p.rotation = w.rotation;
 }
 
 function attachParticle(fx, w) {
@@ -243,6 +250,9 @@ function attachParticle(fx, w) {
     glow: false,
     lightLevel: 0,
     life: -1,
+    rotation: w.rotation || [0, 0, 0],
+    billboard: true,
+    spinSpace: 'local',
     _fxIdx: w.index,
     _w: w,
   };
@@ -464,6 +474,7 @@ export function validateFunctionScript(fx, sourceOverride) {
     const w = {
       pos: [0, 0, 0], color: [1, 1, 1, 1], vel: [0, 0, 0],
       scale: 1, glow: false, light: 0, life: -1,
+      rotation: [0, 0, 0], billboard: true, spinSpace: 'local',
       index: serial++, cf: Object.create(null), alive: true, _spawnMs: st,
       kill() { this.alive = false; },
     };

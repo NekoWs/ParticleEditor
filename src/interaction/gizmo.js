@@ -7,9 +7,9 @@ import * as THREE from 'three';
 import { state, PLANES, SNAP_STEP, getFunction } from '../core/constants.js';
 import { shiftHeld } from './input-state.js';
 import { camera, controls, renderer, raycaster, pointer, pointsPick, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoAxisHint, AXIS_RING_COLORS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, GIZMO_FACE_DEFS, setWorldAxisVisible, setWorldAxisGlow, resetWorldAxisState } from '../scene/scene.js';
-import { AXIS_COLORS, AXIS_VECTORS, modal, setGizmoHover, selectedGroupName, selectedCameraForRotate, selectionHasDerived, derivedFxIdFromSelection, fxCurrentPos, hoverColor, currentSpinTarget, currentRotTarget, spinQuaternion } from './interaction.js';
+import { AXIS_COLORS, AXIS_VECTORS, modal, setGizmoHover, selectedGroupName, selectedOwnerId, selectedCameraForRotate, selectionHasDerived, derivedFxIdFromSelection, fxCurrentPos, hoverColor, currentSpinTarget, currentRotTarget, spinQuaternion } from './interaction.js';
 import { currentVisual, orbitCenterAt, spinVectorAt } from '../core/animation.js';
-import { groupCurrentCentroid } from '../ui/tree.js';
+import { ownerCurrentCentroid } from '../ui/tree.js';
 import { cameraPoseAt, camOrientationQuaternion } from '../core/cameras.js';
 export function snapValue(v) {
   return Math.round(v / SNAP_STEP) * SNAP_STEP;
@@ -48,10 +48,10 @@ export function orbitGizmoTarget() {
     const orbitCenter = orbitCenterAt('f:' + fx.id, state.time);
     return { objectCenter, orbitCenter };
   }
-  const gname = selectedGroupName();
-  if (gname) {
-    const objectCenter = groupCurrentCentroid(gname, 'pos');
-    const orbitCenter = orbitCenterAt('g:' + gname, state.time);
+  const oid = selectedOwnerId();
+  if (oid && (oid.startsWith('g:') || oid.startsWith('t:'))) {
+    const objectCenter = ownerCurrentCentroid(oid, 'pos');
+    const orbitCenter = orbitCenterAt(oid, state.time);
     return { objectCenter, orbitCenter };
   }
   const sel = state.particles.filter(p => state.selected.has(p.id));
@@ -122,8 +122,8 @@ export function updateGizmo() {
       // 函数对象：gizmo 跟随整体位置（center + 当前 pos 增量），随拖动/时间轴移动
       c = fxCurrentPos(fx.id, state.time);
     } else {
-      const gname = selectedGroupName();
-      if (gname) c = groupCurrentCentroid(gname, 'pos');
+      const oid = selectedOwnerId();
+      if (oid && (oid.startsWith('g:') || oid.startsWith('t:'))) c = ownerCurrentCentroid(oid, 'pos');
       else if (selectionHasDerived()) {
         // 派生粒子选中：gizmo 显示在所属函数对象中心
         const fxId = derivedFxIdFromSelection();

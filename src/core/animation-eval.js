@@ -4,7 +4,6 @@
 import { COMP_INDEX, compPr, DEG2RAD, RAD2DEG, state, getParticle, getFunction, particleIndexCache, setParticleIndex, setFunctionIndex, setPlainParticles } from './constants.js';
 import { easeVal } from './easing.js';
 import { scriptMatMul, scriptRotX, scriptRotY, scriptRotZ, scriptRotAxis } from './script-lang.js';
-import { groupCentroidValue } from '../ui/tree.js';
 import { rotateVector } from '../interaction/interaction.js';
 
 
@@ -107,7 +106,8 @@ export function buildTrackIndex() {
     if (tr.ids.length === 1) {
       const id = tr.ids[0];
       const c0 = id.charCodeAt(0);
-      if (c0 !== 103 && c0 !== 102 && c0 !== 99) { // 排除 'g:' 组 / 'f:' 函数 / 'c:' 摄像机轨道（普通/派生粒子轨道）
+      // 排除 'g:' 组 / 't:' 文字 / 'f:' 函数 / 'c:' 摄像机轨道（普通/派生粒子轨道）
+      if (c0 !== 103 && c0 !== 116 && c0 !== 102 && c0 !== 99) {
         let idx = tr._idx;
         if (idx === undefined) { idx = PR_TO_IDX[tr.pr]; tr._idx = (idx === undefined) ? -1 : idx; }
         if (idx >= 0) {
@@ -138,18 +138,19 @@ export function buildTrackIndexMap() {
   trackIndexCache = map;
 }
 
-// 组成员索引（particleId -> 所属组集合）+ 组 Set + 组质心缓存
+// 属主索引（particleId -> 所属 owner 键集合）+ owner Set + owner 质心缓存。
+// owner 键 = 'g:组名'（用户组）或 't:文字id'（文字对象，成员来自 chars[].particles）。
 export function buildGroupIndex() {
   const memberIdx = new Map();
   const sets = new Map();
   const centroids = new Map();
-  for (const [gname, members] of Object.entries(state.groups)) {
+  const addOwner = (key, members) => {
     const s = new Set(members);
-    sets.set(gname, s);
+    sets.set(key, s);
     for (const id of members) {
       let gs = memberIdx.get(id);
       if (!gs) { gs = new Set(); memberIdx.set(id, gs); }
-      gs.add(gname);
+      gs.add(key);
     }
     let sx = 0, sy = 0, sz = 0, n = 0;
     for (const id of members) {
@@ -157,8 +158,15 @@ export function buildGroupIndex() {
       if (!m) continue;
       sx += m.pos[0]; sy += m.pos[1]; sz += m.pos[2]; n++;
     }
-    if (n > 0) centroids.set(gname, [sx / n, sy / n, sz / n]);
+    if (n > 0) centroids.set(key, [sx / n, sy / n, sz / n]);
+  };
+  for (const [gname, members] of Object.entries(state.groups)) addOwner('g:' + gname, members);
+  for (const tx of state.texts) {
+    const members = [];
+    for (const c of tx.chars || []) for (const id of c.particles || []) members.push(id);
+    if (members.length > 0) addOwner('t:' + tx.id, members);
   }
+  rebuildTextById();
   groupMemberIndexCache = memberIdx;
   groupSetCache = sets;
   groupCentroidPosCache = centroids;
@@ -171,17 +179,55 @@ export function findTrackByPr(pr, id) {
   return byId ? (byId.get(id) || null) : null;
 }
 
-// 某 id 在某分量的 set 轨道（优先级：自身 > 组 > 函数对象）
+// 文字对象 id 索引（buildGroupIndex 时重建，给 owner 空间/质心查询 O(1)）
+export let textByIdCache = new Map();
+function rebuildTextById() {
+  const m = new Map();
+  for (const tx of state.texts) m.set(tx.id, tx);
+  textByIdCache = m;
+}
+
+// owner 键（'g:名' | 't:id'）的自转空间；缺省 local
+export function ownerSpinSpace(okey) {
+  if (okey.startsWith('g:')) return (state.groupSpinSpace && state.groupSpinSpace[okey.slice(2)] === 'world') ? 'world' : 'local';
+  if (okey.startsWith('t:')) {
+    const tx = textByIdCache.get(okey.slice(2));
+    return (tx && tx.spinSpace === 'world') ? 'world' : 'local';
+  }
+  return 'local';
+}
+// owner 键的公转空间；缺省 local
+export function ownerRotSpace(okey) {
+  if (okey.startsWith('g:')) return (state.groupRotSpace && state.groupRotSpace[okey.slice(2)] === 'world') ? 'world' : 'local';
+  if (okey.startsWith('t:')) {
+    const tx = textByIdCache.get(okey.slice(2));
+    return (tx && tx.rotSpace === 'world') ? 'world' : 'local';
+  }
+  return 'local';
+}
+// owner 键的成员列表（组或文字对象）
+export function ownerMemberIds(okey) {
+  if (okey.startsWith('g:')) return state.groups[okey.slice(2)] || [];
+  if (okey.startsWith('t:')) {
+    const tx = textByIdCache.get(okey.slice(2));
+    const ids = [];
+    if (tx) for (const c of tx.chars || []) for (const id of c.particles || []) ids.push(id);
+    return ids;
+  }
+  return [];
+}
+
+// 某 id 在某分量的 set 轨道（优先级：自身 > 所属 owner（组/文字） > 函数对象）
 export function findSetTrackFor(id, prop, comp) {
   const pr = compPr(prop, comp);
   const own = findTrackByPr(pr, id);
   if (own && own.m !== 'op') return own;
   const gs = groupMemberIndexCache && groupMemberIndexCache.get(id);
   if (gs && prop !== 'scl' && prop !== 'rot' && prop !== 'spin' && prop !== 'center') {
-    // 组 scl 只做成员位置的整体缩放，不覆盖粒子大小（粒子 scl 仍可取函数对象/自身轨道）；
-    // 旋转类（rot/spin/center）不继承组/函数对象轨道，粒子行只显示自身值。
-    for (const gname of gs) {
-      const tr = findTrackByPr(pr, 'g:' + gname);
+    // owner scl 只做成员位置的整体缩放，不覆盖粒子大小（粒子 scl 仍可取函数对象/自身轨道）；
+    // 旋转类（rot/spin/center）不继承 owner/函数对象轨道，粒子行只显示自身值。
+    for (const okey of gs) {
+      const tr = findTrackByPr(pr, okey);
       if (tr && tr.m !== 'op') return tr;
     }
   }
@@ -193,7 +239,7 @@ export function findSetTrackFor(id, prop, comp) {
   return null;
 }
 
-// 预计算 op 轨道在时间 T 的增量（按组/函数对象聚合到分量 pr），给 compOpDelta 直接查表用，
+// 预计算 op 轨道在时间 T 的增量（按 owner/函数对象聚合到分量 pr），给 compOpDelta 直接查表用，
 // 避免每个粒子重复遍历 opTracksCache 与 trackValueAt。
 export function buildOpDeltaCache(T) {
   const gMap = new Map();
@@ -202,10 +248,9 @@ export function buildOpDeltaCache(T) {
     if (tr.kf.length === 0) continue;
     const v = trackValueAt(tr, T, 0);
     for (const id of tr.ids) {
-      if (id.startsWith('g:')) {
-        const gn = id.slice(2);
-        let m = gMap.get(gn);
-        if (!m) { m = new Map(); gMap.set(gn, m); }
+      if (id.startsWith('g:') || id.startsWith('t:')) {
+        let m = gMap.get(id);
+        if (!m) { m = new Map(); gMap.set(id, m); }
         m.set(tr.pr, (m.get(tr.pr) || 0) + v);
       } else if (id.startsWith('f:')) {
         const fid = id.slice(2);
@@ -219,33 +264,37 @@ export function buildOpDeltaCache(T) {
   fxOpDeltaCache = fMap;
 }
 
-// 预计算每个组的变换（rot 轨道引用 / set 轨道引用 / op 增量数组 / 质心），
-// 组-only 粒子（无自身轨道、单组）走快路径，绕过 findSetTrackFor 的重复 Map 查询。
+// 预计算每个 owner（用户组 'g:名' / 文字对象 't:id'）的变换
+// （rot 轨道引用 / set 轨道引用 / op 增量数组 / 质心），
+// 单-owner 粒子（无自身轨道、只属一个 owner）走快路径，绕过 findSetTrackFor 的重复 Map 查询。
 export function buildGroupXforms(T) {
   const xforms = new Map();
-  for (const gname of Object.keys(state.groups)) {
+  const ownerKeys = [];
+  for (const name of Object.keys(state.groups)) ownerKeys.push('g:' + name);
+  for (const tx of state.texts) ownerKeys.push('t:' + tx.id);
+  for (const okey of ownerKeys) {
     const setTr = TRACK_COMP_ORDER.map(pr => {
-      const tr = findTrackByPr(pr, 'g:' + gname);
+      const tr = findTrackByPr(pr, okey);
       return (tr && tr.m !== 'op' && tr.kf.length) ? tr : null;
     });
     const velTr = ['vel.x', 'vel.y', 'vel.z'].map(pr => {
-      const tr = findTrackByPr(pr, 'g:' + gname);
+      const tr = findTrackByPr(pr, okey);
       return (tr && tr.kf.length) ? tr : null;
     });
-    // 组自转/公转：预计算复合旋转矩阵。自转在前，局部公转时公转轴跟随自转姿态。
-    const spin0 = (() => { const tr = findTrackByPr('spin.x', 'g:' + gname); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
-    const spin1 = (() => { const tr = findTrackByPr('spin.y', 'g:' + gname); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
-    const spin2 = (() => { const tr = findTrackByPr('spin.z', 'g:' + gname); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
-    const spinSpace = (state.groupSpinSpace && state.groupSpinSpace[gname] === 'world') ? 'world' : 'local';
+    // owner 自转/公转：预计算复合旋转矩阵。自转在前，局部公转时公转轴跟随自转姿态。
+    const spin0 = (() => { const tr = findTrackByPr('spin.x', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
+    const spin1 = (() => { const tr = findTrackByPr('spin.y', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
+    const spin2 = (() => { const tr = findTrackByPr('spin.z', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
+    const spinSpace = ownerSpinSpace(okey);
     let spinMat = null;
     if (spin0 !== 0 || spin1 !== 0 || spin2 !== 0) {
       const M = spinMatrix([spin0, spin1, spin2], spinSpace);
       spinMat = [M.m[0][0], M.m[0][1], M.m[0][2], M.m[1][0], M.m[1][1], M.m[1][2], M.m[2][0], M.m[2][1], M.m[2][2]];
     }
-    const rot0 = (() => { const tr = findTrackByPr('rot.x', 'g:' + gname); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
-    const rot1 = (() => { const tr = findTrackByPr('rot.y', 'g:' + gname); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
-    const rot2 = (() => { const tr = findTrackByPr('rot.z', 'g:' + gname); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
-    const rotSpace = (state.groupRotSpace && state.groupRotSpace[gname] === 'world') ? 'world' : 'local';
+    const rot0 = (() => { const tr = findTrackByPr('rot.x', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
+    const rot1 = (() => { const tr = findTrackByPr('rot.y', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
+    const rot2 = (() => { const tr = findTrackByPr('rot.z', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
+    const rotSpace = ownerRotSpace(okey);
     let orbitMat = null;
     if (rot0 !== 0 || rot1 !== 0 || rot2 !== 0) {
       const M = rotSpace === 'local'
@@ -254,14 +303,14 @@ export function buildGroupXforms(T) {
       orbitMat = [M.m[0][0], M.m[0][1], M.m[0][2], M.m[1][0], M.m[1][1], M.m[1][2], M.m[2][0], M.m[2][1], M.m[2][2]];
     }
     const orbitCenter = [
-      (() => { const tr = findTrackByPr('center.x', 'g:' + gname); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })(),
-      (() => { const tr = findTrackByPr('center.y', 'g:' + gname); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })(),
-      (() => { const tr = findTrackByPr('center.z', 'g:' + gname); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })(),
+      (() => { const tr = findTrackByPr('center.x', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })(),
+      (() => { const tr = findTrackByPr('center.y', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })(),
+      (() => { const tr = findTrackByPr('center.z', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })(),
     ];
-    const opMap = groupOpDeltaCache ? groupOpDeltaCache.get(gname) : null;
+    const opMap = groupOpDeltaCache ? groupOpDeltaCache.get(okey) : null;
     const op = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     if (opMap) for (let i = 0; i < 10; i++) op[i] = opMap.get(TRACK_COMP_ORDER[i]) || 0;
-    // 组整体缩放（位置级）：set scl 覆盖默认 1，op scl 在 1 上叠加增量。
+    // owner 整体缩放（位置级）：set scl 覆盖默认 1，op scl 在 1 上叠加增量。
     const scale = [
       setTr[7] ? trackValueAt(setTr[7], T, 1) : 1,
       setTr[8] ? trackValueAt(setTr[8], T, 1) : 1,
@@ -272,8 +321,8 @@ export function buildGroupXforms(T) {
       scale[1] += opMap.get('scl.y') || 0;
       scale[2] += opMap.get('scl.z') || 0;
     }
-    xforms.set(gname, {
-      setTr, velTr, op, spinMat, orbitMat, orbitCenter, pivot: groupCentroidPosCache.get(gname),
+    xforms.set(okey, {
+      setTr, velTr, op, spinMat, orbitMat, orbitCenter, pivot: groupCentroidPosCache.get(okey),
       scale, hasScale: scale[0] !== 1 || scale[1] !== 1 || scale[2] !== 1,
       hasSet: setTr.some(t => t !== null), hasSpin: spinMat !== null, hasRot: orbitMat !== null,
       hasOp: op.some(v => v !== 0), hasVel: velTr.some(t => t !== null),
@@ -298,15 +347,15 @@ export function buildFxSclTrackCache() {
   fxSclTrackCache = map;
 }
 
-// 组/函数对象在某分量的 op 增量（标量累加）
+// 组/文字/函数对象在某分量的 op 增量（标量累加）
 export function compOpDelta(p, prop, comp, T) {
   const pr = compPr(prop, comp);
   let delta = 0;
   if (groupOpDeltaCache) {
     const gs = groupMemberIndexCache && groupMemberIndexCache.get(p.id);
     if (gs) {
-      for (const gname of gs) {
-        const m = groupOpDeltaCache.get(gname);
+      for (const okey of gs) {
+        const m = groupOpDeltaCache.get(okey);
         if (m) { const v = m.get(pr); if (v) delta += v; }
       }
     }
@@ -319,8 +368,8 @@ export function compOpDelta(p, prop, comp, T) {
   for (const tr of opTracksCache) {
     if (tr.pr !== pr || tr.kf.length === 0) continue;
     for (const id of tr.ids) {
-      if (id.startsWith('g:')) {
-        const members = groupSetCache.get(id.slice(2));
+      if (id.startsWith('g:') || id.startsWith('t:')) {
+        const members = groupSetCache.get(id);
         if (members && members.has(p.id)) delta += trackValueAt(tr, T, 0);
       } else if (id.startsWith('f:') && p.fx === id.slice(2)) {
         delta += trackValueAt(tr, T, 0);
@@ -330,15 +379,15 @@ export function compOpDelta(p, prop, comp, T) {
   return delta;
 }
 
-// 仅组 op 增量（标量累加；与 compOpDelta 的组部分一致）
+// 仅组/文字 op 增量（标量累加；与 compOpDelta 的 owner 部分一致）
 export function compGroupOpDelta(p, prop, comp, T) {
   const pr = compPr(prop, comp);
   let delta = 0;
   if (groupOpDeltaCache) {
     const gs = groupMemberIndexCache && groupMemberIndexCache.get(p.id);
     if (gs) {
-      for (const gname of gs) {
-        const m = groupOpDeltaCache.get(gname);
+      for (const okey of gs) {
+        const m = groupOpDeltaCache.get(okey);
         if (m) { const v = m.get(pr); if (v) delta += v; }
       }
     }
@@ -347,8 +396,8 @@ export function compGroupOpDelta(p, prop, comp, T) {
   for (const tr of opTracksCache) {
     if (tr.pr !== pr || tr.kf.length === 0) continue;
     for (const id of tr.ids) {
-      if (!id.startsWith('g:')) continue;
-      const members = groupSetCache.get(id.slice(2));
+      if (!id.startsWith('g:') && !id.startsWith('t:')) continue;
+      const members = groupSetCache.get(id);
       if (members && members.has(p.id)) delta += trackValueAt(tr, T, 0);
     }
   }
@@ -518,9 +567,18 @@ export function applyLocalOrbitRotationVec(baseRot, axisVec, angle) {
   return eulerFromSpinMatrixNear(scriptMatMul(R, M), baseRot);
 }
 
-// 组变换 pivot（优先索引缓存，回退到质心重算）
-export function groupPivot(gname) {
-  return (groupCentroidPosCache && groupCentroidPosCache.get(gname)) || groupCentroidValue(gname, 'pos');
+// owner 变换 pivot（优先索引缓存，回退到质心重算）
+export function groupPivot(okey) {
+  return (groupCentroidPosCache && groupCentroidPosCache.get(okey)) || ownerCentroidValueFallback(okey);
+}
+
+// 质心回退（owner 无缓存时重算；编辑期调用）
+export function ownerCentroidValueFallback(okey) {
+  const members = ownerMemberIds(okey).map(getParticle).filter(Boolean);
+  if (members.length === 0) return [0, 0, 0];
+  const sum = [0, 0, 0];
+  for (const m of members) { sum[0] += m.pos[0]; sum[1] += m.pos[1]; sum[2] += m.pos[2]; }
+  return [sum[0] / members.length, sum[1] / members.length, sum[2] / members.length];
 }
 
 // 普通粒子的自身公转（只有 rot，无自转）：绕粒子自己的 center 轨道旋转。
@@ -531,16 +589,34 @@ export function applyParticleOrbit(p, value, T) {
   return rotatePointAround(value, orbitCenterAt(p.id, T), rot);
 }
 
-// 自转：组绕自身质心、函数对象绕自身 center 旋转（spin 轨道）。
-// 空间：'world'（世界轴，缺省）或 'local'（局部轴，intrinsic XYZ）。
+// 粒子四边形朝向（自转，度，仅非广告牌时可见）：
+// 非派生粒子读自身 spin 轨道；派生粒子读脚本写入的 p.rotation / p.billboard / p.spinSpace。
+export function particleOrientAt(p, T) {
+  if (p.fx) {
+    return {
+      rot: Array.isArray(p.rotation) ? p.rotation.slice(0, 3) : [0, 0, 0],
+      space: p.spinSpace === 'world' ? 'world' : 'local',
+      billboard: p.billboard == null ? true : !!p.billboard,
+    };
+  }
+  return {
+    rot: spinVectorAt(p.id, T),
+    space: p.spinSpace === 'world' ? 'world' : 'local',
+    billboard: p.billboard == null ? true : !!p.billboard,
+  };
+}
+
+// 自转：组/文字绕自身质心、函数对象绕自身 center 旋转（spin 轨道）。
+// 粒子自身 spin 是四边形朝向（仅非广告牌可见），不改位置，由渲染端 particleOrientAt 读取。
+// 空间：'world'（世界轴）或 'local'（局部轴，intrinsic XYZ）。
 export function applySelfRotation(p, value, T) {
   const gs = groupMemberIndexCache && groupMemberIndexCache.get(p.id);
   if (gs) {
-    for (const gname of gs) {
-      const spin = spinVectorAt('g:' + gname, T);
+    for (const okey of gs) {
+      const spin = spinVectorAt(okey, T);
       if (spin[0] === 0 && spin[1] === 0 && spin[2] === 0) continue;
-      const space = (state.groupSpinSpace && state.groupSpinSpace[gname] === 'world') ? 'world' : 'local';
-      return rotatePointByMatrix(value, groupPivot(gname), spinMatrix(spin, space));
+      const space = ownerSpinSpace(okey);
+      return rotatePointByMatrix(value, groupPivot(okey), spinMatrix(spin, space));
     }
   }
   if (p.fx) {
@@ -553,18 +629,18 @@ export function applySelfRotation(p, value, T) {
   return value;
 }
 
-// 公转：组/函数对象绕各自 center 轨道旋转（rot 轨道）。
+// 公转：组/文字/函数对象绕各自 center 轨道旋转（rot 轨道）。
 export function applyOrbitRotation(p, value, T) {
   const gs = groupMemberIndexCache && groupMemberIndexCache.get(p.id);
   if (gs) {
-    for (const gname of gs) {
-      const rot = rotVectorAt('g:' + gname, T);
+    for (const okey of gs) {
+      const rot = rotVectorAt(okey, T);
       if (rot[0] === 0 && rot[1] === 0 && rot[2] === 0) continue;
-      const pivot = orbitCenterAt('g:' + gname, T);
-      const space = (state.groupRotSpace && state.groupRotSpace[gname] === 'world') ? 'world' : 'local';
+      const pivot = orbitCenterAt(okey, T);
+      const space = ownerRotSpace(okey);
       if (space === 'local') {
-        const spin = spinVectorAt('g:' + gname, T);
-        const spinSpace = (state.groupSpinSpace && state.groupSpinSpace[gname] === 'world') ? 'world' : 'local';
+        const spin = spinVectorAt(okey, T);
+        const spinSpace = ownerSpinSpace(okey);
         return rotatePointByMatrix(value, pivot, orbitLocalMatrix(rot, spin, spinSpace));
       }
       return rotatePointAround(value, pivot, rot);
@@ -586,10 +662,10 @@ export function applyOrbitRotation(p, value, T) {
   return value;
 }
 
-// 组整体缩放向量（作用于成员相对组中心的偏移，而非粒子大小）。默认 [1,1,1]。
-export function groupScaleAt(gname, T) {
+// 组/文字整体缩放向量（作用于成员相对 owner 中心的偏移，而非粒子大小）。默认 [1,1,1]。
+export function groupScaleAt(okey, T) {
   return ['x', 'y', 'z'].map(c => {
-    const tr = findTrackByPr('scl.' + c, 'g:' + gname);
+    const tr = findTrackByPr('scl.' + c, okey);
     if (tr && tr.kf.length > 0) {
       if (tr.m === 'op') return 1 + trackValueAt(tr, T, 0);
       return trackValueAt(tr, T, 1);
@@ -598,14 +674,14 @@ export function groupScaleAt(gname, T) {
   });
 }
 
-// 把粒子位置按所属组的整体缩放变换（围绕组质心，使用相对坐标）。
+// 把粒子位置按所属 owner 的整体缩放变换（围绕 owner 质心，使用相对坐标）。
 export function applyGroupScale(p, value, T) {
   const gs = groupMemberIndexCache && groupMemberIndexCache.get(p.id);
   if (gs) {
-    for (const gname of gs) {
-      const s = groupScaleAt(gname, T);
+    for (const okey of gs) {
+      const s = groupScaleAt(okey, T);
       if (s[0] === 1 && s[1] === 1 && s[2] === 1) continue;
-      const pivot = groupPivot(gname);
+      const pivot = groupPivot(okey);
       return [
         pivot[0] + (value[0] - pivot[0]) * s[0],
         pivot[1] + (value[1] - pivot[1]) * s[1],

@@ -2,186 +2,25 @@
 // 底部播放进度标尺与 scrub 自动平移、函数对象属性面板与变量关键帧编辑。
 
 
-import { t } from '../core/i18n.js';
+import { t, tf, LANG } from '../core/i18n.js';
 import { cssColor } from '../core/theme.js';
 import { localizeScriptError } from '../core/script-error-i18n.js';
-import { state, getFunction, isDerivedParticle } from '../core/constants.js';
-import { currentVisual, rotVectorAt, spinVectorAt, orbitCenterAt } from '../core/animation.js';
-import { currentSelected, selectedGroupName, fxPosDeltaAt, fxScaleValuesAt } from '../interaction/interaction.js';
-import { groupCurrentCentroid } from './tree.js';
-import { modalAlert, rgbToHex, hexToRgb, rgbaToHex, hexToRgba } from './ui.js';
+import { state, getFunction, isDerivedParticle, propComps, COMP_LABELS, COMP_INDEX, isPropEnabled, setPropEnabled, enabledPropsOf } from '../core/constants.js';
+import { currentVisual, rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints, invalidateMaxMsCache, maxMs, trackValueAt, findTrackByPr } from '../core/animation.js';
+import { currentSelected, selectedGroupName } from '../interaction/interaction.js';
+import { targetComponentValue, ownerCurrentCentroid } from './tree.js';
+import { modalAlert, modalConfirm, rgbToHex, hexToRgb, rgbaToHex, hexToRgba } from './ui.js';
+import { openColorPicker } from './color-picker.js';
 import { varKfValue } from '../core/easing.js';
 import { rebuildFunctionObject } from '../core/generators.js';
 import { openBlockDrawer } from './blocks-ui.js';
 import { createScriptEditor } from './script-editor.js';
-import { pushUndo } from '../state/undo.js';
+import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 import { r3 } from '../io/io.js';
-// 设置缩放 XYZ 三输入（vals 为 [x,y,z]；null 元素表示混合值显示空）
-export function setScaleInputs(vals) {
-  setRotTriple(['prop-scale-x', 'prop-scale-y', 'prop-scale-z'], vals);
-}
-
-// 让 number 输入框的 size 跟随内容长度（配合 CSS field-sizing: content 的兜底）
-function fitNumberInput(el) {
-  if (!el) return;
-  const len = Math.max(1, String(el.value || el.placeholder || '').length);
-  el.size = Math.min(9, len + 1);
-}
-
-// 旋转类 XYZ 三输入（vals 为 [x,y,z]；null 元素显示空占位）
-function setRotTriple(ids, vals) {
-  ids.forEach((id, i) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    const v = vals == null ? null : vals[i];
-    if (v == null) { el.value = ''; el.placeholder = '-'; }
-    else { el.value = (typeof v === 'number' ? Math.round(v * 100) / 100 : v); el.placeholder = ''; }
-    fitNumberInput(el);
-  });
-}
-
-export function updatePropPanel() {
-  const sel = currentSelected();
-  const fxId = state.selectedFunction;
-  const isFx = !!fxId;
-  const gname = selectedGroupName();
-  if (sel.length === 0 && !isFx && !gname) return;
-  // 用户正在属性面板/函数面板的输入框上编辑时，跳过回显以免覆盖其 .value 丢失选区/光标
-  const ae = document.activeElement;
-  if (ae && ae.matches && ae.matches(
-    '#pane-props input, #pane-props select, #pane-props textarea, #fx-panel input, #fx-panel select, #fx-panel textarea')) {
-    return;
-  }
-  // 粒子缩放无 Z 分量：Z 段仅在函数对象（整体缩放）时显示
-  const scaleZSeg = document.getElementById('prop-scale-z-seg');
-  if (scaleZSeg) scaleZSeg.style.display = isFx ? '' : 'none';
-  // 派生粒子基础属性只读；函数对象 pos/scl 可编辑（写整体轨道）
-  const readOnly = !isFx && !gname && sel.some(isDerivedParticle);
-  ['prop-color', 'prop-glow', 'prop-light'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.disabled = readOnly || isFx || gname;
-  });
-  const colorBtn = document.getElementById('prop-color-btn');
-  if (colorBtn) colorBtn.disabled = readOnly || isFx || gname;
-  // 寿命：组也可统一设置（应用到全体成员），函数对象无寿命属性保持禁用
-  const lifeEl0 = document.getElementById('prop-life');
-  if (lifeEl0) lifeEl0.disabled = readOnly || isFx;
-  ['prop-scale-x', 'prop-scale-y', 'prop-scale-z', 'prop-posx', 'prop-posy', 'prop-posz'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.disabled = readOnly;
-  });
-  // 自转仅组/函数对象有；普通粒子隐藏自转行。旋转类输入在派生粒子只读。
-  const spinRow = document.getElementById('prop-spin-row');
-  if (spinRow) spinRow.style.display = (isFx || gname) ? '' : 'none';
-  const spinSpaceBtn = document.getElementById('prop-spin-space');
-  if (spinSpaceBtn) spinSpaceBtn.disabled = readOnly;
-  const rotSpaceBtn = document.getElementById('prop-rot-space');
-  if (rotSpaceBtn) rotSpaceBtn.disabled = readOnly || (!isFx && !gname);
-  ['prop-spin-x', 'prop-spin-y', 'prop-spin-z', 'prop-rot-x', 'prop-rot-y', 'prop-rot-z', 'prop-center-x', 'prop-center-y', 'prop-center-z'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.disabled = readOnly;
-  });
-  // 函数对象：显示/编辑整体位置与缩放
-  if (isFx) {
-    const fx = getFunction(fxId);
-    if (!fx) return;
-    const d = fxPosDeltaAt(fxId, state.time);
-    document.getElementById('prop-posx').value = (fx.center[0] + d[0]).toFixed(2);
-    document.getElementById('prop-posy').value = (fx.center[1] + d[1]).toFixed(2);
-    document.getElementById('prop-posz').value = (fx.center[2] + d[2]).toFixed(2);
-    setScaleInputs(fxScaleValuesAt(fxId, state.time));
-    const fpre = 'f:' + fxId;
-    if (spinSpaceBtn) spinSpaceBtn.textContent = t(fx.spinSpace === 'local' ? 'spinSpace.local' : 'spinSpace.world');
-    if (rotSpaceBtn) rotSpaceBtn.textContent = t(fx.rotSpace === 'local' ? 'rotSpace.local' : 'rotSpace.world');
-    setRotTriple(['prop-spin-x', 'prop-spin-y', 'prop-spin-z'], spinVectorAt(fpre, state.time));
-    setRotTriple(['prop-rot-x', 'prop-rot-y', 'prop-rot-z'], rotVectorAt(fpre, state.time));
-    setRotTriple(['prop-center-x', 'prop-center-y', 'prop-center-z'], orbitCenterAt(fpre, state.time));
-    return;
-  }
-  // 组：显示整体质心位置（缩放无独立显示）；寿命留空占位，填入即应用到全体成员
-  if (gname) {
-    const c = groupCurrentCentroid(gname, 'pos');
-    document.getElementById('prop-posx').value = c[0].toFixed(2);
-    document.getElementById('prop-posy').value = c[1].toFixed(2);
-    document.getElementById('prop-posz').value = c[2].toFixed(2);
-    setScaleInputs(null);
-    const gpre = 'g:' + gname;
-    if (spinSpaceBtn) spinSpaceBtn.textContent = t((state.groupSpinSpace && state.groupSpinSpace[gname] === 'world') ? 'spinSpace.world' : 'spinSpace.local');
-    if (rotSpaceBtn) rotSpaceBtn.textContent = t((state.groupRotSpace && state.groupRotSpace[gname] === 'world') ? 'rotSpace.world' : 'rotSpace.local');
-    setRotTriple(['prop-spin-x', 'prop-spin-y', 'prop-spin-z'], spinVectorAt(gpre, state.time));
-    setRotTriple(['prop-rot-x', 'prop-rot-y', 'prop-rot-z'], rotVectorAt(gpre, state.time));
-    setRotTriple(['prop-center-x', 'prop-center-y', 'prop-center-z'], orbitCenterAt(gpre, state.time));
-    const lifeElG = document.getElementById('prop-life');
-    if (lifeElG) { lifeElG.value = ''; lifeElG.placeholder = '-'; }
-    return;
-  }
-  const first = sel[0];
-  const same = (fn) => sel.every(q => fn(q) === fn(first));
-
-  const colorSame = same(q => q.color[0] + ',' + q.color[1] + ',' + q.color[2]);
-  const aSame = same(q => q.color[3]);
-  const cInput = document.getElementById('prop-color');
-  if (colorSame && aSame) {
-    cInput.value = rgbaToHex(first.color[0], first.color[1], first.color[2], first.color[3]);
-    cInput.placeholder = '';
-  } else {
-    cInput.value = '';
-    cInput.placeholder = '-';
-  }
-  const swatchBtn = document.getElementById('prop-color-btn');
-  if (swatchBtn) {
-    const bg = colorSame && aSame
-      ? rgbaToHex(first.color[0], first.color[1], first.color[2], first.color[3])
-      : null;
-    swatchBtn.style.background = bg
-      ? 'linear-gradient(' + bg + ', ' + bg + '), repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px'
-      : 'repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px';
-  }
-
-  const sxSame = same(q => q.scale && q.scale[0]);
-  const sySame = same(q => q.scale && q.scale[1]);
-  setScaleInputs([sxSame ? first.scale[0] : null, sySame ? first.scale[1] : null]);
-
-  const gSame = same(q => q.glow);
-  const gInput = document.getElementById('prop-glow');
-  gInput.checked = gSame ? first.glow : false;
-  gInput.indeterminate = !gSame;
-
-  const lSame = same(q => q.lightLevel);
-  const lInput = document.getElementById('prop-light');
-  if (lSame) { lInput.value = first.lightLevel; document.getElementById('light-val').textContent = first.lightLevel; }
-  else { lInput.value = 0; document.getElementById('light-val').textContent = '-'; }
-
-  // 寿命（毫秒；-1=无限）
-  const lifeEl = document.getElementById('prop-life');
-  if (lifeEl) {
-    const lifeSame = same(q => (typeof q.life === 'number' ? q.life : -1));
-    if (lifeSame) {
-      lifeEl.value = (typeof first.life === 'number' ? first.life : -1);
-      lifeEl.placeholder = '';
-    } else { lifeEl.value = ''; lifeEl.placeholder = '-'; }
-    fitNumberInput(lifeEl);
-  }
-
-  const pos = currentVisual(first).pos;
-  const setPos = (id, val, sameVal) => { const el = document.getElementById(id); el.value = sameVal ? val : ''; el.placeholder = sameVal ? '' : '-'; fitNumberInput(el); };
-  const xSame = same(q => currentVisual(q).pos[0].toFixed(2) === pos[0].toFixed(2));
-  const ySame = same(q => currentVisual(q).pos[1].toFixed(2) === pos[1].toFixed(2));
-  const zSame = same(q => currentVisual(q).pos[2].toFixed(2) === pos[2].toFixed(2));
-  setPos('prop-posx', pos[0].toFixed(2), xSame);
-  setPos('prop-posy', pos[1].toFixed(2), ySame);
-  setPos('prop-posz', pos[2].toFixed(2), zSame);
-
-  // 普通粒子：只有公转与公转中心；混合选择时用空占位表示不一致。
-  const rotBase = rotVectorAt(first.id, state.time);
-  const centerBase = orbitCenterAt(first.id, state.time);
-  const rotVals = ['x', 'y', 'z'].map((_, i) => same(q => rotVectorAt(q.id, state.time)[i]) ? rotBase[i] : null);
-  const centerVals = ['x', 'y', 'z'].map((_, i) => same(q => orbitCenterAt(q.id, state.time)[i]) ? centerBase[i] : null);
-  setRotTriple(['prop-rot-x', 'prop-rot-y', 'prop-rot-z'], rotVals);
-  setRotTriple(['prop-center-x', 'prop-center-y', 'prop-center-z'], centerVals);
-  setRotTriple(['prop-spin-x', 'prop-spin-y', 'prop-spin-z'], null);
-}
-
+import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '../core/edit.js';
+import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../core/text-objects.js';
+// 动态属性面板（菱形启用轨道 / 按选中对象渲染）由 prop-panel.js 提供。
+export { updatePropPanel, refreshPropPanel } from './prop-panel.js';
 export { rgbToHex, hexToRgb };
 
 // —— 时间轴（底部：仅播放进度） ——

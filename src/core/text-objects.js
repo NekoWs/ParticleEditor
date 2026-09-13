@@ -1,12 +1,13 @@
-// 文字对象（生成器模式）：把文本按样式光栅化成像素网格，再生成普通粒子并自动建组。
-// 保留「文字源」记录（文本 + 样式 + 字符→粒子映射），改样式时可删除旧粒子重新生成。
-// 导出时文字只作为普通粒子烘焙；文字源记录进 .pdraw 顶层 texts 与 .pdrawc texts section，
+// 文字对象（生成器模式）：把文本按样式光栅化成像素网格，再生成普通粒子。
+// 文字对象不建组：粒子直接挂在 texts[i].chars[].particles，对象级轨道属主为 't:' + id。
+// 保留「文字源」记录（文本 + 样式 + 字符→粒子映射），改样式时删除旧粒子重新生成。
+// 导出时文字粒子作为普通粒子烘焙；文字源记录进 .pdraw 顶层 texts 与 .pdrawc texts section，
 // 供脚本 this.get(id) 只读访问字符列表与每字符粒子列表。播放器不需要光栅化逻辑。
 
 import { t } from './i18n.js';
 import { state, PARTICLE_SIZE_FACTOR, PLANES } from './constants.js';
 import { resampleRGBA } from './resample.js';
-import { addParticle, autoGroup, removeGroupAndTracks } from './edit.js';
+import { addParticle } from './edit.js';
 
 const ALPHA_THRESHOLD_N = 10 / 255;   // 与图片导入一致：alpha < 10/255 视为透明
 const MAX_TEXT_PARTICLES = 100000;
@@ -39,13 +40,21 @@ export function nextTextName() {
 }
 export function getTextObject(id) { return state.texts.find(tx => tx.id === id) || null; }
 export function findTextObjectByName(name) { return state.texts.find(tx => tx.name === name) || null; }
+// 文字对象属主键（与轨道 ids 一致）
+export function textOwnerId(tx) { return 't:' + (tx && tx.id); }
+// 文字对象全部成员粒子 id（各字符粒子并集）
+export function textMemberIds(tx) {
+  const ids = [];
+  for (const c of tx.chars || []) for (const id of c.particles || []) ids.push(id);
+  return ids;
+}
 
-// 新建文字对象记录（未生成粒子）
+// 新建文字对象记录（未生成粒子）。默认时长 3s；默认广告牌开。
 export function buildTextObject(style) {
   const tx = {
     id: nextTextId(),
     name: nextTextName(),
-    text: String(style.text || ''),
+    text: style.text != null && String(style.text).trim() !== '' ? String(style.text) : t('textObj.defaultText'),
     font: String(style.font || FONT_STACKS[0].family),
     fontSize: Math.max(1, Math.min(256, Math.round(style.fontSize || 24))),
     weight: WEIGHTS.includes(style.weight) ? style.weight : 'normal',
@@ -57,8 +66,11 @@ export function buildTextObject(style) {
     lineHeight: Math.max(0.5, Math.min(4, style.lineHeight || 1)),
     letterSpacing: Math.max(-8, Math.min(64, style.letterSpacing || 0)),
     st: Math.max(0, Math.round(style.st || 0)),
-    life: style.life == null ? -1 : (Number.isFinite(style.life) ? style.life : -1),
-    groupName: null,
+    life: Number.isFinite(style.life) ? Math.max(1, style.life) : 3000, // 默认 3s
+    plane: 'XZ',
+    spinSpace: style.spinSpace === 'world' ? 'world' : 'local',
+    rotSpace: style.rotSpace === 'world' ? 'world' : 'local',
+    billboard: style.billboard == null ? true : !!style.billboard,
     chars: [],
   };
   state.texts.push(tx);
@@ -190,6 +202,8 @@ export function generateTextParticles(tx, opts = {}) {
         lightLevel: 0,
         st: tx.st || 0,
         life: tx.life == null || tx.life < 0 ? -1 : tx.life,
+        billboard: tx.billboard == null ? true : !!tx.billboard,
+        spinSpace: tx.spinSpace || 'local',
       });
       ids.push(p.id);
       const cu = c + 0.5, cr = r + 0.5;
@@ -203,8 +217,6 @@ export function generateTextParticles(tx, opts = {}) {
   }
   if (ids.length === 0) throw new Error('no visible pixels');
 
-  const groupName = autoGroup(ids);
-  tx.groupName = groupName;
   tx.chars = charParts.map(cb => ({
     index: cb.charIndex,
     code: cb.code,
@@ -216,33 +228,22 @@ export function generateTextParticles(tx, opts = {}) {
   return tx;
 }
 
-// 删除文字对象生成的粒子与轨道（不删文字源记录；调用方负责 pushUndo/rebuildPoints）
+// 删除文字对象生成的粒子与它们自身的轨道（对象级 't:' 轨道保留；调用方负责 pushUndo/rebuildPoints）
 export function removeTextParticles(tx) {
-  const gname = tx.groupName;
-  if (gname && state.groups[gname]) {
-    removeGroupAndTracks(gname);
-  } else {
-    // 组已不存在（被手动删除/改名）：按记录里的粒子 id 兜底清理
-    for (const c of tx.chars || []) {
-      for (const id of c.particles || []) {
-        const idx = state.particles.findIndex(p => p.id === id);
-        if (idx >= 0) state.particles.splice(idx, 1);
-      }
-    }
-    state.tracks = state.tracks.filter(tr => {
-      const ids = new Set();
-      for (const c of tx.chars || []) for (const id of c.particles || []) ids.add(id);
-      return !tr.ids.some(id => ids.has(id));
-    });
-  }
-  tx.groupName = null;
+  const ids = new Set();
+  for (const c of tx.chars || []) for (const id of c.particles || []) ids.add(id);
+  state.particles = state.particles.filter(p => !ids.has(p.id));
+  state.tracks = state.tracks.filter(tr => !tr.ids.some(id => ids.has(id)));
   tx.chars = [];
 }
 
-// 删除文字对象（记录 + 粒子）。调用方负责 pushUndo/rebuildPoints/界面刷新。
+// 删除文字对象（记录 + 粒子 + 对象级轨道）。调用方负责 pushUndo/rebuildPoints/界面刷新。
 export function deleteTextObject(tx) {
   const idx = state.texts.indexOf(tx);
   if (idx >= 0) state.texts.splice(idx, 1);
   if (state.selectedText === tx.id) state.selectedText = null;
   removeTextParticles(tx);
+  const oid = textOwnerId(tx);
+  state.tracks = state.tracks.filter(tr => !tr.ids.some(id => id === oid));
+  delete state.tlEnabled[oid];
 }

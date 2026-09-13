@@ -10,7 +10,7 @@ import { state, propComps, compPr, getParticle } from '../core/constants.js';
 import { TL_PX_PER_MS, timelineViewStart, setTimelineViewStart, setTLPxPerMs, drawTimeline, scrubAutoPan, tlNiceStep, commitFunctionRebuild } from './panels.js';
 import { rebuildPoints, maxMs, invalidateMaxMsCache } from '../core/animation.js';
 import { findTrackByPr } from '../core/animation-eval.js';
-import { baseValueFor, removeKeyframe } from '../core/edit.js';
+import { removeKeyframe } from '../core/edit.js';
 import { applyTimeChange, syncPlayButton } from '../main.js';
 import { pushUndo } from '../state/undo.js';
 import { refreshTimelineTree, tlTreeFlatRows, TL_TREE_ROW_H } from './timeline-tree.js';
@@ -85,16 +85,14 @@ function barRowFor(row) {
 
 
 
-// 0t 默认关键帧（轨道创建时写入的基线 kf0）不画菱形
-function isDefaultKf(tr, id, prop, comp, kf) {
-  if (kf[0] !== 0) return false;
-  const baseline = tr.m === 'op' ? 0 : baseValueFor(id, prop, comp);
-  return Math.abs(kf[1] - baseline) < 1e-6;
+// 0t 关键帧一律不画：0t 编辑属于基础值修改，不是关键帧
+function isDefaultKf(kf) {
+  return kf[0] === 0;
 }
 
 function drawKfsForTrack(ctx, tr, id, prop, comp, w, cy, color, X) {
   for (const kf of tr.kf) {
-    if (isDefaultKf(tr, id, prop, comp, kf)) continue;
+    if (isDefaultKf(kf)) continue;
     const x = X(kf[0]);
     if (x < -6 || x > w + 6) continue;
     const pr = compPr(prop, comp);
@@ -302,7 +300,10 @@ export function setParticleLife(p, v) {
 
 export function shiftGroup(r, delta, lifeDelta) {
   let members = r.members;
-  if (r.kind === 'text') members = r.txt.groupName ? (state.groups[r.txt.groupName] || []) : [];
+  if (r.kind === 'text') {
+    members = [];
+    for (const c of r.txt.chars || []) for (const id of c.particles || []) members.push(id);
+  }
   for (const id of members) {
     const p = getParticle(id);
     if (!p) continue;

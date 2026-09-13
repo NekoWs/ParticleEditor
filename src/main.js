@@ -363,70 +363,8 @@ export function initUI() {
   refreshFunctionPanel();
   initPresetPanel();
 
-  // 属性
-  document.getElementById('prop-glow').addEventListener('change', (ev) => { pushUndo(); currentSelected().forEach(p => { p.glow = ev.target.checked; }); rebuildPoints(); });
-  document.getElementById('prop-life').addEventListener('change', (ev) => {
-    const v = parseInt(ev.target.value, 10);
-    const life = (isNaN(v) || v < 0) ? -1 : v;
-    pushUndo();
-    const gname = selectedGroupName();
-    const targets = gname
-      ? (state.groups[gname] || []).map(id => getParticle(id)).filter(Boolean)
-      : currentSelected();
-    targets.forEach(p => { if (!isDerivedParticle(p)) p.life = life; });
-    refreshAllPanelsLight();
-  });
-  document.getElementById('prop-light').addEventListener('input', (ev) => { beginContinuous(); document.getElementById('light-val').textContent = ev.target.value; currentSelected().forEach(p => { p.lightLevel = parseInt(ev.target.value); }); rebuildPoints(); });
-  document.getElementById('prop-light').addEventListener('change', endContinuous);
-  document.getElementById('prop-color').addEventListener('input', (ev) => { beginContinuous(); applyColorFromInputs(); updatePropColorSwatch(); });
-  document.getElementById('prop-color').addEventListener('change', (ev) => { endContinuous(); applyColorFromInputs(); updatePropColorSwatch(); });
-  document.getElementById('prop-color-btn').addEventListener('click', (ev) => {
-    const rgba = hexToRgba(document.getElementById('prop-color').value) || [1, 1, 1, 1];
-    const rect = ev.currentTarget.getBoundingClientRect();
-    pushUndo();
-    openColorPicker({
-      x: rect.left, y: rect.top,
-      rgba,
-      onInput: (out) => {
-        document.getElementById('prop-color').value = rgbaToHex(out[0], out[1], out[2], out[3]);
-        applyColorFromInputs();
-        updatePropColorSwatch();
-      },
-    });
-  });
-  bindVec3Inputs(['prop-scale-x', 'prop-scale-y', 'prop-scale-z'], applyScaleFromInputs);
-  bindVec3Inputs(['prop-posx', 'prop-posy', 'prop-posz'], applyPositionFromInputs);
-  bindVec3Inputs(['prop-spin-x', 'prop-spin-y', 'prop-spin-z'], applySpinFromInputs);
-  bindVec3Inputs(['prop-rot-x', 'prop-rot-y', 'prop-rot-z'], applyOrbitFromInputs);
-  bindVec3Inputs(['prop-center-x', 'prop-center-y', 'prop-center-z'], applyCenterFromInputs);
-  document.getElementById('prop-spin-space').addEventListener('click', () => {
-    const fxId = state.selectedFunction;
-    const gname = selectedGroupName();
-    if (!fxId && !gname) return;
-    pushUndo();
-    if (fxId) {
-      const fx = getFunction(fxId);
-      if (fx) fx.spinSpace = fx.spinSpace === 'local' ? 'world' : 'local';
-    } else {
-      state.groupSpinSpace[gname] = state.groupSpinSpace[gname] === 'world' ? 'local' : 'world';
-    }
-    rebuildPoints();
-    refreshTimelineTree();
-  });
-  document.getElementById('prop-rot-space').addEventListener('click', () => {
-    const fxId = state.selectedFunction;
-    const gname = selectedGroupName();
-    if (!fxId && !gname) return;
-    pushUndo();
-    if (fxId) {
-      const fx = getFunction(fxId);
-      if (fx) fx.rotSpace = fx.rotSpace === 'local' ? 'world' : 'local';
-    } else {
-      state.groupRotSpace[gname] = state.groupRotSpace[gname] === 'world' ? 'local' : 'world';
-    }
-    rebuildPoints();
-    refreshTimelineTree();
-  });
+  // 属性面板：动态渲染与事件绑定全部由 prop-panel.js（经 panels.js 导出）承担，
+  // 面板内容随选中对象重建，不再有静态 #pane-props 输入框绑定。
 
   // 时间轴
   document.getElementById('btn-play').addEventListener('click', togglePlay);

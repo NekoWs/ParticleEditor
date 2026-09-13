@@ -174,6 +174,8 @@ export const pointsMaterial = new THREE.ShaderMaterial({
     attribute vec4 aUVAnim;
     attribute vec2 aUVTex;
     attribute float aUVMode;
+    attribute vec4 aQuat;
+    attribute float aBillboard;
     varying vec4 vColor;
     varying vec2 vUv;
     varying vec4 vUV;
@@ -181,14 +183,26 @@ export const pointsMaterial = new THREE.ShaderMaterial({
     varying vec4 vUVAnim;
     varying vec2 vUVTex;
     varying float vUVMode;
+    vec3 quatRotate(vec4 q, vec3 v) {
+      vec3 t = 2.0 * cross(q.xyz, v);
+      return v + q.w * t + cross(q.xyz, t);
+    }
     void main() {
       vColor = aColor;
       vUv = uv;
       vUV = aUV; vUVScale = aUVScale; vUVAnim = aUVAnim; vUVTex = aUVTex; vUVMode = aUVMode;
-      // 相机右/上方向（世界系）：modelViewMatrix 为 view * model，model 恒为单位阵。
-      vec3 camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
-      vec3 camUp    = vec3(modelViewMatrix[0][1], modelViewMatrix[1][1], modelViewMatrix[2][1]);
-      vec3 offset = camRight * (position.x * aSize.x) + camUp * (position.y * aSize.y);
+      vec3 offset;
+      if (aBillboard > 0.5) {
+        // 相机右/上方向（世界系）：modelViewMatrix 为 view * model，model 恒为单位阵。
+        vec3 camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
+        vec3 camUp    = vec3(modelViewMatrix[0][1], modelViewMatrix[1][1], modelViewMatrix[2][1]);
+        offset = camRight * (position.x * aSize.x) + camUp * (position.y * aSize.y);
+      } else {
+        // 非广告牌：自转四元数旋转局部 +Z 基向量的 X/Y 轴
+        vec3 right = quatRotate(aQuat, vec3(1.0, 0.0, 0.0));
+        vec3 up    = quatRotate(aQuat, vec3(0.0, 1.0, 0.0));
+        offset = right * (position.x * aSize.x) + up * (position.y * aSize.y);
+      }
       vec4 worldPos = vec4(aPosition + offset, 1.0);
       gl_Position = projectionMatrix * modelViewMatrix * worldPos;
     }
@@ -307,12 +321,25 @@ export const selectedMaterial = new THREE.ShaderMaterial({
   vertexShader: `
     attribute vec2 aSize;
     attribute vec3 aPosition;
+    attribute vec4 aQuat;
+    attribute float aBillboard;
     varying vec2 vUv;
+    vec3 quatRotate(vec4 q, vec3 v) {
+      vec3 t = 2.0 * cross(q.xyz, v);
+      return v + q.w * t + cross(q.xyz, t);
+    }
     void main() {
       vUv = uv;
-      vec3 camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
-      vec3 camUp    = vec3(modelViewMatrix[0][1], modelViewMatrix[1][1], modelViewMatrix[2][1]);
-      vec3 offset = camRight * (position.x * aSize.x * 1.1) + camUp * (position.y * aSize.y * 1.1);
+      vec3 offset;
+      if (aBillboard > 0.5) {
+        vec3 camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
+        vec3 camUp    = vec3(modelViewMatrix[0][1], modelViewMatrix[1][1], modelViewMatrix[2][1]);
+        offset = camRight * (position.x * aSize.x * 1.1) + camUp * (position.y * aSize.y * 1.1);
+      } else {
+        vec3 right = quatRotate(aQuat, vec3(1.0, 0.0, 0.0));
+        vec3 up    = quatRotate(aQuat, vec3(0.0, 1.0, 0.0));
+        offset = right * (position.x * aSize.x * 1.1) + up * (position.y * aSize.y * 1.1);
+      }
       vec4 worldPos = vec4(aPosition + offset, 1.0);
       gl_Position = projectionMatrix * modelViewMatrix * worldPos;
     }

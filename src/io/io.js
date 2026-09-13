@@ -149,6 +149,9 @@ export function serializeParticle(pt) {
   if (pt.st) o.st = pt.st;
   if (pt.ent) o.ent = { p: pt.ent.p, d: pt.ent.d != null ? pt.ent.d : 5 };
   if (pt.life != null && pt.life >= 0) o.life = pt.life;   // -1=无限，省略字段
+  // 广告牌默认开；自转空间默认 local（v17 新增字段）
+  if (pt.billboard === false) o.bb = 0;
+  if (pt.spinSpace === 'world') o.ssp = 1;
   return o;
 }
 
@@ -211,7 +214,7 @@ export function parseFunction(o) {
   };
 }
 
-// —— 文字对象序列化（生成器源记录；粒子本体走 p/g/t）——
+// —— 文字对象序列化（生成器源记录；粒子本体走 p/t，对象级轨道属主 't:id'）——
 export function serializeText(tx) {
   const o = {
     id: tx.id, name: tx.name, text: tx.text || '', font: tx.font || '',
@@ -227,7 +230,9 @@ export function serializeText(tx) {
     o.strokeColor = roundArr(tx.strokeColor);
     o.strokeWidth = r3(tx.strokeWidth);
   }
-  if (tx.groupName) o.group = tx.groupName;
+  if (tx.spinSpace === 'world') o.ss = 1;
+  if (tx.rotSpace === 'world') o.rs = 1;
+  if (tx.billboard === false) o.bb = 0;
   o.chars = (tx.chars || []).map(c => ({
     i: c.index, c: c.code, pos: c.pos.map(r3), sz: c.size.map(r3), p: (c.particles || []).slice(),
   }));
@@ -251,7 +256,9 @@ export function parseText(o) {
     st: o.st || 0,
     life: (o.life != null && o.life >= 0) ? o.life : -1,
     plane: o.plane === 'XY' || o.plane === 'YZ' ? o.plane : 'XZ',
-    groupName: o.group || null,
+    spinSpace: o.ss === 1 ? 'world' : 'local',
+    rotSpace: o.rs === 1 ? 'world' : 'local',
+    billboard: o.bb === 0 ? false : true,
     chars: (o.chars || []).map(c => ({
       index: c.i | 0,
       code: c.c | 0,
@@ -338,7 +345,7 @@ export function exportProject() {
   for (const [name, space] of Object.entries(state.groupSpinSpace || {})) if (space === 'local') gss[name] = 1;
   const grs = {};
   for (const [name, space] of Object.entries(state.groupRotSpace || {})) if (space === 'local') grs[name] = 1;
-  const result = { v: 16, loop: state.loop, g, p, t, f, tex, guv };
+  const result = { v: 17, loop: state.loop, g, p, t, f, tex, guv };
   if (Object.keys(gss).length > 0) result.gss = gss;
   if (Object.keys(grs).length > 0) result.grs = grs;
   // 默认摄像机不持久化，只存用户新建的摄像机
@@ -353,8 +360,10 @@ export function exportProject() {
   }
   if (state.key) result.key = { alg: KEY_ALG, private: state.key.private, public: state.key.public };
   if (Object.keys(texData).length > 0) result.texData = texData;
-  // 文字对象源记录（v15 新增；粒子本体已在上面的 p/g/t 中）
+  // 文字对象源记录（v15 新增；v17 起无组：粒子本体在 p，对象级轨道属主 't:id'）
   if (state.texts.length > 0) result.texts = state.texts.map(serializeText);
+  // 下拉时间轴启用集（v17）：对象键 → 启用属性列表
+  if (Object.keys(state.tlEnabled).length > 0) result.tlen = JSON.parse(JSON.stringify(state.tlEnabled));
   // 音频资产（v16 新增）：元数据 + 量化特征列；原始音频字节进 audioData
   if (state.audios.length > 0) {
     result.audios = state.audios.map(serializeAudioAsset);
@@ -380,6 +389,8 @@ export function parseParticlesTracks(obj) {
       st: pt.st || 0,
       ent: pt.ent && pt.ent.p ? { p: String(pt.ent.p), d: pt.ent.d != null ? pt.ent.d : 5 } : null,
       life: (pt.life != null && pt.life >= 0) ? pt.life : -1,
+      billboard: pt.bb === 0 ? false : true,
+      spinSpace: pt.ssp === 1 ? 'world' : 'local',
     };
   });
   state.groups = {};
@@ -435,6 +446,13 @@ export async function importProject(obj) {
   state.selectedText = null;
   state.audios = (obj.audios || []).map(parseAudioAsset).filter(a => a.id);
   state.selectedAudio = null;
+  // 下拉时间轴启用集（v17）
+  state.tlEnabled = {};
+  if (obj.tlen && typeof obj.tlen === 'object') {
+    for (const [key, props] of Object.entries(obj.tlen)) {
+      if (Array.isArray(props)) state.tlEnabled[key] = props.slice();
+    }
+  }
   // 原始音频字节（base64）写回资产
   if (obj.audioData && typeof obj.audioData === 'object') {
     for (const a of state.audios) {
@@ -486,7 +504,7 @@ export async function loadFile(file) {
   const text = await file.text();
   const obj = JSON.parse(text);
   if (file.name.toLowerCase().endsWith('.pdraw') || obj.f || obj.v >= 2) {
-    if (obj.v !== 16) {
+    if (obj.v !== 17) {
       modalAlert(t('filePicker.oldVersionTitle'), t('filePicker.oldVersionMsg'));
       return;
     }
