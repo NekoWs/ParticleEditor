@@ -191,9 +191,9 @@ function onKfDocPointerDown(e) {
   if (keyframeEditorBox && !e.target.closest('#kf-editor-pop') && !e.target.closest('#easing-editor')) closeKeyframeEditor();
 }
 
-export function openKeyframeEditor(canvas, id, pr, tick, clientX, clientY) {
+export function openKeyframeEditor(canvas, id, pr, ms, clientX, clientY) {
   const tr = findTrackByPr(pr, id);
-  const kf = tr && tr.kf.find(k => k[0] === tick);
+  const kf = tr && tr.kf.find(k => k[0] === ms);
   if (!kf) return;
   const [prop, comp] = splitCompPr(pr);
   closeContextMenu();
@@ -206,7 +206,7 @@ export function openKeyframeEditor(canvas, id, pr, tick, clientX, clientY) {
     positionFallback: (box) => {
       // 悬浮定位：水平对准关键帧菱形，垂直在其下方
       const rect = canvas.getBoundingClientRect();
-      const kfX = rect.left + (tick - compTimelineViewStart) * TL_PX_PER_MS;
+      const kfX = rect.left + (ms - compTimelineViewStart) * TL_PX_PER_MS;
       box.style.left = Math.min(Math.max(8, kfX), window.innerWidth - box.offsetWidth - 8) + 'px';
       const top = rect.bottom + 6;
       box.style.top = (top + box.offsetHeight > window.innerHeight - 8 ? Math.max(8, rect.top - box.offsetHeight - 6) : top) + 'px';
@@ -215,10 +215,10 @@ export function openKeyframeEditor(canvas, id, pr, tick, clientX, clientY) {
 }
 
 /** 函数对象变量的关键帧编辑弹窗（变量关键帧存储在 fx.vars[name].kf，不走粒子轨道）。 */
-export function openVarKeyframeEditor(canvas, fx, name, tick, clientX, clientY) {
+export function openVarKeyframeEditor(canvas, fx, name, ms, clientX, clientY) {
   const v = fx && fx.vars && fx.vars[name];
   const kfArr = v && v.kf ? v.kf : [];
-  const kf = kfArr.find(k => k[0] === tick);
+  const kf = kfArr.find(k => k[0] === ms);
   if (!kf) return;
   closeContextMenu();
   closeKeyframeEditor(true);
@@ -306,10 +306,10 @@ function openKeyframeEditorCommon({ title, kfArr, kf, clientX, clientY, onCommit
 }
 
 /** 删除函数对象变量的关键帧。 */
-export function removeVarKeyframe(fx, name, tick) {
+export function removeVarKeyframe(fx, name, ms) {
   const v = fx && fx.vars && fx.vars[name];
   if (!v || !Array.isArray(v.kf)) return;
   pushUndo();
-  v.kf = v.kf.filter(k => k[0] !== tick);
+  v.kf = v.kf.filter(k => k[0] !== ms);
   commitFunctionRebuild(fx);
 }

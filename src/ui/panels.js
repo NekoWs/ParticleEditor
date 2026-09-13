@@ -269,7 +269,7 @@ export function buildFunctionPanel(fx) {
   };
   codeWrap.appendChild(codeBody);
 
-  // 完整源码编辑器（直接显示 func setup()/tick()/process(...) 与自定义函数）
+  // 完整源码编辑器（直接显示 func setup()/tick()/process() 与自定义函数）
   const sourceContainer = document.createElement('div');
   sourceContainer.className = 'fx-code';
   codeBody.appendChild(sourceContainer);

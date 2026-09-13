@@ -47,11 +47,11 @@ export function baseValueFor(id, prop, comp) {
   return p ? baseComponent(p, prop, comp) : 0;
 }
 
-// 在关键帧数组中按 tick 插入/更新，保持按时间排序（返回该关键帧）。
-export function upsertKeyframe(kfArr, tick, value, easing) {
-  const kf = kfArr.find(k => k[0] === tick);
+// 在关键帧数组中按毫秒时刻插入/更新，保持按时间排序（返回该关键帧）。
+export function upsertKeyframe(kfArr, ms, value, easing) {
+  const kf = kfArr.find(k => k[0] === ms);
   if (kf) { kf[1] = value; return kf; }
-  const nk = [tick, value, easing];
+  const nk = [ms, value, easing];
   kfArr.push(nk);
   kfArr.sort((a, b) => a[0] - b[0]);
   return nk;

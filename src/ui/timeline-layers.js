@@ -98,9 +98,9 @@ function drawKfsForTrack(ctx, tr, id, prop, comp, w, cy, color, X) {
     if (x < -6 || x > w + 6) continue;
     const pr = compPr(prop, comp);
     const sel = tlLayerState.selectedKf && tlLayerState.selectedKf.kind === 'track' &&
-      tlLayerState.selectedKf.id === id && tlLayerState.selectedKf.pr === pr && tlLayerState.selectedKf.tick === kf[0];
+      tlLayerState.selectedKf.id === id && tlLayerState.selectedKf.pr === pr && tlLayerState.selectedKf.ms === kf[0];
     drawDiamond(ctx, x, cy, 4, sel ? cssColor('--accent', '#5b9dff') : color);
-    laneKfHits.push({ kind: 'track', x, y: cy, id, pr, tick: kf[0], kf, tr });
+    laneKfHits.push({ kind: 'track', x, y: cy, id, pr, ms: kf[0], kf, tr });
   }
 }
 
@@ -133,9 +133,9 @@ function drawVarLane(ctx, row, y, w, rowH, X) {
     const x = X(kf[0]);
     if (x < -6 || x > w + 6) continue;
     const sel = tlLayerState.selectedKf && tlLayerState.selectedKf.kind === 'var' &&
-      tlLayerState.selectedKf.fxId === row.fx.id && tlLayerState.selectedKf.name === row.name && tlLayerState.selectedKf.tick === kf[0];
+      tlLayerState.selectedKf.fxId === row.fx.id && tlLayerState.selectedKf.name === row.name && tlLayerState.selectedKf.ms === kf[0];
     drawDiamond(ctx, x, cy, 4, sel ? cssColor('--accent', '#5b9dff') : '#ffcc55');
-    laneKfHits.push({ kind: 'var', x, y: cy, fxId: row.fx.id, name: row.name, tick: kf[0], kf, v, fx: row.fx });
+    laneKfHits.push({ kind: 'var', x, y: cy, fxId: row.fx.id, name: row.name, ms: kf[0], kf, v, fx: row.fx });
   }
 }
 
@@ -395,7 +395,7 @@ export function tlInitLayerEvents() {
     touchGest.pinch = {
       startDist: dist,
       startPx: TL_PX_PER_MS,
-      // 捏合锚点：手势开始时两指中点正对的 tick，缩放过程中保持该 tick 跟随中点
+      // 捏合锚点：手势开始时两指中点正对的毫秒位置，缩放过程中保持该位置跟随中点
       anchorMs: timelineViewStart + midX / TL_PX_PER_MS,
     };
   };
@@ -450,11 +450,11 @@ export function tlInitLayerEvents() {
     if (kfHit) {
       // 点击即选中；拖动时才 pushUndo（见 pointermove）
       if (kfHit.kind === 'var') {
-        tlLayerState.selectedKf = { kind: 'var', fxId: kfHit.fxId, name: kfHit.name, tick: kfHit.tick };
+        tlLayerState.selectedKf = { kind: 'var', fxId: kfHit.fxId, name: kfHit.name, ms: kfHit.ms };
         canvas.setPointerCapture(ev.pointerId);
         tlLayerState.drag = { kind: 'varkf', ...kfHit, startX: ev.clientX, undoPushed: false };
       } else {
-        tlLayerState.selectedKf = { kind: 'track', id: kfHit.id, pr: kfHit.pr, tick: kfHit.tick };
+        tlLayerState.selectedKf = { kind: 'track', id: kfHit.id, pr: kfHit.pr, ms: kfHit.ms };
         canvas.setPointerCapture(ev.pointerId);
         tlLayerState.drag = { kind: 'kf', ...kfHit, startX: ev.clientX, undoPushed: false };
       }
@@ -554,7 +554,7 @@ export function tlInitLayerEvents() {
         if (!d.undoPushed) { pushUndo(); d.undoPushed = true; }
         d.kf[0] = t;
         if (d.tr) d.tr.kf.sort((a, b) => a[0] - b[0]);
-        tlLayerState.selectedKf = { kind: 'track', id: d.id, pr: d.pr, tick: t };
+        tlLayerState.selectedKf = { kind: 'track', id: d.id, pr: d.pr, ms: t };
         refreshAllPanelsLight();
       }
       return;
@@ -565,7 +565,7 @@ export function tlInitLayerEvents() {
         if (!d.undoPushed) { pushUndo(); d.undoPushed = true; }
         d.kf[0] = t;
         if (d.v) d.v.kf.sort((a, b) => a[0] - b[0]);
-        tlLayerState.selectedKf = { kind: 'var', fxId: d.fxId, name: d.name, tick: t };
+        tlLayerState.selectedKf = { kind: 'var', fxId: d.fxId, name: d.name, ms: t };
         commitFunctionRebuild(d.fx);
         refreshAllPanelsLight();
       }
@@ -682,18 +682,18 @@ export function tlInitLayerEvents() {
     const kfHit = hitKeyframeAt(clientX, clientY);
     if (!kfHit) return;
     if (kfHit.kind === 'var') {
-      tlLayerState.selectedKf = { kind: 'var', fxId: kfHit.fxId, name: kfHit.name, tick: kfHit.tick };
+      tlLayerState.selectedKf = { kind: 'var', fxId: kfHit.fxId, name: kfHit.name, ms: kfHit.ms };
       drawTimelineLayers();
       showContextMenu(clientX, clientY, [
         {
           label: t('tree.edit'),
-          action: () => openVarKeyframeEditor(canvas, kfHit.fx, kfHit.name, kfHit.tick, clientX, clientY),
+          action: () => openVarKeyframeEditor(canvas, kfHit.fx, kfHit.name, kfHit.ms, clientX, clientY),
         },
         {
           label: t('common.delete'),
           danger: true,
           action: () => {
-            removeVarKeyframe(kfHit.fx, kfHit.name, kfHit.tick);
+            removeVarKeyframe(kfHit.fx, kfHit.name, kfHit.ms);
             tlLayerState.selectedKf = null;
             refreshAllPanelsLight();
           },
@@ -701,18 +701,18 @@ export function tlInitLayerEvents() {
       ]);
       return;
     }
-    tlLayerState.selectedKf = { kind: 'track', id: kfHit.id, pr: kfHit.pr, tick: kfHit.tick };
+    tlLayerState.selectedKf = { kind: 'track', id: kfHit.id, pr: kfHit.pr, ms: kfHit.ms };
     drawTimelineLayers();
     showContextMenu(clientX, clientY, [
       {
         label: t('tree.edit'),
-        action: () => openKeyframeEditor(canvas, kfHit.id, kfHit.pr, kfHit.tick, clientX, clientY),
+        action: () => openKeyframeEditor(canvas, kfHit.id, kfHit.pr, kfHit.ms, clientX, clientY),
       },
       {
         label: t('common.delete'),
         danger: true,
         action: () => {
-          removeKeyframe(kfHit.id, kfHit.pr, kfHit.tick);
+          removeKeyframe(kfHit.id, kfHit.pr, kfHit.ms);
           tlLayerState.selectedKf = null;
           refreshAllPanelsLight();
         },

@@ -901,11 +901,11 @@ function onTreeChange(ev) {
     if (!isFinite(nv)) return;
     pushUndo();
     // 与其他关键帧一致：直接输入值即在当前时间创建/更新关键帧
-    const tick = Math.max(0, Math.round(state.time));
+    const ms = Math.max(0, Math.round(state.time));
     const kf = v.kf || (v.kf = []);
-    const existing = kf.find(k => k[0] === tick);
+    const existing = kf.find(k => k[0] === ms);
     if (existing) existing[1] = nv;
-    else { kf.push([tick, nv, state.defaultEasing]); kf.sort((a, b) => a[0] - b[0]); }
+    else { kf.push([ms, nv, state.defaultEasing]); kf.sort((a, b) => a[0] - b[0]); }
     commitFunctionRebuild(fx);
     refreshTimelineTree();
   }
@@ -1022,14 +1022,14 @@ function addVariableKeyframe(fxId, name) {
   const v = fx && fx.vars && fx.vars[name];
   if (!v) return;
   pushUndo();
-  const tick = Math.max(0, Math.round(state.time));
+  const ms = Math.max(0, Math.round(state.time));
   const kf = v.kf || (v.kf = []);
-  const cur = kf.length > 0 ? varKfValue(kf, tick) : (Number.isFinite(v.base) ? v.base : 0);
-  const existing = kf.find(k => k[0] === tick);
+  const cur = kf.length > 0 ? varKfValue(kf, ms) : (Number.isFinite(v.base) ? v.base : 0);
+  const existing = kf.find(k => k[0] === ms);
   if (existing) {
     existing[1] = cur;
   } else {
-    kf.push([tick, cur, state.defaultEasing]);
+    kf.push([ms, cur, state.defaultEasing]);
     kf.sort((a, b) => a[0] - b[0]);
   }
   commitFunctionRebuild(fx);
