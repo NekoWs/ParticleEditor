@@ -7,7 +7,7 @@ import { t } from '../core/i18n.js';
 import { state, FUNCTION_PRESETS, PRESET_PREVIEW_OVERRIDES, PARTICLE_SIZE_FACTOR } from '../core/constants.js';
 import { LANGS } from '../core/langs.js';
 import { cssVar } from '../core/theme.js';
-import { pointsMaterial, makeParticleQuadGeometry, camera, controls } from '../scene/scene.js';
+import { pointsMaterial, makeParticleQuadGeometry, writePreviewPoint, camera, controls } from '../scene/scene.js';
 import { applyPreset, evaluateFxFrame } from '../core/generators.js';
 import { invalidateMaxMsCache } from '../core/animation.js';
 import { confirmDiscardChanges, createBlankProject, createProjectFromPreset, openFile, loadFile, promptProjectName } from '../io/io.js';
@@ -71,6 +71,7 @@ function setZeroUV(geo, n) {
   geo.setAttribute('aUVAnim', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
   geo.setAttribute('aUVTex', new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2));
   geo.setAttribute('aUVMode', new THREE.InstancedBufferAttribute(new Float32Array(n), 1));
+  geo.setAttribute('aQuat', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
 }
 
 // 把粒子缓冲画成一张离屏 PNG（256×256）。fx.center 仅作平移，默认 [0,0,0]。
@@ -79,24 +80,16 @@ function renderParticlesToImage(parts, fx, pos, fov) {
   const n = parts.length;
   const positions = new Float32Array(n * 3);
   const colors = new Float32Array(n * 4);
-  const sizes = new Float32Array(n * 2);
-  const SZF = PARTICLE_SIZE_FACTOR;
+  const sizes = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     const p = parts[i];
-    positions[i * 3] = p.pos[0] + fx.center[0];
-    positions[i * 3 + 1] = p.pos[1] + fx.center[1];
-    positions[i * 3 + 2] = p.pos[2] + fx.center[2];
-    colors[i * 4] = p.color[0]; colors[i * 4 + 1] = p.color[1]; colors[i * 4 + 2] = p.color[2]; colors[i * 4 + 3] = p.color[3];
-    let sx = p.scale[0] * SZF, sy = p.scale[1] * SZF;
-    if (sx < 0.02) sx = 0.02;
-    if (sy < 0.02) sy = 0.02;
-    sizes[i * 2] = sx; sizes[i * 2 + 1] = sy;
+    writePreviewPoint(positions, colors, sizes, i, p, fx.center[0], fx.center[1], fx.center[2], PARTICLE_SIZE_FACTOR);
   }
 
   const geo = makeParticleQuadGeometry();
   geo.setAttribute('aPosition', new THREE.InstancedBufferAttribute(positions, 3));
   geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(colors, 4));
-  geo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 2));
+  geo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 3));
   setZeroUV(geo, n);
 
   const mesh = new THREE.InstancedMesh(geo, offMaterial, n);
@@ -293,7 +286,7 @@ export function showWelcome() {
   }
   welcomeEl.appendChild(grid);
   document.body.appendChild(welcomeEl);
-  startPreviewCompute(cards);
+  void startPreviewCompute(cards);
 }
 
 // 欢迎面板打开时：屏蔽全局快捷键与文件拖放，避免绕过模态进入编辑态。

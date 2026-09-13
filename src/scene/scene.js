@@ -44,8 +44,31 @@ controls.target.set(0, 0, 0);
 controls.update();
 controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: null };
 
-export const raycaster = new THREE.Raycaster();
+export const raycaster = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(), 0, Infinity);
 export const pointer = new THREE.Vector2();
+
+// 写材质颜色（LineBasicMaterial / MeshBasicMaterial 等联合类型下的统一入口）。
+export function setMatColor(material, hex) {
+  // noinspection JSUnresolvedVariable
+  material.color.setHex(hex);
+}
+
+// 把 RGBA 颜色写入实例颜色缓冲的第 i 个粒子（欢迎页/预设预览与主渲染共用）。
+export function fillColor4(out, i, c) {
+  out[i * 4] = c[0]; out[i * 4 + 1] = c[1]; out[i * 4 + 2] = c[2]; out[i * 4 + 3] = c[3];
+}
+
+// 预览点集的单粒子写入：位置 + 偏移、颜色、恒广告牌尺寸（欢迎页/预设窗口预览共用）。
+export function writePreviewPoint(positions, colors, sizes, i, p, ox, oy, oz, SZF) {
+  positions[i * 3] = p.pos[0] + ox;
+  positions[i * 3 + 1] = p.pos[1] + oy;
+  positions[i * 3 + 2] = p.pos[2] + oz;
+  fillColor4(colors, i, p.color);
+  let sx = p.scale[0] * SZF, sy = p.scale[1] * SZF;
+  if (sx < 0.02) sx = 0.02;
+  if (sy < 0.02) sy = 0.02;
+  sizes[i * 3] = sx; sizes[i * 3 + 1] = sy; sizes[i * 3 + 2] = 1; // 预览恒广告牌
+}
 
 // 底部平面网格：距离无限（视觉上延伸至地平线），移除与世界轴重合的 x=0 / z=0 中心线
 export const grid = (function makeGrid() {
@@ -67,7 +90,7 @@ scene.add(grid);
 // 主题切换时更新场景底色与地面网格颜色（粒子/坐标轴/gizmo 保持语义色不变）。
 export function applySceneTheme() {
   renderer.setClearColor(themeHex('--stage-clear', '#14161c'), 1);
-  grid.material.color.setHex(themeHex('--grid-color', '#2c3342'));
+  setMatColor(grid.material, themeHex('--grid-color', '#2c3342'));
 }
 
 // —— 底部世界三轴指示器（无限长，双向） ——
@@ -128,7 +151,9 @@ function makeCanvasTexture(size, draw) {
   const ctx = c.getContext('2d');
   draw(ctx, size);
   const tex = new THREE.CanvasTexture(c);
+  // noinspection JSValidateTypes
   tex.minFilter = THREE.NearestFilter;
+  // noinspection JSValidateTypes
   tex.magFilter = THREE.NearestFilter;
   return tex;
 }
@@ -167,7 +192,7 @@ export const pointsMaterial = new THREE.ShaderMaterial({
   uniforms: { uMap: { value: makeSquareTexture() }, uOpacity: { value: 1.0 }, uTime: { value: 0.0 } },
   vertexShader: `
     attribute vec4 aColor;
-    attribute vec2 aSize;
+    attribute vec3 aSize;
     attribute vec3 aPosition;
     attribute vec4 aUV;
     attribute vec4 aUVScale;
@@ -175,7 +200,6 @@ export const pointsMaterial = new THREE.ShaderMaterial({
     attribute vec2 aUVTex;
     attribute float aUVMode;
     attribute vec4 aQuat;
-    attribute float aBillboard;
     varying vec4 vColor;
     varying vec2 vUv;
     varying vec4 vUV;
@@ -192,7 +216,7 @@ export const pointsMaterial = new THREE.ShaderMaterial({
       vUv = uv;
       vUV = aUV; vUVScale = aUVScale; vUVAnim = aUVAnim; vUVTex = aUVTex; vUVMode = aUVMode;
       vec3 offset;
-      if (aBillboard > 0.5) {
+      if (aSize.z > 0.5) {
         // 相机右/上方向（世界系）：modelViewMatrix 为 view * model，model 恒为单位阵。
         vec3 camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
         vec3 camUp    = vec3(modelViewMatrix[0][1], modelViewMatrix[1][1], modelViewMatrix[2][1]);
@@ -306,10 +330,14 @@ export function rebuildAtlas() {
   if (texAtlasTexture) { texAtlasTexture.dispose(); texAtlasTexture = null; }
   texAtlasTexture = new THREE.DataTexture(data, atlasW, atlasH, THREE.RGBAFormat);
   texAtlasTexture.flipY = false;      // v=0 = 数组行 0 = 贴图顶
+  // noinspection JSValidateTypes
   texAtlasTexture.minFilter = THREE.NearestFilter;
+  // noinspection JSValidateTypes
   texAtlasTexture.magFilter = THREE.NearestFilter;
   texAtlasTexture.generateMipmaps = false;   // 无 mipmap，避免 NPOT 边界伪影
+  // noinspection JSValidateTypes
   texAtlasTexture.wrapS = THREE.ClampToEdgeWrapping;
+  // noinspection JSValidateTypes
   texAtlasTexture.wrapT = THREE.ClampToEdgeWrapping;
   texAtlasTexture.needsUpdate = true;
   pointsMaterial.uniforms.uMap.value = texAtlasTexture;
@@ -319,10 +347,9 @@ export function rebuildAtlas() {
 export const selectedMaterial = new THREE.ShaderMaterial({
   uniforms: { uMap: { value: makeRingTexture() }, uOpacity: { value: 1.0 } },
   vertexShader: `
-    attribute vec2 aSize;
+    attribute vec3 aSize;
     attribute vec3 aPosition;
     attribute vec4 aQuat;
-    attribute float aBillboard;
     varying vec2 vUv;
     vec3 quatRotate(vec4 q, vec3 v) {
       vec3 t = 2.0 * cross(q.xyz, v);
@@ -331,7 +358,7 @@ export const selectedMaterial = new THREE.ShaderMaterial({
     void main() {
       vUv = uv;
       vec3 offset;
-      if (aBillboard > 0.5) {
+      if (aSize.z > 0.5) {
         vec3 camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
         vec3 camUp    = vec3(modelViewMatrix[0][1], modelViewMatrix[1][1], modelViewMatrix[2][1]);
         offset = camRight * (position.x * aSize.x * 1.1) + camUp * (position.y * aSize.y * 1.1);
@@ -402,7 +429,7 @@ export const gizmoRingSegDirs = {};                     // 各段中点方向（
 (function buildRotateRings() {
   const zAxis = new THREE.Vector3(0, 0, 1);
   for (const axis of ['X', 'Y', 'Z']) {
-    const align = new THREE.Quaternion().setFromUnitVectors(zAxis, new THREE.Vector3(...RING_NORMALS[axis]));
+    const align = new THREE.Quaternion().setFromUnitVectors(zAxis, new THREE.Vector3().fromArray(RING_NORMALS[axis]));
     const segs = [], dirs = [];
     for (let i = 0; i < RING_SEGMENTS; i++) {
       // 圆环管（有粗细，管径 0.014）
@@ -450,7 +477,7 @@ export const gizmoFaces = {};
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(def.pos[0], def.pos[1], def.pos[2]);
     // 固定朝向：法线从 +Z 转到该面正对的轴方向（面始终平行于该面，不做 billboard）
-    mesh.quaternion.setFromUnitVectors(zAxis, new THREE.Vector3(...def.normal));
+    mesh.quaternion.setFromUnitVectors(zAxis, new THREE.Vector3().fromArray(def.normal));
     mesh.userData.face = name;
     mesh.renderOrder = GIZMO_FACE_RENDER_ORDER;
     // 描边（跟随 mesh 的变换）

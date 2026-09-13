@@ -7,11 +7,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { t } from '../core/i18n.js';
 import { state, getFunction, PARTICLE_SIZE_FACTOR } from '../core/constants.js';
-import { pointsMaterial, makeParticleQuadGeometry } from '../scene/scene.js';
+import { pointsMaterial, makeParticleQuadGeometry, writePreviewPoint } from '../scene/scene.js';
 import { evaluateFxFrame, rebuildFunctionObject } from '../core/generators.js';
 import { invalidateMaxMsCache, maxMs } from '../core/animation.js';
 import { cssVar } from '../core/theme.js';
-import { rgbaToHex, hexToRgba } from './ui.js';
+import { rgbaToHex, hexToRgba, rgbaGradientCss } from './ui.js';
 import { openColorPicker, closeColorPicker, colorPickerOpen } from './color-picker.js';
 import { customSelect, refreshCustomSelect } from './select.js';
 import { pushUndo } from '../state/undo.js';
@@ -233,10 +233,7 @@ export function openPresetWindow(fxId, presetId) {
       const paint = () => {
         const rgba = hexToRgba(inp.value);
         if (rgba) {
-          sw.style.background = 'linear-gradient(rgba(' +
-            Math.round(rgba[0] * 255) + ',' + Math.round(rgba[1] * 255) + ',' + Math.round(rgba[2] * 255) + ',' + rgba[3] + '), rgba(' +
-            Math.round(rgba[0] * 255) + ',' + Math.round(rgba[1] * 255) + ',' + Math.round(rgba[2] * 255) + ',' + rgba[3] + ')), ' +
-            'repeating-conic-gradient(#777 0 25%, #bbb 0 50%) 0 0 / 10px 10px';
+          sw.style.background = rgbaGradientCss(rgba);
         }
       };
       paint();
@@ -439,30 +436,28 @@ export function openPresetWindow(fxId, presetId) {
     g.setAttribute('aUVAnim', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
     g.setAttribute('aUVTex', new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2));
     g.setAttribute('aUVMode', new THREE.InstancedBufferAttribute(new Float32Array(n), 1));
+    g.setAttribute('aQuat', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
   }
 
   function applyParts(parts) {
     const n = parts.length;
     const positions = new Float32Array(n * 3);
     const colors = new Float32Array(n * 4);
-    const sizes = new Float32Array(n * 2);
+    const sizes = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       const p = parts[i];
-      positions[i * 3] = p.pos[0] + center.x;
-      positions[i * 3 + 1] = p.pos[1] + center.y;
-      positions[i * 3 + 2] = p.pos[2] + center.z;
-      colors[i * 4] = p.color[0]; colors[i * 4 + 1] = p.color[1]; colors[i * 4 + 2] = p.color[2]; colors[i * 4 + 3] = p.color[3];
-      let sx = p.scale[0] * SZF, sy = p.scale[1] * SZF;
-      if (sx < 0.02) sx = 0.02;
-      if (sy < 0.02) sy = 0.02;
-      sizes[i * 2] = sx; sizes[i * 2 + 1] = sy;
+      writePreviewPoint(positions, colors, sizes, i, p, center.x, center.y, center.z, SZF);
     }
     if (mesh && mesh.count === n && geo) {
+      // noinspection JSUnresolvedVariable
       geo.attributes.aPosition.array.set(positions);
+      // noinspection JSUnresolvedVariable
       geo.attributes.aPosition.needsUpdate = true;
       geo.attributes.aColor.array.set(colors);
       geo.attributes.aColor.needsUpdate = true;
+      // noinspection JSUnresolvedVariable
       geo.attributes.aSize.array.set(sizes);
+      // noinspection JSUnresolvedVariable
       geo.attributes.aSize.needsUpdate = true;
       return;
     }
@@ -471,7 +466,7 @@ export function openPresetWindow(fxId, presetId) {
     geo = makeParticleQuadGeometry();
     geo.setAttribute('aPosition', new THREE.InstancedBufferAttribute(positions, 3));
     geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(colors, 4));
-    geo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 2));
+    geo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 3));
     setZeroUV(geo, n);
     mesh = new THREE.InstancedMesh(geo, mat, n);
     mesh.frustumCulled = false;

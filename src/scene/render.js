@@ -1,7 +1,7 @@
 // 渲染缓冲组装：把 animation-eval.js 求出的分量值写进 THREE BufferAttribute，
 // 并在 rebuildPoints 里统筹索引重建、UV 计算、gizmo/面板/树刷新。
 
-import {PARTICLE_SIZE_FACTOR, state, functionIndexCache, getFunction} from '../core/constants.js';
+import { PARTICLE_SIZE_FACTOR, DEG2RAD, state, functionIndexCache, getFunction } from '../core/constants.js';
 import { points, selectedPoints, previewPoints, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
 import { cameraPoseAt } from '../core/cameras.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
@@ -9,10 +9,20 @@ import { updateGizmo } from '../interaction/gizmo.js';
 import { drawTimeline, updatePropPanel, refreshFxTerminal } from '../ui/panels.js';
 import { evalUVInto, hasUvExpressions, evaledAutoFrames, evaledEffMaxFrame } from '../core/uv-eval.js';
 
-import { buildParticleIndex, buildTrackIndex, buildGroupIndex, buildOpDeltaCache, buildGroupXforms, buildFxSclTrackCache, currentVisual, velOffsetAt, trackValueAt, trackIntegral, trVersion, groupMemberIndexCache, groupXformCache, fxOpDeltaCache, fxSclTrackCache, invalidateMaxMsCache, maxMs, fxParticleVisible, particleValueAt, spinVectorAt, rotVectorAt, particleOrientAt, spinMatrix } from '../core/animation-eval.js';
+import { buildParticleIndex, buildTrackIndex, buildGroupIndex, buildOpDeltaCache, buildGroupXforms, buildFxSclTrackCache, currentVisual, velOffsetAt, trackValueAt, trackIntegral, trVersion, groupMemberIndexCache, groupXformCache, invalidateMaxMsCache, maxMs, fxParticleVisible, particleValueAt, particleOrientAt } from '../core/animation-eval.js';
 import { evaluateFxFrame } from '../core/generators.js';
 import * as THREE from "three";
 // —— 渲染 ——
+
+// 行主序 3x3 矩阵作用于「相对 pivot 的偏移」：M·(p - pivot) + pivot。
+function mat3Point(m, px, py, pz, pivot) {
+  const rx = px - pivot[0], ry = py - pivot[1], rz = pz - pivot[2];
+  return [
+    pivot[0] + m[0] * rx + m[1] * ry + m[2] * rz,
+    pivot[1] + m[3] * rx + m[4] * ry + m[5] * rz,
+    pivot[2] + m[6] * rx + m[7] * ry + m[8] * rz,
+  ];
+}
 
 // 把拾取用点集的 position attribute 指向渲染实例的同一份 Float32Array，
 // 让 Raycaster 的 Points 阈值拾取与 instanced quad 渲染完全同源（零拷贝）。
@@ -27,63 +37,65 @@ function syncPickGeometry(n, positionsArray) {
 }
 
 // 复用几何体与实例缓冲：仅粒子数量变化时重建，否则只更新数组内容（避免每帧 new/dispose 造成 GC 卡顿）。
-// sizes 为每粒子 2 分量（sx, sy，billboard 四边形的世界尺寸）。
-// quats/bbs 为可选的非广告牌朝向属性（缺省 = 广告牌）。
-export function setPointsGeometry(pts, positions, colors, sizes, quats = null, bbs = null) {
+// sizes 为每粒子 3 分量（sx, sy, billboard 标志；sx/sy 为四边形世界尺寸）。
+// quats 为可选的非广告牌朝向四元数（缺省 = 单位四元数）。
+export function setPointsGeometry(pts, positions, colors, sizes, quats = null) {
   const n = positions.length / 3;
   const geo = pts.geometry;
   const posAttr = geo && geo.getAttribute('aPosition');
+  // noinspection JSUnresolvedVariable
   if (!geo || !posAttr || posAttr.array.length !== positions.length) {
     const newGeo = makeParticleQuadGeometry();
     newGeo.setAttribute('aPosition', new THREE.InstancedBufferAttribute(positions, 3));
     newGeo.setAttribute('aColor', new THREE.InstancedBufferAttribute(colors, 4));
-    newGeo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 2));
+    newGeo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 3));
     const q = quats || new Float32Array(n * 4);
-    const b = bbs || new Float32Array(n).fill(1);
     newGeo.setAttribute('aQuat', new THREE.InstancedBufferAttribute(q, 4));
-    newGeo.setAttribute('aBillboard', new THREE.InstancedBufferAttribute(b, 1));
     const old = pts.geometry;
     pts.geometry = newGeo;
     if (old) old.dispose();
   } else {
+    // noinspection JSUnresolvedFunction
     posAttr.array.set(positions);
+    // noinspection JSUnresolvedFunction
     geo.getAttribute('aColor').array.set(colors);
+    // noinspection JSUnresolvedFunction
     geo.getAttribute('aSize').array.set(sizes);
-    if (quats) geo.getAttribute('aQuat').array.set(quats);
-    if (bbs) geo.getAttribute('aBillboard').array.set(bbs);
+    if (quats) {
+      // noinspection JSUnresolvedFunction
+      geo.getAttribute('aQuat').array.set(quats);
+    }
   }
   pts.count = n;
   pts.geometry.getAttribute('aPosition').needsUpdate = true;
   pts.geometry.getAttribute('aColor').needsUpdate = true;
   pts.geometry.getAttribute('aSize').needsUpdate = true;
   pts.geometry.getAttribute('aQuat').needsUpdate = true;
-  pts.geometry.getAttribute('aBillboard').needsUpdate = true;
 }
 
 // 主粒子缓冲的直写路径：返回几何体 instance attribute 的底层 Float32Array，调用方直接写入，
 // 避免「先写中间数组再 array.set 复制一遍」的双份拷贝（20w 粒子每帧省约 1.8M 次 float 写）。
-// 同时维护非广告牌朝向属性（aQuat/aBillboard）。
+// 同时维护非广告牌朝向属性（aQuat）。
 export function ensurePointsGeometry(pts, n) {
   const geo = pts.geometry;
   const posAttr = geo && geo.getAttribute('aPosition');
+  // noinspection JSUnresolvedVariable
   if (!geo || !posAttr || posAttr.array.length !== n * 3) {
     const newGeo = makeParticleQuadGeometry();
     const positions = new Float32Array(n * 3);
     const colors = new Float32Array(n * 4);
-    const sizes = new Float32Array(n * 2);
+    const sizes = new Float32Array(n * 3);
     const quats = new Float32Array(n * 4);
-    const bbs = new Float32Array(n);
     newGeo.setAttribute('aPosition', new THREE.InstancedBufferAttribute(positions, 3));
     newGeo.setAttribute('aColor', new THREE.InstancedBufferAttribute(colors, 4));
-    newGeo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 2));
+    newGeo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 3));
     newGeo.setAttribute('aQuat', new THREE.InstancedBufferAttribute(quats, 4));
-    newGeo.setAttribute('aBillboard', new THREE.InstancedBufferAttribute(bbs, 1));
     const old = pts.geometry;
     pts.geometry = newGeo;
     if (old) old.dispose();
     if (pts === points) syncPickGeometry(n, positions);
     pts.count = n;
-    return { positions, colors, sizes, quats, bbs };
+    return { positions, colors, sizes, quats };
   }
   pts.count = n;
   const pos = geo.getAttribute('aPosition');
@@ -95,15 +107,14 @@ export function ensurePointsGeometry(pts, n) {
   return {
     positions: pos.array, colors: col.array, sizes: size.array,
     quats: geo.getAttribute('aQuat') ? geo.getAttribute('aQuat').array : null,
-    bbs: geo.getAttribute('aBillboard') ? geo.getAttribute('aBillboard').array : null,
   };
 }
 
 export let rpPos = null, rpCol = null, rpSize = null, rpSelPos = null, rpSelCol = null, rpSelSize = null;
-export let rpQuat = null, rpBB = null;
-export let rpSelQuat = null, rpSelBB = null;
+export let rpQuat = null;
+export let rpSelQuat = null;
 // 非广告牌朝向四元数换算的复用临时对象（每帧循环内避免分配）
-const _orientM = new THREE.Matrix3();
+const _orientEuler = new THREE.Euler();
 const _orientQ = new THREE.Quaternion();
 export let rpUV = null, rpUVScale = null, rpUVAnim = null, rpUVTex = null, rpUVMode = null;
 // 动画贴图粒子缓存的「已求值 UV 字段」，给 updateAnimatedUV 在空闲墙钟推进时复用（避免逐帧重算表达式）。
@@ -153,7 +164,7 @@ export function uvDriveSeconds() {
  * 与贴图预览 currentUVFrame、游戏端 currentUvStart 完全同源）。
  * start/step/fps/maxFrame 使用已求值字段（表达式或数值回退）。
  */
-export function animatedUVOffsetAt(start, step, fps, maxFrame, loop, texW, texH) {
+export function animatedUVOffsetAt(start, step, fps, maxFrame, loop, texW) {
   const raw = Math.floor(uvDriveSeconds() * (fps || 1));
   const frame = loop ? ((raw % maxFrame) + maxFrame) % maxFrame : Math.min(raw, maxFrame - 1);
   const stepx = step[0] || 0, stepy = step[1] || 0;
@@ -235,7 +246,7 @@ function readVisualFallback(p, T) {
 
 // 派生粒子读取存储值（脚本已在 tick/process 中直接写入 p.pos/p.color/p.scale），
 // 并叠加函数对象整体变换；不再逐粒子执行脚本，也不叠加速度积分（运动由脚本显式控制）。
-function readDerivedVisual(p, T) {
+function readDerivedVisual(p) {
   const v = currentVisual(p);
   return [v.pos[0], v.pos[1], v.pos[2],
           v.color[0], v.color[1], v.color[2], v.color[3],
@@ -264,10 +275,9 @@ function writePointBuffers(full) {
   if (!rpAnimFps || rpAnimFps.length !== n) rpAnimFps = new Float32Array(n);
   if (!rpAnimMax || rpAnimMax.length !== n) rpAnimMax = new Float32Array(n);
   if (!rpQuat || rpQuat.length !== n * 4) rpQuat = new Float32Array(n * 4);
-  if (!rpBB || rpBB.length !== n) rpBB = new Float32Array(n);
   const mainGeo = ensurePointsGeometry(points, n);
   const positions = mainGeo.positions, colors = mainGeo.colors, sizes = mainGeo.sizes;
-  const quats = mainGeo.quats || rpQuat, bbs = mainGeo.bbs || rpBB;
+  const quats = mainGeo.quats || rpQuat;
   rpPos = positions; rpCol = colors; rpSize = sizes;
   const hasAnyTexture = Object.keys(texAtlasMap).length > 0;
   const memberIdx = groupMemberIndexCache;
@@ -285,7 +295,7 @@ function writePointBuffers(full) {
     let plife = -1;
     if (p.fx) {
       gate = (functionIndexCache.get(p.fx) || p);
-      [px, py, pz, cr, cg, cb, ca, ssx, ssy] = readDerivedVisual(p, T);
+      [px, py, pz, cr, cg, cb, ca, ssx, ssy] = readDerivedVisual(p);
       plife = typeof p.life === 'number' ? p.life : -1;
     } else {
       const inGroup = hasGroups && memberIdx.has(p.id);
@@ -332,20 +342,10 @@ function writePointBuffers(full) {
             pz = pivot[2] + (pz - pivot[2]) * sc[2];
           }
           if (xf.hasSpin) {
-            const m = xf.spinMat;
-            const pivot = xf.pivot || [0, 0, 0];
-            const rx = px - pivot[0], ry = py - pivot[1], rz = pz - pivot[2];
-            px = pivot[0] + m[0] * rx + m[1] * ry + m[2] * rz;
-            py = pivot[1] + m[3] * rx + m[4] * ry + m[5] * rz;
-            pz = pivot[2] + m[6] * rx + m[7] * ry + m[8] * rz;
+            [px, py, pz] = mat3Point(xf.spinMat, px, py, pz, xf.pivot || [0, 0, 0]);
           }
           if (xf.hasRot) {
-            const m = xf.orbitMat;
-            const pivot = xf.orbitCenter || [0, 0, 0];
-            const rx = px - pivot[0], ry = py - pivot[1], rz = pz - pivot[2];
-            px = pivot[0] + m[0] * rx + m[1] * ry + m[2] * rz;
-            py = pivot[1] + m[3] * rx + m[4] * ry + m[5] * rz;
-            pz = pivot[2] + m[6] * rx + m[7] * ry + m[8] * rz;
+            [px, py, pz] = mat3Point(xf.orbitMat, px, py, pz, xf.orbitCenter || [0, 0, 0]);
           }
           if (xf.hasOp) {
             px += xf.op[0]; py += xf.op[1]; pz += xf.op[2];
@@ -365,7 +365,7 @@ function writePointBuffers(full) {
       } else if (!tr && !inGroup) {
         const vel = p.vel;
         px = p.pos[0] + vel[0] * T; py = p.pos[1] + vel[1] * T; pz = p.pos[2] + vel[2] * T;
-        cr = p.color[0]; cg = p.color[1]; cb = p.color[2]; ca = p.color[3];
+        [cr, cg, cb, ca] = p.color;
         ssx = p.scale[0]; ssy = p.scale[1];
       } else {
         // 自身轨道 + 组：走完整求值
@@ -377,7 +377,7 @@ function writePointBuffers(full) {
     const gst = gate.st || 0;
     let vis;
     if (p.fx) {
-      vis = fxParticleVisible(gate, T, plife) ? 1 : 0;
+      vis = fxParticleVisible(gate, T) ? 1 : 0;
     } else {
       plife = typeof gate.life === 'number' ? gate.life : -1;
       vis = T >= gst ? 1 : 0;
@@ -417,7 +417,7 @@ function writePointBuffers(full) {
         computeParticleUVFrom(uv, tex, UV_EVAL, UVOUT);
         if (uv.mode === 'animated') {
           hasAnimatedTex = true;
-          const i4 = i * 4, i2 = i * 2;
+          const i2 = i * 2;
           rpAnimStart[i2] = UV_EVAL.uvStart[0];
           rpAnimStart[i2 + 1] = UV_EVAL.uvStart[1];
           rpAnimStep[i2] = UV_EVAL.uvStep[0];
@@ -440,30 +440,27 @@ function writePointBuffers(full) {
     }
     let sx = ssx * SZF * texScaleX, sy = ssy * SZF * texScaleY;
     if (vis === 0) {
-      sizes[i * 2] = 0; sizes[i * 2 + 1] = 0;   // 尺寸归零 → 无片段光栅化，预览层完全隐藏
+      sizes[i * 3] = 0; sizes[i * 3 + 1] = 0;   // 尺寸归零 → 无片段光栅化，预览层完全隐藏
     } else {
-      sizes[i * 2] = sx > 0.02 ? sx : 0.02;
-      sizes[i * 2 + 1] = sy > 0.02 ? sy : 0.02;
+      sizes[i * 3] = sx > 0.02 ? sx : 0.02;
+      sizes[i * 3 + 1] = sy > 0.02 ? sy : 0.02;
     }
     // 非广告牌朝向：自转旋转 +Z 基向的四边形（billboard 时四元数不用）
     const orient = particleOrientAt(p, T);
-    if (orient.billboard || (orient.rot[0] === 0 && orient.rot[1] === 0 && orient.rot[2] === 0)) {
-      bbs[i] = 1;
+    if (orient.billboard) {
+      sizes[i * 3 + 2] = 1;
       quats[i * 4] = 0; quats[i * 4 + 1] = 0; quats[i * 4 + 2] = 0; quats[i * 4 + 3] = 1;
     } else {
-      bbs[i] = 0;
-      const M = spinMatrix(orient.rot, orient.space);
-      const m = M.m;
-      _orientM.set(m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2]);
-      _orientQ.setFromRotationMatrix(_orientM);
+      sizes[i * 3 + 2] = 0;
+      // local = intrinsic XYZ（Rx·Ry·Rz）；world = extrinsic（Rz·Ry·Rx），与 spinMatrix 一致
+      _orientEuler.set(orient.rot[0] * DEG2RAD, orient.rot[1] * DEG2RAD, orient.rot[2] * DEG2RAD, orient.space === 'local' ? 'XYZ' : 'ZYX');
+      _orientQ.setFromEuler(_orientEuler);
       quats[i * 4] = _orientQ.x; quats[i * 4 + 1] = _orientQ.y;
       quats[i * 4 + 2] = _orientQ.z; quats[i * 4 + 3] = _orientQ.w;
     }
   }
   const attrQ = points.geometry.getAttribute('aQuat');
-  const attrB = points.geometry.getAttribute('aBillboard');
   if (attrQ) attrQ.needsUpdate = true;
-  if (attrB) attrB.needsUpdate = true;
   // 位置缓冲已原地更新：让拾取点集下次拾取时重算包围球（Raycaster 依赖它做射线粗筛）。
   if (pointsPick.geometry) pointsPick.geometry.boundingSphere = null;
   const uvAttr = points.geometry.getAttribute('aUV');
@@ -474,9 +471,8 @@ function writePointBuffers(full) {
   const sel = state.selected.size > 0 ? state.particles.filter(p => state.selected.has(p.id)) : [];
   if (!rpSelPos || rpSelPos.length !== sel.length * 3) rpSelPos = new Float32Array(sel.length * 3);
   if (!rpSelCol || rpSelCol.length !== sel.length * 4) rpSelCol = new Float32Array(sel.length * 4);
-  if (!rpSelSize || rpSelSize.length !== sel.length * 2) rpSelSize = new Float32Array(sel.length * 2);
+  if (!rpSelSize || rpSelSize.length !== sel.length * 3) rpSelSize = new Float32Array(sel.length * 3);
   if (!rpSelQuat || rpSelQuat.length !== sel.length * 4) rpSelQuat = new Float32Array(sel.length * 4);
-  if (!rpSelBB || rpSelBB.length !== sel.length) rpSelBB = new Float32Array(sel.length);
   const spos = rpSelPos, ssiz = rpSelSize;
   for (let i = 0; i < sel.length; i++) {
     const v = currentVisual(sel[i]);
@@ -489,23 +485,21 @@ function writePointBuffers(full) {
     const texScaleX = Math.max(1, texW) / 16;
     const texScaleY = Math.max(1, texH) / 16;
     const sx = v.scale[0] * PARTICLE_SIZE_FACTOR * texScaleX, sy = v.scale[1] * PARTICLE_SIZE_FACTOR * texScaleY;
-    ssiz[i * 2] = Math.max(0.02, sx);
-    ssiz[i * 2 + 1] = Math.max(0.02, sy);
+    ssiz[i * 3] = Math.max(0.02, sx);
+    ssiz[i * 3 + 1] = Math.max(0.02, sy);
     const orient = particleOrientAt(sel[i], state.time);
-    if (orient.billboard || (orient.rot[0] === 0 && orient.rot[1] === 0 && orient.rot[2] === 0)) {
-      rpSelBB[i] = 1;
+    if (orient.billboard) {
+      ssiz[i * 3 + 2] = 1;
       rpSelQuat[i * 4] = 0; rpSelQuat[i * 4 + 1] = 0; rpSelQuat[i * 4 + 2] = 0; rpSelQuat[i * 4 + 3] = 1;
     } else {
-      rpSelBB[i] = 0;
-      const M = spinMatrix(orient.rot, orient.space);
-      const m = M.m;
-      _orientM.set(m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2]);
-      _orientQ.setFromRotationMatrix(_orientM);
+      ssiz[i * 3 + 2] = 0;
+      _orientEuler.set(orient.rot[0] * DEG2RAD, orient.rot[1] * DEG2RAD, orient.rot[2] * DEG2RAD, orient.space === 'local' ? 'XYZ' : 'ZYX');
+      _orientQ.setFromEuler(_orientEuler);
       rpSelQuat[i * 4] = _orientQ.x; rpSelQuat[i * 4 + 1] = _orientQ.y;
       rpSelQuat[i * 4 + 2] = _orientQ.z; rpSelQuat[i * 4 + 3] = _orientQ.w;
     }
   }
-  setPointsGeometry(selectedPoints, spos, rpSelCol, ssiz, rpSelQuat, rpSelBB);
+  setPointsGeometry(selectedPoints, spos, rpSelCol, ssiz, rpSelQuat);
 
   updateGizmo();
   drawTimeline();
@@ -528,11 +522,11 @@ export function rebuildPointsTime(full) {
 
 export function setPreview(positions) {
   const n = positions.length;
-  const pos = new Float32Array(n * 3), col = new Float32Array(n * 4), siz = new Float32Array(n * 2);
+  const pos = new Float32Array(n * 3), col = new Float32Array(n * 4), siz = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     pos[i * 3] = positions[i][0]; pos[i * 3 + 1] = positions[i][1]; pos[i * 3 + 2] = positions[i][2];
     col[i * 4] = 1; col[i * 4 + 1] = 1; col[i * 4 + 2] = 1; col[i * 4 + 3] = 0.6;
-    siz[i * 2] = 1 * PARTICLE_SIZE_FACTOR; siz[i * 2 + 1] = 1 * PARTICLE_SIZE_FACTOR;
+    siz[i * 3] = PARTICLE_SIZE_FACTOR; siz[i * 3 + 1] = PARTICLE_SIZE_FACTOR; siz[i * 3 + 2] = 1;
   }
   setPointsGeometry(previewPoints, pos, col, siz);
   // 预览点复用 pointsMaterial（shader 声明了 UV attributes）：补齐全 0 的 UV 数据，
@@ -576,6 +570,7 @@ function setFrustumVertices(w, fovDeg, aspect) {
   const nw = CAM_WIDGET_NEAR_HW, nh = CAM_WIDGET_NEAR_HH;
   // 8 线段（4 侧棱 + 远端取景框），每线段 2 顶点
   const arr = w.frustumGeo.getAttribute('position').array;
+  // noinspection JSUnresolvedFunction
   arr.set([
     -nw,  nh, nearZ,  -fw,  fh, farZ,   // 侧棱 n0->f0
      nw,  nh, nearZ,   fw,  fh, farZ,   // 侧棱 n1->f1
