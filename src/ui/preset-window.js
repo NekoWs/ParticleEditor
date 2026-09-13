@@ -72,8 +72,8 @@ function evalIsolated(fx, source, T) {
   return { parts, error };
 }
 
-// 预览时刻：夹到对象入场时间与时长内。
-function previewTick(fx) {
+// 预览时刻（毫秒）：夹到对象入场时间与时长内。
+function previewMs(fx) {
   const st = fx.st || 0;
   const dur = fx.duration || 0;
   let T = state.time;
@@ -497,7 +497,7 @@ export function openPresetWindow(fxId, presetId) {
   const durMs = fx.duration > 0 ? fx.duration : (maxMs() || 5000);
   const endT = st + Math.max(0, durMs - 1);
   const FRAME_STEP = 50; // 一帧 = 50ms（脚本 tick 周期）
-  let previewT = Math.max(st, Math.min(endT, Math.round(previewTick(fx))));
+  let previewT = Math.max(st, Math.min(endT, Math.round(previewMs(fx))));
   let playing = false;
   let lastNow = 0;
   let seeking = false;

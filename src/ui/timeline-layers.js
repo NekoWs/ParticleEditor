@@ -485,13 +485,13 @@ export function tlInitLayerEvents() {
     const { hit, zone } = res;
     pushUndo();
     canvas.setPointerCapture(ev.pointerId);
-    const ptrTick = Math.round(timelineXToMsL(ev.clientX));
+    const ptrMs = Math.round(timelineXToMsL(ev.clientX));
     if (hit.r.kind === 'group') {
       if (zone === 'life') {
         // 组寿命终点手柄：整体拉长/缩短成员寿命
-        tlLayerState.drag = { kind: 'grouplife', r: hit.r, lastTick: ptrTick };
+        tlLayerState.drag = { kind: 'grouplife', r: hit.r, lastMs: ptrMs };
       } else {
-        tlLayerState.drag = { kind: 'shift', r: hit.r, lastTick: ptrTick };
+        tlLayerState.drag = { kind: 'shift', r: hit.r, lastMs: ptrMs };
       }
       return;
     }
@@ -500,25 +500,25 @@ export function tlInitLayerEvents() {
       if (hit.r.kind === 'fx') {
         const fx = hit.r.fx;
         const [s, e] = rowSpan(hit.r);
-        tlLayerState.drag = { kind: 'fxdur', fx, grabOff: ptrTick - Math.max(1, e - s) };
+        tlLayerState.drag = { kind: 'fxdur', fx, grabOff: ptrMs - Math.max(1, e - s) };
       } else if (hit.r.kind === 'text') {
         // 文字行寿命终点手柄：同步拉长/缩短记录与成员粒子寿命
-        tlLayerState.drag = { kind: 'textlife', r: hit.r, lastTick: ptrTick };
+        tlLayerState.drag = { kind: 'textlife', r: hit.r, lastMs: ptrMs };
       } else if (hit.r.kind === 'audio') {
         // 音频行终点手柄：调整时长（起点不变）
         const [s, e] = rowSpan(hit.r);
-        tlLayerState.drag = { kind: 'audiodur', a: hit.r.a, grabOff: ptrTick - Math.max(1, e - s) };
+        tlLayerState.drag = { kind: 'audiodur', a: hit.r.a, grabOff: ptrMs - Math.max(1, e - s) };
       } else {
         const p = hit.r.p;
         const end = particleLifeEnd(p);
         const curLife = end === Infinity ? -1 : Math.max(1, end - (p.st || 0));
-        tlLayerState.drag = { kind: 'life', p, grabOff: ptrTick - curLife };
+        tlLayerState.drag = { kind: 'life', p, grabOff: ptrMs - curLife };
       }
     } else {
       const cur = hit.r.kind === 'fx' ? (hit.r.fx.st || 0) : hit.r.kind === 'text' ? (hit.r.txt.st || 0) : hit.r.kind === 'audio' ? (hit.r.a.st || 0) : (hit.r.p.st || 0);
       tlLayerState.drag = hit.r.kind === 'text'
-        ? { kind: 'textshift', r: hit.r, lastTick: ptrTick }
-        : { kind: 'start', r: hit.r, grabOff: ptrTick - cur };
+        ? { kind: 'textshift', r: hit.r, lastMs: ptrMs }
+        : { kind: 'start', r: hit.r, grabOff: ptrMs - cur };
     }
     drawTimelineLayers();
   });
@@ -581,32 +581,32 @@ export function tlInitLayerEvents() {
       drawTimelineLayers();
       return;
     }
-    const ptrTick = timelineXToMsL(ev.clientX);
+    const ptrMs = timelineXToMsL(ev.clientX);
     if (d.kind === 'start') {
-      setRowStart(d.r, Math.max(0, Math.round(ptrTick - d.grabOff)));
+      setRowStart(d.r, Math.max(0, Math.round(ptrMs - d.grabOff)));
     } else if (d.kind === 'life') {
-      setParticleLife(d.p, Math.max(1, Math.round(ptrTick - d.grabOff)));
+      setParticleLife(d.p, Math.max(1, Math.round(ptrMs - d.grabOff)));
     } else if (d.kind === 'textshift') {
-      const t = Math.round(ptrTick);
-      const delta = t - d.lastTick;
+      const t = Math.round(ptrMs);
+      const delta = t - d.lastMs;
       if (delta) {
         const txt = d.r.txt;
         txt.st = Math.max(0, (txt.st || 0) + delta);
         shiftGroup(d.r, delta);
-        d.lastTick += delta;
+        d.lastMs += delta;
       }
     } else if (d.kind === 'textlife') {
-      const t = Math.round(ptrTick);
-      const delta = t - d.lastTick;
+      const t = Math.round(ptrMs);
+      const delta = t - d.lastMs;
       if (delta) {
         const txt = d.r.txt;
         if (txt.life != null && txt.life >= 0) txt.life = Math.max(1, txt.life + delta);
         shiftGroup(d.r, 0, delta);
-        d.lastTick += delta;
+        d.lastMs += delta;
       }
     } else if (d.kind === 'fxdur') {
       const minDur = Math.max(1, fxVarMaxMs(d.fx));
-      d.fx.duration = Math.max(minDur, Math.round(ptrTick - d.grabOff));
+      d.fx.duration = Math.max(minDur, Math.round(ptrMs - d.grabOff));
       const durEl = document.getElementById('fx-duration');
       if (durEl && document.activeElement !== durEl) durEl.value = (d.fx.duration / 1000).toFixed(3);
       // duration 改变会 (1) 失效脚本/life 求值缓存 (2) 重建派生轨道采样范围；
@@ -614,10 +614,10 @@ export function tlInitLayerEvents() {
       // 编辑器预览会「设置 50 却播放到 100」。与 varkf 分支一致地重建。
       commitFunctionRebuild(d.fx);
     } else if (d.kind === 'audiodur') {
-      d.a.durMs = Math.max(1, Math.round(ptrTick - d.grabOff));
+      d.a.durMs = Math.max(1, Math.round(ptrMs - d.grabOff));
     } else if (d.kind === 'grouplife') {
-      const t = Math.round(ptrTick);
-      const delta = t - d.lastTick;
+      const t = Math.round(ptrMs);
+      const delta = t - d.lastMs;
       if (delta) {
         for (const id of d.r.members) {
           const p = getParticle(id);
@@ -625,12 +625,12 @@ export function tlInitLayerEvents() {
             setParticleLife(p, Math.max(1, p.life + delta));
           }
         }
-        d.lastTick += delta;
+        d.lastMs += delta;
       }
     } else {
-      const t = Math.round(ptrTick);
-      const delta = t - d.lastTick;
-      if (delta) { shiftGroup(d.r, delta); d.lastTick += delta; }
+      const t = Math.round(ptrMs);
+      const delta = t - d.lastMs;
+      if (delta) { shiftGroup(d.r, delta); d.lastMs += delta; }
     }
     refreshAllPanelsLight();
   });
