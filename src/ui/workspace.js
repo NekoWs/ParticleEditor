@@ -368,9 +368,6 @@ function buildGroup(section, index, group, panes) {
     toggleMaximize(section, index);
   });
 
-  // 底部坞里只有一块面板时不常驻标题栏，悬停再滑出（见 workspace.css）
-  if (section === 'bottom' && group.tabs.length === 1) wrap.dataset.single = '1';
-
   wrap.appendChild(bar);
   const pane = panes[activeId];
   if (pane) {

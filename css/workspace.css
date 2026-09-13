@@ -170,7 +170,7 @@ body.ws-dragging .ws-icon { cursor: grabbing; }
   touch-action: none;
   user-select: none;
   overflow: hidden;
-  transition: height var(--dur-3) var(--ease), background var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease);
+  transition: background var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease);
 }
 .ws-pane-head { }
 body.ws-dragging .ws-pane-head { cursor: grabbing; }
@@ -265,26 +265,6 @@ body.ws-dragging .ws-pane-head { cursor: grabbing; }
 }
 .dock-bottom .ws-tab { font-size: var(--fs-xs); max-width: 160px; padding: 0 var(--sp-4); }
 .dock-bottom .ws-tab.active { background: var(--panel); }
-/* 底部坞里只有一块面板时不常驻标题栏：收成一道细条，指针移到这块面板上再滑出 */
-.dock-bottom .ws-group[data-single="1"] > .ws-tabs {
-  height: 5px;
-  padding: 0;
-  overflow: hidden;
-  border-bottom-color: transparent;
-}
-/* 收起时把标签内容藏干净，否则 5px 高度会露出半截文字 */
-.dock-bottom .ws-group[data-single="1"] > .ws-tabs > * {
-  opacity: 0;
-  transition: opacity var(--dur-2) var(--ease);
-}
-.dock-bottom .ws-group[data-single="1"]:hover > .ws-tabs,
-.dock-bottom .ws-group[data-single="1"]:focus-within > .ws-tabs {
-  height: var(--h-pane-head);
-  padding: 0 var(--sp-2) 0 var(--sp-3);
-  border-bottom-color: var(--border);
-}
-.dock-bottom .ws-group[data-single="1"]:hover > .ws-tabs > *,
-.dock-bottom .ws-group[data-single="1"]:focus-within > .ws-tabs > * { opacity: 1; }
 
 /* —— 分隔条 —— */
 
