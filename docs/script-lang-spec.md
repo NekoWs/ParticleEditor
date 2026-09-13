@@ -13,7 +13,7 @@
 
 帧调度（`evaluateFxFrame`）：`T < st` 只保证 setup 已执行；超过 `duration` 不再跑 tick/process。正常帧先按经过毫秒连续递减粒子寿命，再补跑 `(cursorMs, T]` 内每个 50ms 边界的 `tick()`（边界为绝对毫秒的 50 倍数且 ≥ `fx.st`），最后跑一次 `process()`。向后 seek 重建运行时（清空粒子、重跑 setup）。
 
-工程格式为 `.pdraw v16`、`.pdrawc v16`；旧版本一律拒绝打开，不自动迁移。
+工程格式为 `.pdraw v17`、`.pdrawc v17`；旧版本一律拒绝打开，不自动迁移。
 
 ## 2. `this` 上下文
 
