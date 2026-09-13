@@ -18,7 +18,7 @@
 ```
 +--------------------+
 | magic     4 bytes  |  ASCII "PDC1" = 0x50 0x44 0x43 0x31
-| version   varint   |  16（当前）；1..15 = 旧版，已拒绝
+| version   varint   |  17（当前）；1..16 = 旧版，已拒绝
 | pubkey    32 bytes |  Ed25519 公钥（原始字节）
 +--------------------+
 | body（见 §2）      |  ← 签名覆盖范围：从 magic 到压缩 body 末尾
@@ -88,13 +88,13 @@ count × {
 count                       varint
 count × {
   color                     4 bytes：R,G,B,A（0..255）
-  scale                     3 × float32：[sx,sy,sz]
+  scale                     3 × float32：[sx,sy,sz]（粒子仅 X/Y 有效，z 恒为 1）
   flags                     1 byte：bit0=glow, bit1=hasUV, bit2=hasEnt, bit3=hasFiniteLife, bit4=非广告牌(v17), bit5=自转空间world(v17)
   lightLevel                1 byte：0..15
   pos                       3 × float32：[x,y,z]
   vel                       3 × float32：[vx,vy,vz]
-  st                        varint：入场 tick
-  [life]                    varint：仅 flags.hasFiniteLife 时存在；>=0
+  st                        varint：入场时间（毫秒）
+  [life]                    varint：仅 flags.hasFiniteLife 时存在；>=0（毫秒）
   [ent]                     仅 flags.hasEnt 时存在：见 §3.2
   [uv]                      仅 flags.hasUV 时存在：见 §3.1
 }
@@ -132,9 +132,9 @@ count × {
   sourceLen                 varint
   source                    sourceLen 字节 UTF-8（完整脚本源码：func setup/tick/process + 自定义函数）
   seed                      varint：随机种子（有符号截断后按 int 解释）
-  duration                  varint：tick
-  st                        varint：入场 tick
-  flags                     1 byte：bit0=hasEnt, bit1=hasUV, bit2=fastMath, bit3=hasFuncs, bit4=spinLocal, bit5=rotLocal, bit6=frameSync
+  duration                  varint：时长（毫秒）
+  st                        varint：入场时间（毫秒）
+  flags                     1 byte：bit0=hasEnt, bit1=hasUV, bit2=fastMath, bit3=hasFuncs（v12 起 `funcs` 已并入 `source`，该位不再有实际数据）, bit4=spinLocal, bit5=rotLocal, bit6=frameSync
   [ent]                     仅 flags.hasEnt 时存在：见 §3.2
   [uv]                      仅 flags.hasUV 时存在：见 §3.1
   varCount                  varint
@@ -169,7 +169,7 @@ count × {
 }
 ```
 
-摄像机的位置/目标/FOV/旋转关键帧走 §2.8 tracks（轨道 id 为 `c:<id>`，pr 为
+摄像机的位置/目标/FOV/旋转关键帧走 §2.9 tracks（轨道 id 为 `c:<id>`，pr 为
 `pos.x`/`target.y`/`rot.z`/`fov` 等；`roll` 无轨道）。播放端**不自动改变玩家相机**，
 仅按 id 查询姿态数据（见 §6 运行时合成 id）。
 姿态 = `lookAt(pos, target)`（up=(0,1,0)）+ 绕视线方向翻滚 `roll`；
@@ -200,8 +200,8 @@ count × {
   align                     1 byte：0=left, 1=center, 2=right
   lineHeight                float32：行距（字号倍数）
   letterSpacing             float32：字间距（像素）
-  st                        varint：入场 tick
-  [life]                    varint：仅 flags.hasFiniteLife 时存在；>=0
+  st                        varint：入场时间（毫秒）
+  [life]                    varint：仅 flags.hasFiniteLife 时存在；>=0（毫秒）
   charCount                 varint
   charCount × {
     index                   varint：字符在文本中的序号（从 0 起，不含换行）
@@ -303,13 +303,13 @@ exprStrings                按 exprFlags 置位顺序写入对应表达式（各
 ```
 presetLen                  varint
 preset                     presetLen 字节 UTF-8（当前实现 "fade"；未知值保留，播放端按词表分派）
-d                          varint：过渡时长 tick
+d                          varint：过渡时长（毫秒）
 ```
 
 ### 3.3 keyframe
 
 ```
-tick                       varint
+timeMs                     varint：关键帧时刻（毫秒）
 value                      float32
 easing                     缓动编码（§6）
 ```
@@ -367,6 +367,7 @@ index                       varint：对应数组的 0-based 索引
 - 函数对象：`fx0, fx1, …`。
 - 派生粒子：`fx<函数索引>:p<序号>`。
 - 摄像机：`<cameras[index].id>`（保留编辑器用户可见 id，如 `cam1`）；其轨道 id 为 `c:<id>`。
+- 文字对象：`t:<texts[index].id>`（kind=4，v17）。
 
 这些合成 id 与模组现有字符串运行时模型无缝衔接；编辑期用户可见命名
 （`粒子0`/`组A` 等）与播放无关，故不进入 `.pdrawc`（摄像机 id 除外，播放端按 id 查询姿态需要它）。

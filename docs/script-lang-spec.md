@@ -1,6 +1,6 @@
 # 函数对象脚本语言规范
 
-本规范是编辑器（particle-editor，JavaScript）与播放器（ParticleDrawing，Kotlin）共同遵守的唯一语言语义来源。内建函数按包组织（vec / color / math / noise / ease / collection / debug），本轮全部默认可见，无 import 语法。
+本规范是编辑器（particle-editor，JavaScript）与播放器（ParticleDrawing，Kotlin）共同遵守的唯一语言语义来源。内建函数按包组织（vec / color / math / noise / ease / collection / debug），全部默认可见，无 import 语法。
 
 ## 1. 生命周期与数据模型
 
@@ -24,7 +24,7 @@
 - `this.animTime`：整个动画的全局播放毫秒（绝对时间轴位置）。
 - `this.particles`：当前函数对象的粒子列表（`particleList`，可 `for...of`、`[i]` 下标、`.size()`）。
 - `this.spawn(config)`：创建并返回一个新 `particle`，立即加入列表（§3）。
-- `this.get(资产名)`：按名称取工程级资产句柄（**文字对象**返回 `text`，§4.9；**音频资产**返回 `audio`，§4.10）。
+- `this.get(资产名)`：按名称取工程级资产句柄（**文字对象**返回 `text`、**音频资产**返回 `audio`，均见 §4）。
   资产不存在或名称不是字符串时抛错；句柄只读，不含在 UV 单行表达式中（expr 阶段无此方法）。
 
 `fx.vars` 中的外部变量按变量名只读注入（§11）。
@@ -346,7 +346,7 @@ color(1, 0, 0, 1).red(0.25).alpha(0.5)
 ## 12. 确定性与性能建议
 
 - 需要「每次播放结果一致」时用 `rand()` / `rand(seed)` / `noise` / `fbm`；不要用 `random()`。
-- `setup` 只 spawn 一次；`process` 每帧逐粒子执行，保持 O(粒子数)，不要在 process 里做全列表扫描嵌套。
+- `setup` 只 spawn 一次；`process` 每帧执行一次（对象级，需自行遍历 `this.particles`），保持 O(粒子数)，避免在循环里再嵌套全列表扫描。
 - 大量粒子时避免在每帧 / 每粒子路径里分配大数组或反复解析字符串。
 - 粒子在 XZ 平面、间距单位常以 block 计（1 block = 1 单位）。
 
@@ -356,4 +356,4 @@ color(1, 0, 0, 1).red(0.25).alpha(0.5)
 
 ## 14. 旧版兼容
 
-旧 `setup {}` / `process {}` 块语法、`this.count/index/delta/uv`、`this.position` 等输出字段、`static` 关键字、`fx.count/fx.step`、tick 单位（20 tick/秒）均不再支持。`.pdraw ≤ v14`、`.pdrawc ≤ v14` 拒绝加载。
+旧 `setup {}` / `process {}` 块语法、`this.count/index/delta/uv`、`this.position` 等输出字段、`static` 关键字、`fx.count/fx.step`、tick 单位（20 tick/秒）均不再支持。`.pdraw ≤ v16`、`.pdrawc ≤ v16` 拒绝加载。
