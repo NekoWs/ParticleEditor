@@ -1,5 +1,6 @@
 // .pdrawc 二进制播放格式：编码/解码/签名/验签（纯逻辑）。规范见 docs/pdrawc-format.md。
 // body 用 raw DEFLATE 压缩，签名覆盖压缩后的完整字节。
+// noinspection JSBitwiseOperatorUsage  （二进制位标志解析，按位运算是有意为之）
 
 import { base64ToBytes, bytesToBase64, signData, verifyData } from './crypto.js';
 import { EASING_NONE } from './easing-constants.js';

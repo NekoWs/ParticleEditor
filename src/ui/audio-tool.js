@@ -42,7 +42,7 @@ export function initAudioImportMenu() {
       refreshTimelineTree();
       refreshAllPanelsLight();
     } catch (e) {
-      modalAlert(t('audioObj.errTitle'), e.message || String(e));
+      await modalAlert(t('audioObj.errTitle'), e.message || String(e));
     }
   });
 }
@@ -71,7 +71,7 @@ export function renameAudioAssetDirect(a, raw) {
   if (!nn || nn === a.name) { refreshTimelineTree(true); return false; }
   const dup = findAudioAssetByName(nn);
   if (dup && dup !== a) {
-    modalAlert(t('audioObj.renameTitle'), tf('audioObj.nameTaken', nn));
+    void modalAlert(t('audioObj.renameTitle'), tf('audioObj.nameTaken', nn));
     refreshTimelineTree(true);
     return false;
   }

@@ -85,6 +85,13 @@ export const DEFAULT_EASING = 3;
 
 export const UV_MODES = { static: '静态', fill: '填充', animated: '动画' };
 
+// 有效格 = 格起点仍在贴图内：k = 0..floor((w-1-sx)/step)；某方向 step 为 0 则只算 1 格。
+export function gridCount(sx, sy, stepx, stepy, w, h) {
+  const nx = (stepx > 0 && sx < w) ? (Math.floor((w - 1 - sx) / stepx) + 1) : 1;
+  const ny = (stepy > 0 && sy < h) ? (Math.floor((h - 1 - sy) / stepy) + 1) : 1;
+  return Math.max(1, nx * ny);
+}
+
 // 自动帧数：沿 x 方向能放几格 × 沿 y 方向能放几格（行末换行，flipbook 常见布局）。
 // 有效格 = 格起点仍在贴图内：起点 sx 起、步进 step，满足 sx + k*step < texW 的 k 计数；
 // 即 k = 0..floor((texW-1-sx)/step)。某方向 step 为 0（不移动）则该方向只算 1 格。
@@ -94,9 +101,7 @@ export function autoFramesFor(uv, texW, texH) {
   const w = texW || 1, h = texH || 1;
   const sx = uv.uvStart[0] || 0, sy = uv.uvStart[1] || 0;
   const stepx = uv.uvStep[0] || 0, stepy = uv.uvStep[1] || 0;
-  const nx = (stepx > 0 && sx < w) ? (Math.floor((w - 1 - sx) / stepx) + 1) : 1;
-  const ny = (stepy > 0 && sy < h) ? (Math.floor((h - 1 - sy) / stepy) + 1) : 1;
-  return Math.max(1, nx * ny);
+  return gridCount(sx, sy, stepx, stepy, w, h);
 }
 
 // 生效帧数 = min(自动帧数, 用户上限)。
@@ -306,7 +311,7 @@ export const FUNCTION_PRESETS = {
   blank: {
     label: '空',
     params: [],
-    build: p => ({
+    build: () => ({
       vars: {},
       source: '',
     }),

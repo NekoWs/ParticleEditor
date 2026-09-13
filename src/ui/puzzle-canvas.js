@@ -51,7 +51,7 @@ const FONT_MONO = '12px Consolas, "SFMono-Regular", monospace';
 const TEXT_H = 16;
 
 const STMT_PAD_X = 12, STMT_PAD_Y = 7;
-const SLOT_PAD_X = 7, SLOT_PAD_Y = 4;
+const SLOT_PAD_X = 7;
 const EXPR_PAD_X = 8, EXPR_PAD_Y = 3;
 const EXPR_H = 20;
 const BUMP_H = 6, BUMP_SLANT = 6, BUMP_X = 14, BUMP_W = 26;
@@ -798,7 +798,7 @@ function stmtParts(s) {
     ];
   }
   if (s.kind === 'destructure') {
-    const P = [{ text: (s.decl === 'const' ? 'const ' : 'let ') + '{ ' }];
+    const P = /** @type {Array<{text: string} | {slot: Object}>} */ ([{ text: (s.decl === 'const' ? 'const ' : 'let ') + '{ ' }]);
     (s.names || []).forEach((n, i) => {
       if (i > 0) P.push({ text: ', ' });
       P.push({ text: n });
@@ -995,8 +995,8 @@ function layoutBody(list, bx, by, out, ctx, ref) {
 }
 
 function layoutIfElse(ifStmt, hx, bodyY, out, ctx) {
-  let bodyW = 0;
-  let bodyH = 0;
+  let bodyW;
+  let bodyH;
   let tailY = bodyY;
   const b = layoutBody(ifStmt.body || [], hx + BODY_INDENT, tailY, out, ctx, { chain: ifStmt.body });
   bodyW = b.w; bodyH = b.h;
@@ -1062,17 +1062,17 @@ function layoutCtlStmt(s, x, y, out, ctx, opts) {
   const flow = inlineFlow(ctlHeaderParts(s), hx, hy, headerChildren, seg, ctx, s);
   let contentW = flow.w;
   let bodyY = hy + Math.max(EXPR_H, flow.h) + 8;
-  let bodyH = 0, bodyW = 0;
-  let tailY = bodyY;
+  let bodyW;
+  let tailY;
 
   if (s.kind === 'if') {
     const res = layoutIfElse(s, hx, bodyY, bodyRegions, ctx);
-    bodyW = res.bodyW; bodyH = res.bodyH;
-    tailY = bodyY + bodyH;
+    bodyW = res.bodyW;
+    tailY = bodyY + res.bodyH;
   } else if (s.kind === 'do') {
     const b = layoutBody(s.body || [], hx + BODY_INDENT, bodyY, bodyRegions, ctx, { chain: s.body });
-    bodyW = b.w; bodyH = b.h;
-    tailY = bodyY + bodyH;
+    bodyW = b.w;
+    tailY = bodyY + b.h;
     // do-while 尾部条件
     const tailSeg = [];
     const tailFlow = inlineFlow([
@@ -1081,12 +1081,11 @@ function layoutCtlStmt(s, x, y, out, ctx, opts) {
     ], hx, tailY + 2, headerChildren, tailSeg, ctx);
     seg.push(...tailSeg);
     contentW = Math.max(contentW, tailFlow.w);
-    bodyH += tailFlow.h + 4;
     tailY += tailFlow.h + 4;
   } else {
     const b = layoutBody(s.body || [], hx + BODY_INDENT, bodyY, bodyRegions, ctx, { chain: s.body });
-    bodyW = b.w; bodyH = b.h;
-    tailY = bodyY + bodyH;
+    bodyW = b.w;
+    tailY = bodyY + b.h;
   }
 
   contentW = Math.max(contentW, bodyW + BODY_INDENT);
@@ -2557,12 +2556,6 @@ function startExprDrag(r, e) {
   renderGhost();
 }
 
-function startOpRemove(r, e) {
-  const rect = worldToScreenRect(r);
-  startGhostDrag({ type: 'op-remove', chain: r.opSlot.chain, index: r.opSlot.index }, e, e.clientX - rect.left, e.clientY - rect.top, H.getBctx().layout.view.scale);
-  renderGhost();
-}
-
 function startOpPending(r, e) {
   const rect = worldToScreenRect(r);
   S.drag = {
@@ -3024,7 +3017,7 @@ function hoverInfoAt(e) {
     if (hit && hit.kind === 'expr') info = H.nodeInfo(hit.node) || '';
     else if (hit && hit.kind === 'stmt' && hit.stmt) info = t(STMT_BLOCKS[hit.stmt.kind] ? STMT_BLOCKS[hit.stmt.kind].desc : '') || '';
     else if (hit && hit.kind === 'head') info = hit.head.frag ? t('blk.fragment') : (hit.head.key === 'setup' ? t('blk.setup') : hit.head.key === 'tick' ? t('blk.tick') : t('blk.start'));
-    else if (hit && hit.kind === 'attr-var') info = tf('blk.attrRefHint', hit.attrVar);
+    else if (hit && hit.kind === 'attr-var') info = tf('blk.attrRefHint', hit['attrVar']);
     else if (hit && hit.kind === 'var-row' && hit.varRow && hit.varRow.name) info = tf('blk.varHasKf', hit.varRow.name);
   }
   return info;
@@ -3041,11 +3034,11 @@ function updateAltHover(e) {
   } else {
     S.altHover = null;
   }
-  setPuzzleCursor(e.altKey ? 'help' : null, e);
+  setPuzzleCursor(e.altKey ? 'help' : null);
   renderGhost();
 }
 
-function setPuzzleCursor(cursor, e) {
+function setPuzzleCursor(cursor) {
   if (S.workCanvas) S.workCanvas.style.cursor = cursor || '';
   if (S.palCanvas) S.palCanvas.style.cursor = cursor || '';
 }
@@ -3390,7 +3383,7 @@ function onWindowCancel(e) {
 function updateHover(e) {
   if (!H || !H.getBctx() || !S.workCanvas || !S.palCanvas) return;
   const palRect = S.palCanvas.getBoundingClientRect();
-  let hover = null;
+  let hover;
   if (e.clientX >= palRect.left && e.clientX <= palRect.right && e.clientY >= palRect.top && e.clientY <= palRect.bottom) {
     hover = hitPalette(e.clientX - palRect.left, e.clientY - palRect.top);
   } else {
@@ -3502,7 +3495,7 @@ export function initPuzzleCanvas() {
         return;
       }
       if (ev.ctrlKey && (ev.key === 'v' || ev.key === 'V')) {
-        pasteText();
+        void pasteText();
         return;
       }
       if (ev.key === 'Backspace') { editDeleteBack(); puzzleCanvasRender(); return; }

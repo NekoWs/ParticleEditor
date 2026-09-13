@@ -7,6 +7,7 @@ import { readTextFile, writeTextFile, writeFile } from '@tauri-apps/plugin-fs';
 let _lastPath = null;
 
 export function isTauri() {
+  // noinspection JSUnresolvedVariable
   return typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
 }
 

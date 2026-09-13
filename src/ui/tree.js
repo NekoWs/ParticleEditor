@@ -16,11 +16,11 @@ import { TL_PX_PER_MS, compTimelineViewStart, commitFunctionRebuild } from './pa
 // —— 组操作 ——
 
 export function createGroup() {
-  if (state.selected.size < 1) { modalAlert(t('tree.hint'), t('tree.selectParticlesFirst')); return; }
+  if (state.selected.size < 1) { void modalAlert(t('tree.hint'), t('tree.selectParticlesFirst')); return; }
   pushUndo();
   const name = nextGroupName();
   const idSet = new Set([...state.selected].filter(id => !isDerivedParticle(getParticle(id))));
-  if (idSet.size < 1) { popUndo(); modalAlert(t('tree.hint'), t('tree.derivedNoGroup')); return; }
+  if (idSet.size < 1) { popUndo(); void modalAlert(t('tree.hint'), t('tree.derivedNoGroup')); return; }
   for (const g in state.groups) {
     state.groups[g] = state.groups[g].filter(id => !idSet.has(id));
     if (state.groups[g].length === 0) delete state.groups[g];

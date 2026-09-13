@@ -24,7 +24,11 @@ export function initMobileUI() {
 
   syncLayout();
   try {
-    if (typeof NARROW_MQ.addEventListener === 'function') NARROW_MQ.addEventListener('change', syncLayout);
-    else if (typeof NARROW_MQ.addListener === 'function') NARROW_MQ.addListener(syncLayout);
+    if (typeof NARROW_MQ.addEventListener === 'function') {
+      NARROW_MQ.addEventListener('change', syncLayout);
+    } else if (typeof NARROW_MQ.addListener === 'function') {
+      // noinspection JSDeprecatedSymbols
+      NARROW_MQ.addListener(syncLayout);
+    }
   } catch (e) { /* 旧浏览器/测试桩忽略 */ }
 }

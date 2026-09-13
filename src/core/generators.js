@@ -534,7 +534,7 @@ export function createFunctionObject(presetId) {
   try {
     rebuildFunctionObject(fx);
   } catch (e) {
-    modalAlert(t('fx.exprError'), e.message);
+    void modalAlert(t('fx.exprError'), e.message);
   }
   refreshFunctionPanel();
   import('../ui/preset-panel.js').then((m) => { if (m.refreshPresetPanel) m.refreshPresetPanel(); }).catch(() => {});

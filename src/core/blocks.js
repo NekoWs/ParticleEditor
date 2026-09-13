@@ -5,6 +5,7 @@
 import { _et, _etf } from './i18n.js';
 import { SCRIPT_BINARY_PRECEDENCE as PREC, SCRIPT_NEG_PREC as NEG_PREC, SCRIPT_FUNCTION_NAMES, parseExprList } from './script-lang.js';
 
+// noinspection JSCheckFunctionSignatures
 const SCRIPT_FUNC_SET = new Set(SCRIPT_FUNCTION_NAMES);
 
 /* —— 类型 —— */
@@ -327,7 +328,6 @@ export function exprComplete(node) {
     case 'array': return true; // 数组字面量允许留空；生成时跳过空槽（全空生成 []）
     case 'lambda': return node.body == null || exprComplete(node.body);
     case 'obj': return node.entries.every(e => exprComplete(e.value));
-    case 'chaincall': return exprComplete(node.obj) && node.calls.every(c => c.args.every(exprComplete));
     case 'apply': return exprComplete(node.target) && (node.body == null || exprComplete(node.body));
     default: return false;
   }
@@ -930,6 +930,22 @@ function splitTopSemicolons(s) {
   return parts;
 }
 
+// 语句骨架解析共用：
+// stmtParen(s)：把首个 '(' 到匹配 ')' 之间的文本、以及右括号后的剩余部分切出来；
+// stmtBrace(rest)：把首个 '{' 到匹配 '}' 之间的文本、以及右括号后的剩余部分切出来。
+function stmtParen(s) {
+  const open = s.indexOf('(');
+  const close = matchDelim(s, open, '(', ')');
+  if (close < 0) throw new Error(_et('err.stmtNeedParen'));
+  return { inner: s.slice(open + 1, close).trim(), rest: s.slice(close + 1).trim() };
+}
+function stmtBrace(rest) {
+  const bOpen = rest.indexOf('{');
+  const bClose = matchDelim(rest, bOpen, '{', '}');
+  if (bClose < 0) throw new Error(_et('err.stmtNeedBrace'));
+  return { inner: rest.slice(bOpen + 1, bClose), after: rest.slice(bClose + 1).trim() };
+}
+
 export function stmtToNode(stmt) {
   const s = (stmt || '').trim();
   if (s.startsWith('//')) return { kind: 'comment', text: s.slice(2).trim() };
@@ -944,49 +960,32 @@ export function stmtToNode(stmt) {
   if (/^return\b/.test(s)) return { kind: 'return', expr: parseExpr(s.slice(6).replace(/;$/, '').trim()) };
 
   if (/^if\s*\(/.test(s)) {
-    const open = s.indexOf('(');
-    const close = matchDelim(s, open, '(', ')');
-    if (close < 0) throw new Error(_et('err.stmtNeedParen'));
-    const cond = parseExpr(s.slice(open + 1, close).trim());
-    let rest = s.slice(close + 1).trim();
-    const bOpen = rest.indexOf('{');
-    const bClose = matchDelim(rest, bOpen, '{', '}');
-    if (bClose < 0) throw new Error(_et('err.stmtNeedBrace'));
-    const body = codeToStatements(rest.slice(bOpen + 1, bClose));
-    rest = rest.slice(bClose + 1).trim();
+    const { inner, rest } = stmtParen(s);
+    const cond = parseExpr(inner);
+    const { inner: bodyText, after } = stmtBrace(rest);
+    const body = codeToStatements(bodyText);
     let elseBody = null;
-    if (rest.startsWith('else')) {
-      const after = rest.slice(4).trim();
-      if (/^if\b/.test(after)) elseBody = [stmtToNode(after)];
-      else elseBody = codeToStatements(stripBraces(after));
+    if (after.startsWith('else')) {
+      const tail = after.slice(4).trim();
+      if (/^if\b/.test(tail)) elseBody = [stmtToNode(tail)];
+      else elseBody = codeToStatements(stripBraces(tail));
     }
     return { kind: 'if', cond, body, elseBody };
   }
   if (/^while\s*\(/.test(s)) {
-    const open = s.indexOf('(');
-    const close = matchDelim(s, open, '(', ')');
-    if (close < 0) throw new Error(_et('err.stmtNeedParen'));
-    const cond = parseExpr(s.slice(open + 1, close).trim());
-    const rest = s.slice(close + 1).trim();
-    const bOpen = rest.indexOf('{');
-    const bClose = matchDelim(rest, bOpen, '{', '}');
-    if (bClose < 0) throw new Error(_et('err.stmtNeedBrace'));
-    const body = codeToStatements(rest.slice(bOpen + 1, bClose));
+    const { inner, rest } = stmtParen(s);
+    const cond = parseExpr(inner);
+    const { inner: bodyText } = stmtBrace(rest);
+    const body = codeToStatements(bodyText);
     // Scratch 式循环在文本层映射回对应积木，保证往返稳定。
     if (cond.kind === 'bool' && cond.value === true) return { kind: 'repeat', body };
     if (cond.kind === 'not') return { kind: 'repeat_until', cond: cond.a, body };
     return { kind: 'while', cond, body };
   }
   if (/^for\s*\(/.test(s)) {
-    const open = s.indexOf('(');
-    const close = matchDelim(s, open, '(', ')');
-    if (close < 0) throw new Error(_et('err.stmtNeedParen'));
-    const header = s.slice(open + 1, close).trim();
-    const rest = s.slice(close + 1).trim();
-    const bOpen = rest.indexOf('{');
-    const bClose = matchDelim(rest, bOpen, '{', '}');
-    if (bClose < 0) throw new Error(_et('err.stmtNeedBrace'));
-    const body = codeToStatements(rest.slice(bOpen + 1, bClose));
+    const { inner: header, rest } = stmtParen(s);
+    const { inner: bodyText } = stmtBrace(rest);
+    const body = codeToStatements(bodyText);
     // 新 spawn 模型：for (const p of this.particles) → 对每个粒子循环块。
     const ofMatch = /^(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+of\s+this\.particles$/.exec(header);
     if (ofMatch) return { kind: 'for_of', name: ofMatch[1], body };
@@ -1000,41 +999,26 @@ export function stmtToNode(stmt) {
     return { kind: 'for', init, cond, inc, body };
   }
   if (/^do\s*\{/.test(s)) {
-    const bOpen = s.indexOf('{');
-    const bClose = matchDelim(s, bOpen, '{', '}');
-    if (bClose < 0) throw new Error(_et('err.stmtNeedBrace'));
-    const body = s.slice(bOpen + 1, bClose).trim();
-    const rest = s.slice(bClose + 1).trim();
-    const wm = /^while\s*\(/.exec(rest);
+    const { inner, after } = stmtBrace(s);
+    const wm = /^while\s*\(/.exec(after);
     if (!wm) throw new Error(_et('err.stmtMissingEq', stmt));
-    const open = rest.indexOf('(');
-    const close = matchDelim(rest, open, '(', ')');
-    const cond = parseExpr(rest.slice(open + 1, close).trim());
-    return { kind: 'do', body: codeToStatements(s.slice(bOpen + 1, bClose)), cond };
+    const { inner: condText } = stmtParen(after);
+    const cond = parseExpr(condText);
+    return { kind: 'do', body: codeToStatements(inner), cond };
   }
   if (/^func\s+/.test(s)) {
     const after = s.slice(4).trim();
     const open = after.indexOf('(');
-    const close = matchDelim(after, open, '(', ')');
-    if (close < 0) throw new Error(_et('err.stmtNeedParen'));
+    const { inner, rest } = stmtParen(after);
     const name = after.slice(0, open).trim();
-    const params = after.slice(open + 1, close).split(',').map(x => x.trim()).filter(Boolean);
-    const rest = after.slice(close + 1).trim();
-    const bOpen = rest.indexOf('{');
-    const bClose = matchDelim(rest, bOpen, '{', '}');
-    if (bClose < 0) throw new Error(_et('err.stmtNeedBrace'));
-    return { kind: 'func', name, params, body: codeToStatements(rest.slice(bOpen + 1, bClose)) };
+    const params = inner.split(',').map(x => x.trim()).filter(Boolean);
+    const { inner: bodyText } = stmtBrace(rest);
+    return { kind: 'func', name, params, body: codeToStatements(bodyText) };
   }
   if (/^when\s*\(/.test(s)) {
-    const open = s.indexOf('(');
-    const close = matchDelim(s, open, '(', ')');
-    if (close < 0) throw new Error(_et('err.stmtNeedParen'));
-    const subject = parseExpr(s.slice(open + 1, close).trim());
-    const rest = s.slice(close + 1).trim();
-    const bOpen = rest.indexOf('{');
-    const bClose = matchDelim(rest, bOpen, '{', '}');
-    if (bClose < 0) throw new Error(_et('err.stmtNeedBrace'));
-    const inner = rest.slice(bOpen + 1, bClose).trim();
+    const { inner: subjectText, rest } = stmtParen(s);
+    const subject = parseExpr(subjectText);
+    const inner = stmtBrace(rest).inner.trim();
     const cases = [];
     let els = null;
     for (const part of splitTopSemicolons(inner)) {
@@ -1059,15 +1043,10 @@ export function stmtToNode(stmt) {
     return { kind: 'destructure', decl, names, value: parseExpr(rest.slice(eq + 1).replace(/;$/, '').trim()) };
   }
   if (/^repeat\s*\(/.test(s)) {
-    const open = s.indexOf('(');
-    const close = matchDelim(s, open, '(', ')');
-    if (close < 0) throw new Error(_et('err.stmtNeedParen'));
-    const count = parseExpr(s.slice(open + 1, close).trim());
-    const rest = s.slice(close + 1).trim();
-    const bOpen = rest.indexOf('{');
-    const bClose = matchDelim(rest, bOpen, '{', '}');
-    if (bClose < 0) throw new Error(_et('err.stmtNeedBrace'));
-    return { kind: 'repeat_fn', count, body: codeToStatements(rest.slice(bOpen + 1, bClose)) };
+    const { inner: countText, rest } = stmtParen(s);
+    const count = parseExpr(countText);
+    const { inner: bodyText } = stmtBrace(rest);
+    return { kind: 'repeat_fn', count, body: codeToStatements(bodyText) };
   }
   if (/^(?:global|let|const)\s+/.test(s)) {
     const decl = /^const\b/.test(s) ? 'const' : 'let';
@@ -1123,6 +1102,7 @@ export function stmtToNode(stmt) {
     throw new Error(_etf('err.glowBinary', stmt));
   }
   if (/^(this|p)\.light$/.test(lhs)) return { kind: 'light', expr: parseExpr(rhs) };
+  // noinspection RegExpSingleCharAlternation
   if (/^(this|p)\.(position|velocity|color)\.(x|y|z|r|g|b|a|w)$/.test(lhs)) {
     return { kind: 'attr', name: lhs.slice(lhs.indexOf('.') + 1), expr: parseExpr(rhs) };
   }

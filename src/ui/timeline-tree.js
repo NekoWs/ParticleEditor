@@ -423,7 +423,7 @@ function renderFlatRow(row) {
         inp.step = '0.01';
         inp.dataset.id = row.id;
         inp.dataset.prop = row.prop;
-        inp.dataset.comp = comp;
+        inp.dataset.comp = String(comp);
         inp.title = COMP_LABELS[comp];
         if (row.readOnly) inp.disabled = true;
         seg.appendChild(inp);
@@ -916,12 +916,12 @@ function renameGroupUI(oldName, raw) {
   const nn = (raw || '').trim();
   if (!nn || nn === oldName) { refreshTimelineTree(true); return; }
   if (nn in state.groups) {
-    modalAlert(t('tree.hint'), tf('alert.nameTaken', nn));
+    void modalAlert(t('tree.hint'), tf('alert.nameTaken', nn));
     refreshTimelineTree(true);
     return;
   }
   if (!renameGroup(oldName, nn)) {
-    modalAlert(t('alert.renameFailed'), t('alert.nameEmpty'));
+    void modalAlert(t('alert.renameFailed'), t('alert.nameEmpty'));
     refreshTimelineTree(true);
     return;
   }
@@ -935,12 +935,12 @@ function renameParticleUI(p, raw) {
   const nn = (raw || '').trim();
   if (!nn || nn === p.id) { refreshTimelineTree(true); return; }
   if (getParticle(nn)) {
-    modalAlert(t('tree.hint'), tf('alert.nameTaken', nn));
+    void modalAlert(t('tree.hint'), tf('alert.nameTaken', nn));
     refreshTimelineTree(true);
     return;
   }
   if (!renameParticle(p.id, nn)) {
-    modalAlert(t('alert.renameFailed'), t('alert.nameEmpty'));
+    void modalAlert(t('alert.renameFailed'), t('alert.nameEmpty'));
     refreshTimelineTree(true);
     return;
   }
@@ -973,17 +973,17 @@ function renameVariable(fx, oldName, raw) {
   const nn = (raw || '').trim();
   if (!nn || nn === oldName) { refreshTimelineTree(true); return; }
   if (!VAR_IDENT_RE.test(nn)) {
-    modalAlert(t('fx.varNameError'), tf('fx.varNameInvalid', nn));
+    void modalAlert(t('fx.varNameError'), tf('fx.varNameInvalid', nn));
     refreshTimelineTree(true);
     return;
   }
   if (VAR_RESERVED.has(nn)) {
-    modalAlert(t('fx.varNameError'), tf('fx.varNameReserved', nn));
+    void modalAlert(t('fx.varNameError'), tf('fx.varNameReserved', nn));
     refreshTimelineTree(true);
     return;
   }
   if (Object.prototype.hasOwnProperty.call(fx.vars || {}, nn)) {
-    modalAlert(t('fx.varNameError'), tf('fx.varNameExists', nn));
+    void modalAlert(t('fx.varNameError'), tf('fx.varNameExists', nn));
     refreshTimelineTree(true);
     return;
   }

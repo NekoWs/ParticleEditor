@@ -12,6 +12,7 @@ let lastSample = null;            // { time, now }：scrub 速率采样
 
 function ctx() {
   if (!audioCtx) {
+    // noinspection JSUnresolvedVariable
     const AC = window.AudioContext || window.webkitAudioContext;
     audioCtx = new AC();
   }

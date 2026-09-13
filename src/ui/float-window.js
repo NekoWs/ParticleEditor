@@ -65,7 +65,19 @@ export function makeFloatWindow(id, title, opts) {
     });
   }
 
-  function raise() { el.style.zIndex = ++fwinZTop; }
+  function raise() { el.style.zIndex = String(++fwinZTop); }
+
+  // 拖动监听（标题拖动与缩放拖动共用）：注册 move，并注册自清理的 stop。
+  function dragListen(move) {
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  }
 
   // 标题栏拖动；最小化状态下点击标题栏先恢复窗口，避免误拖。
   tb.addEventListener('pointerdown', (e) => {
@@ -79,14 +91,7 @@ export function makeFloatWindow(id, title, opts) {
       el.style.left = (origL + ev.clientX - startX) + 'px';
       el.style.top = (origT + ev.clientY - startY) + 'px';
     };
-    const stop = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-      window.removeEventListener('pointercancel', stop);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-    window.addEventListener('pointercancel', stop);
+    dragListen(move);
     if (tb.setPointerCapture) { try { tb.setPointerCapture(e.pointerId); } catch (_) { /* 忽略 */ } }
   });
 
@@ -108,14 +113,7 @@ export function makeFloatWindow(id, title, opts) {
       el.style.width = W + 'px'; el.style.height = H + 'px';
       if (o.onResize) o.onResize();
     };
-    const stop = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-      window.removeEventListener('pointercancel', stop);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-    window.addEventListener('pointercancel', stop);
+    dragListen(move);
     const handle = e.currentTarget;
     if (handle && handle.setPointerCapture) { try { handle.setPointerCapture(e.pointerId); } catch (_) { /* 忽略 */ } }
   }

@@ -90,7 +90,7 @@ function normalizeSizes(arr, n) {
   const used = a.slice(0, n);
   const sum = used.reduce((x, y) => x + y, 0);
   if (sum > 0) return used.map((x) => Math.round((x / sum) * 100));
-  return used.map((_, i) => Math.round(100 / n));
+  return used.map(() => Math.round(100 / n));
 }
 
 function normalize(s) {
@@ -407,10 +407,7 @@ function commit(persist = true) {
 /* —— 面板开关 —— */
 
 function collapsePanel(id) {
-  _state.open.left = _state.open.left.filter((p) => p !== id);
-  _state.open.right = _state.open.right.filter((p) => p !== id);
-  _state.open.bottom = _state.open.bottom.filter((p) => p !== id);
-  delete _state.floats[id];
+  removeFromOpen(id);
   if (_state.dock[id] === 'float') _state.dock[id] = defaultDockFor(id);
   commit(true);
 }
@@ -984,7 +981,7 @@ function bindMenu() {
     } else if (id === 'ws-toggle-timeline') {
       _state.timelineVisible = !_state.timelineVisible;
       commit(true);
-    } else if (id === 'ws-save') { closeMenuWindow(); saveCustomFlow(); }
+    } else if (id === 'ws-save') { closeMenuWindow(); void saveCustomFlow(); }
     else if (id === 'ws-manage') { closeMenuWindow(); openManage(); }
     else if (id === 'ws-reset') { closeMenuWindow(); autoLayout(); }
   });

@@ -23,15 +23,6 @@ import {
 import { audioValueAt, AUDIO_BANDS } from './audio-assets.js';
 export { parseProgram, parseExpression };
 
-// this 只读字段（setup/tick/process 通用）：
-//   time=对象本地毫秒（绝对−st）、animTime=全局播放毫秒、duration=对象时长毫秒（无上限回退动画总长）、particles=粒子列表。
-const CTX_SETUP_READ = new Set(['count', 'time', 'duration']);
-const CTX_PROCESS_READ = new Set(['index', 'count', 'time', 'delta', 'duration', 'uv']);
-
-// this 输出字段（process 内可读可写）。
-const CTX_OUT_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'rotation', 'billboard', 'spinSpace']);
-const CTX_VEC_FIELDS = new Set(['position', 'color', 'velocity', 'rotation']);
-
 // this 字段 → 字节码编号（只读 + 输出共用）。新字段追加在尾部，旧编号保持不变。
 const CTX_FIELD_NAMES = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace'];
 const CTX_FIELD_CODE = {};
@@ -916,7 +907,7 @@ class Runtime {
   evalComp(node) {
     const target = this.evalExpr(node.target);
     // particle 上 .x/.y/.z/.w/.r/.g/.b/.a 不是保留字段，按自定义字段读取。
-    if (isParticle(target)) return particleGetField(target, node.comp, node);
+    if (isParticle(target)) return particleGetField(target, node.comp);
     // obj 的单字母键（a/b/x...）与分量访问同名，按字段读取。
     if (isObj(target)) return target.fields.get(node.comp);
     if (isColor(target)) return colorCompRead(target, node.comp, node);
@@ -935,12 +926,12 @@ class Runtime {
     const field = node.field;
     if (node.object.type === 'var' && node.object.name === CTX_NAME) {
       if (this.receiverStack.length > 0) {
-        return particleGetField(this.receiverStack[this.receiverStack.length - 1], field, node);
+        return particleGetField(this.receiverStack[this.receiverStack.length - 1], field);
       }
       return ctxRead(field, this, node);
     }
     const obj = this.evalExpr(node.object);
-    if (isParticle(obj)) return particleGetField(obj, field, node);
+    if (isParticle(obj)) return particleGetField(obj, field);
     if (isObj(obj)) return obj.fields.get(field);
     if (isText(obj)) return textGetField(obj, field, node);
     if (isTextChar(obj)) return textCharGetField(obj, field, node);
@@ -1024,7 +1015,7 @@ class Runtime {
     if (isParticle(obj)) {
       if (method === 'kill') {
         if (args.length !== 0) throw runtimeError("'kill' takes no arguments", node);
-        particleKill(obj, node);
+        particleKill(obj);
         return 0;
       }
       throw runtimeError(`particle has no method '.${method}()'`, node);
@@ -1339,7 +1330,7 @@ function writeParticleColor(w, value, node) {
   throw runtimeError(`particle.color requires a color, vec3, vec4, [r,g,b] or [r,g,b,a], got ${typeName(value)}`, node);
 }
 
-function particleGetField(pv, field, node) {
+function particleGetField(pv, field) {
   const w = pv.w;
   switch (field) {
     case 'position': return vec3(w.pos[0], w.pos[1], w.pos[2]);
@@ -1421,7 +1412,7 @@ function particleSetField(pv, field, value, node) {
   }
 }
 
-function particleKill(pv, node) {
+function particleKill(pv) {
   const w = pv.w;
   if (typeof w.kill === 'function') w.kill();
   else w.alive = false;
@@ -1497,7 +1488,7 @@ function particleHasField(pv, name) {
 class ParticleScope {
   constructor(pv) { this.pv = pv; }
   has(name) { return particleHasField(this.pv, name); }
-  get(name) { return particleGetField(this.pv, name, null); }
+  get(name) { return particleGetField(this.pv, name); }
   set(name, value) { particleSetField(this.pv, name, value, null); }
 }
 
@@ -1826,12 +1817,6 @@ function applyArrayMethod(arr, method, args, rt, node) {
 
 // —— 向量 / 矩阵内建函数 ——
 
-function normalizeVec3(v, node) {
-  const l = Math.hypot(v.x, v.y, v.z);
-  if (l === 0) throw runtimeError('cannot normalize a zero-length vector', node);
-  return vec3(v.x / l, v.y / l, v.z / l);
-}
-
 function mat3FromRows(r0, r1, r2) {
   return mat3([
     [r0.x, r0.y, r0.z],
@@ -1851,17 +1836,6 @@ function mapComponents(v, fn, node) {
     return v.t === 'mat3' ? mat3(m) : mat4(m);
   }
   throw runtimeError(`operation not supported for ${typeName(v)}`, node);
-}
-
-function lerpImpl(a, b, t, node) {
-  expectNum(t, 'lerp t', node);
-  if (isNum(a) && isNum(b)) return a + (b - a) * t;
-  if (isVec(a) && isVec(b)) {
-    sameDimVec(a, b, node);
-    const ca = vecComps(a), cb = vecComps(b);
-    return mkVec(vecDim(a), ca.map((x, i) => x + (cb[i] - x) * t));
-  }
-  throw runtimeError(`lerp requires two nums or two vectors, got ${typeName(a)} and ${typeName(b)}`, node);
 }
 
 function clampImpl(v, lo, hi, node) {
@@ -1903,7 +1877,7 @@ function checkArity(name, args, min, max, node) {
 
 const BUILTIN_TABLE = new Map([
   // —— 调试（print 输出到终端；assert 全阶段可用）——
-  builtin('print', 0, null, (args, rt, node) => {
+  builtin('print', 0, null, (args, rt) => {
     const line = args.map(formatValue).join(' ');
     const out = (rt.phase === 'setup' ? rt.env : rt.ctx);
     if (out && typeof out.print === 'function') out.print(line);
@@ -2056,7 +2030,7 @@ const BUILTIN_TABLE = new Map([
     if (args.length === 0) return rt.objState.rand();
     return mulberry32((expectNum(args[0], 'rand seed', node) | 0))();
   }),
-  builtin('random', 0, 0, (args, rt, node) => Math.random()),
+  builtin('random', 0, 0, () => Math.random()),
 
   // —— 哈希 / 阶段 / 集合辅助 ——
   builtin('hash', 2, 2, (args, rt, node) => {
@@ -2189,26 +2163,6 @@ function callBuiltin(name, args, rt, node) {
 
 /* —— 向量 / 矩阵变换细节 —— */
 
-function dotSelf(v) {
-  const c = vecComps(v);
-  let s = 0;
-  for (const x of c) s += x * x;
-  return s;
-}
-
-function dotComps(a, b) {
-  const ca = vecComps(a), cb = vecComps(b);
-  let s = 0;
-  for (let i = 0; i < ca.length; i++) s += ca[i] * cb[i];
-  return s;
-}
-
-function normVecOrZero(v) {
-  const l = Math.sqrt(dotSelf(v));
-  if (l === 0) return mkVec(vecDim(v), vecComps(v).map(() => 0));
-  return mkVec(vecDim(v), vecComps(v).map((x) => x / l));
-}
-
 function rotXMat3(a) {
   const c = Math.cos(a), s = Math.sin(a);
   return mat3([[1, 0, 0], [0, c, -s], [0, s, c]]);
@@ -2230,42 +2184,6 @@ function mat3Rodrigues(axis, a) {
     [c + x * x * C, x * y * C - z * s, x * z * C + y * s],
     [y * x * C + z * s, c + y * y * C, y * z * C - x * s],
     [z * x * C - y * s, z * y * C + x * s, c + z * z * C],
-  ]);
-}
-
-function mat4Rodrigues(axis, a) {
-  const m = mat3Rodrigues(axis, a).m;
-  return mat4([
-    [m[0][0], m[0][1], m[0][2], 0],
-    [m[1][0], m[1][1], m[1][2], 0],
-    [m[2][0], m[2][1], m[2][2], 0],
-    [0, 0, 0, 1],
-  ]);
-}
-
-// lookAt：标准 view 观察矩阵（行主序），f = norm(target - eye)。
-function lookAtMat4(eye, target, up, node) {
-  const fx = target.x - eye.x;
-  const fy = target.y - eye.y;
-  const fz = target.z - eye.z;
-  const fl = Math.hypot(fx, fy, fz);
-  if (fl === 0) throw runtimeError('lookAt target equals eye', node);
-  const f = vec3(fx / fl, fy / fl, fz / fl);
-
-  const sx = f.y * up.z - f.z * up.y;
-  const sy = f.z * up.x - f.x * up.z;
-  const sz = f.x * up.y - f.y * up.x;
-  const sl = Math.hypot(sx, sy, sz);
-  if (sl === 0) throw runtimeError('lookAt up is parallel to view direction', node);
-  const s = vec3(sx / sl, sy / sl, sz / sl);
-
-  const u = vec3(s.y * f.z - s.z * f.y, s.z * f.x - s.x * f.z, s.x * f.y - s.y * f.x);
-
-  return mat4([
-    [s.x, s.y, s.z, -(s.x * eye.x + s.y * eye.y + s.z * eye.z)],
-    [u.x, u.y, u.z, -(u.x * eye.x + u.y * eye.y + u.z * eye.z)],
-    [-f.x, -f.y, -f.z, (f.x * eye.x + f.y * eye.y + f.z * eye.z)],
-    [0, 0, 0, 1],
   ]);
 }
 
@@ -2339,7 +2257,6 @@ const METHOD_NAMES = ['push', 'insert', 'remove', 'slice', 'size', 'find', 'incl
 export const ARRAY_METHOD_NAMES = METHOD_NAMES;
 const METHOD_CODE = {};
 METHOD_NAMES.forEach((n, i) => { METHOD_CODE[n] = i; });
-const METHOD_BY_CODE = METHOD_NAMES;
 
 // 按原始别名编码分量，保留 r/g/b/a/alpha 与 x/y/z/w 的书写形式。
 // 向量运算用 COMP_ALIAS 归一化到 x/y/z/w；particle 上的分量回退为自定义字段时按原始别名存取。
@@ -2353,8 +2270,6 @@ for (const name of BUILTIN_TABLE.keys()) {
     PURE_BUILTINS.add(name);
   }
 }
-
-function makeLoc(line, col) { return { line, col }; }
 
 class Compiler {
   constructor(program, varNames, globalNames) {
@@ -2948,70 +2863,6 @@ class Compiler {
 
 /* —— 不变式分析（仅 process 顶层无条件赋值）—— */
 
-function walkExpr(node, cb) {
-  if (!node) return;
-  cb(node);
-  switch (node.type) {
-    case 'var': case 'num': case 'str': case 'bool': return;
-    case 'array': node.items.forEach(e => walkExpr(e, cb)); return;
-    case 'unary': walkExpr(node.operand, cb); return;
-    case 'binary': walkExpr(node.left, cb); walkExpr(node.right, cb); return;
-    case 'ternary': walkExpr(node.cond, cb); walkExpr(node.thenExpr, cb); walkExpr(node.elseExpr, cb); return;
-    case 'index': walkExpr(node.target, cb); walkExpr(node.index, cb); return;
-    case 'comp': walkExpr(node.target, cb); return;
-    case 'member': walkExpr(node.object, cb); return;
-    case 'call': walkExpr(node.callee, cb); node.args.forEach(a => walkExpr(a, cb)); return;
-    case 'method': walkExpr(node.object, cb); node.args.forEach(a => walkExpr(a, cb)); return;
-    default: return;
-  }
-}
-
-function walkStmtExprs(node, cb) {
-  if (!node) return;
-  switch (node.type) {
-    case 'block': node.body.forEach(s => walkStmtExprs(s, cb)); return;
-    case 'if': walkExpr(node.cond, cb); walkStmtExprs(node.then, cb); if (node.els) walkStmtExprs(node.els, cb); return;
-    case 'while': walkExpr(node.cond, cb); walkStmtExprs(node.body, cb); return;
-    case 'do': walkStmtExprs(node.body, cb); walkExpr(node.cond, cb); return;
-    case 'for': if (node.init) walkStmtExprs(node.init, cb); if (node.cond) walkExpr(node.cond, cb); if (node.inc) walkStmtExprs(node.inc, cb); walkStmtExprs(node.body, cb); return;
-    case 'forof': walkExpr(node.iter, cb); walkStmtExprs(node.body, cb); return;
-    case 'expr': walkExpr(node.expr, cb); return;
-    case 'assign': if (node.target.type === 'unpack') {} else walkExpr(node.value, cb); return;
-    case 'declare': for (const d of node.decls) if (d.init) walkExpr(d.init, cb); return;
-    case 'static': if (node.init) walkExpr(node.init, cb); return;
-    case 'return': if (node.expr) walkExpr(node.expr, cb); return;
-    default: return;
-  }
-}
-
-function isInvariantExpr(node, invariant, varNames) {
-  switch (node.type) {
-    case 'num': case 'str': case 'bool': case 'undefined': return true;
-    case 'var': return invariant.has(node.name);
-    case 'member': {
-      if (node.object.type !== 'var' || node.object.name !== CTX_NAME) return false;
-      return node.field === 'count' || node.field === 'time' || node.field === 'delta' || node.field === 'duration';
-    }
-    case 'unary': return isInvariantExpr(node.operand, invariant, varNames);
-    case 'binary': return isInvariantExpr(node.left, invariant, varNames) && isInvariantExpr(node.right, invariant, varNames);
-    case 'ternary': return isInvariantExpr(node.cond, invariant, varNames) && isInvariantExpr(node.thenExpr, invariant, varNames) && isInvariantExpr(node.elseExpr, invariant, varNames);
-    case 'comp': return isInvariantExpr(node.target, invariant, varNames);
-    case 'call': {
-      if (node.callee.type !== 'var') return false;
-      if (!PURE_BUILTINS.has(node.callee.name)) return false;
-      return node.args.every(a => isInvariantExpr(a, invariant, varNames));
-    }
-    case 'index': case 'array': case 'method': return false;
-    default: return false;
-  }
-}
-
-function hoistCandidateName(name, varNames, globalNames, staticNames, program) {
-  return name !== CTX_NAME && !CONSTANTS.has(name) &&
-    !varNames.includes(name) && !globalNames.includes(name) && !staticNames.includes(name) &&
-    !program.functions.has(name) && !BUILTIN_FUNCTIONS.has(name);
-}
-
 // 收集 process 中声明的 static 名（不能被提升为 uniform）。
 function collectStaticNames(processStmts) {
   const out = new Set();
@@ -3041,8 +2892,7 @@ function containsBreakOrContinue(stmts) {
     if (node.type === 'while') { walk(node.body); return; }
     if (node.type === 'do') { walk(node.body); return; }
     if (node.type === 'for') { if (node.init) walk(node.init); if (node.inc) walk(node.inc); walk(node.body); return; }
-    if (node.type === 'forof') { walk(node.body); return; }
-    if (node.type === 'return') { if (node.expr) return; return; }
+    if (node.type === 'forof') walk(node.body);
   }
   stmts.forEach(walk);
   return found;
@@ -3053,376 +2903,6 @@ function containsBreakOrContinue(stmts) {
 // 而静默吞掉「未声明赋值」错误。
 function findHoistedAssignments() {
   return [];
-}
-
-// —— 原生 JS 快路径编译器（process 直线标量代码）——
-// 把「只有标量赋值/拆包、无循环/分支/向量/矩阵/用户函数」的 process 编译成 new Function；
-// 不支持的结构返回 null，调用方回退 VM。属性钳制/glow 阈值/light/life 取整/除零报错与 VM 一致。
-
-// 支持直接映射到 JS 标量运算的内建函数；其余（noise/fbm/rand/random/向量/矩阵/集合）回退 VM。
-const NATIVE_BUILTINS = {
-  sin: a => `(useFast?FM.sin(${a[0]}):Math.sin(${a[0]}))`,
-  cos: a => `(useFast?FM.cos(${a[0]}):Math.cos(${a[0]}))`,
-  tan: a => `(useFast?FM.tan(${a[0]}):Math.tan(${a[0]}))`,
-  asin: a => `(useFast?FM.asin(${a[0]}):Math.asin(${a[0]}))`,
-  acos: a => `(useFast?FM.acos(${a[0]}):Math.acos(${a[0]}))`,
-  atan: a => `(useFast?FM.atan(${a[0]}):Math.atan(${a[0]}))`,
-  atan2: a => `(useFast?FM.atan2(${a[0]},${a[1]}):Math.atan2(${a[0]},${a[1]}))`,
-  sqrt: a => `Math.sqrt(${a[0]})`,
-  abs: a => `Math.abs(${a[0]})`,
-  sign: a => `Math.sign(${a[0]})`,
-  exp: a => `(useFast?FM.exp(${a[0]}):Math.exp(${a[0]}))`,
-  log: a => `(useFast?FM.log(${a[0]}):Math.log(${a[0]}))`,
-  ln: a => `(useFast?FM.log(${a[0]}):Math.log(${a[0]}))`,
-  floor: a => `Math.floor(${a[0]})`,
-  ceil: a => `Math.ceil(${a[0]})`,
-  round: a => `Math.round(${a[0]})`,
-  fract: a => `(${a[0]}-Math.floor(${a[0]}))`,
-  pow: a => `(useFast?FM.pow(${a[0]},${a[1]}):Math.pow(${a[0]},${a[1]}))`,
-  min: a => `Math.min(${a[0]},${a[1]})`,
-  max: a => `Math.max(${a[0]},${a[1]})`,
-  clamp: a => `Math.max(${a[1]},Math.min(${a[2]},${a[0]}))`,
-  lerp: a => `(${a[0]}+(${a[1]}-${a[0]})*${a[2]})`,
-  mix: a => `(${a[0]}+(${a[1]}-${a[0]})*${a[2]})`,
-  step: a => `(${a[1]}>=${a[0]}?1:0)`,
-  smoothstep: a => `(()=>{const __t=Math.max(0,Math.min(1,((${a[2]}-${a[0]})/(${a[1]}-${a[0]}))));return __t*__t*(3-2*__t);})()`,
-  mod: a => `(${a[0]}-${a[1]}*Math.floor(${a[0]}/${a[1]}))`,
-  map_range: a => `(${a[3]}+((${a[0]}-${a[1]})/(${a[2]}-${a[1]}))*(${a[4]}-${a[3]}))`,
-  remap: a => `(()=>{const __r=${a[3]}+((${a[0]}-${a[1]})/(${a[2]}-${a[1]}))*(${a[4]}-${a[3]});return Math.max(Math.min(${a[3]},${a[4]}),Math.min(Math.max(${a[3]},${a[4]}),__r));})()`,
-  int: a => `Math.trunc(${a[0]})`,
-  float: a => `(${a[0]})`,
-  bool: a => `(${a[0]}!==0)`,
-  ease_linear: a => `(${a[0]}+(${a[1]}-${a[0]})*${a[2]})`,
-  ease_in_out: a => `(()=>{const __t=Math.max(0,Math.min(1,${a[2]}));return ${a[0]}+(${a[1]}-${a[0]})*__t*__t*(3-2*__t);})()`,
-  ease_out_back: a => `(()=>{const __t=Math.max(0,Math.min(1,${a[2]}));const __u=__t-1;return ${a[0]}+(${a[1]}-${a[0]})*(1+(1.70158+1)*__u*__u*__u+1.70158*__u*__u);})()`,
-  ease_in_elastic: a => `(()=>{const __t=Math.max(0,Math.min(1,${a[2]}));let __v;if(__t===0)__v=0;else if(__t===1)__v=1;else __v=-Math.pow(2,10*(__t-1))*Math.sin((__t*10-10.75)*(2*Math.PI)/3);return ${a[0]}+(${a[1]}-${a[0]})*__v;})()`,
-};
-
-const FAIL = Symbol('native-fail');
-
-function compileNativeProcess(program, varNames, globalNames) {
-  const stmts = program.process && program.process.body ? program.process.body.body : [];
-  if (stmts.length === 0) return null;
-  const staticNamesSet = new Set(collectStaticNames(stmts));
-  const varNamesSet = new Set(varNames);
-  const globalNamesSet = new Set(globalNames);
-  const funcNames = new Set(program.functions.keys());
-
-  // 首次提及分析：只有「先写后读」的普通名才可作为原生局部变量，
-  // 避免把「先读（global/static/var）后写」的名字误编译为 TDZ 局部量。
-  const firstMention = new Map();
-  for (const st of stmts) {
-    if (st.type !== 'assign') return null;
-    const t = st.target;
-    if (t.type === 'var') {
-      const name = t.name;
-      if (!firstMention.has(name)) firstMention.set(name, 'write');
-      walkExpr(st.value, (e) => {
-        if (e.type === 'var' && !firstMention.has(e.name)) firstMention.set(e.name, 'read');
-      });
-    } else if (t.type === 'unpack') {
-      for (const name of t.names) {
-        if (!firstMention.has(name)) firstMention.set(name, 'write');
-      }
-      walkExpr(st.value, (e) => {
-        if (e.type === 'var' && !firstMention.has(e.name)) firstMention.set(e.name, 'read');
-      });
-    } else if (t.type === 'member' || t.type === 'comp') {
-      walkExpr(st.value, (e) => {
-        if (e.type === 'var' && !firstMention.has(e.name)) firstMention.set(e.name, 'read');
-      });
-    } else {
-      return null;
-    }
-  }
-
-  const tempNames = new Set();
-  for (const [name, mention] of firstMention) {
-    if (mention !== 'write') continue;
-    if (name === CTX_NAME || CONSTANTS.has(name) ||
-        varNamesSet.has(name) || globalNamesSet.has(name) || staticNamesSet.has(name) ||
-        funcNames.has(name) || BUILTIN_FUNCTIONS.has(name)) continue;
-    tempNames.add(name);
-  }
-
-  function readExpr(name) {
-    if (name === CTX_NAME) return FAIL;
-    if (CONSTANTS.has(name)) return `(${CONSTANTS.get(name)})`;
-    if (tempNames.has(name)) return name;
-    if (staticNamesSet.has(name)) return `s.get(${JSON.stringify(name)})`;
-    if (globalNamesSet.has(name)) return `g.get(${JSON.stringify(name)})`;
-    if (varNamesSet.has(name)) return `v[${JSON.stringify(name)}]`;
-    return FAIL;
-  }
-
-  function writeExpr(name, valExpr) {
-    if (name === CTX_NAME) return FAIL;
-    if (CONSTANTS.has(name) || varNamesSet.has(name) || funcNames.has(name)) return FAIL;
-    if (tempNames.has(name)) return `${name}=${valExpr};`;
-    if (staticNamesSet.has(name)) return `s.set(${JSON.stringify(name)},${valExpr});`;
-    if (globalNamesSet.has(name)) return FAIL;
-    return FAIL;
-  }
-
-  function ctxMemberReadExpr(node) {
-    if (node.object.type !== 'var' || node.object.name !== CTX_NAME) return FAIL;
-    switch (node.field) {
-      case 'index': return 'ctx.i';
-      case 'count': return 'ctx.n';
-      case 'time': return 'ctx.t';
-      case 'delta': return 'ctx.dt';
-      case 'duration': return 'ctx.duration';
-      case 'life': return 'out.life';
-      case 'scale': return 'out.scale';
-      case 'glow': return '(out.glow?1:0)';
-      case 'light': return 'out.light';
-      default: return FAIL; // uv / position / color / velocity 为向量
-    }
-  }
-
-  function ctxCompReadExpr(node) {
-    if (node.target.type !== 'member') return FAIL;
-    const inner = node.target;
-    if (inner.object.type !== 'var' || inner.object.name !== CTX_NAME) return FAIL;
-    const c = COMP_ALIAS[node.comp];
-    switch (inner.field) {
-      case 'uv':
-        if (c === 'x') return 'ctx.uv_x';
-        if (c === 'y') return 'ctx.uv_y';
-        return FAIL;
-      case 'position':
-        if (c === 'x') return 'out.pos[0]';
-        if (c === 'y') return 'out.pos[1]';
-        if (c === 'z') return 'out.pos[2]';
-        return FAIL;
-      case 'velocity':
-        if (c === 'x') return 'out.vel[0]';
-        if (c === 'y') return 'out.vel[1]';
-        if (c === 'z') return 'out.vel[2]';
-        return FAIL;
-      case 'color':
-        if (c === 'x') return 'out.color[0]';
-        if (c === 'y') return 'out.color[1]';
-        if (c === 'z') return 'out.color[2]';
-        if (c === 'w') return 'out.color[3]';
-        return FAIL;
-      default: return FAIL;
-    }
-  }
-
-  function ctxMemberWriteExpr(field, valExpr) {
-    switch (field) {
-      case 'scale': return `out.scale=${valExpr};`;
-      case 'glow': return `out.glow=(${valExpr})>0.5;`;
-      case 'light': return `out.light=__clamp15(${valExpr});`;
-      case 'life': return `out.life=__clampLife(${valExpr});`;
-      default: return FAIL;
-    }
-  }
-
-  function ctxCompWriteExpr(field, c, valExpr) {
-    switch (field) {
-      case 'position':
-        if (c === 'x') return `out.pos[0]=${valExpr};`;
-        if (c === 'y') return `out.pos[1]=${valExpr};`;
-        if (c === 'z') return `out.pos[2]=${valExpr};`;
-        return FAIL;
-      case 'velocity':
-        if (c === 'x') return `out.vel[0]=${valExpr};`;
-        if (c === 'y') return `out.vel[1]=${valExpr};`;
-        if (c === 'z') return `out.vel[2]=${valExpr};`;
-        return FAIL;
-      case 'color':
-        if (c === 'x') return `out.color[0]=__clamp01(${valExpr});`;
-        if (c === 'y') return `out.color[1]=__clamp01(${valExpr});`;
-        if (c === 'z') return `out.color[2]=__clamp01(${valExpr});`;
-        if (c === 'w') return `out.color[3]=__clamp01(${valExpr});`;
-        return FAIL;
-      default: return FAIL;
-    }
-  }
-
-  // 粒子属性写入必须是 num；若 RHS 可能产出 bool（VM 会抛错），退回 VM 保证语义一致。
-  function mayBeBool(node, boolTemps) {
-    switch (node.type) {
-      case 'bool': return true;
-      case 'num': case 'str': case 'array': case 'index': case 'comp': case 'member': return false;
-      case 'var': return boolTemps.has(node.name);
-      case 'unary': return node.op === '!';
-      case 'binary': {
-        if (node.op === '&&' || node.op === '||') return mayBeBool(node.left, boolTemps) || mayBeBool(node.right, boolTemps);
-        if (node.op === '==' || node.op === '!=' || node.op === '<' || node.op === '<=' || node.op === '>' || node.op === '>=') return true;
-        return mayBeBool(node.left, boolTemps) || mayBeBool(node.right, boolTemps);
-      }
-      case 'ternary': return mayBeBool(node.thenExpr, boolTemps) || mayBeBool(node.elseExpr, boolTemps);
-      case 'call': return node.callee.type === 'var' && node.callee.name === 'bool';
-      default: return true;
-    }
-  }
-
-  function genExpr(node) {
-    switch (node.type) {
-      case 'num': return `(${node.value})`;
-      case 'bool': return node.value ? 'true' : 'false';
-      case 'str': return JSON.stringify(node.value);
-      case 'var': return readExpr(node.name);
-      case 'member': return ctxMemberReadExpr(node);
-      case 'comp': return ctxCompReadExpr(node);
-      case 'unary': {
-        const v = genExpr(node.operand);
-        if (v === FAIL) return FAIL;
-        return node.op === '-' ? `(-${v})` : `(!__truthy(${v}))`;
-      }
-      case 'binary': {
-        const l = genExpr(node.left);
-        const r = genExpr(node.right);
-        if (l === FAIL || r === FAIL) return FAIL;
-        switch (node.op) {
-          case '+': return `(${l}+${r})`;
-          case '-': return `(${l}-${r})`;
-          case '*': return `(${l}*${r})`;
-          case '/': return `__div(${l},${r})`;
-          case '%': return `(${l}%${r})`;
-          case '^': return `(${l}**${r})`;
-          case '==': return `(${l}===${r})`;
-          case '!=': return `(${l}!==${r})`;
-          case '<': return `(${l}<${r})`;
-          case '<=': return `(${l}<=${r})`;
-          case '>': return `(${l}>${r})`;
-          case '>=': return `(${l}>=${r})`;
-          case '&&': return `(__truthy(${l})?${r}:${l})`;
-          case '||': return `(__truthy(${l})?${l}:${r})`;
-          default: return FAIL;
-        }
-      }
-      case 'ternary': {
-        const c = genExpr(node.cond);
-        const t = genExpr(node.thenExpr);
-        const e = genExpr(node.elseExpr);
-        if (c === FAIL || t === FAIL || e === FAIL) return FAIL;
-        return `(__truthy(${c})?${t}:${e})`;
-      }
-      case 'index': {
-        const t = genExpr(node.target);
-        const i = genExpr(node.index);
-        if (t === FAIL || i === FAIL) return FAIL;
-        return `__idx(${t},${i})`;
-      }
-      case 'call': {
-        if (node.callee.type !== 'var') return FAIL;
-        const name = node.callee.name;
-        const impl = NATIVE_BUILTINS[name];
-        if (!impl) return FAIL;
-        const args = node.args.map(genExpr);
-        for (const a of args) if (a === FAIL) return FAIL;
-        return impl(args);
-      }
-      default:
-        return FAIL;
-    }
-  }
-
-  const bodyLines = [];
-  const boolTemps = new Set();
-  for (let si = 0; si < stmts.length; si++) {
-    const st = stmts[si];
-    if (st.type !== 'assign') return null;
-    const target = st.target;
-    if (target.type === 'var') {
-      if (tempNames.has(target.name) && mayBeBool(st.value, boolTemps)) boolTemps.add(target.name);
-      const v = genExpr(st.value);
-      if (v === FAIL) return null;
-      const w = writeExpr(target.name, v);
-      if (w === FAIL) return null;
-      bodyLines.push(w);
-    } else if (target.type === 'unpack') {
-      if (st.value.type !== 'array' || st.value.items.length !== target.names.length) return null;
-      const vals = [];
-      for (let k = 0; k < target.names.length; k++) {
-        if (tempNames.has(target.names[k]) && mayBeBool(st.value.items[k], boolTemps)) boolTemps.add(target.names[k]);
-        const v = genExpr(st.value.items[k]);
-        if (v === FAIL) return null;
-        vals.push(v);
-      }
-      for (let k = 0; k < vals.length; k++) bodyLines.push(`const __u${si}_${k}=${vals[k]};`);
-      for (let k = 0; k < target.names.length; k++) {
-        const w = writeExpr(target.names[k], `__u${si}_${k}`);
-        if (w === FAIL) return null;
-        bodyLines.push(w);
-      }
-    } else if (target.type === 'member') {
-      if (target.object.type !== 'var' || target.object.name !== CTX_NAME) return null;
-      const field = target.field;
-      if (field === 'position' || field === 'velocity') {
-        if (st.value.type !== 'array' || st.value.items.length !== 3) return null;
-        const vals = [];
-        for (let k = 0; k < 3; k++) {
-          if (mayBeBool(st.value.items[k], boolTemps)) return null;
-          const v = genExpr(st.value.items[k]);
-          if (v === FAIL) return null;
-          vals.push(v);
-        }
-        for (let k = 0; k < 3; k++) {
-          bodyLines.push(`out.${field === 'position' ? 'pos' : 'vel'}[${k}]=${vals[k]};`);
-        }
-      } else if (field === 'color') {
-        if (st.value.type !== 'array' || (st.value.items.length !== 3 && st.value.items.length !== 4)) return null;
-        const n = st.value.items.length;
-        const vals = [];
-        for (let k = 0; k < n; k++) {
-          if (mayBeBool(st.value.items[k], boolTemps)) return null;
-          const v = genExpr(st.value.items[k]);
-          if (v === FAIL) return null;
-          vals.push(v);
-        }
-        for (let k = 0; k < n; k++) bodyLines.push(`out.color[${k}]=__clamp01(${vals[k]});`);
-      } else if (field === 'scale' || field === 'light' || field === 'life') {
-        if (mayBeBool(st.value, boolTemps)) return null;
-        const v = genExpr(st.value);
-        if (v === FAIL) return null;
-        const w = ctxMemberWriteExpr(field, v);
-        if (w === FAIL) return null;
-        bodyLines.push(w);
-      } else if (field === 'glow') {
-        const v = genExpr(st.value);
-        if (v === FAIL) return null;
-        bodyLines.push(ctxMemberWriteExpr('glow', v));
-      } else {
-        return null; // index/count/time/delta/uv/life 只读
-      }
-    } else if (target.type === 'comp') {
-      const inner = target.target;
-      if (inner.type !== 'member') return null;
-      if (inner.object.type !== 'var' || inner.object.name !== CTX_NAME) return null;
-      const field = inner.field;
-      if (field !== 'position' && field !== 'velocity' && field !== 'color') return null;
-      if (mayBeBool(st.value, boolTemps)) return null;
-      const v = genExpr(st.value);
-      if (v === FAIL) return null;
-      const w = ctxCompWriteExpr(field, COMP_ALIAS[target.comp], v);
-      if (w === FAIL) return null;
-      bodyLines.push(w);
-    } else {
-      return null;
-    }
-  }
-
-  const tempDecls = [...tempNames].map(name => `let ${name};`).join('');
-  const src = `'use strict';
-const __clamp01=(x)=>x<0?0:(x>1?1:x);
-const __clamp15=(x)=>{x=Math.round(x);return x<0?0:(x>15?15:x);};
-const __clampLife=(x)=>{x=Math.round(x);return Number.isFinite(x)?(x<0?-1:x):-1;};
-const __truthy=(x)=>(typeof x==='number'?x!==0:x);
-const __div=(a,b)=>{if(b===0)throw new Error('division by zero');return a/b;};
-const __idx=(a,i)=>{if(i%1!==0)throw new Error('array index requires an integer');const n=Math.trunc(i);if(n<0||n>=a.length)throw new Error('array index '+n+' out of bounds (size '+a.length+')');return a[n];};
-${tempDecls}
-${bodyLines.join('\n')}
-return out;`;
-  try {
-    return new Function('ctx', 'g', 's', 'v', 'out', 'useFast', 'FM', src);
-  } catch (e) {
-    return null;
-  }
 }
 
 function compileProgram(program, varNames, globalNames) {
@@ -3894,7 +3374,7 @@ class Vm {
           if (isParticle(obj)) {
             if (method === 'kill') {
               if (args.length !== 0) throw runtimeError("'kill' takes no arguments", node);
-              particleKill(obj, node);
+              particleKill(obj);
               stack.push(0);
             } else {
               throw runtimeError(`particle has no method '.${method}()'`, node);

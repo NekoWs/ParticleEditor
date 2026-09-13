@@ -2,6 +2,7 @@
 // 逐粒子求值，解析/运行错误或结果非有限数时回退到数值字段，错误消息记下来给面板红字提示。
 
 import { createExpressionRunner } from './script-lang.js';
+import { gridCount } from './constants.js';
 
 const runnerCache = new Map();   // expr -> { runner } | { error }
 const errorCache = new Map();    // expr -> 错误消息（面板显示用）
@@ -83,9 +84,7 @@ export function evaledAutoFrames(evaled, texW, texH) {
   const w = texW || 1, h = texH || 1;
   const sx = evaled.uvStart[0] || 0, sy = evaled.uvStart[1] || 0;
   const stepx = evaled.uvStep[0] || 0, stepy = evaled.uvStep[1] || 0;
-  const nx = (stepx > 0 && sx < w) ? (Math.floor((w - 1 - sx) / stepx) + 1) : 1;
-  const ny = (stepy > 0 && sy < h) ? (Math.floor((h - 1 - sy) / stepy) + 1) : 1;
-  return Math.max(1, nx * ny);
+  return gridCount(sx, sy, stepx, stepy, w, h);
 }
 
 // 用已求值字段计算生效帧数（与 constants.js effMaxFrame 同语义）。

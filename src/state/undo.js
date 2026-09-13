@@ -8,10 +8,11 @@ import { refreshCameraTabs } from '../main.js';
 export const undoStack = [];
 export const redoStack = [];
 
-export function cloneVars(vars) {
+// keyName：'base'（编辑器内部快照）或 'b'（.pdraw 导出格式，由 io.serializeVars 复用）
+export function cloneVars(vars, keyName = 'base') {
   const o = {};
   for (const [name, v] of Object.entries(vars || {})) {
-    o[name] = { base: Number.isFinite(v.base) ? v.base : 0, kf: (v.kf || []).map(k => [k[0], k[1], k[2]]) };
+    o[name] = { [keyName]: Number.isFinite(v.base) ? v.base : 0, kf: (v.kf || []).map(k => [k[0], k[1], k[2]]) };
   }
   return o;
 }

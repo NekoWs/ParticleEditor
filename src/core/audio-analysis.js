@@ -11,6 +11,7 @@ function fft(re, im) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1;
+    // noinspection JSBitwiseOperatorUsage
     for (; j & bit; bit >>= 1) j ^= bit;
     j ^= bit;
     if (i < j) {
@@ -56,7 +57,7 @@ function ampSpectrumOf(frame) {
 const BAND_EDGES = (() => {
   const edges = [];
   for (let b = 0; b <= AUDIO_BANDS; b++) {
-    edges.push(Math.round(Math.pow(256 / 1, b / AUDIO_BANDS)));
+    edges.push(Math.round(Math.pow(256, b / AUDIO_BANDS)));
   }
   return edges;
 })();
@@ -74,6 +75,7 @@ function logBands(spec) {
 
 // 解码为 44100Hz 单声道 Float32Array（OfflineAudioContext 重采样；多声道取平均）
 export async function decodeToMono44100(bytes) {
+  // noinspection JSUnresolvedVariable
   const AC = window.AudioContext || window.webkitAudioContext;
   const audioCtx = new AC();
   try {
@@ -87,6 +89,7 @@ export async function decodeToMono44100(bytes) {
     const rendered = await off.startRendering();
     return rendered.getChannelData(0);
   } finally {
+    // noinspection JSUnresolvedFunction
     audioCtx.close().catch(() => {});
   }
 }
@@ -131,7 +134,9 @@ export async function analyzeSamples(samples) {
 export async function detectBeats(samples) {
   try {
     const module = await import('web-audio-beat-detector');
+    // noinspection JSUnresolvedVariable
     const detector = module.default || module;
+    // noinspection JSUnresolvedVariable
     const analyze = typeof detector.analyze === 'function'
       ? detector.analyze
       : (detector.AnalyzeBeatDetector ? new detector.AnalyzeBeatDetector().analyze.bind(new detector.AnalyzeBeatDetector()) : null);
@@ -139,7 +144,9 @@ export async function detectBeats(samples) {
     const buf = new OfflineAudioContext(1, samples.length, AUDIO_SR).createBuffer(1, samples.length, AUDIO_SR);
     buf.copyToChannel(samples, 0);
     const result = await analyze(buf);
+    // noinspection JSUnresolvedVariable
     const bpm = Number.isFinite(result.tempo) && result.tempo > 0 ? result.tempo : 0;
+    // noinspection JSUnresolvedVariable
     return { bpm, offsetMs: Math.round((Number.isFinite(result.offset) ? result.offset : 0) * 1000) };
   } catch (e) {
     return { bpm: 0, offsetMs: 0 };

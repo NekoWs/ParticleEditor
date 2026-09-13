@@ -56,7 +56,7 @@ export function initImportMenu() {
       if (prepared.kind === 'gif') await importGifPrepared(prepared, cols, rows);
       else await importStaticPrepared(prepared, cols, rows);
     } catch (e) {
-      modalAlert(t('alert.importFailed'), e.message || String(e));
+      await modalAlert(t('alert.importFailed'), e.message || String(e));
     }
   });
 }

@@ -4,13 +4,16 @@
 import { t } from '../core/i18n.js';
 
 function isWindows() {
+  // noinspection JSUnresolvedVariable
   if (navigator.userAgentData && navigator.userAgentData.platform) {
     return navigator.userAgentData.platform === 'Windows';
   }
+  // noinspection JSDeprecatedSymbols
   return /Win/.test(navigator.platform || '');
 }
 
 export async function initTitleBar() {
+  // noinspection JSUnresolvedVariable
   if (typeof window === 'undefined' || !window.__TAURI_INTERNALS__) return;
   if (!isWindows()) return;
 

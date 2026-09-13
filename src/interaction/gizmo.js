@@ -6,8 +6,8 @@
 import * as THREE from 'three';
 import { state, PLANES, SNAP_STEP, getFunction } from '../core/constants.js';
 import { shiftHeld } from './input-state.js';
-import { camera, controls, renderer, raycaster, pointer, pointsPick, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoAxisHint, AXIS_RING_COLORS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, GIZMO_FACE_DEFS, setWorldAxisVisible, setWorldAxisGlow, resetWorldAxisState } from '../scene/scene.js';
-import { AXIS_COLORS, AXIS_VECTORS, modal, setGizmoHover, selectedGroupName, selectedOwnerId, selectedCameraForRotate, selectionHasDerived, derivedFxIdFromSelection, fxCurrentPos, hoverColor, currentSpinTarget, currentRotTarget, spinQuaternion } from './interaction.js';
+import { camera, controls, renderer, raycaster, pointer, pointsPick, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoAxisHint, AXIS_RING_COLORS, RING_NORMALS, RING_SEG_ARC, GIZMO_FACE_DEFS, setWorldAxisVisible, setWorldAxisGlow, resetWorldAxisState, setMatColor } from '../scene/scene.js';
+import { AXIS_COLORS, AXIS_VECTORS, modal, setGizmoHover, selectedOwnerId, selectedCameraForRotate, selectionHasDerived, derivedFxIdFromSelection, fxCurrentPos, hoverColor, currentSpinTarget, currentRotTarget, spinQuaternion } from './interaction.js';
 import { currentVisual, orbitCenterAt, spinVectorAt } from '../core/animation.js';
 import { ownerCurrentCentroid } from '../ui/tree.js';
 import { cameraPoseAt, camOrientationQuaternion } from '../core/cameras.js';
@@ -159,7 +159,7 @@ function setRingTubeWidths(ringTube, viewTube) {
   last.view = viewTube;
   const zAxis = new THREE.Vector3(0, 0, 1);
   for (const ax of ['X', 'Y', 'Z']) {
-    const align = new THREE.Quaternion().setFromUnitVectors(zAxis, new THREE.Vector3(...RING_NORMALS[ax]));
+    const align = new THREE.Quaternion().setFromUnitVectors(zAxis, new THREE.Vector3().fromArray(RING_NORMALS[ax]));
     gizmoRingSegs[ax].forEach((m, i) => {
       const geo = new THREE.TorusGeometry(0.5, ringTube, 6, 6, RING_SEG_ARC);
       geo.rotateZ(i * RING_SEG_ARC);
@@ -242,7 +242,7 @@ export function updateGizmoFrame() {
       }
     }
     gizmoViewRing.visible = showRotate && viewDragging;
-    gizmoViewRing.material.color.set(viewDragging ? 0xffffff : 0xe4e8f2);
+    setMatColor(gizmoViewRing.material, viewDragging ? 0xffffff : 0xe4e8f2);
   } else if (isGrab) {
     // 移动拖拽：选中箭头/面高亮；环与白环隐藏
     for (const ax of ['X', 'Y', 'Z']) for (const seg of gizmoRingSegs[ax]) seg.visible = false;
@@ -250,11 +250,11 @@ export function updateGizmoFrame() {
     for (const ax of ['X', 'Y', 'Z']) {
       const a = gizmoArrows[ax];
       const col = m.axis === ax ? gizmoHl(AXIS_COLORS[ax]) : AXIS_COLORS[ax];
-      a.shaft.material.color.set(col);
-      a.head.material.color.set(col);
+      setMatColor(a.shaft.material, col);
+      setMatColor(a.head.material, col);
     }
     for (const [name, f] of Object.entries(gizmoFaces)) {
-      f.material.color.set(m.face === name ? gizmoHl(GIZMO_FACE_DEFS[name].color) : GIZMO_FACE_DEFS[name].color);
+      setMatColor(f.material, m.face === name ? gizmoHl(GIZMO_FACE_DEFS[name].color) : GIZMO_FACE_DEFS[name].color);
     }
   } else {
     // 非拖拽：只显示「从相机能看到」的半圆环（本地坐标轴，应用对象旋转）。
@@ -262,7 +262,7 @@ export function updateGizmoFrame() {
     // 否则按角度隐藏位于「球体」后方的半边弧线（径向朝向相机一侧显示）。
     const rotQ = gizmoRotateGroup.quaternion;
     for (const ax of ['X', 'Y', 'Z']) {
-      const n = new THREE.Vector3(...RING_NORMALS[ax]).applyQuaternion(rotQ);
+      const n = new THREE.Vector3().fromArray(RING_NORMALS[ax]).applyQuaternion(rotQ);
       const align = Math.abs(n.dot(camDir));
       const faceOn = align > 0.999; // 只有几乎正对该轴（视线沿轴）才整环显示
       const segs = gizmoRingSegs[ax], dirs = gizmoRingSegDirs[ax];
@@ -282,11 +282,11 @@ export function updateGizmoFrame() {
   const hintAxis = m && m.axisKey;
   if (hintAxis && (isGrab || rotDragging)) {
     gizmoAxisHint.visible = true;
-    const baseDir = new THREE.Vector3(...AXIS_VECTORS[hintAxis]);
+    const baseDir = new THREE.Vector3().fromArray(AXIS_VECTORS[hintAxis]);
     // 旋转时提示线沿本地轴；移动时沿世界轴
     const dir = rotDragging ? baseDir.applyQuaternion(gizmoRotateGroup.quaternion) : baseDir;
     gizmoAxisHint.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    gizmoAxisHint.material.color.set(gizmoHl(AXIS_COLORS[hintAxis]));
+    setMatColor(gizmoAxisHint.material, gizmoHl(AXIS_COLORS[hintAxis]));
   } else {
     gizmoAxisHint.visible = false;
   }
@@ -332,7 +332,10 @@ export function pickParticleAt(clientX, clientY) {
   const worldPerPx = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / Math.max(1, rect.height);
   raycaster.params.Points.threshold = Math.max(0.02, Math.min(0.5, 8 * worldPerPx));
   const hits = raycaster.intersectObject(pointsPick);
-  return hits.length ? hits[0].index : -1;
+  const hit = hits[0];
+  if (!hit) return -1;
+  const idx = hit['index'];
+  return typeof idx === 'number' ? idx : -1;
 }
 
 export function particleAt(index) { return state.particles[index] || null; }

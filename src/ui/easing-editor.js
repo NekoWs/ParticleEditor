@@ -103,7 +103,7 @@ export function openEasingEditor(easing, applyFn, anchor) {
   presetSel.appendChild(noneOpt);
   for (let i = 0; i < EASINGS.length; i++) {
     const o = document.createElement('option');
-    o.value = i; o.textContent = t(EASINGS[i][0]);
+    o.value = String(i); o.textContent = t(EASINGS[i][0]);
     presetSel.appendChild(o);
   }
   if (Number.isInteger(easing)) presetSel.value = String(easing); // 预设/无缓动下拉回显当前值

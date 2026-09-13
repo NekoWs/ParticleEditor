@@ -216,7 +216,7 @@ export function findAllStmts() {
 }
 export function findSlotRefByNode(stmts, node) {
   let result = null;
-  const walkExpr = (n, get, set) => {
+  const walkExpr = (n, _get, _set) => {
     if (result || !n) return;
     if (n.kind === 'func') {
       const spec = FUNC_BLOCKS[n.name];
@@ -297,7 +297,7 @@ export function findSlotRefByNode(stmts, node) {
 }
 export function findExprDetach(node) {
   const found = findSlotRefByNode(findAllStmts(), node);
-  if (found) return () => { found.set(defaultExprFor(found.type)); return node; };
+  if (found) return () => { found.set(defaultExprFor()); return node; };
   return null;
 }
 export function removeChainOp(chain, index) {
@@ -367,7 +367,7 @@ export function newExprNodeFromTemplate(template) {
   if (template.kind === 'chaincall') return { kind: 'chaincall', obj: cloneExprNode(template.obj), calls: template.calls.map(c => ({ method: c.method, args: c.args.map(cloneExprNode) })) };
   return null;
 }
-export function defaultExprFor(type) {
+export function defaultExprFor() {
   // 默认留空：从槽位拖走表达式后槽位回到「未填写」状态。
   return null;
 }
@@ -874,7 +874,7 @@ export function openBlockDrawer(fx) {
       chain = [{ kind: 'for_of', name: 'p', body: chain }];
     }
   }
-  catch (e) { modalAlert(t('blk.openFailTitle'), tf('blk.parseFail', e.message)); return; }
+  catch (e) { void modalAlert(t('blk.openFailTitle'), tf('blk.parseFail', e.message)); return; }
   const varExprs = {};
   const varOrder = [];
   for (const name of Object.keys(fx.vars)) {
@@ -971,22 +971,27 @@ function buildPuzzleSource() {
   return { source, globalsCode, setupBody, setupCode, processCode, funcsCode };
 }
 
+// 把拼图源码写回 fx（source + 数值变量），关闭抽屉与实时预览共用。
+function applySourceAndVars(fx, source) {
+  fx.source = source;
+  for (const name of bctx.varOrder) {
+    if (name in bctx.varExprs) {
+      const v = fx.vars[name];
+      if (v && (v.kf || []).length === 0) v.base = Number.isFinite(bctx.varExprs[name]) ? bctx.varExprs[name] : 0;
+    }
+  }
+}
+
 export function closeBlockDrawer(commit) {
   if (!bctx) return;
   puzzleCanvasCancelEdit();
   const fx = getFunction(bctx.fxId);
   if (commit && fx) {
     const { source } = buildPuzzleSource();
-    fx.source = source;
-    for (const name of bctx.varOrder) {
-      if (name in bctx.varExprs) {
-        const v = fx.vars[name];
-        if (v && (v.kf || []).length === 0) v.base = Number.isFinite(bctx.varExprs[name]) ? bctx.varExprs[name] : 0;
-      }
-    }
+    applySourceAndVars(fx, source);
     if (source !== bctx.snapshot.source) { fx.preset = null; fx.params = null; }
     pushUndo();
-    let err = null;
+    let err;
     try { err = validateFunctionScript(fx, source); }
     catch (e) { err = e; }
     if (err) {
@@ -1092,7 +1097,7 @@ function computeBctxErrors() {
   const fx = getFunction(bctx.fxId);
   if (!fx) return [];
   const { source, globalsCode, setupBody, setupCode, processCode, funcsCode } = buildPuzzleSource();
-  let err = null;
+  let err;
   try { err = validateFunctionScript(fx, source); }
   catch (e) { err = e; }
   if (!err) return [];
@@ -1104,14 +1109,8 @@ export function blockPreview() {
   const fx = getFunction(bctx.fxId);
   if (!fx) return;
   const { source, globalsCode, setupBody, setupCode, processCode, funcsCode } = buildPuzzleSource();
-  fx.source = source;
-  for (const name of bctx.varOrder) {
-    if (name in bctx.varExprs) {
-      const v = fx.vars[name];
-      if (v && (v.kf || []).length === 0) v.base = Number.isFinite(bctx.varExprs[name]) ? bctx.varExprs[name] : 0;
-    }
-  }
-  let err = null;
+  applySourceAndVars(fx, source);
+  let err;
   try { err = validateFunctionScript(fx, source); }
   catch (e) { err = e; }
   if (err) {

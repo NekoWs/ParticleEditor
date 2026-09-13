@@ -17,10 +17,18 @@ const N = (v, fallback = 0) => {
   const x = Number(v);
   return Number.isFinite(x) ? Math.round(x * 10000) / 10000 : fallback;
 };
-// 颜色分量（0..1 数组）
-const C = (v) => [0, 1, 2, 3].map((i) => N((v || [])[i], 1));
 
 // —— 渐变停止点（stops，PS 式渐变条的色标模型）——
+
+// 排序 + 不足 2 个时补默认白（presets.normalizeStops 与 gradient-bar.normalize 共用尾部）。
+export function finishStops(out) {
+  out.sort((a, b) => a.pos - b.pos);
+  if (out.length < 2) {
+    out.length = 0;
+    out.push({ pos: 0, color: [1, 1, 1, 1] }, { pos: 1, color: [1, 1, 1, 1] });
+  }
+  return out;
+}
 
 // 归一化：排序、钳制位置与颜色分量，不足 2 个时补默认白。
 export function normalizeStops(stops) {
@@ -31,12 +39,7 @@ export function normalizeStops(stops) {
       pos: Math.max(0, Math.min(1, Number(s.pos))),
       color: [0, 1, 2, 3].map((i) => Math.max(0, Math.min(1, Number((s.color || [])[i])))),
     }));
-  out.sort((a, b) => a.pos - b.pos);
-  if (out.length < 2) {
-    out.length = 0;
-    out.push({ pos: 0, color: [1, 1, 1, 1] }, { pos: 1, color: [1, 1, 1, 1] });
-  }
-  return out;
+  return finishStops(out);
 }
 
 // 色标元数据行（写进块内注释，重开窗口时用来还原色条）
@@ -52,7 +55,7 @@ export function extractGradientStops(src, presetId) {
   if (bi < 0) return null;
   const ei = s.indexOf(PRESET_MARK_END, bi);
   const block = ei < 0 ? s.slice(bi) : s.slice(bi, ei);
-  const m = /\/\/ ==pdraw-stops:(\{.*?\})==/.exec(block);
+  const m = /\/\/ ==pdraw-stops:({.*?})==/.exec(block);
   if (!m) return null;
   try {
     const o = JSON.parse(m[1]);

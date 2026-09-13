@@ -4,7 +4,7 @@
 import { t } from '../core/i18n.js';
 import { hasCoarsePointer, isNarrowLayout } from '../core/device.js';
 import { state, setDirty, DEFAULT_EASING, UV_MODES, PROP_LABELS, splitCompPr, nextId, clearObjectState, MAX_PROJECT_NAME_LEN } from '../core/constants.js';
-import { pushUndo } from '../state/undo.js';
+import { pushUndo, cloneVars } from '../state/undo.js';
 import { rebuildPoints } from '../core/animation.js';
 import { updateLoopIndicator, refreshFunctionPanel } from '../ui/panels.js';
 import { updateTimeUI, refreshCameraTabs } from '../main.js';
@@ -57,15 +57,20 @@ export async function textureToBase64(t) {
   const buf = await blob.arrayBuffer();
   return bytesToBase64(new Uint8Array(buf));
 }
+// ImageBitmap → RGBA 像素（Uint8ClampedArray）+ 尺寸；贴图上传与工程解码共用。
+export function bitmapPixels(bmp) {
+  const w = bmp.width, h = bmp.height;
+  const cnv = document.createElement('canvas'); cnv.width = w; cnv.height = h;
+  const ctx = cnv.getContext('2d'); ctx.drawImage(bmp, 0, 0);
+  return { w, h, data: new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data) };
+}
+
 export function base64ToTexture(name, b64) {
   return new Promise((resolve, reject) => {
     const bytes = base64ToBytes(b64);
     const blob = new Blob([bytes], { type: 'image/png' });
     createImageBitmap(blob).then(async bmp => {
-      const w = bmp.width, h = bmp.height;
-      const cnv = document.createElement('canvas'); cnv.width = w; cnv.height = h;
-      const ctx = cnv.getContext('2d'); ctx.drawImage(bmp, 0, 0);
-      const data = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+      const { w, h, data } = bitmapPixels(bmp);
       resolve({ name, width: w, height: h, data });
     }).catch(reject);
   });
@@ -156,12 +161,9 @@ export function serializeParticle(pt) {
 }
 
 // —— 函数对象序列化 ——
+// 与 undo.cloneVars 同构：导出用 'b' 键（.pdraw 线格式），克隆用 'base' 键。
 export function serializeVars(vars) {
-  const o = {};
-  for (const [name, v] of Object.entries(vars || {})) {
-    o[name] = { b: Number.isFinite(v.base) ? v.base : 0, kf: (v.kf || []).map(k => [k[0], k[1], k[2]]) };
-  }
-  return o;
+  return cloneVars(vars, 'b');
 }
 export function parseVars(vars) {
   const o = {};
@@ -258,7 +260,7 @@ export function parseText(o) {
     plane: o.plane === 'XY' || o.plane === 'YZ' ? o.plane : 'XZ',
     spinSpace: o.ss === 1 ? 'world' : 'local',
     rotSpace: o.rs === 1 ? 'world' : 'local',
-    billboard: o.bb === 0 ? false : true,
+    billboard: o.bb !== 0,
     chars: (o.chars || []).map(c => ({
       index: c.i | 0,
       code: c.c | 0,
@@ -389,7 +391,7 @@ export function parseParticlesTracks(obj) {
       st: pt.st || 0,
       ent: pt.ent && pt.ent.p ? { p: String(pt.ent.p), d: pt.ent.d != null ? pt.ent.d : 5 } : null,
       life: (pt.life != null && pt.life >= 0) ? pt.life : -1,
-      billboard: pt.bb === 0 ? false : true,
+      billboard: pt.bb !== 0,
       spinSpace: pt.ssp === 1 ? 'world' : 'local',
     };
   });
@@ -505,12 +507,12 @@ export async function loadFile(file) {
   const obj = JSON.parse(text);
   if (file.name.toLowerCase().endsWith('.pdraw') || obj.f || obj.v >= 2) {
     if (obj.v !== 17) {
-      modalAlert(t('filePicker.oldVersionTitle'), t('filePicker.oldVersionMsg'));
+      await modalAlert(t('filePicker.oldVersionTitle'), t('filePicker.oldVersionMsg'));
       return;
     }
     await importProject(obj);
   } else {
-    modalAlert(t('filePicker.oldVersionTitle'), t('filePicker.oldVersionMsg'));
+    await modalAlert(t('filePicker.oldVersionTitle'), t('filePicker.oldVersionMsg'));
     return;
   }
   state.name = file.name.replace(/\.(json|pdraw)$/i, '').slice(0, MAX_PROJECT_NAME_LEN);
@@ -529,6 +531,7 @@ export async function openFile() {
     return;
   }
   // 移动端 File System Access 选择器提交不可靠，统一走隐藏 <input type=file>
+  // noinspection JSUnresolvedVariable
   if (window.showOpenFilePicker && !hasCoarsePointer() && !isNarrowLayout()) {
     try {
       const [h] = await window.showOpenFilePicker({
@@ -585,6 +588,7 @@ async function writeWithPicker(data, { suggestedName, description, mime, ext, ke
     } catch (e) { /* 取消则忽略 */ }
     return;
   }
+  // noinspection JSUnresolvedVariable
   if (window.showSaveFilePicker) {
     try {
       const h = await window.showSaveFilePicker({
@@ -621,7 +625,7 @@ export async function saveFileAs() {
 export async function exportAnimation() {
   const hasKey = await ensureProjectKey();
   if (!hasKey) {
-    modalAlert(t('alert.exportFailed'), t('alert.cryptoUnsupported'));
+    await modalAlert(t('alert.exportFailed'), t('alert.cryptoUnsupported'));
     return;
   }
   await refreshTexBase64Cache();
@@ -639,8 +643,8 @@ export async function exportAnimation() {
   });
 }
 
-// 以给定名称创建空白动画（不询问、不确认，只执行新建）。
-export async function createBlankProject(name) {
+// 新建/预设新建共用的工程重置：清空对象、命名、重置句柄/循环、补密钥。
+async function resetProjectState(name) {
   pushUndo();
   clearObjectState();
   state.name = (name || 'my_animation').trim().slice(0, MAX_PROJECT_NAME_LEN) || 'my_animation';
@@ -655,6 +659,11 @@ export async function createBlankProject(name) {
   state.hasProject = true;
   document.getElementById('tl-loop').checked = false;
   updateLoopIndicator();
+}
+
+// 以给定名称创建空白动画（不询问、不确认，只执行新建）。
+export async function createBlankProject(name) {
+  await resetProjectState(name);
   updateTimeUI(); rebuildPoints();
   if (typeof refreshTexturePanel === 'function') refreshTexturePanel();
   if (typeof refreshFunctionPanel === 'function') refreshFunctionPanel();
@@ -686,20 +695,7 @@ export async function newFile() {
 // 以预设创建项目：清空后以给定名称新建，并加入一个该预设的函数对象。
 // 含内容的项目保持 dirty=true（未保存），与空白项目不同。
 export async function createProjectFromPreset(presetId, name) {
-  pushUndo();
-  clearObjectState();
-  state.name = (name || 'my_animation').trim().slice(0, MAX_PROJECT_NAME_LEN) || 'my_animation';
-  state.fileHandle = null;
-  tauriBridge.clearLastPath();
-  state.loop = false;
-  state.key = null;
-  try {
-    const pair = await generateKeyPair();
-    state.key = { alg: KEY_ALG, private: pair.private, public: pair.public };
-  } catch (_) { /* 浏览器不支持：导出时再提示 */ }
-  state.hasProject = true;
-  document.getElementById('tl-loop').checked = false;
-  updateLoopIndicator();
+  await resetProjectState(name);
   if (typeof refreshTexturePanel === 'function') refreshTexturePanel();
   try {
     const { refreshTimelineTree } = await import('../ui/timeline-tree.js');

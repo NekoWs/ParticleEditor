@@ -119,7 +119,7 @@ export const scriptLanguage = StreamLanguage.define({
       state.afterFunc = false;
       return 'operator';
     }
-    if (stream.match(/^\}/)) {
+    if (stream.match(/^}/)) {
       if (state.applyStack.length && state.applyStack[state.applyStack.length - 1] === state.braceDepth) {
         state.applyStack.pop();
       }
@@ -1105,7 +1105,7 @@ export function scriptLintSource(fx) {
 /**
  * 创建脚本代码编辑器并挂到父元素。
  * @param parent 父 DOM 节点
- * @param opts { fx, rows, onChange }；onChange 在每次文档更新时调用（传入新文本）
+ * @param opts {{ fx: Object, rows: number, onChange: Function }} 配置；onChange 在每次文档更新时调用（传入新文本）
  * @returns {EditorView}
  */
 export function createScriptEditor(parent, opts) {

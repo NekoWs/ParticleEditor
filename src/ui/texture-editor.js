@@ -17,13 +17,13 @@ import {
   UV_MODES
 } from '../core/constants.js';
 import {groupMemberIndexCache, rebuildPoints} from '../core/animation.js';
-import {validateUvExpression, uvExprError} from '../core/uv-eval.js';
+import {validateUvExpression} from '../core/uv-eval.js';
 import {rebuildAtlas} from '../scene/scene.js';
 import {selectedGroupName} from '../interaction/interaction.js';
 import {pushUndo} from '../state/undo.js';
 import {showContextMenu} from './tree.js';
 import {customSelect} from './select.js';
-import {refreshTexBase64Cache} from '../io/io.js';
+import {refreshTexBase64Cache, bitmapPixels} from '../io/io.js';
 import * as tauriBridge from '../io/tauri-bridge.js';
 import {modalAlert, modalConfirm, modalPrompt} from './ui.js';
 import {makeFloatWindow} from './float-window.js';
@@ -987,7 +987,7 @@ export function makeTexture(name, w, h, data) {
 // 贴图数据变化后的统一刷新：画布 + base64 缓存 + 列表 + UV 面板。
 function refreshTexAfterChange() {
   renderTexCanvas();
-  refreshTexBase64Cache();
+  void refreshTexBase64Cache();
   markTextureChanged();
   refreshTexList();
   refreshUVPanel();
@@ -999,10 +999,7 @@ export async function uploadTextureFile(file) {
   let bmp;
   try { bmp = await createImageBitmap(file); }
   catch (e) { await modalAlert(t('alert.uploadFailed'), t('alert.pngParseFail')); return; }
-  const w = bmp.width, h = bmp.height;
-  const cnv = document.createElement('canvas'); cnv.width = w; cnv.height = h;
-  const ctx = cnv.getContext('2d'); ctx.drawImage(bmp, 0, 0);
-  const data = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+  const { w, h, data } = bitmapPixels(bmp);
   const base = file.name.replace(/\.png$/i, '') || 'tex';
   const name = await modalPrompt(t('tex.upload'), base, t('tex.namePrompt'));
   if (!name || !name.trim()) return;
@@ -1038,7 +1035,7 @@ export async function exportTexture() {
     return;
   }
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
+  a.href = URL.createObjectURL(/** @type {Blob} */ (blob));
   a.download = tex.name + '.png';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -1322,14 +1319,20 @@ export function texAnimOverlayActive() {
   return !!(uv && uv.texture && uv.texture === state.currentTexture && uv.mode === 'animated');
 }
 
-// 二维像素字段（[x, y] 或 [w, h]），时间轴分组风格；affectsAuto=true 表示该字段变化会改变自动帧数（即时刷新提示）
-// sep：两框间分隔符——'x' 显示乘号（贴图大小/UV 大小），'|' 显示细竖线（UV 起点/UV 步长），null 不显示
-// getExpr/setExpr 提供时，该字段每个分量带「fx」切换（数值 ↔ 单行表达式）。
-export function uvVecField(labelText, get, set, getExpr, setExpr, uv, affectsAuto, sep) {
+// 时间轴分组的字段行骨架：行 + 标签 + 字段容器（uvVec/uvNum/uvFrame 共用）
+function uvFieldRow(labelText) {
   const row = document.createElement('div'); row.className = 'row';
   const lab = document.createElement('span'); lab.textContent = t(labelText);
   row.appendChild(lab);
   const group = document.createElement('span'); group.className = 'uv-field';
+  return { row, group };
+}
+
+// 二维像素字段（[x, y] 或 [w, h]），时间轴分组风格；affectsAuto=true 表示该字段变化会改变自动帧数（即时刷新提示）
+// sep：两框间分隔符——'x' 显示乘号（贴图大小/UV 大小），'|' 显示细竖线（UV 起点/UV 步长），null 不显示
+// getExpr/setExpr 提供时，该字段每个分量带「fx」切换（数值 ↔ 单行表达式）。
+export function uvVecField(labelText, get, set, getExpr, setExpr, uv, affectsAuto, sep) {
+  const { row, group } = uvFieldRow(labelText);
   const mk = (i, axis) => {
     const wrap = document.createElement('span'); wrap.className = 'uv-input-wrap';
     const inp = document.createElement('input');
@@ -1402,7 +1405,7 @@ export function uvVecField(labelText, get, set, getExpr, setExpr, uv, affectsAut
     syncMode();
     return wrap;
   };
-  group.appendChild(mk(0, 'X'));
+  group.appendChild(/** @type {Node} */ (mk(0, 'X')));
   if (sep) {
     const s = document.createElement('span');
     s.className = 'uv-sep' + (sep === 'x' ? ' uv-sep-mul' : '');
@@ -1410,7 +1413,7 @@ export function uvVecField(labelText, get, set, getExpr, setExpr, uv, affectsAut
     if (sep === 'x') s.title = t('tex.multiply'); 
     group.appendChild(s);
   }
-  group.appendChild(mk(1, 'Y'));
+  group.appendChild(/** @type {Node} */ (mk(1, 'Y')));
   const suffix = document.createElement('span'); suffix.className = 'uv-suffix';
   suffix.textContent = labelText === 'tex.uvStep' ? t('tex.px') : (labelText === 'tex.texSize' ? 'px' : '');
   if (suffix.textContent) group.appendChild(suffix);
@@ -1418,10 +1421,7 @@ export function uvVecField(labelText, get, set, getExpr, setExpr, uv, affectsAut
   return row;
 }
 export function uvNumField(labelText, get, set, getExpr, setExpr, uv) {
-  const row = document.createElement('div'); row.className = 'row';
-  const lab = document.createElement('span'); lab.textContent = t(labelText);
-  row.appendChild(lab);
-  const group = document.createElement('span'); group.className = 'uv-field';
+  const { row, group } = uvFieldRow(labelText);
   const wrap = document.createElement('span'); wrap.className = 'uv-input-wrap';
   const inp = document.createElement('input');
   inp.type = 'number'; inp.min = '1'; inp.value = get(uv);
@@ -1490,10 +1490,7 @@ export function uvNumField(labelText, get, set, getExpr, setExpr, uv) {
 // 「最大帧数」专用字段：0 / 1 / 未设置为「自动」（不限制，按 UV 步长自动算满）；
 // >1 的输入作为「小于实际帧数的上限」。时间轴风格「输入 / 自动 N」。
 export function uvFrameField(uv) {
-  const row = document.createElement('div'); row.className = 'row';
-  const lab = document.createElement('span'); lab.textContent = t('tex.maxFrames');
-  row.appendChild(lab);
-  const group = document.createElement('span'); group.className = 'uv-field';
+  const { row, group } = uvFieldRow(t('tex.maxFrames'));
   const wrap = document.createElement('span'); wrap.className = 'uv-input-wrap';
   const inp = document.createElement('input');
   inp.type = 'number'; inp.min = '0'; inp.title = t('tex.maxFramesHint');

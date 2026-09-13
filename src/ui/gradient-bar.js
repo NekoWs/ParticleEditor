@@ -5,6 +5,7 @@
 
 import { t } from '../core/i18n.js';
 import { cssVar } from '../core/theme.js';
+import { finishStops } from '../core/presets.js';
 
 const STOP_HALF_W = 9;    // 色标命中/拖动半宽（CSS px）
 const BAR_PAD = 10;      // 色条左右内边距：端点色块不被截断
@@ -23,12 +24,7 @@ function normalize(stops) {
       pos: clamp01(Number(s.pos)),
       color: [0, 1, 2, 3].map((i) => clamp01((s.color || [])[i])),
     }));
-  out.sort((a, b) => a.pos - b.pos);
-  if (out.length < 2) {
-    out.length = 0;
-    out.push({ pos: 0, color: [1, 1, 1, 1] }, { pos: 1, color: [1, 1, 1, 1] });
-  }
-  return out;
+  return finishStops(out);
 }
 
 function snapshot(state) { return state.map((s) => ({ pos: s.pos, color: s.color.slice() })); }

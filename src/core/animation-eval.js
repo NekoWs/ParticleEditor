@@ -264,6 +264,11 @@ export function buildOpDeltaCache(T) {
   fxOpDeltaCache = fMap;
 }
 
+// 3x3 行主序矩阵 → 扁平 9 元素数组（自转/公转矩阵共用）。
+function mat3ToRow9(M) {
+  return [M.m[0][0], M.m[0][1], M.m[0][2], M.m[1][0], M.m[1][1], M.m[1][2], M.m[2][0], M.m[2][1], M.m[2][2]];
+}
+
 // 预计算每个 owner（用户组 'g:名' / 文字对象 't:id'）的变换
 // （rot 轨道引用 / set 轨道引用 / op 增量数组 / 质心），
 // 单-owner 粒子（无自身轨道、只属一个 owner）走快路径，绕过 findSetTrackFor 的重复 Map 查询。
@@ -289,7 +294,7 @@ export function buildGroupXforms(T) {
     let spinMat = null;
     if (spin0 !== 0 || spin1 !== 0 || spin2 !== 0) {
       const M = spinMatrix([spin0, spin1, spin2], spinSpace);
-      spinMat = [M.m[0][0], M.m[0][1], M.m[0][2], M.m[1][0], M.m[1][1], M.m[1][2], M.m[2][0], M.m[2][1], M.m[2][2]];
+      spinMat = mat3ToRow9(M);
     }
     const rot0 = (() => { const tr = findTrackByPr('rot.x', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
     const rot1 = (() => { const tr = findTrackByPr('rot.y', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
@@ -300,7 +305,7 @@ export function buildGroupXforms(T) {
       const M = rotSpace === 'local'
         ? orbitLocalMatrix([rot0, rot1, rot2], [spin0, spin1, spin2], spinSpace)
         : spinMatrix([rot0, rot1, rot2], 'world');
-      orbitMat = [M.m[0][0], M.m[0][1], M.m[0][2], M.m[1][0], M.m[1][1], M.m[1][2], M.m[2][0], M.m[2][1], M.m[2][2]];
+      orbitMat = mat3ToRow9(M);
     }
     const orbitCenter = [
       (() => { const tr = findTrackByPr('center.x', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })(),
@@ -780,12 +785,11 @@ export function currentVisualDerived(p, T) {
  *   `duration <= 0` 视为无时长上限。
  * 逐粒子寿命由运行时按经过毫秒递减并移除到期粒子（v13 spawn 模型），此处不再二次判定。
  */
-export function fxParticleVisible(fx, T, life) {
+export function fxParticleVisible(fx, T) {
   const st = (fx && fx.st) || 0;
   if (T < st) return false;
   const dur = (fx && fx.duration) || 0;
-  if (dur > 0 && T - st >= dur) return false;
-  return true;
+  return !(dur > 0 && T - st >= dur);
 }
 
 // 结构变化（轨道/粒子/函数对象）时由 rebuildIndexes 失效；播放/拖动期间不失效。

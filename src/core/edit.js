@@ -59,15 +59,7 @@ export function upsertKeyframe(kfArr, tick, value, easing) {
 
 // 显式写某 id 在某分量的关键帧（标量值）。time 必须 > 0（0t 编辑属于基础值）。
 export function setComponentKeyframe(id, prop, comp, time, value, mode) {
-  const pr = compPr(prop, comp);
-  let tr = findTrackByPr(pr, id);
-  if (!tr) {
-    const base = mode === 'op' ? 0 : baseValueFor(id, prop, comp);
-    tr = { pr, m: mode, ids: [id], kf: [[0, base, state.defaultEasing]] };
-    state.tracks.push(tr);
-  } else {
-    tr.m = mode;
-  }
+  const tr = ensureTrack(id, prop, comp, mode);
   if (time > 0) upsertKeyframe(tr.kf, time, value, state.defaultEasing);
   else {
     const kf0 = tr.kf.find(k => k[0] === 0);
