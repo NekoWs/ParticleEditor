@@ -45,7 +45,6 @@ export function drawTimeline() {
   const pxPerMs = TL_PX_PER_MS;
   const viewEnd = timelineViewStart + w / pxPerMs;
   ctx.fillStyle = palette('panel2'); ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = palette('borderSoft'); ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
 
   // 缩放自适应的刻度：主刻度带数字；主刻度 ≥ 100ms 时按秒显示，更细（50ms 档）时按毫秒显示。
   const major = tlNiceStep(pxPerMs, 40);
@@ -53,11 +52,13 @@ export function drawTimeline() {
   const minor = major / 5;
   const start = Math.max(0, Math.floor(timelineViewStart / minor) * minor);
   const count = Math.ceil((viewEnd - start) / minor) + 1;
-  // 刻度线配色与 lane 网格一致：borderSoft 压在 panel2 上只有约 1.03:1，与底色几乎同色；
-  // 改用次要文字色的两档不透明度，主刻度更长也更实、次刻度更淡。
-  const tickMinor = paletteRgba('muted', 0.45);
-  const tickMajor = paletteRgba('muted', 0.8);
-  ctx.fillStyle = palette('muted'); ctx.font = '10px sans-serif'; ctx.textBaseline = 'top';
+  // 刻度线贴底边画（主刻度 13px、次刻度 6px），主刻度用不透明的次要文字色、次刻度半透明：
+  // 原来用 borderSoft 压在 panel2 上只有 1.03:1，等于没有标尺；数字再亮一档，读刻度不用眯眼。
+  const tickMinor = paletteRgba('muted', 0.6);
+  const tickMajor = palette('muted');
+  ctx.fillStyle = paletteRgba('text', 0.8);
+  ctx.font = '11px sans-serif';
+  ctx.textBaseline = 'top';
   for (let i = 0; i < count; i++) {
     const t = start + i * minor;
     if (t < 0 || t > viewEnd + minor) continue;
@@ -65,10 +66,10 @@ export function drawTimeline() {
     const isMajor = Math.abs(t / major - Math.round(t / major)) < 1e-6;
     ctx.strokeStyle = isMajor ? tickMajor : tickMinor;
     ctx.beginPath();
-    ctx.moveTo(x, h / 2 - (isMajor ? 8 : 4));
-    ctx.lineTo(x, h / 2 + (isMajor ? 8 : 4));
+    ctx.moveTo(x, h - (isMajor ? 13 : 6));
+    ctx.lineTo(x, h);
     ctx.stroke();
-    if (isMajor) ctx.fillText(tlFormatMs(t, unit), x + 2, 2);
+    if (isMajor) ctx.fillText(tlFormatMs(t, unit), x + 3, 2);
   }
 
   const phx = Math.max(0, Math.min(w, (state.time - timelineViewStart) * pxPerMs));

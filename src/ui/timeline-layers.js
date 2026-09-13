@@ -242,10 +242,10 @@ export function drawTimelineLayers() {
   const minor = major / 5;
   const start = Math.max(0, Math.floor(timelineViewStart / minor) * minor);
   const count = Math.ceil((viewEnd - start) / minor) + 1;
-  // 竖网格线取次要文字色，分主/次两档不透明度：laneLine 贴着轨道底色（明暗两套都只有 1.2:1），
-  // 竖线基本看不见；主刻度（整秒/整分档）更实、次刻度更淡，整体仍弱于关键帧菱形与对象条。
-  const gridMinor = paletteRgba('muted', 0.45);
-  const gridMajor = paletteRgba('muted', 0.8);
+  // 竖网格线只作对位参考，必须比上方标尺弱：laneLine 贴底色看不见，但上一版提到 0.45/0.8
+  // 又太抢眼；这里退到 0.14/0.36，主刻度仍能一眼分出整秒分档，次刻度近乎背景纹理。
+  const gridMinor = paletteRgba('muted', 0.14);
+  const gridMajor = paletteRgba('muted', 0.36);
   const isMajorTick = ms => Math.abs(ms / major - Math.round(ms / major)) < 1e-6;
   // 同色竖线合成一条路径再 stroke，逐帧只为两档颜色各付一次绘制开销
   for (let pass = 0; pass < 2; pass++) {
