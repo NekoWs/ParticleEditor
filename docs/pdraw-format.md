@@ -20,7 +20,7 @@
 | `v:9` | 旧版工程：摄像机朝向改为看向目标点 `target` + 翻滚角 `roll`（pitch/yaw 由 lookAt 自动计算） |
 | `v:10` | 旧版工程：脚本语言改为 `this` 对象模型（`this.position` 等；旧 `i/n/[x,y,z]=...` 语法移除） |
 | `v:11` | 旧版工程：UV 字段（`uvStart`/`uvSize`/`uvStep`/`fps`/`maxFrame`）支持 script-lang 单行表达式（见 §7） |
-| `v:12` | 旧版工程：函数对象改为 spawn 模型（`func setup()` / `func tick()` / `func process(delta)`，粒子运行时生成；移除 `count`/`step`，新增 `tick`/`pp`） |
+| `v:12` | 旧版工程：函数对象改为 spawn 模型（`func setup()` / `func tick()` / `func process()`，粒子运行时生成；移除 `count`/`step`），`setup`/`tick`/`process`/`funcs` 合并为单一 `source` 字段 |
 | `v:13` | 旧版工程：脚本语言扩展（lambda/闭包/it 尾随 lambda、when、管道、JSON 对象与解构、vec 实例方法、color、spawn(config)/apply 等） |
 | `v:14` | 旧版工程：函数对象新增帧级同步开关 `fs`（frameSync） |
 | `v:15` | 旧版工程：新增文字对象 `texts`（生成器源记录，见 §5.2） |
