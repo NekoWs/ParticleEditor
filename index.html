@@ -41,13 +41,6 @@
         </div>
       </div>
       <div class="menu">
-        <button class="menu-btn" data-menu="import" data-i18n="menu.import">导入</button>
-        <div class="dropdown" id="menu-import">
-          <button id="btn-import-image" class="dd-item"><span data-i18n="import.image">导入图片</span></button>
-          <button id="btn-import-gif" class="dd-item"><span data-i18n="import.gif">导入动图</span></button>
-        </div>
-      </div>
-      <div class="menu">
         <button class="menu-btn" data-menu="edit" data-i18n="menu.edit">编辑</button>
         <div class="dropdown" id="menu-edit">
           <button id="btn-undo" class="dd-item"><span data-i18n="common.undo">撤回</span><kbd>Ctrl+Z</kbd></button>
@@ -59,11 +52,18 @@
           <button id="btn-group" class="dd-item"><span data-i18n="menu.group">建立组</span><kbd>Ctrl+G</kbd></button>
         </div>
       </div>
+      <div class="menu">
+        <button class="menu-btn" data-menu="import" data-i18n="menu.import">导入</button>
+        <div class="dropdown" id="menu-import">
+          <button id="btn-import-image" class="dd-item"><span data-i18n="import.image">导入图片</span></button>
+          <button id="btn-import-gif" class="dd-item"><span data-i18n="import.gif">导入动图</span></button>
+        </div>
+      </div>
     </nav>
     <span id="topbar-title" data-tauri-drag-region>my_animation.pdraw</span>
     <div class="topbar-actions">
       <div class="menu">
-        <button class="menu-btn icon-btn" data-menu="theme" data-i18n-title="menu.theme" title="配色" aria-label="theme">
+        <button class="menu-btn icon-btn" data-menu="theme" aria-label="theme">
           <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="6.25"/><path d="M9 2.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor" stroke="none"/></svg>
         </button>
         <div class="dropdown dropdown-right" id="menu-theme">
@@ -72,7 +72,7 @@
         </div>
       </div>
       <div class="menu">
-        <button class="menu-btn icon-btn" data-menu="lang" data-i18n-title="menu.lang" title="语言" aria-label="language">
+        <button class="menu-btn icon-btn" data-menu="lang" aria-label="language">
           <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="6.25"/><path d="M2.75 9h12.5"/><path d="M9 2.75c1.7 1.7 2.6 3.9 2.6 6.25S10.7 13.55 9 15.25c-1.7-1.7-2.6-3.9-2.6-6.25S7.3 4.45 9 2.75z"/></svg>
         </button>
         <div class="dropdown dropdown-right" id="menu-lang">
@@ -80,7 +80,7 @@
           <button class="dd-item" data-lang="en">English</button>
         </div>
       </div>
-      <button class="icon-btn" id="btn-about" data-i18n-title="menu.about" title="关于" aria-label="about">
+      <button class="icon-btn" id="btn-about" aria-label="about">
         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="6.25"/><path d="M7.1 7.05a1.9 1.9 0 1 1 2.5 1.8c-.5.2-.75.6-.75 1.1v.5"/><circle cx="9" cy="12.9" r=".95" fill="currentColor" stroke="none"/></svg>
       </button>
     </div>

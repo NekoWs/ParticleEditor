@@ -242,11 +242,24 @@ export function drawTimelineLayers() {
   const minor = major / 5;
   const start = Math.max(0, Math.floor(timelineViewStart / minor) * minor);
   const count = Math.ceil((viewEnd - start) / minor) + 1;
-  ctx.strokeStyle = palette('laneLine');
-  for (let i = 0; i < count; i++) {
-    const t = start + i * minor;
-    if (t < 0 || t > viewEnd + minor) continue;
-    ctx.beginPath(); ctx.moveTo(X(t), 0); ctx.lineTo(X(t), h); ctx.stroke();
+  // 竖网格线取次要文字色，分主/次两档不透明度：laneLine 贴着轨道底色（明暗两套都只有 1.2:1），
+  // 竖线基本看不见；主刻度（整秒/整分档）更实、次刻度更淡，整体仍弱于关键帧菱形与对象条。
+  const gridMinor = paletteRgba('muted', 0.45);
+  const gridMajor = paletteRgba('muted', 0.8);
+  const isMajorTick = ms => Math.abs(ms / major - Math.round(ms / major)) < 1e-6;
+  // 同色竖线合成一条路径再 stroke，逐帧只为两档颜色各付一次绘制开销
+  for (let pass = 0; pass < 2; pass++) {
+    const wantMajor = pass === 1;
+    ctx.beginPath();
+    for (let i = 0; i < count; i++) {
+      const t = start + i * minor;
+      if (t < 0 || t > viewEnd + minor) continue;
+      if (isMajorTick(t) !== wantMajor) continue;
+      ctx.moveTo(X(t), 0);
+      ctx.lineTo(X(t), h);
+    }
+    ctx.strokeStyle = wantMajor ? gridMajor : gridMinor;
+    ctx.stroke();
   }
 
   const rowH = TL_TREE_ROW_H;

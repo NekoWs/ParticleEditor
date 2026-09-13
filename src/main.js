@@ -158,6 +158,8 @@ export function refreshCameraTabs() {
     el.classList.toggle('active', active === c.id);
     host.appendChild(el);
   }
+  // 摄像机增删/改名都会走到这里，顺带让工程结构树跟上（签名没变时是空操作）
+  import('./ui/object-tree.js').then((m) => { if (m.refreshObjectTree) m.refreshObjectTree(); }).catch(() => {});
 }
 
 function handleCameraTabClick(ev) {

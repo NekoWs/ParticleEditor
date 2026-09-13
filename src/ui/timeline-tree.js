@@ -4,23 +4,27 @@
 // tlTreeFlatRows() 输出与 HTML 完全一致的扁平行列表，给 canvas 读。
 
 import { t, tf, LANG } from '../core/i18n.js';
-import { hasTouch } from '../core/device.js';
+import { hasTouch, addLongPress } from '../core/device.js';
 import {
-  state, propComps, COMP_LABELS, FUNCTION_PRESETS, enabledPropsOf,
+  state, propComps, COMP_LABELS, FUNCTION_PRESETS, enabledPropsOf, setPropEnabled,
   getParticle, getFunction, getCamera, isDerivedParticle, plainParticleCache,
 } from '../core/constants.js';
 import { getTextObject } from '../core/text-objects.js';
-import { renameTextObjectDirect, showTextContextMenu } from './text-tool.js';
-import { renameAudioAssetDirect, showAudioContextMenu } from './audio-tool.js';
-import { editComponentValue, addComponentKeyframe, renameGroup, renameParticle } from '../core/edit.js';
-import { targetComponentValue, startRename } from './tree.js';
+import { renameTextObjectDirect, deleteTextObjectUI } from './text-tool.js';
+import { renameAudioAssetDirect, deleteAudioAssetUI } from './audio-tool.js';
+import {
+  editComponentValue, addComponentKeyframe, renameGroup, renameParticle,
+  removeGroupAndTracks, removePropTracks, propHasKeyframes,
+} from '../core/edit.js';
+import { targetComponentValue, startRename, showContextMenu, deleteGroup } from './tree.js';
+import { deleteFunctionObject } from '../core/generators.js';
 import { pushUndo } from '../state/undo.js';
 import { varKfValue } from '../core/easing.js';
 import { SCRIPT_FUNCTION_NAMES } from '../core/script-lang.js';
-import { modalAlert } from './ui.js';
+import { modalAlert, modalConfirm } from './ui.js';
 import { rebuildPoints } from '../core/animation.js';
 import { refreshFunctionPanel, refreshPropPanel, commitFunctionRebuild } from './panels.js';
-import { camTrackId } from '../core/cameras.js';
+import { camTrackId, unlockCamera } from '../core/cameras.js';
 import { refreshCameraTabs } from '../main.js';
 import { updateGizmo } from '../interaction/gizmo.js';
 import { getRowH } from './row-scale.js';
@@ -33,6 +37,7 @@ export function updateTLTreeRowH() {
 }
 export const tlTreeState = { expanded: new Set() };
 let tlTreeAnchor = null; // Shift 连续选择锚点（粒子 id 或组名/函数对象 key）
+let lastLongPressAt = 0; // 触屏长按刚弹出菜单的时刻（用于忽略随后可能派发的 contextmenu）
 
 let lastSig = null;
 let eventsBound = false;
@@ -290,7 +295,7 @@ function renderFlatRow(row) {
       div.appendChild(makeArrow(row.key, expanded));
       const label = el('span', 'tt-label');
       label.textContent = row.name;
-      label.title = row.name + ' · ' + t('tree.dblclickRename');
+      label.title = row.name;
       const count = el('span', 'tt-count');
       count.textContent = tf('tree.memberCount', row.members.length);
       div.appendChild(label);
@@ -304,7 +309,7 @@ function renderFlatRow(row) {
       div.appendChild(makeArrow(row.key, expanded));
       const label = el('span', 'tt-label');
       label.textContent = row.p.id;
-      label.title = isDerivedParticle(row.p) ? row.p.id : row.p.id + ' · ' + t('tree.dblclickRename');
+      label.title = row.p.id;
       div.appendChild(label);
       break;
     }
@@ -315,7 +320,7 @@ function renderFlatRow(row) {
       div.appendChild(makeArrow(row.key, expanded));
       const label = el('span', 'tt-label');
       label.textContent = row.fx.name;
-      label.title = row.fx.name + ' · ' + t('tree.dblclickRename');
+      label.title = row.fx.name;
       div.appendChild(label);
       break;
     }
@@ -336,7 +341,7 @@ function renderFlatRow(row) {
       div.appendChild(icon);
       const label = el('span', 'tt-label');
       label.textContent = row.cam.name;
-      label.title = row.cam.name + ' · ' + t('tree.dblclickRename');
+      label.title = row.cam.name;
       div.appendChild(label);
       break;
     }
@@ -350,7 +355,7 @@ function renderFlatRow(row) {
       div.appendChild(icon);
       const label = el('span', 'tt-label');
       label.textContent = row.txt.name;
-      label.title = row.txt.name + ' · ' + t('tree.dblclickRename') + '\n' + (row.txt.text || '');
+      label.title = row.txt.text ? row.txt.name + '\n' + row.txt.text : row.txt.name;
       div.appendChild(label);
       const count = el('span', 'tt-count');
       count.textContent = tf('tree.charCount', (row.txt.chars || []).length);
@@ -366,7 +371,7 @@ function renderFlatRow(row) {
       div.appendChild(icon);
       const label = el('span', 'tt-label');
       label.textContent = row.a.name;
-      label.title = row.a.name + ' · ' + t('tree.dblclickRename');
+      label.title = row.a.name;
       div.appendChild(label);
       const count = el('span', 'tt-count');
       count.textContent = tf('audioObj.rowInfo', ((row.a.durMs || 0) / 1000).toFixed(1), row.a.bpm || 0);
@@ -386,6 +391,9 @@ function renderFlatRow(row) {
       break;
     }
     case 'prop': {
+      // 右键菜单靠行上的 owner/prop 反查，不做逐行扫描
+      div.dataset.owner = row.id;
+      div.dataset.prop = row.prop;
       div.appendChild(makeArrow(row.key, expanded));
       const label = el('span', 'tt-plabel');
       // 摄像机的 rot 行语义是「围绕看向目标点公转」，标签用「旋转」；其余对象沿用「公转」
@@ -463,6 +471,8 @@ function renderFlatRow(row) {
       break;
     }
     case 'comp': {
+      div.dataset.owner = row.id;
+      div.dataset.prop = row.prop;
       div.appendChild(makeSpacer());
       const label = el('span', 'tt-clabel');
       label.textContent = COMP_LABELS[row.comp];
@@ -486,10 +496,12 @@ function renderFlatRow(row) {
       break;
     }
     case 'var': {
+      div.dataset.fxid = row.fx.id;
+      div.dataset.vname = row.name;
       div.appendChild(makeSpacer());
       const label = el('span', 'tt-vname');
       label.textContent = row.name;
-      label.title = row.name + ' · ' + t('tree.dblclickRename');
+      label.title = row.name;
       label.addEventListener('dblclick', (e) => {
         e.stopPropagation();
         startRename(label, (v) => renameVariable(row.fx, row.name, v), () => refreshTimelineTree(true));
@@ -560,6 +572,8 @@ export function drawTimelineTree() {
 
 // 结构刷新：仅在对象/展开状态/语言变化时重建 HTML，随后更新数值。
 // force=true 时无条件重建（用于行内重命名等需要恢复原始 DOM 的场景）。
+// 顺带让工程结构树跟上：绝大多数结构改动已经会调这里，树的签名比对是空操作，成本可忽略。
+let syncingObjectTree = false;
 export function refreshTimelineTree(force = false) {
   const root = document.getElementById('tl-tree');
   if (!root) return;
@@ -579,6 +593,13 @@ export function refreshTimelineTree(force = false) {
     root.scrollTop = prevScroll;
   }
   drawTimelineTree();
+  if (!syncingObjectTree) {
+    syncingObjectTree = true;
+    import('./object-tree.js')
+      .then((m) => { if (m.refreshObjectTree) m.refreshObjectTree(); })
+      .catch(() => {})
+      .finally(() => { syncingObjectTree = false; });
+  }
 }
 
 export function initTimelineTree() {
@@ -604,12 +625,39 @@ export function initTimelineTree() {
           lastTap = { t: now, x: ev.clientX, y: ev.clientY };
         }
       });
+
+      // 触屏长按行 = 右键菜单（与右侧 lane 画布同一套识别；鼠标按住左键不触发）
+      addLongPress(root, (ev) => {
+        if (ev.pointerType === 'mouse') return;
+        const rowEl = ev.target.closest && ev.target.closest('.tt-row');
+        if (!rowEl || !openRowContextMenu(rowEl, ev.clientX, ev.clientY)) return;
+        lastLongPressAt = Date.now();
+        ev.preventDefault();
+      }, { delay: 480, tolerance: 12 });
     }
   }
   refreshTimelineTree();
 }
 
 // —— 交互 ——
+
+// 选中文字对象并切到属性页编辑样式（点击行与右键「编辑样式」共用）
+function selectTextRow(txtid) {
+  const tx = getTextObject(txtid);
+  if (!tx) return;
+  state.selected.clear();
+  state.selectedGroup = null;
+  state.selectedFunction = null;
+  state.selectedCamera = null;
+  state.selectedText = txtid;
+  state.selectedAudio = null;
+  tlTreeAnchor = { kind: 'text', id: txtid };
+  syncSelectionClasses();
+  rebuildPoints();
+  refreshPropPanel();
+  // 选中文字对象即切到属性页编辑样式
+  import('./workspace.js').then(({ ensurePanelOpen }) => ensurePanelOpen('props')).catch(() => {});
+}
 
 function onTreeClick(ev) {
   const arrow = ev.target.closest('.tt-arrow');
@@ -746,20 +794,7 @@ function onTreeClick(ev) {
   if (selkind === 'text') {
     const txtid = rowEl.dataset.txtid;
     if (!txtid) return;
-    const tx = getTextObject(txtid);
-    if (!tx) return;
-    state.selected.clear();
-    state.selectedGroup = null;
-    state.selectedFunction = null;
-    state.selectedCamera = null;
-    state.selectedText = txtid;
-    state.selectedAudio = null;
-    tlTreeAnchor = { kind: 'text', id: txtid };
-    syncSelectionClasses();
-    rebuildPoints();
-    refreshPropPanel();
-    // 选中文字对象即切到属性页编辑样式
-    import('./workspace.js').then(({ ensurePanelOpen }) => ensurePanelOpen('props')).catch(() => {});
+    selectTextRow(txtid);
   }
   if (selkind === 'audio') {
     const audid = rowEl.dataset.audid;
@@ -856,23 +891,209 @@ export function syncSelectionClasses() {
   });
 }
 
-// 文字/音频行右键菜单；其余行不拦截（保持浏览器默认）
-function onTreeContextMenu(ev) {
-  const rowEl = ev.target.closest('.tt-row');
-  if (!rowEl) return;
-  if (rowEl.dataset.selkind === 'text') {
-    ev.preventDefault();
-    const txt = getTextObject(rowEl.dataset.txtid);
-    if (!txt) return;
-    showTextContextMenu(ev.clientX, ev.clientY, txt);
-    return;
+// —— 行右键菜单（桌面右键 / 触屏长按） ——
+
+// 名称变化后刷新：标签轨行 DOM + 左侧工程结构树（名称只在这两处显示）
+function refreshNameViews() {
+  refreshTimelineTree(true);
+  import('./object-tree.js').then(m => m.refreshObjectTree(true)).catch(() => {});
+}
+
+// 删除对象后刷新：先重建渲染缓冲（扁平行模型读 plainParticleCache），再刷新标签轨、工程树、
+// 属性面板与 lane 画布（总时长可能变化）
+function refreshAfterDelete() {
+  rebuildPoints();
+  refreshTimelineTree(true);
+  refreshPropPanel();
+  import('./object-tree.js').then(m => m.refreshObjectTree(true)).catch(() => {});
+  import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
+}
+
+// 删除类菜单项统一先确认（撤销由各自的删除实现或调用方推入）
+function confirmed(title, message, action) {
+  void modalConfirm(title, message).then((ok) => { if (ok) action(); });
+}
+
+// 行内重命名菜单项：与双击重命名同一条 startRename 路径
+function renameItem(label, onCommit) {
+  return {
+    label: t('common.rename'),
+    action: () => {
+      if (!label) return;
+      startRename(label, (v) => { onCommit(v); refreshNameViews(); }, () => refreshTimelineTree(true));
+    },
+  };
+}
+
+// 删除普通粒子及其轨道与组内引用（空组一并移除；派生粒子归函数对象，不在删除范围）
+function deleteParticles(ids) {
+  const idSet = new Set(ids.filter((id) => {
+    const p = getParticle(id);
+    return p && !isDerivedParticle(p);
+  }));
+  if (idSet.size === 0) return;
+  pushUndo();
+  state.particles = state.particles.filter(p => !idSet.has(p.id));
+  state.tracks = state.tracks.filter(tr => !tr.ids.some(id => idSet.has(id)));
+  for (const g in state.groups) {
+    state.groups[g] = state.groups[g].filter(id => !idSet.has(id));
+    if (state.groups[g].length === 0) removeGroupAndTracks(g);
   }
-  if (rowEl.dataset.selkind === 'audio') {
-    ev.preventDefault();
+  for (const id of idSet) state.selected.delete(id);
+  if (tlTreeAnchor && tlTreeAnchor.kind === 'particle' && idSet.has(tlTreeAnchor.id)) tlTreeAnchor = null;
+  refreshAfterDelete();
+}
+
+// 删除摄像机（连带其轨道；删的是当前锁定的才解锁回默认视角）
+function deleteCameraUI(cam) {
+  confirmed(t('common.delete'), tf('objectTree.confirmDelete', cam.name), () => {
+    pushUndo();
+    state.cameras = state.cameras.filter(c => c.id !== cam.id);
+    state.tracks = state.tracks.filter(tr => !(tr.ids && tr.ids.includes('c:' + cam.id)));
+    if (state.selectedCamera === cam.id) state.selectedCamera = null;
+    if (state.activeCamera === cam.id) unlockCamera();
+    refreshCameraTabs();
+    refreshAfterDelete();
+  });
+}
+
+// 按行类型构建菜单项；返回 null 表示该行不弹菜单（保留浏览器默认菜单）
+function buildRowMenu(rowEl) {
+  const kind = rowEl.dataset.selkind;
+  const label = rowEl.querySelector('.tt-label') || rowEl.querySelector('.tt-vname');
+
+  if (kind === 'group' && rowEl.dataset.gname) {
+    const name = rowEl.dataset.gname;
+    return [
+      renameItem(label, (v) => renameGroupUI(name, v)),
+      null,
+      {
+        label: t('tree.deleteGroup'),
+        danger: true,
+        action: () => confirmed(t('tree.deleteGroup'), tf('objectTree.confirmDelete', name), () => {
+          deleteGroup(name); // 内部推撤销并删除组内粒子与轨道
+          refreshAfterDelete();
+        }),
+      },
+    ];
+  }
+
+  if (kind === 'particle') {
+    const p = getParticle(rowEl.dataset.pid);
+    if (!p || isDerivedParticle(p)) return null; // 派生粒子的结构属于函数对象，不能改名/删除
+    return [
+      renameItem(label, (v) => renameParticleUI(p, v)),
+      null,
+      {
+        label: t('tree.deleteParticle'),
+        danger: true,
+        action: () => confirmed(t('tree.deleteParticle'), tf('objectTree.confirmDelete', p.id), () => deleteParticles([p.id])),
+      },
+    ];
+  }
+
+  if (kind === 'fx') {
+    const fx = getFunction(rowEl.dataset.fxid);
+    if (!fx) return null;
+    return [
+      renameItem(label, (v) => renameFunctionUI(fx, v)),
+      null,
+      {
+        label: t('tree.deleteFx'),
+        danger: true,
+        action: () => confirmed(t('tree.deleteFx'), tf('objectTree.confirmDelete', fx.name), () => {
+          deleteFunctionObject(fx.id); // 内部推撤销并移除其派生粒子与轨道
+          refreshAfterDelete();
+        }),
+      },
+    ];
+  }
+
+  if (kind === 'camera') {
+    const cam = getCamera(rowEl.dataset.camid);
+    if (!cam) return null;
+    return [
+      renameItem(label, (v) => renameCameraUI(cam, v)),
+      null,
+      { label: t('common.delete'), danger: true, action: () => deleteCameraUI(cam) },
+    ];
+  }
+
+  if (kind === 'text') {
+    const tx = getTextObject(rowEl.dataset.txtid);
+    if (!tx) return null;
+    return [
+      { label: t('textObj.editStyle'), action: () => selectTextRow(tx.id) },
+      renameItem(label, (v) => renameTextObjectDirect(tx, v)),
+      null,
+      { label: t('common.delete'), danger: true, action: () => { void deleteTextObjectUI(tx).then(refreshAfterDelete); } },
+    ];
+  }
+
+  if (kind === 'audio') {
     const a = state.audios.find(x => x.id === rowEl.dataset.audid);
-    if (!a) return;
-    showAudioContextMenu(ev.clientX, ev.clientY, a);
+    if (!a) return null;
+    return [
+      renameItem(label, (v) => renameAudioAssetDirect(a, v)),
+      null,
+      { label: t('common.delete'), danger: true, action: () => { void deleteAudioAssetUI(a).then(refreshAfterDelete); } },
+    ];
   }
+
+  // 属性行 / 分量行：移除该轨道（与属性面板菱形熄灭同一条路径）
+  if (rowEl.dataset.owner && rowEl.dataset.prop) {
+    const owner = rowEl.dataset.owner;
+    const prop = rowEl.dataset.prop;
+    const hasKf = propHasKeyframes(owner, prop);
+    return [
+      {
+        label: t('propPanel.removeTrackTitle'),
+        danger: hasKf,
+        action: () => {
+          const remove = () => {
+            pushUndo();
+            removePropTracks(owner, prop); // 内部重建渲染缓冲
+            setPropEnabled(owner, prop, false);
+            refreshTimelineTree(true);
+            refreshPropPanel();
+            import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
+          };
+          if (hasKf) void modalConfirm(t('propPanel.removeTrackTitle'), t('propPanel.removeTrackMsg')).then((ok) => { if (ok) remove(); });
+          else remove();
+        },
+      },
+    ];
+  }
+
+  // 变量行：重命名 / 删除（删除与行尾 × 按钮同一条路径）
+  if (rowEl.dataset.vname && rowEl.dataset.fxid) {
+    const fx = getFunction(rowEl.dataset.fxid);
+    const name = rowEl.dataset.vname;
+    if (!fx) return null;
+    return [
+      renameItem(label, (v) => renameVariable(fx, name, v)),
+      null,
+      { label: t('common.delete'), danger: true, action: () => { deleteVariable(fx.id, name); refreshNameViews(); } },
+    ];
+  }
+
+  return null;
+}
+
+// 打开行菜单（右键与触屏长按共用）；返回 false 表示该行没有菜单项
+function openRowContextMenu(rowEl, x, y) {
+  const items = buildRowMenu(rowEl);
+  if (!items) return false;
+  showContextMenu(x, y, items);
+  return true;
+}
+
+function onTreeContextMenu(ev) {
+  // 触屏长按已经弹过菜单时，忽略随后可能派发的 contextmenu，避免重复
+  if (Date.now() - lastLongPressAt < 900) return;
+  const rowEl = ev.target.closest('.tt-row');
+  if (!rowEl || !openRowContextMenu(rowEl, ev.clientX, ev.clientY)) return;
+  ev.preventDefault();
 }
 
 function onTreeChange(ev) {

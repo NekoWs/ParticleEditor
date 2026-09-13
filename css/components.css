@@ -206,6 +206,15 @@
   background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--r-sm);
   color: var(--text); font-size: var(--fs-sm);
 }
+/* 下拉列表是挂在 body 下的单例（见 ui/select.js），与 .easing-editor 同样 fixed 且同为 --z-popover。
+   两个同 z-index 的定位元素都参与根层叠上下文，谁在上面只看 DOM 顺序：单例列表在启动时就插进
+   body 了，比后建的弹层靠前，展开后会整片压在弹层下面（点不到、看着像被弹层盖住）。这里给弹层
+   打开期间的单例列表抬一档，宽度对齐弹层，配色也按弹层内的面板色。 */
+body:has(> .easing-editor) > .csel-list {
+  z-index: calc(var(--z-popover) + 1);
+  width: 216px; min-width: 0;
+  background: var(--panel-2);
+}
 
 /* ---- 函数对象面板 ---- */
 /* 面板行的排版与行高由 layout.css 定义，这里只管面板内部件的样式 */

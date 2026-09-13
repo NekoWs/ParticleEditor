@@ -37,9 +37,9 @@ const ICONS = {
 };
 
 const ACT_ICONS = {
-  max: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.4" y="2.4" width="9.2" height="9.2" rx="1"/></svg>',
-  restore: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.4" y="4.6" width="7" height="7" rx="1"/><path d="M4.6 2.4h7v7"/></svg>',
+  minimize: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.4 5.6L7 9.2l3.6-3.6"/><path d="M3.4 11.2h7.2"/></svg>',
   float: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.4" y="2.4" width="9.2" height="9.2" rx="1"/><path d="M2.4 5.4h9.2M5.4 2.4v9.2"/></svg>',
+  dock: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="2.4" y="2.4" width="9.2" height="9.2" rx="1"/><path d="M2.4 5.4h9.2"/></svg>',
   close: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M3.6 3.6l6.8 6.8M10.4 3.6l-6.8 6.8"/></svg>',
 };
 
@@ -281,20 +281,15 @@ function removeFromGroups(id) {
   delete _state.floats[id];
 }
 
-function pushGroup(section, id) {
-  removeFromGroups(id);
-  const arr = _state.open[section];
-  if (arr.length >= 2) arr.shift();
-  arr.push({ tabs: [id], active: id });
-}
-
 function insertTab(section, index, id, tabIndex) {
   const g = _state.open[section][index];
-  if (!g) { pushGroup(section, id); return; }
+  if (!g) { insertGroupAt(section, _state.open[section].length, id); return; }
   removeFromGroups(id);
   const at = Math.max(0, Math.min(tabIndex == null ? g.tabs.length : tabIndex, g.tabs.length));
   g.tabs.splice(at, 0, id);
   g.active = id;
+  _state.dock[id] = section;
+  delete _state.floats[id];
 }
 
 /* —— 渲染 —— */
@@ -360,26 +355,21 @@ function buildGroup(section, index, group, panes) {
     bar.appendChild(tab);
   }
   const activeId = group.active;
-  const closeTab = document.createElement('button');
-  closeTab.type = 'button';
-  closeTab.className = 'ws-tab-close';
-  closeTab.dataset.panel = activeId;
-  closeTab.innerHTML = ACT_ICONS.close;
-  closeTab.dataset.i18nTitle = 'common.close';
-  closeTab.title = t('common.close');
-  closeTab.addEventListener('click', () => collapsePanel(activeId));
-
   const spacer = document.createElement('span');
   spacer.className = 'ws-pane-spacer';
-  bar.append(spacer, closeTab);
-
-  const maxed = _state.maximized[section] === index;
-  bar.appendChild(buildActionBtn('max', maxed ? 'ws.restore' : 'ws.maximize', maxed ? ACT_ICONS.restore : ACT_ICONS.max, () => toggleMaximize(section, index)));
-  bar.appendChild(buildActionBtn('float', 'ws.float', ACT_ICONS.float, () => floatPanel(activeId)));
+  // 面板头按钮对「当前激活的 tab」生效：最小化 = 收回图标栏（面板本身不会被删除），浮动 = 变成独立窗口。
+  bar.append(
+    spacer,
+    buildActionBtn('min', 'ws.minimize', ACT_ICONS.minimize, () => collapsePanel(activeId)),
+    buildActionBtn('float', 'ws.float', ACT_ICONS.float, () => floatPanel(activeId)),
+  );
   bar.addEventListener('dblclick', (ev) => {
     if (ev.target.closest('button')) return;
     toggleMaximize(section, index);
   });
+
+  // 底部坞里只有一块面板时不常驻标题栏，悬停再滑出（见 workspace.css）
+  if (section === 'bottom' && group.tabs.length === 1) wrap.dataset.single = '1';
 
   wrap.appendChild(bar);
   const pane = panes[activeId];
@@ -484,15 +474,15 @@ function createFloat(id, pane) {
   const floatClose = document.createElement('button');
   floatClose.type = 'button';
   floatClose.className = 'ws-pane-btn';
-  floatClose.innerHTML = ACT_ICONS.close;
-  floatClose.dataset.i18nTitle = 'common.close';
-  floatClose.title = t('common.close');
+  floatClose.innerHTML = ACT_ICONS.minimize;
+  floatClose.dataset.i18nTitle = 'ws.minimize';
+  floatClose.title = t('ws.minimize');
   floatClose.addEventListener('click', () => collapsePanel(id));
 
   const dockBtn = document.createElement('button');
   dockBtn.className = 'ws-float-dock';
-  dockBtn.dataset.i18n = 'ws.dockBack';
-  dockBtn.textContent = t('ws.dockBack');
+  // 图标与文字分开：data-i18n 只能挂在文字 span 上，否则切语言会连图标一起清掉
+  dockBtn.innerHTML = ACT_ICONS.dock + '<span data-i18n="ws.dockBack">' + t('ws.dockBack') + '</span>';
   dockBtn.addEventListener('click', () => dockFloatBack(id));
 
   bar.append(title, dockBtn, floatClose);
@@ -601,13 +591,28 @@ function collapsePanel(id) {
 function togglePanel(id) {
   const d = _state.dock[id];
   if (d === 'float') { dockFloatBack(id); return; }
-  if (d === 'left' || d === 'right' || d === 'bottom') {
-    const hit = groupOf(d, id);
-    if (hit) removeFromGroups(id);
-    else pushGroup(d, id);
+  if (d !== 'left' && d !== 'right' && d !== 'bottom') return;
+  const hit = groupOf(d, id);
+  // 已经是该区域唯一可见的面板：再点一次图标收起；否则整个区域切到它
+  // （面板开着但藏在别的 tab 后面时，点图标是「切过去」而不是「收起来」）
+  const soleVisible = !!hit && _state.open[d].length === 1 && hit.group.tabs.length === 1;
+  if (soleVisible) {
+    removeFromGroups(id);
+    _state.maximized[d] = -1;
+  } else {
+    setSectionSingle(d, id);
   }
   refreshPanelHook(id);
   commit(true);
+}
+
+// 图标点击的默认行为：整个区域切到这一个面板。上下叠放只在拖拽落点时产生，
+// 否则点图标会悄悄把区域变成上下分隔视图。
+function setSectionSingle(section, id) {
+  removeFromGroups(id);
+  _state.dock[id] = section;
+  _state.open[section] = [{ tabs: [id], active: id }];
+  _state.maximized[section] = -1;
 }
 
 function floatPanel(id) {
@@ -667,10 +672,19 @@ function refreshPanelHook(id) {
 
 // 确保某面板在停靠区打开（已在其他槽位打开则不动）；供「选中文字对象自动切到属性页」等路径使用。
 export function ensurePanelOpen(id) {
-  if (isOpen(id)) { refreshPanelHook(id); return; }
+  if (isOpen(id)) {
+    // 已经在某个组里：把它切成该组的当前 tab，保证真的看得见
+    for (const sec of SECTIONS) {
+      const hit = groupOf(sec, id);
+      if (hit) hit.group.active = id;
+    }
+    refreshPanelHook(id);
+    commit(true);
+    return;
+  }
   const d = _state.dock[id];
   if (d === 'float') { dockFloatBack(id); return; }
-  if (d === 'left' || d === 'right' || d === 'bottom') pushGroup(d, id);
+  if (d === 'left' || d === 'right' || d === 'bottom') setSectionSingle(d, id);
   refreshPanelHook(id);
   commit(true);
 }
@@ -678,7 +692,7 @@ export function ensurePanelOpen(id) {
 function dockFloatBack(id) {
   delete _state.floats[id];
   _state.dock[id] = defaultDockFor(id);
-  pushGroup(_state.dock[id], id);
+  insertGroupAt(_state.dock[id], _state.open[_state.dock[id]].length, id);
   refreshPanelHook(id);
   commit(true);
 }
@@ -703,7 +717,7 @@ function placeZone(key, r) {
   z.style.width = r.width + 'px'; z.style.height = r.height + 'px';
 }
 function showZones(keys) { Object.keys(zones).forEach((k) => zones[k].classList.toggle('visible', keys.includes(k))); }
-function clearZones() { Object.keys(zones).forEach((k) => zones[k].classList.remove('visible', 'active')); }
+function clearZones() { Object.keys(zones).forEach((k) => zones[k].classList.remove('visible', 'active', 'replace')); }
 
 /** 命中某个组的标签条则返回该组坐标信息，用于「并入该组成为 tab」。 */
 function hitTabBar(ev) {
@@ -799,9 +813,75 @@ function updateZones(id, ev) {
   }
   const node = el(ZONE_NODE[target.zoneKey] || target.zoneKey);
   if (!node) return;
-  placeZone(target.zoneKey, rectOf(node));
+  let rect = rectOf(node);
+  let replace = false;
+  if (target.kind === 'side' || target.kind === 'bottom') {
+    // 预览必须与落点结果一致：半区插入就框半个区域，已满两块就框住将被替换的那一块
+    const info = sectionDropInfo(target.kind === 'side' ? target.side : 'bottom', ev);
+    if (info) { rect = info.rect; replace = info.replace; }
+  }
+  placeZone(target.zoneKey, rect);
   showZones([target.zoneKey]);
+  zones[target.zoneKey].classList.toggle('replace', replace);
   zones[target.zoneKey].classList.add('active');
+}
+
+/** 区域落点信息：新面板组会插到第几块之前（index），以及是插入还是替换已有的一块。 */
+function sectionDropInfo(section, ev) {
+  const area = sectionEl(section);
+  if (!area) return null;
+  const wraps = [...area.querySelectorAll(':scope > .ws-group')].filter((w) => w.style.display !== 'none');
+  const n = wraps.length;
+  const areaRect = rectOf(area);
+  const vertical = section !== 'bottom'; // 侧栏上下排、底部坞左右排
+  let index = n;
+  for (let i = 0; i < n; i++) {
+    const r = wraps[i].getBoundingClientRect();
+    if (vertical ? ev.clientY < r.top + r.height / 2 : ev.clientX < r.left + r.width / 2) { index = i; break; }
+  }
+  let rect;
+  if (n === 0) {
+    rect = areaRect;
+  } else if (n >= 2) {
+    // 已满两块：替换指针所在的那一块，预览直接框住它
+    let hit = wraps.findIndex((w) => inRect(ev.clientX, ev.clientY, rectOf(w)));
+    if (hit < 0) hit = Math.min(index, n - 1);
+    index = hit;
+    rect = rectOf(wraps[hit]);
+  } else if (vertical) {
+    const mid = areaRect.top + areaRect.height / 2;
+    rect = ev.clientY < mid
+      ? { left: areaRect.left, top: areaRect.top, width: areaRect.width, height: areaRect.height / 2 }
+      : { left: areaRect.left, top: mid, width: areaRect.width, height: areaRect.height / 2 };
+  } else {
+    const mid = areaRect.left + areaRect.width / 2;
+    rect = ev.clientX < mid
+      ? { left: areaRect.left, top: areaRect.top, width: areaRect.width / 2, height: areaRect.height }
+      : { left: mid, top: areaRect.top, width: areaRect.width / 2, height: areaRect.height };
+  }
+  return { index, replace: n >= 2, count: n, rect };
+}
+
+// 在区域第 index 块之前插入一个新组；区域最多两块，超出时替换最后一块（不静默改别人的顺序）。
+function insertGroupAt(section, index, id) {
+  removeFromGroups(id);
+  delete _state.floats[id];
+  _state.dock[id] = section;
+  const arr = _state.open[section];
+  if (arr.length >= 2) {
+    const at = Math.max(0, Math.min(index, arr.length - 1));
+    arr[at] = { tabs: [id], active: id };
+    return;
+  }
+  arr.splice(Math.max(0, Math.min(index, arr.length)), 0, { tabs: [id], active: id });
+  _state.maximized[section] = -1;
+}
+
+// 按落点把面板落到侧栏/底部坞：半区插入或替换，与 sectionDropInfo 的预览一一对应。
+function dropGroupInto(section, ev, id) {
+  const info = sectionDropInfo(section, ev);
+  const index = info ? info.index : _state.open[section].length;
+  insertGroupAt(section, index, id);
 }
 
 function insertionIndex(id, strip, half, clientY) {
@@ -851,10 +931,11 @@ function applyDrop(id, target, ev, tabHit) {
     movePanelIcon(id, target.strip, target.half, insertionIndex(id, target.strip, target.half, ev.clientY));
     // 图标换到另一个半区后归属必须跟着走，否则重载时会被 normalize 按半区改回底部坞。
     const section = target.half === 'bottom' ? 'bottom' : target.strip;
-    _state.dock[id] = section;
-    if (!groupOf(section, id)) {
+    if (groupOf(section, id)) {
+      _state.dock[id] = section;
       delete _state.floats[id];
-      pushGroup(section, id);
+    } else {
+      insertGroupAt(section, _state.open[section].length, id);
     }
     refreshPanelHook(id);
     commit(true);
@@ -863,18 +944,10 @@ function applyDrop(id, target, ev, tabHit) {
 
   if (target.kind === 'side') {
     if (bottomOnly) return;
-    _state.dock[id] = target.side;
-    if (!groupOf(target.side, id)) {
-      delete _state.floats[id];
-      pushGroup(target.side, id);
-    }
+    dropGroupInto(target.side, ev, id);
     movePanelIcon(id, target.side, 'top', _state.strips[target.side].top.length);
   } else if (target.kind === 'bottom') {
-    _state.dock[id] = 'bottom';
-    if (!groupOf('bottom', id)) {
-      delete _state.floats[id];
-      pushGroup('bottom', id);
-    }
+    dropGroupInto('bottom', ev, id);
     // 图标跟随：按落点在底部坞的左/右半，移到左栏或右栏的下半区。
     const bb = rectOf(el('dock-bottom'));
     const strip = (ev.clientX < bb.left + bb.width / 2) ? 'left' : 'right';

@@ -170,6 +170,7 @@ body.ws-dragging .ws-icon { cursor: grabbing; }
   touch-action: none;
   user-select: none;
   overflow: hidden;
+  transition: height var(--dur-3) var(--ease), background var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease);
 }
 .ws-pane-head { }
 body.ws-dragging .ws-pane-head { cursor: grabbing; }
@@ -208,13 +209,19 @@ body.ws-dragging .ws-pane-head { cursor: grabbing; }
   background: none;
   color: var(--muted);
   cursor: pointer;
-  transition: background var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+  transition: background var(--dur-2) var(--ease), color var(--dur-2) var(--ease), opacity var(--dur-2) var(--ease);
 }
 .ws-tab-close svg, .ws-pane-btn svg { width: 14px; height: 14px; pointer-events: none; }
 .ws-tab-close:hover { background: var(--danger-soft); color: var(--danger); }
 .ws-pane-btn:hover { background: var(--hover); color: var(--text); }
 .ws-pane-btn + .ws-pane-btn, .ws-tab-close + .ws-pane-btn { margin-left: var(--sp-1); }
 .ws-pane-spacer { flex: 1 1 auto; min-width: var(--sp-2); }
+
+/* 面板头按钮默认收起，指针移到这块面板上才渐显（触屏没有 hover，见文件末尾的常显覆盖） */
+.ws-pane-btn { opacity: 0; pointer-events: none; }
+.ws-group:hover > .ws-tabs .ws-pane-btn,
+.ws-group:focus-within > .ws-tabs .ws-pane-btn,
+.ws-float:hover .ws-float-titlebar .ws-pane-btn { opacity: 1; pointer-events: auto; }
 
 /* 拖入标签条时的插入候选位 */
 .ws-tab-insert {
@@ -246,13 +253,38 @@ body.ws-dragging .ws-pane-head { cursor: grabbing; }
 .ws-group > #pane-timeline.tab-pane .tl-body,
 .ws-float-body > #pane-timeline.tab-pane .tl-body { margin-top: 0; }
 
-/* 停靠位差异：底部坞的标签条更暗更紧凑，图标栏与侧栏的标签条用悬停面配色 */
+/* 时间轴被拖进侧栏后宽度有限：左轨可压缩、lane 保底宽度，整体横向滚动而不是把内容挤没 */
+.side-area #pane-timeline .tl-body { overflow-x: auto; }
+.side-area #pane-timeline .tl-tree { flex: 0 1 var(--tl-tree-w, 320px); min-width: 92px; }
+.side-area #pane-timeline .tl-main { flex: 1 1 auto; min-width: 180px; }
+
+/* 停靠位差异：底部坞的标签条更紧凑，配色与侧栏统一 */
 .dock-bottom .ws-tabs {
   height: 30px;
-  background: var(--bg);
+  background: var(--panel-2);
 }
 .dock-bottom .ws-tab { font-size: var(--fs-xs); max-width: 160px; padding: 0 var(--sp-4); }
 .dock-bottom .ws-tab.active { background: var(--panel); }
+/* 底部坞里只有一块面板时不常驻标题栏：收成一道细条，指针移到这块面板上再滑出 */
+.dock-bottom .ws-group[data-single="1"] > .ws-tabs {
+  height: 5px;
+  padding: 0;
+  overflow: hidden;
+  border-bottom-color: transparent;
+}
+/* 收起时把标签内容藏干净，否则 5px 高度会露出半截文字 */
+.dock-bottom .ws-group[data-single="1"] > .ws-tabs > * {
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease);
+}
+.dock-bottom .ws-group[data-single="1"]:hover > .ws-tabs,
+.dock-bottom .ws-group[data-single="1"]:focus-within > .ws-tabs {
+  height: var(--h-pane-head);
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-bottom-color: var(--border);
+}
+.dock-bottom .ws-group[data-single="1"]:hover > .ws-tabs > *,
+.dock-bottom .ws-group[data-single="1"]:focus-within > .ws-tabs > * { opacity: 1; }
 
 /* —— 分隔条 —— */
 
@@ -280,6 +312,8 @@ body.ws-dragging .ws-pane-head { cursor: grabbing; }
 }
 .ws-drop-zone.visible { opacity: 1; border-color: var(--accent); }
 .ws-drop-zone.active { background: var(--accent-selected); }
+/* 区域已满两块时落点会替换掉指针所在的那一块，用橙色区分「替换」而不是「插入」 */
+.ws-drop-zone.replace { background: var(--orange-soft); border-color: var(--orange); }
 
 /* —— 浮动窗口 —— */
 
@@ -321,6 +355,9 @@ body.ws-dragging .ws-pane-head { cursor: grabbing; }
 }
 .ws-float-dock {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
   height: var(--h-btn-xs);
   padding: 0 var(--sp-4);
   border: 1px solid var(--border);
@@ -331,6 +368,7 @@ body.ws-dragging .ws-pane-head { cursor: grabbing; }
   font-size: var(--fs-xs);
   cursor: pointer;
 }
+.ws-float-dock svg { width: 13px; height: 13px; pointer-events: none; }
 .ws-float-dock:hover { border-color: var(--accent); color: var(--accent); }
 .ws-float-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 
@@ -416,5 +454,7 @@ body.ws-dragging .ws-pane-head { cursor: grabbing; }
   .ws-tab { font-size: var(--fs-md); }
   .ws-tab-close, .ws-pane-btn { width: 28px; height: 28px; }
   .ws-tab-close svg, .ws-pane-btn svg { width: 16px; height: 16px; }
+  /* 触屏没有 hover，面板头按钮常显 */
+  .ws-pane-btn { opacity: 1; pointer-events: auto; }
   .ws-float-titlebar { height: 40px; }
 }

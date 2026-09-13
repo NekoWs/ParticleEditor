@@ -90,15 +90,24 @@ export function closePresetWindow() {
   if (w.controls) w.controls.dispose();
   closeColorPicker();
   closeAngleDial();
-  if (w.renderer) {
-    try { w.renderer.dispose(); } catch (e) { /* 忽略 */ }
-    try { w.renderer.forceContextLoss(); } catch (e) { /* 忽略 */ }
-  }
-  if (w.mesh) {
-    w.scene.remove(w.mesh);
-    if (w.geo) w.geo.dispose();
-  }
-  w.overlay.remove();
+  w.overlay.classList.add('closing');
+  // 先播关闭动画再释放渲染器：画布停在最后一帧，淡出期间不会黑；动画事件为主、定时器兜底
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    if (w.renderer) {
+      try { w.renderer.dispose(); } catch (e) { /* 忽略 */ }
+      try { w.renderer.forceContextLoss(); } catch (e) { /* 忽略 */ }
+    }
+    if (w.mesh) {
+      w.scene.remove(w.mesh);
+      if (w.geo) w.geo.dispose();
+    }
+    w.overlay.remove();
+  };
+  w.overlay.addEventListener('animationend', (ev) => { if (ev.animationName === 'modalFadeOut') finish(); });
+  setTimeout(finish, 300);
 }
 
 export function openPresetWindow(fxId, presetId) {

@@ -3,7 +3,7 @@
 
 
 import { t } from '../core/i18n.js';
-import { palette } from '../core/palette.js';
+import { palette, paletteRgba } from '../core/palette.js';
 import { localizeScriptError } from '../core/script-error-i18n.js';
 import { state, getFunction } from '../core/constants.js';
 import { modalAlert, rgbToHex, hexToRgb } from './ui.js';
@@ -53,13 +53,17 @@ export function drawTimeline() {
   const minor = major / 5;
   const start = Math.max(0, Math.floor(timelineViewStart / minor) * minor);
   const count = Math.ceil((viewEnd - start) / minor) + 1;
+  // 刻度线配色与 lane 网格一致：borderSoft 压在 panel2 上只有约 1.03:1，与底色几乎同色；
+  // 改用次要文字色的两档不透明度，主刻度更长也更实、次刻度更淡。
+  const tickMinor = paletteRgba('muted', 0.45);
+  const tickMajor = paletteRgba('muted', 0.8);
   ctx.fillStyle = palette('muted'); ctx.font = '10px sans-serif'; ctx.textBaseline = 'top';
   for (let i = 0; i < count; i++) {
     const t = start + i * minor;
     if (t < 0 || t > viewEnd + minor) continue;
     const x = (t - timelineViewStart) * pxPerMs;
     const isMajor = Math.abs(t / major - Math.round(t / major)) < 1e-6;
-    ctx.strokeStyle = palette('borderSoft');
+    ctx.strokeStyle = isMajor ? tickMajor : tickMinor;
     ctx.beginPath();
     ctx.moveTo(x, h / 2 - (isMajor ? 8 : 4));
     ctx.lineTo(x, h / 2 + (isMajor ? 8 : 4));

@@ -49,7 +49,17 @@ export function closeUIModal() {
   uiModalOverlay = null;
   ov.classList.add('closing');
   uiModalClosePromise = new Promise((res) => {
-    setTimeout(() => { ov.remove(); res(); }, 230); // 迟于动画时长（0.18s/0.16s）再移除
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      ov.remove();
+      res();
+    };
+    // 等遮罩自己的淡出动画结束（卡片与 ::before 的 animationend 会一起冒泡上来，按动画名过滤），
+    // 只靠定时器时主线程被渲染占满可能一帧都没画就移除，表现为「偶发没有关闭动画」。
+    ov.addEventListener('animationend', (ev) => { if (ev.animationName === 'modalFadeOut') finish(); });
+    setTimeout(finish, 300); // 兜底：动画被禁用/未触发时也要移除
   });
   return uiModalClosePromise;
 }
@@ -62,6 +72,8 @@ export async function buildModal(opts) {
   const cancelValue = opts.cancelValue == null ? null : opts.cancelValue;
   void closeUIModal();          // 触发旧弹窗关闭动画
   await uiModalClosePromise; // 等旧弹窗动画结束再显示新弹窗（避免重叠）
+  // 同一 tick 里连开两个弹窗时，两者等的是同一个 promise，先插入的那个遮罩没人回收，这里补一次
+  if (uiModalOverlay) await closeUIModal();
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'ui-modal-overlay';

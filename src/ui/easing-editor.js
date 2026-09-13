@@ -40,10 +40,18 @@ export function makeEasingBtn(easing, applyFn) {
 
 export let easingEditor = null;
 
-export function openEasingEditor(easing, applyFn, anchor) {
+// Esc 关弹层：捕获阶段先处理，免得键盘事件落到画布/选区的全局快捷键上
+function onEasingEsc(e) {
+  if (e.key !== 'Escape') return;
+  e.stopPropagation();
   closeEasingEditor();
-  // 立即清掉仍在播放收起动画的旧弹窗，避免与新弹窗重叠
-  document.querySelectorAll('#easing-editor.closing').forEach(e => e.remove());
+  refreshFunctionPanel();
+}
+
+export function openEasingEditor(easing, applyFn, anchor) {
+  // 收起动画期间还留在 DOM 里的旧弹窗一并清掉，避免与新弹窗重叠
+  document.querySelectorAll('#easing-editor').forEach(e => e.remove());
+  closeEasingEditor();
   const isNone = easing === EASING_NONE;
   const bezier = easingToBezier(easing) || [0, 0, 0, 0];
   easingEditor = { bezier, apply: applyFn, anchor, dragging: -1, inputs: {}, none: isNone, inputsEl: null };
@@ -125,8 +133,8 @@ export function openEasingEditor(easing, applyFn, anchor) {
     refreshFunctionPanel();
   };
   pop.appendChild(presetSel);
+  document.body.appendChild(pop); // 先入 body：下拉列表是 body 下的单例，晚插入才排在同一层级的后面
   customSelect(presetSel);
-  document.body.appendChild(pop);
   const r = anchor.getBoundingClientRect();
   pop.style.left = Math.min(r.left, window.innerWidth - 236) + 'px';
   const popH = pop.offsetHeight || 260;
@@ -138,7 +146,10 @@ export function openEasingEditor(easing, applyFn, anchor) {
   canvas.addEventListener('pointermove', onEasingPointerMove);
   canvas.addEventListener('pointerup', () => { if (easingEditor) { easingEditor.dragging = -1; refreshFunctionPanel(); } });
   canvas.addEventListener('pointercancel', () => { if (easingEditor) easingEditor.dragging = -1; });
-  setTimeout(() => document.addEventListener('pointerdown', onEasingDocPointerDown), 0);
+  setTimeout(() => {
+    document.addEventListener('pointerdown', onEasingDocPointerDown);
+    window.addEventListener('keydown', onEasingEsc, true);
+  }, 0);
 }
 
 export function syncEasingInputs() {
@@ -156,6 +167,9 @@ export function onEasingDocPointerDown(e) {
 export function closeEasingEditor() {
   easingEditor = null;
   document.removeEventListener('pointerdown', onEasingDocPointerDown);
+  window.removeEventListener('keydown', onEasingEsc, true);
+  const list = document.querySelector('.csel-list'); // 下拉单例是 body 下的独立节点，弹层走了别让它留在屏幕上
+  if (list && list.style.display !== 'none') list.style.display = 'none';
   const pop = document.getElementById('easing-editor');
   if (!pop || pop.classList.contains('closing')) return;
   pop.classList.add('closing');

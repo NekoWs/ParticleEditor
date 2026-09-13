@@ -531,6 +531,34 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 }
 #pane-props .row.chk span { color: var(--muted); font-size: var(--row-fs); }
 
+/* 三分量行压成一行：菱形 + 标签居左、控件靠右。
+   .prow 的基础样式在 text-tool.css（标签独占一行），这里用 #prop-panel 提权改成单行 */
+#prop-panel .prow {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: var(--row-h);
+  margin: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--border-soft);
+}
+#prop-panel .prow:last-child { border-bottom: none; }
+/* 标签组：正常宽度下不参与压缩，空间真不够时才让标签省略号 */
+#prop-panel .prow-head { flex: 0 1 auto; min-width: 0; min-height: 0; }
+#prop-panel .prow-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 控件组：可收窄，窄面板下三个数字框仍留在同一行、不撑破面板 */
+#prop-panel .prow .vec3 { flex: 0 1 auto; min-width: 0; max-width: 100%; margin-left: auto; padding-left: 0; }
+#prop-panel .prow .vec3-seg { min-width: 0; }
+#prop-panel .prow .vec3-seg input { flex: 1 1 auto; min-width: 2.4ch; }
+#prop-panel .prow-color { flex: 1 1 auto; min-width: 0; margin-left: auto; padding-left: 0; }
+
 /* ============================ 贴图编辑器 ============================ */
 
 .tex-editor {
@@ -916,14 +944,23 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   display: flex;
   align-items: center;
   justify-content: center;
-  /* 用不透明度压暗遮罩，避免依赖 color-mix 的支持度 */
-  background: var(--bg);
-  opacity: 0.82;
   outline: none;
-  backdrop-filter: blur(3px);
-  animation: modalFadeIn var(--dur-2) var(--ease);
+  /* 压暗与虚化都交给伪元素：遮罩自己淡入淡出时，不会连带把弹窗卡片也变半透明 */
+  background: none;
 }
-.ui-modal-overlay.closing { animation: modalFadeOut var(--dur-2) var(--ease) forwards; }
+/* 压暗层：z-index 取负，只盖在页面之上、弹窗卡片之下（overlay 已是层叠上下文） */
+.ui-modal-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(3px); /* 3px：纯虚化半径，无对应令牌 */
+  animation: modalFadeIn var(--dur-2) var(--ease) both;
+}
+.ui-modal-overlay.closing::before { animation: modalFadeOut var(--dur-3) var(--ease) both; }
+/* 淡出期间不再吞掉点击；ui.js 在动画结束后才移除节点，这段时间可以直接操作后面的界面 */
+.ui-modal-overlay.closing { pointer-events: none; }
 .ui-modal {
   display: flex;
   flex-direction: column;
@@ -931,15 +968,15 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   width: 400px;
   max-width: 90vw;
   padding: var(--sp-6) var(--sp-7) var(--sp-5);
-  /* 遮罩用整体不透明度压暗，弹窗本体恢复不透明 */
-  opacity: 1;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-lg);
-  animation: modalPopIn var(--dur-3) var(--ease);
+  /* both：插入当帧就停在起始态，不会先闪一帧全不透明的弹窗 */
+  animation: modalPopIn var(--dur-3) var(--ease) both;
 }
-.ui-modal-overlay.closing .ui-modal { animation: modalPopOut var(--dur-2) var(--ease) forwards; }
+/* 收起与展开同用 --dur-3，与 ui.js 里 230ms 的移除延时对齐，收尾不留空档 */
+.ui-modal-overlay.closing .ui-modal { animation: modalPopOut var(--dur-3) var(--ease) both; }
 .ui-modal-title {
   padding-bottom: var(--sp-4);
   border-bottom: 1px solid var(--border-soft);

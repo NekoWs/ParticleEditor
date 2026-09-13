@@ -106,30 +106,51 @@ function draggableIds(ids, textIds) {
   return out;
 }
 
-// 结构签名：对象集合 / 名称 / 展开状态 / 语言变化才重建 DOM
+// 结构签名：树里所有参与渲染的数据都要进签名（对象集合、名称、计数、行右侧信息、展开状态、语言），
+// refreshObjectTree 的非强制调用靠它决定是否重建 DOM —— 漏掉哪一项，那一项的变化就不会反映到界面上。
+// 名字同时进哈希与长度，避免带分隔符的名字把 parts 拼出同一串。
 function structureSig(loose) {
-  const parts = ['L:' + LANG, 'P:' + loose.length];
-  let lh = loose.length;
-  for (const p of loose) lh = hashStr(p.id, lh);
-  parts.push('LH:' + lh);
-  for (const name of Object.keys(state.groups)) {
-    const members = state.groups[name] || [];
+  const parts = ['L:' + LANG];
+
+  // 独立粒子：数量 + id 列表（行文本、行顺序都由它决定）
+  let ph = loose.length;
+  for (const p of loose) ph = hashStr(p.id, ph);
+  parts.push('P:' + loose.length + ':' + ph);
+  parts.push('PE:' + (isExpanded(ROOT_PARTICLES) ? 1 : 0));
+
+  // 组：名字 + 成员数 + 展开状态；展开时成员 id 也参与（成员行按 id 渲染）
+  for (const [name, members] of Object.entries(state.groups)) {
+    const open = isExpanded('g:' + name);
     let h = members.length;
-    if (isExpanded('g:' + name)) for (const id of members) h = hashStr(id, h);
-    parts.push('G:' + name + ':' + h);
+    if (open) for (const id of members) h = hashStr(id, h);
+    parts.push('G:' + hashStr(name, 0) + ':' + name.length + ':' + h + ':' + (open ? 1 : 0));
   }
+
+  // 函数对象：id + 名 + 变量数
   for (const fx of state.functions) {
-    parts.push('F:' + fx.id + ':' + hashStr((fx.name || '') + '|' + Object.keys(fx.vars || {}).length, 0));
+    parts.push('F:' + fx.id + ':' + hashStr(fx.name || '', 0) + ':' + Object.keys(fx.vars || {}).length);
   }
+
+  // 文字对象：id + 名 + 字符数；文本内容进行 title，也参与
   for (const tx of state.texts) {
-    parts.push('T:' + tx.id + ':' + hashStr((tx.name || '') + '|' + (tx.text || '') + '|' + (tx.chars || []).length, 0));
+    parts.push('T:' + tx.id + ':' + hashStr((tx.name || '') + '|' + (tx.text || ''), 0) + ':' + (tx.chars || []).length);
   }
+  // 文字对象容器：为空时整行不渲染，所以数量与展开状态都要进签名
+  parts.push('TC:' + state.texts.length + ':' + (isExpanded(ROOT_TEXTS) ? 1 : 0));
+
+  // 音频资产：id + 名 + 时长 + BPM（后两者是行右侧信息）
   for (const a of state.audios) {
-    parts.push('A:' + a.id + ':' + hashStr((a.name || '') + '|' + (a.durMs || 0) + '|' + (a.bpm || 0), 0));
+    parts.push('A:' + a.id + ':' + hashStr(a.name || '', 0) + ':' + Math.round(a.durMs || 0) + ':' + Math.round(a.bpm || 0));
   }
+  parts.push('AC:' + state.audios.length);
+
+  // 摄像机：id + 名 + FOV（FOV 是行右侧信息）
   for (const cam of state.cameras) {
-    parts.push('C:' + cam.id + ':' + hashStr((cam.name || '') + '|' + Math.round(cam.fov || 0), 0));
+    parts.push('C:' + cam.id + ':' + hashStr(cam.name || '', 0) + ':' + Math.round(cam.fov || 0));
   }
+  parts.push('CC:' + state.cameras.length);
+
+  // 展开状态：组与容器的展开键在 expandedParticles，粒子属性展开键在 expandedProps
   parts.push('E:' + [...state.expandedParticles].sort().join('|'));
   parts.push('EP:' + [...state.expandedProps].sort().join('|'));
   return parts.join(';');
@@ -151,6 +172,7 @@ function buildRows() {
     || state.functions.length > 0 || state.texts.length > 0
     || state.audios.length > 0 || state.cameras.length > 0;
 
+  // 「粒子」是拖拽移出组的落点，任何情况下都保留
   rows.push({ kind: 'container', key: ROOT_PARTICLES, depth: 0, name: t('objectTree.root.particles'), count: loose.length });
   if (isExpanded(ROOT_PARTICLES)) {
     for (const p of loose) pushParticleRow(rows, p, 1, textIds);
@@ -173,13 +195,16 @@ function buildRows() {
     });
   }
 
-  rows.push({ kind: 'container', key: ROOT_TEXTS, depth: 0, name: t('objectTree.root.texts'), count: state.texts.length });
-  if (isExpanded(ROOT_TEXTS)) {
-    for (const tx of state.texts) {
-      rows.push({
-        kind: 'text', key: 't:' + tx.id, id: tx.id, depth: 1, name: tx.name,
-        charCount: (tx.chars || []).length,
-      });
+  // 文字对象容器：没有文字对象时不占行（无对象可展开，也不参与拖拽）
+  if (state.texts.length > 0) {
+    rows.push({ kind: 'container', key: ROOT_TEXTS, depth: 0, name: t('objectTree.root.texts'), count: state.texts.length });
+    if (isExpanded(ROOT_TEXTS)) {
+      for (const tx of state.texts) {
+        rows.push({
+          kind: 'text', key: 't:' + tx.id, id: tx.id, depth: 1, name: tx.name,
+          charCount: (tx.chars || []).length,
+        });
+      }
     }
   }
 
@@ -258,6 +283,7 @@ function renderRow(row) {
   switch (row.kind) {
     case 'container': {
       div.dataset.selkind = 'container';
+      div.classList.add('ot-container');
       if (row.key === ROOT_PARTICLES) div.dataset.dropRoot = '1';
       div.appendChild(makeArrow(row.key, open));
       div.appendChild(makeDot(row.key === ROOT_PARTICLES ? 'particle' : 'text'));
@@ -271,7 +297,7 @@ function renderRow(row) {
       if (state.selectedGroup === row.name) div.classList.add('selected');
       div.appendChild(makeArrow(row.key, open));
       div.appendChild(makeDot('group'));
-      div.appendChild(makeLabel(row.name, 'ot-label', row.name + ' · ' + t('tree.dblclickRename')));
+      div.appendChild(makeLabel(row.name, 'ot-label', row.name));
       div.appendChild(makeCount(tf('tree.memberCount', row.count)));
       break;
     }
@@ -283,8 +309,7 @@ function renderRow(row) {
       if (row.locked) div.dataset.locked = '1';
       div.appendChild(el('span', 'ot-arrow ot-arrow-spacer'));
       div.appendChild(makeDot('particle'));
-      div.appendChild(makeLabel(row.name, 'ot-label',
-        row.derived ? row.name : row.name + ' · ' + t('tree.dblclickRename')));
+      div.appendChild(makeLabel(row.name, 'ot-label', row.name));
       break;
     }
     case 'fx': {
@@ -293,7 +318,7 @@ function renderRow(row) {
       if (state.selectedFunction === row.id) div.classList.add('selected');
       div.appendChild(el('span', 'ot-arrow ot-arrow-spacer'));
       div.appendChild(makeDot('fx'));
-      div.appendChild(makeLabel(row.name, 'ot-label', row.name + ' · ' + t('tree.dblclickRename')));
+      div.appendChild(makeLabel(row.name, 'ot-label', row.name));
       div.appendChild(makeCount(tf('objectTree.varCount', row.varCount)));
       break;
     }
@@ -306,8 +331,9 @@ function renderRow(row) {
       div.appendChild(el('span', 'ot-arrow ot-arrow-spacer'));
       div.appendChild(makeDot('text'));
       const tx = getTextObject(row.id);
+      // 名字会被省略号截断，文本内容按多行附在后面
       div.appendChild(makeLabel(row.name, 'ot-label',
-        row.name + ' · ' + t('tree.dblclickRename') + ((tx && tx.text) ? '\n' + tx.text : '')));
+        (tx && tx.text) ? row.name + '\n' + tx.text : row.name));
       div.appendChild(makeCount(tf('tree.charCount', row.charCount)));
       break;
     }
@@ -317,7 +343,7 @@ function renderRow(row) {
       if (state.selectedAudio === row.id) div.classList.add('selected');
       div.appendChild(el('span', 'ot-arrow ot-arrow-spacer'));
       div.appendChild(makeDot('audio'));
-      div.appendChild(makeLabel(row.name, 'ot-label', row.name + ' · ' + t('tree.dblclickRename')));
+      div.appendChild(makeLabel(row.name, 'ot-label', row.name));
       div.appendChild(makeCount(row.info));
       break;
     }
@@ -327,7 +353,7 @@ function renderRow(row) {
       if (state.selectedCamera === row.id) div.classList.add('selected');
       div.appendChild(el('span', 'ot-arrow ot-arrow-spacer'));
       div.appendChild(makeDot('camera'));
-      div.appendChild(makeLabel(row.name, 'ot-label', row.name + ' · ' + t('tree.dblclickRename')));
+      div.appendChild(makeLabel(row.name, 'ot-label', row.name));
       div.appendChild(makeCount(row.info));
       break;
     }
@@ -347,6 +373,7 @@ export function refreshObjectTree(force = false) {
   lastSig = sig;
   const prevScroll = root.scrollTop || 0;
   root.innerHTML = '';
+  // 空状态：工程里一个对象都没有时给提示，而不是孤零零留一行「粒子 0」（根容器此时也没有可拖的内容）
   if (!hasAny) {
     const hint = el('div', 'ot-empty');
     hint.textContent = t('objectTree.empty');
@@ -753,13 +780,21 @@ function audioMenu(x, y, a) {
   ]);
 }
 
+// 删除组：deleteGroup 只改数据（含 rebuildPoints），界面刷新由这里补
+function deleteGroupFromTree(name) {
+  deleteGroup(name);
+  refreshObjectTree(true);
+  refreshTimelineTree();
+  refreshPropPanel();
+}
+
 function groupMenu(x, y, name) {
   const members = (state.groups[name] || []).slice();
   showContextMenu(x, y, [
     { label: t('common.rename'), action: () => startRenameByKey('g:' + name) },
     { label: t('objectTree.selectMembers'), action: () => selectMembers(name, members) },
     null,
-    { label: t('tree.deleteGroup'), danger: true, action: () => confirmed(t('tree.deleteGroup'), tf('objectTree.confirmDelete', name), () => deleteGroup(name)) },
+    { label: t('tree.deleteGroup'), danger: true, action: () => confirmed(t('tree.deleteGroup'), tf('objectTree.confirmDelete', name), () => deleteGroupFromTree(name)) },
   ]);
 }
 
@@ -812,12 +847,20 @@ function deleteParticles(ids) {
   refreshPropPanel();
 }
 
+// 删除函数对象：deleteFunctionObject 只改数据（含 rebuildPoints），界面刷新由这里补
+function deleteFunctionFromTree(fxid) {
+  deleteFunctionObject(fxid);
+  refreshObjectTree(true);
+  refreshTimelineTree();
+  refreshPropPanel();
+}
+
 function fxMenu(x, y, fxid) {
   if (!getFunction(fxid)) return;
   showContextMenu(x, y, [
     { label: t('common.rename'), action: () => startRenameByKey('f:' + fxid) },
     null,
-    { label: t('tree.deleteFx'), danger: true, action: () => confirmed(t('tree.deleteFx'), tf('objectTree.confirmDelete', (getFunction(fxid) || {}).name || fxid), () => deleteFunctionObject(fxid)) },
+    { label: t('tree.deleteFx'), danger: true, action: () => confirmed(t('tree.deleteFx'), tf('objectTree.confirmDelete', (getFunction(fxid) || {}).name || fxid), () => deleteFunctionFromTree(fxid)) },
   ]);
 }
 
