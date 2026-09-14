@@ -287,6 +287,10 @@ function finishImport(ids, cols, rows) {
   state.selectedGroup = groupName;
   state.selectedFunction = null;
   state.selectedCamera = null; // 导入后选中新组，取消摄像机选中
+  // v18（D2a）：导入产物同时登记成一个点云物体
+  void import('./object-actions.js')
+    .then(m => m.registerPointCloud(ids, { name: `${cols}x${rows}` }))
+    .catch(() => {});
   rebuildPoints();
   refreshTimelineTree();
   refreshAllPanelsLight();

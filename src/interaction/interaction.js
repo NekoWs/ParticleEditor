@@ -1324,10 +1324,15 @@ renderer.domElement.addEventListener('pointerup', (ev) => {
       pushUndo();
       const startIndex = state.particles.length;
       for (const pos of positions) addParticle({ pos });
-      autoGroup(state.particles.slice(startIndex).map(p => p.id));
+      const ids = state.particles.slice(startIndex).map(p => p.id);
+      autoGroup(ids);
+      // v18（D2a）：同一批粒子同时登记成一个点云物体，方便命名/变换/导出
+      void import('../ui/object-actions.js').then(m => m.registerPointCloud(ids));
     }
   } else if (drag.mode === 'freehand') {
-    autoGroup(state.particles.slice(drag.startIndex).map(p => p.id));
+    const ids = state.particles.slice(drag.startIndex).map(p => p.id);
+    autoGroup(ids);
+    void import('../ui/object-actions.js').then(m => m.registerPointCloud(ids));
   }
   drag = null;
   controls.enabled = true;

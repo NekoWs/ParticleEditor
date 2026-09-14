@@ -9,6 +9,7 @@
 import { getObjectType } from './object-registry.js';
 import { buildPrimitiveGeometry } from './geometry-primitives.js';
 import { sampleGeometry, insideTestFor, MAX_SAMPLE_POINTS } from './sampling.js';
+import { getParticle } from './constants.js';
 
 // 每个物体的求值结果：{ geometry, sample, meshError, truncated }
 const cache = new Map();
@@ -33,6 +34,28 @@ export function evalObject(obj, opts = {}) {
   if (!obj) return null;
   const desc = getObjectType(obj.type);
   if (!desc) return null;
+
+  // 点云物体：它自己带着点（params.ids 指向的粒子），不需要几何与采样。
+  // 迁移期的过渡形态，见 object-types.js 的 points 类型注释。
+  if (obj.type === 'points') {
+    const key = obj.id + '@' + paramFingerprint(obj);
+    const hitP = cache.get(obj.id);
+    if (hitP && hitP.key === key) return hitP.value;
+    const ids = Array.isArray(obj.params.ids) ? obj.params.ids : [];
+    const pts = [];
+    for (const id of ids) {
+      const p = getParticle(id);
+      if (p) pts.push(p.pos[0], p.pos[1], p.pos[2]);
+    }
+    const value = {
+      geometry: null,
+      sample: { positions: Float32Array.from(pts), count: pts.length / 3, method: 'points', exact: true, truncated: false },
+      meshError: null, truncated: false, exact: true,
+    };
+    cache.set(obj.id, { key, value });
+    return value;
+  }
+
   if (desc.outputs !== 'geometry') return null;
 
   const key = obj.id + '@' + paramFingerprint(obj);
@@ -87,8 +110,9 @@ export function objectStats(obj, opts = {}) {
   if (!ev.sample) return { kind: 'error', error: '没有几何' };
   return {
     kind: 'ok',
-    triangles: ev.geometry.triangleCount,
-    vertices: ev.geometry.vertexCount,
+    // 点云物体没有几何（它自己就是点），三角形/顶点数给 0 而不是崩
+    triangles: ev.geometry ? ev.geometry.triangleCount : 0,
+    vertices: ev.geometry ? ev.geometry.vertexCount : 0,
     particles: ev.sample.count,
     truncated: ev.truncated,
     exact: ev.exact,

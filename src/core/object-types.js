@@ -46,8 +46,12 @@ export function registerBuiltinTypes() {
     id: 'points',
     label: 'obj.type.points',
     outputs: 'points',
-    samplers: ['vertex'],
-    defaultParams: () => ({ points: [] }),
+    // 点云物体自己就带着点，不需要采样
+    samplers: [],
+    // params.ids = 它管着哪些粒子（绘制工具/图片导入的直接产物）。
+    // 这是 v18 迁移期的过渡形态：粒子目前仍是一等对象，物体负责把一批粒子聚成一个可命名、
+    // 可变换、可导出的单位；等编辑器侧求值器接管后再改成「物体产出点」。
+    defaultParams: () => ({ ids: [] }),
   });
 
   registerObjectType({

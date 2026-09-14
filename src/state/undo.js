@@ -5,6 +5,8 @@ import { state, setDirty } from '../core/constants.js';
 import { rebuildPoints } from '../core/animation.js';
 import { refreshFunctionPanel, updateLoopIndicator } from '../ui/panels.js';
 import { refreshCameraTabs } from '../main.js';
+// 物体模型的序列化只有一处实现（objects.js），快照那侧直接复用，避免深拷贝逻辑漂移
+import { serializeObjects, loadObjects } from '../core/objects.js';
 export const undoStack = [];
 export const redoStack = [];
 
@@ -61,6 +63,10 @@ export function snapshot() {
     texts: cloneTexts(state.texts),
     selectedText: state.selectedText,
     tlEnabled: JSON.parse(JSON.stringify(state.tlEnabled || {})),
+    // v18 物体模型：快照要覆盖它，否则「画一笔 → 撤销」会留下孤儿物体
+    // （粒子回退了、登记它的物体还在）。序列化沿用 objects.js 的唯一实现。
+    objects: serializeObjects(),
+    selectedObject: state.selectedObject,
   };
 }
 
@@ -83,6 +89,10 @@ export function restore(s) {
   state.texts = cloneTexts(s.texts);
   state.selectedText = s.selectedText || null;
   state.tlEnabled = JSON.parse(JSON.stringify(s.tlEnabled || {}));
+  // v18 物体模型：原地重建 store（不能替换 store 对象，objects.js 持有同一个引用）
+  if (s.objects) loadObjects(s.objects);
+  else { state.objects.objects.length = 0; state.objects.byId.clear(); }
+  state.selectedObject = s.selectedObject || null;
   document.getElementById('tl-loop').checked = state.loop;
   updateLoopIndicator();
   rebuildPoints();

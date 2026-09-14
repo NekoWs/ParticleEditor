@@ -9,7 +9,7 @@ import { t, tf } from '../core/i18n.js';
 import { state } from '../core/constants.js';
 import { listObjectTypes, getObjectType } from '../core/object-registry.js';
 import { PRIMITIVES } from '../core/geometry-primitives.js';
-import { objectsInHierarchyOrder, objectDisplayName, getObject } from '../core/objects.js';
+import { objectsInHierarchyOrder, objectDisplayName, getObject, createObject } from '../core/objects.js';
 import { applyCommand, cmdCreateObject, cmdRemoveObject, cmdRenameObject, cmdSetParent } from '../state/commands.js';import { rebuildPoints } from '../core/animation.js';
 import { invalidateObject } from '../core/object-eval.js';
 import { invalidateObjectPreview } from '../scene/render.js';
@@ -203,4 +203,42 @@ export function initAddObjectMenu() {
     const r = btn.getBoundingClientRect();
     showAddObjectMenu(r.left, r.bottom + 4);
   });
+}
+
+/**
+ * 把一批刚生成的粒子登记成一个点云物体（D2a）。
+ *
+ * 绘制工具与图片/GIF 导入的产物本来是「一堆游离粒子」；v18 里它们应该同时是一个
+ * 可命名、可变换、可导出的物体。迁移期粒子仍是一等对象，所以这里是**加一层登记**而不是搬运：
+ * 物体记录它管哪些粒子（`params.ids`），渲染仍走粒子通道，撤销仍由调用方的 pushUndo 负责。
+ *
+ * @param {string[]} particleIds
+ * @param {object} [opts] { name, parent }
+ * @returns {object|null} 新物体
+ */
+export function registerPointCloud(particleIds, opts = {}) {
+  const ids = (particleIds || []).filter(Boolean);
+  if (ids.length === 0) return null;
+  const obj = createObject('points', {
+    params: { ids },
+    name: opts.name,
+    parent: opts.parent !== undefined ? opts.parent : null,
+    pos: [0, 0, 0],
+  });
+  if (!obj) return null;
+  state.selectedObject = obj.id;
+  afterObjectChange();
+  return obj;
+}
+
+// 给点云物体追加/移除成员（绘制工具连续落点时用）
+export function addPointsToObject(objId, particleIds) {
+  const obj = getObject(objId);
+  if (!obj || obj.type !== 'points') return null;
+  const ids = new Set(Array.isArray(obj.params.ids) ? obj.params.ids : []);
+  for (const id of particleIds || []) if (id) ids.add(id);
+  obj.params.ids = [...ids];
+  invalidateObject(obj.id);
+  invalidateObjectPreview();
+  return obj;
 }

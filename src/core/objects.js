@@ -304,6 +304,9 @@ export function duplicateObject(id, opts = {}) {
 }
 
 // 序列化：按层级顺序输出纯数据。
+//
+// **必须深拷贝**：撤销快照直接用它；返回引用的话「快照后再改物体」会把快照一起改掉，
+// 撤销就会回到改动后的值（踩过：params/sampling/transform/图 都是可变对象）。
 export function serializeObjects(nameSeq) {
   return {
     nameSeq: nameSeq != null ? nameSeq : store.nameSeq,
@@ -314,17 +317,17 @@ export function serializeObjects(nameSeq) {
         parent: o.parent,
         visible: o.visible,
         locked: o.locked,
-        transform: o.transform,
-        params: o.params,
-        sampling: o.sampling,
-        emitters: o.emitters,
-        behaviors: o.behaviors,
-        graph: o.graph,
+        transform: deepCopy(o.transform),
+        params: deepCopy(o.params),
+        sampling: deepCopy(o.sampling),
+        emitters: deepCopy(o.emitters),
+        behaviors: deepCopy(o.behaviors),
+        graph: deepCopy(o.graph),
         instanceOf: o.instanceOf,
-        overrides: o.overrides,
+        overrides: deepCopy(o.overrides),
       };
       if (o.name) row.name = o.name;
-      else row.nameMeta = o.nameMeta;
+      else if (o.nameMeta) row.nameMeta = { ...o.nameMeta };
       return row;
     }),
   };
