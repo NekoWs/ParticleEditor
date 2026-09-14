@@ -10,6 +10,22 @@ const INV_TWO_PI = 0.15915494309189535;
 const LN2 = Math.LN2;
 const LOG2E = 1.4426950408889634;
 
+/* ---- 确定性伪随机 ---- */
+
+// mulberry32：与函数对象脚本运行时 `rand(seed)`、播放端 Kotlin 侧实现的
+// 同一套算法。几何采样、阵列抖动等一切需要可复现随机的地方都用它，
+// 不要用 Math.random()——否则编辑器预览与游戏内会分岔。
+export function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /* ---- sin/cos：先把角度归约到 [-π, π]，再映射到 [0, π/2] 用泰勒多项式 ---- */
 
 function reduceAngle(x) {

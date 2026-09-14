@@ -1,0 +1,116 @@
+// 内置物体类型登记。
+//
+// 每种类型在这里注册一次，之后「添加」菜单、参数面板、结构树、时间轴、序列化与
+// 生成程序编译都从注册表取信息（不再各自维护前缀白名单）。
+//
+// 输出类别见 object-registry.js：
+//   mesh   → 面片几何（经采样变成点云）
+//   points → 直接就是点云（绘制工具、图片导入的产物）
+//   script → 脚本驱动的点云（原函数对象）
+//   text   → 文字资产（光栅化后采样）
+//   camera → 视角定义，不是物体（transform: false，不进「添加」菜单的手动列表）
+
+import { registerObjectType, getObjectType, listObjectTypes } from './object-registry.js';
+import { PRIMITIVES, PRIMITIVE_PARAMS, defaultParamsFor, coerceParams } from './geometry-primitives.js';
+
+// 采样方法的中文/英文名走 i18n（obj.sample.<method>），这里只列合法值。
+export const MESH_SAMPLERS = ['surface', 'voxel', 'vertex'];
+
+let registered = false;
+
+export function registerBuiltinTypes() {
+  if (registered) return;
+  registered = true;
+
+  registerObjectType({
+    id: 'mesh',
+    label: 'obj.type.mesh',
+    outputs: 'geometry',
+    samplers: MESH_SAMPLERS,
+    defaultParams: () => ({ primitive: 'box', ...defaultParamsFor('box') }),
+    // 图元名必须是已知图元；参数交给 coerceParams 钳制（不在这里报错，
+    // 因为面板改尺寸时会出现中间态）。
+    validate: (p) => (PRIMITIVES.includes(p.primitive) ? [] : [`未知图元: ${p.primitive}`]),
+    // 图元参数变化时给出规整后的几何参数（供采样与预览用）
+    geometryParams: (p) => coerceParams(p.primitive, p),
+  });
+
+  registerObjectType({
+    id: 'points',
+    label: 'obj.type.points',
+    outputs: 'points',
+    samplers: ['vertex'],
+    defaultParams: () => ({ points: [] }),
+  });
+
+  registerObjectType({
+    id: 'script',
+    label: 'obj.type.script',
+    outputs: 'script',
+    // 脚本物体自己 spawn 粒子，不经过采样
+    samplers: [],
+    defaultParams: () => ({ source: '' }),
+  });
+
+  registerObjectType({
+    id: 'text',
+    label: 'obj.type.text',
+    outputs: 'asset',
+    samplers: ['vertex'],
+    defaultParams: () => ({ textStr: '', font: 'default', fontSize: 16 }),
+  });
+
+  registerObjectType({
+    id: 'camera',
+    label: 'obj.type.camera',
+    outputs: 'asset',
+    transform: true,
+    creatable: true,
+    samplers: [],
+    defaultParams: () => ({ fov: 70, roll: 0 }),
+  });
+}
+
+// 图元里的参数键与类型级参数键合并后，面板要用的全部键。
+// 面板自己知道分组（图元参数归「形状」段），这里只提供查询。
+export function meshParamKeys(primitive) {
+  return Object.keys(PRIMITIVE_PARAMS[primitive] || {});
+}
+
+export function isBuiltinType(id) {
+  return ['mesh', 'points', 'script', 'text', 'camera'].includes(id);
+}
+
+export function builtinTypeIds() {
+  return listObjectTypes().map(d => d.id).filter(isBuiltinType);
+}
+
+// 类型 id → i18n 键（供 check-i18n-keys 测试枚举）
+export function typeLabelKey(id) {
+  const desc = getObjectType(id);
+  return desc ? desc.label : null;
+}
+
+// —— i18n 键清单 ——
+// 面板文案是表驱动的：UI 用 t('obj.param.' + key) 这样拼出来，字面量扫不到。
+// 这里把整族键名按字面量列一遍，让 test/check-i18n-unused.test.js 能发现它们，
+// 顺便当成「面板会有哪些词条」的清单。加参数/图元/采样方式时同步加一行。
+export const OBJECT_I18N_KEYS = [
+  // 采样方式
+  'obj.sample.surface', 'obj.sample.voxel', 'obj.sample.vertex',
+  // 面板分段
+  'obj.sec.shape', 'obj.sec.sampling', 'obj.sec.transform',
+  // 类型级参数
+  'obj.param.primitive', 'obj.param.method', 'obj.param.density', 'obj.param.seed',
+  'obj.param.jitter', 'obj.param.shellOnly',
+  // 图元参数
+  'obj.param.width', 'obj.param.height', 'obj.param.depth',
+  'obj.param.radius', 'obj.param.tube',
+  'obj.param.segU', 'obj.param.segV', 'obj.param.segX', 'obj.param.segY', 'obj.param.segZ',
+  'obj.param.subdiv', 'obj.param.caps', 'obj.param.closed',
+  // 图元名
+  'obj.primitive.box', 'obj.primitive.plane', 'obj.primitive.uvSphere', 'obj.primitive.icoSphere',
+  'obj.primitive.cylinder', 'obj.primitive.cone', 'obj.primitive.torus', 'obj.primitive.curve',
+  // 计数与提示
+  'obj.count', 'obj.countTruncated', 'obj.voxelApprox',
+];
