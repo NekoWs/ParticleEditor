@@ -338,6 +338,75 @@ export function cmdSetTransform(id, patch, opts = {}) {
 }
 
 /**
+ * 物体**顶层字段**的字段级可撤销写入（emitter / behaviors / sampling 等）。
+ *
+ * 与 cmdSetParams 的区别：params 是一袋几何参数，这些是结构字段（回答「谁来产生粒子」）。
+ * 字段里存的是对象/数组，所以快照走深拷贝——否则撤销会回到被就地改过的同一份数据。
+ *
+ * 命令自持两个快照：snapBefore（本轮第一次改动前）与 snapAfter（最近一次要写的值）。
+ * 合并就是「起点用更早那条的 before、终点用更晚那条的 after」，连续拖滑块只占一步。
+ */
+export function cmdSetObjectField(id, patch, opts = {}) {
+  const keys = Object.keys(patch);
+  const copyOf = (src, from) => {
+    const out = {};
+    for (const k of keys) out[k] = cloneVal(from[k]);
+    return out;
+  };
+  const cmd = {
+    name: opts.name || 'object.field',
+    __id: id,
+    __keys: [...keys].sort(),
+    before: null,
+    after: null,
+    do() {
+      const o = getObject(id);
+      if (!o) return null;
+      if (!cmd.before) cmd.before = copyOf(keys, o);
+      cmd.after = copyOf(keys, patch);
+      for (const k of keys) o[k] = cloneVal(cmd.after[k]);
+      return o;
+    },
+    undo() {
+      if (!cmd.before) return;
+      const o = getObject(id);
+      if (!o) return;
+      for (const k of keys) o[k] = cloneVal(cmd.before[k]);
+    },
+  };
+  if (opts.coalesce !== false) {
+    cmd.coalesceWith = (prev) => mergeFieldCmd(prev, cmd);
+  }
+  return cmd;
+}
+
+// 同类同字段的两条「顶层字段」命令合成一条：before 取 prev、after 取 next。
+function mergeFieldCmd(prev, next) {
+  if (!prev || prev.name !== next.name || prev.__id !== next.__id) return null;
+  if (!Array.isArray(prev.__keys) || prev.__keys.join(',') !== next.__keys.join(',')) return null;
+  if (!prev.before) return next;
+  const id = next.__id;
+  const keys = next.__keys;
+  const merged = {
+    name: next.name,
+    __id: id,
+    __keys: keys,
+    before: prev.before,
+    after: next.after,
+    do() {
+      const o = getObject(id);
+      if (o) for (const k of keys) o[k] = cloneVal(merged.after[k]);
+    },
+    undo() {
+      const o = getObject(id);
+      if (o) for (const k of keys) o[k] = cloneVal(merged.before[k]);
+    },
+  };
+  merged.coalesceWith = (p) => mergeFieldCmd(p, merged);
+  return merged;
+}
+
+/**
  * 生成一条「字段级、可合并」的命令。
  *
  * 每条命令自己记住两个快照：before（本轮第一次改动前的值）与 after（最近一次要写的值）。

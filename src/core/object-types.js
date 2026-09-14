@@ -136,6 +136,18 @@ export const OBJECT_I18N_KEYS = [
   // 计数与提示
   'obj.count', 'obj.countTruncated', 'obj.voxelApprox', 'obj.genError', 'obj.genErrorShort',
   'obj.budgetTitle', 'obj.budgetMsg',
+  // 发射器与行为（Phase 1）
+  'obj.sec.emitter', 'obj.sec.behaviors', 'obj.param.useEmitter', 'obj.param.placement',
+  'obj.place.grid', 'obj.place.line', 'obj.place.ring', 'obj.place.disc',
+  'obj.place.sphere', 'obj.place.cube', 'obj.place.volume', 'obj.place.point',
+  'obj.param.cols', 'obj.param.rows', 'obj.param.spanX', 'obj.param.spanZ',
+  'obj.param.count', 'obj.param.length', 'obj.param.size', 'obj.param.y',
+  'obj.param.scale', 'obj.param.glow', 'obj.param.light', 'obj.param.life',
+  'obj.param.axis', 'obj.param.amp', 'obj.param.freq', 'obj.param.speed', 'obj.param.amt',
+  'obj.param.x', 'obj.param.z', 'obj.param.r', 'obj.param.g', 'obj.param.b',
+  'obj.bhvAdd', 'obj.bhvUp', 'obj.bhvDown', 'obj.bhvRemove',
+  'bhv.wave', 'bhv.spin', 'bhv.drift', 'bhv.pulse', 'bhv.spectrum',
+  'obj.scriptChars',
   // 结构树里的物体行
   'objectTree.root.objects', 'objectTree.setParent', 'objectTree.parentNone',
   'objectTree.deleteWithChildrenTitle', 'objectTree.deleteWithChildrenMsg',

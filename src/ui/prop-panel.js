@@ -21,7 +21,9 @@ import { SAMPLE_METHODS } from '../core/sampling.js';
 import { objectStats, invalidateObject } from '../core/object-eval.js';
 import { invalidateObjectPreview } from '../scene/render.js';
 import { getObject, objectDisplayName } from '../core/objects.js';
-import { applyCommand, reversible, cmdSetParams, cmdSetTransform, cmdRenameObject } from '../state/commands.js';
+import { applyCommand, reversible, cmdSetParams, cmdSetTransform, cmdRenameObject, cmdSetObjectField } from '../state/commands.js';
+import { PLACEMENTS, PLACEMENT_PARAMS, EMITTER_PARAMS, BEHAVIORS, defaultEmitter, defaultBehavior } from '../core/emitters.js';
+import { estimateObject } from '../core/export-objects.js';
 
 const FONT_CUSTOM = '__custom__';
 
@@ -784,6 +786,9 @@ function buildObjectSection(body, obj) {
     objectParamControl(body, obj, 'seed', { def: 0, min: -2147483648, max: 2147483647, step: 1, int: true });
   }
 
+  // 发射器 + 行为（Phase 1）：不走几何采样，改用「排布铺点 + 行为逐帧改」
+  if (canSample) buildEmitterSection(body, obj);
+
   // 变换（数值精确定位；与时间轴的关键帧求值共用同一份基础值）
   if (obj.transform) {
     const tfSec = el('div', 'pp-section');
@@ -832,6 +837,267 @@ function buildObjectSection(body, obj) {
     if (!st.exact) info.textContent += ' · ' + t('obj.voxelApprox');
   }
   if (info.textContent) body.appendChild(info);
+}
+
+// —— 发射器 + 行为（Phase 1）——
+// 面板职责：切换「几何采样 / 发射器」、编辑发射器参数、增删排序行为。
+// 所有写入走 cmdSetObjectField（物体顶层字段、可撤销、连续拖动合并成一步）。
+// 粒子数与体积代价由 estimateObject 实时给出，改参数就能看到代价变化。
+
+function emitterHintRow(body, obj) {
+  const est = estimateObject(obj);
+  const hint = el('p', 'hint');
+  if (!est.ok) {
+    hint.textContent = t('obj.budgetTitle') + ' ' + (est.reason || '');
+    hint.classList.add('warn');
+  } else {
+    let s = tf('obj.count', est.particles);
+    if (est.chars) s += ' · ' + tf('obj.scriptChars', est.chars);
+    hint.textContent = s;
+  }
+  body.appendChild(hint);
+}
+
+function emitterModeRow(body, obj) {
+  const row = el('div', 'prow');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t('obj.param.useEmitter');
+  head.appendChild(lab);
+  row.appendChild(head);
+
+  const cb = el('input', 'pp-check');
+  cb.type = 'checkbox';
+  cb.id = 'pp-use-emitter';
+  cb.checked = !!obj.emitter;
+  cb.addEventListener('change', () => {
+    // 打开时用默认网格配置（改坏了还能一键关掉回到采样）
+    applyCommand(cmdSetObjectField(obj.id, {
+      emitter: cb.checked ? defaultEmitter('grid') : null,
+      behaviors: cb.checked && (!obj.behaviors || obj.behaviors.length === 0) ? [defaultBehavior('wave')] : obj.behaviors,
+    }, { name: 'object.emitterMode' }));
+    refreshAfterObjectEdit();
+    refreshPropPanel();
+  });
+  row.appendChild(cb);
+  body.appendChild(row);
+}
+
+function behaviorRow(body, obj, bhv, index, total) {
+  const def = BEHAVIORS[bhv.type];
+  const row = el('div', 'prow pp-bhv');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t(def.label);
+  head.appendChild(lab);
+
+  // 上移 / 下移 / 删除：行为有顺序（后面的读到前面改过的位置），所以要能排序
+  const mkBtn = (txt, titleKey, fn, disabled) => {
+    const b = el('button', 'pp-mini');
+    b.type = 'button';
+    b.textContent = txt;
+    b.title = t(titleKey);
+    b.disabled = !!disabled;
+    b.addEventListener('click', () => { fn(); refreshAfterObjectEdit(); refreshPropPanel(); });
+    return b;
+  };
+  const move = (delta) => {
+    const next = obj.behaviors.slice();
+    const to = index + delta;
+    if (to < 0 || to >= next.length) return;
+    const [item] = next.splice(index, 1);
+    next.splice(to, 0, item);
+    applyCommand(cmdSetObjectField(obj.id, { behaviors: next }, { name: 'behavior.move', coalesce: false }));
+  };
+  const remove = () => {
+    const next = obj.behaviors.filter((_, i) => i !== index);
+    applyCommand(cmdSetObjectField(obj.id, { behaviors: next }, { name: 'behavior.remove', coalesce: false }));
+  };
+  head.appendChild(mkBtn('↑', 'obj.bhvUp', () => move(-1), index === 0));
+  head.appendChild(mkBtn('↓', 'obj.bhvDown', () => move(1), index >= total - 1));
+  head.appendChild(mkBtn('✕', 'obj.bhvRemove', remove, false));
+  row.appendChild(head);
+  body.appendChild(row);
+
+  // 该行为的参数（数值与枚举）
+  for (const [key, pdef] of Object.entries(def.params)) {
+    behaviorParamControl(body, obj, index, key, pdef);
+  }
+}
+
+function behaviorParamControl(body, obj, index, key, pdef) {
+  const row = el('div', 'prow pp-bhv-param');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t('obj.param.' + key);
+  head.appendChild(lab);
+  row.appendChild(head);
+
+  const commit = (value) => {
+    const next = obj.behaviors.map((b, i) => (i === index
+      ? { type: b.type, params: { ...b.params, [key]: value } }
+      : b));
+    applyCommand(cmdSetObjectField(obj.id, { behaviors: next }, { name: 'behavior.param' }));
+    refreshAfterObjectEdit();
+  };
+
+  const wrap = el('div', 'vec3');
+  const seg = el('div', 'vec3-seg');
+  if (pdef.type === 'enum') {
+    const sel = el('select', 'pp-select');
+    for (const opt of pdef.options) {
+      const o = document.createElement('option');
+      o.value = opt;
+      o.textContent = opt;
+      if (opt === (obj.behaviors[index].params[key])) o.selected = true;
+      sel.appendChild(o);
+    }
+    sel.addEventListener('change', () => commit(sel.value));
+    seg.appendChild(sel);
+  } else {
+    const inp = el('input', 'pp-num');
+    inp.type = 'number';
+    if (pdef.min != null) inp.min = String(pdef.min);
+    if (pdef.max != null) inp.max = String(pdef.max);
+    if (pdef.step != null) inp.step = String(pdef.step);
+    inp.value = String(obj.behaviors[index].params[key] ?? pdef.def);
+    inp.addEventListener('input', () => {
+      const v = Number(inp.value);
+      if (!Number.isFinite(v)) return;
+      let n = pdef.int ? Math.round(v) : v;
+      if (pdef.min != null) n = Math.max(pdef.min, n);
+      if (pdef.max != null) n = Math.min(pdef.max, n);
+      commit(n);
+    });
+    seg.appendChild(inp);
+  }
+  wrap.appendChild(seg);
+  row.appendChild(wrap);
+  body.appendChild(row);
+}
+
+function buildEmitterSection(body, obj) {
+  const sec = el('div', 'pp-section');
+  const head = el('div', 'pp-section-head');
+  head.textContent = t('obj.sec.emitter');
+  sec.appendChild(head);
+  body.appendChild(sec);
+
+  emitterModeRow(body, obj);
+  if (!obj.emitter) return;
+
+  const em = obj.emitter;
+  // 排布
+  const placeRow = el('div', 'prow');
+  const placeHead = el('div', 'prow-head');
+  const placeLab = el('span', 'prow-label');
+  placeLab.textContent = t('obj.param.placement');
+  placeHead.appendChild(placeLab);
+  placeRow.appendChild(placeHead);
+  const sel = el('select', 'pp-select');
+  for (const p of PLACEMENTS) {
+    const o = document.createElement('option');
+    o.value = p;
+    o.textContent = t('obj.place.' + p);
+    if (p === em.placement) o.selected = true;
+    sel.appendChild(o);
+  }
+  sel.addEventListener('change', () => {
+    // 换排布要换成该排布的默认参数，否则会留下上一个排布的键
+    applyCommand(cmdSetObjectField(obj.id, { emitter: defaultEmitter(sel.value) }, { name: 'emitter.placement', coalesce: false }));
+    refreshAfterObjectEdit();
+    refreshPropPanel();
+  });
+  placeRow.appendChild(sel);
+  body.appendChild(placeRow);
+
+  // 排布参数 + 发射参数（数值/布尔）
+  const defs = { ...(PLACEMENT_PARAMS[em.placement] || {}), ...EMITTER_PARAMS };
+  for (const [key, def] of Object.entries(defs)) {
+    emitterParamControl(body, obj, key, def);
+  }
+
+  // 行为列表
+  const bhvSec = el('div', 'pp-section');
+  const bhvHead = el('div', 'pp-section-head');
+  bhvHead.textContent = t('obj.sec.behaviors');
+  bhvSec.appendChild(bhvHead);
+  body.appendChild(bhvSec);
+
+  const addRow = el('div', 'prow');
+  const addHead = el('div', 'prow-head');
+  const addLab = el('span', 'prow-label');
+  addLab.textContent = t('obj.bhvAdd');
+  addHead.appendChild(addLab);
+  addRow.appendChild(addHead);
+  const addSel = el('select', 'pp-select');
+  for (const type of Object.keys(BEHAVIORS)) {
+    const o = document.createElement('option');
+    o.value = type;
+    o.textContent = t(BEHAVIORS[type].label);
+    addSel.appendChild(o);
+  }
+  const addBtn = el('button', 'pp-mini');
+  addBtn.type = 'button';
+  addBtn.textContent = '+';
+  addBtn.title = t('obj.bhvAdd');
+  addBtn.addEventListener('click', () => {
+    const next = [...(obj.behaviors || []), defaultBehavior(addSel.value)];
+    applyCommand(cmdSetObjectField(obj.id, { behaviors: next }, { name: 'behavior.add', coalesce: false }));
+    refreshAfterObjectEdit();
+    refreshPropPanel();
+  });
+  addRow.appendChild(addSel);
+  addRow.appendChild(addBtn);
+  body.appendChild(addRow);
+
+  const list = obj.behaviors || [];
+  for (let i = 0; i < list.length; i++) behaviorRow(body, obj, list[i], i, list.length);
+
+  emitterHintRow(body, obj);
+}
+
+function emitterParamControl(body, obj, key, def) {
+  const row = el('div', 'prow');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t('obj.param.' + key);
+  head.appendChild(lab);
+  row.appendChild(head);
+
+  const commit = (value) => {
+    applyCommand(cmdSetObjectField(obj.id, { emitter: { ...obj.emitter, [key]: value } }, { name: 'emitter.param' }));
+    refreshAfterObjectEdit();
+  };
+
+  const wrap = el('div', 'vec3');
+  const seg = el('div', 'vec3-seg');
+  if (def.type === 'bool') {
+    const cb = el('input', 'pp-check');
+    cb.type = 'checkbox';
+    cb.checked = obj.emitter[key] === true;
+    cb.addEventListener('change', () => commit(cb.checked));
+    seg.appendChild(cb);
+  } else {
+    const inp = el('input', 'pp-num');
+    inp.type = 'number';
+    if (def.min != null) inp.min = String(def.min);
+    if (def.max != null) inp.max = String(def.max);
+    if (def.step != null) inp.step = String(def.step);
+    inp.value = String(obj.emitter[key] ?? def.def);
+    inp.addEventListener('input', () => {
+      const v = Number(inp.value);
+      if (!Number.isFinite(v)) return;
+      let n = def.int ? Math.round(v) : v;
+      if (def.min != null) n = Math.max(def.min, n);
+      if (def.max != null) n = Math.min(def.max, n);
+      commit(n);
+    });
+    seg.appendChild(inp);
+  }
+  wrap.appendChild(seg);
+  row.appendChild(wrap);
+  body.appendChild(row);
 }
 
 // 物体编辑后的统一收尾：清求值缓存 + 重绘。走轻量刷新，避免每敲一个字符就重建面板。
@@ -887,8 +1153,10 @@ function propPanelSig() {
   if (!o) return 'none';
   let s = o.kind + ':' + o.key + ';L:' + LANG + ';E:' + enabledPropsOf(o.key || '').join(',');
   if (o.kind === 'object') {
-    // 参数与图元都进签名：改了才重建表单（名字/变换走轻量回显，不重建以免打断输入）
-    s += ';T:' + o.obj.type + ';P:' + JSON.stringify(o.obj.params) + ';S:' + JSON.stringify(o.obj.sampling);
+    // 参数、采样、发射器与行为都进签名：改了才重建表单
+    // （名字/变换走轻量回显，不重建以免打断输入）
+    s += ';T:' + o.obj.type + ';P:' + JSON.stringify(o.obj.params) + ';S:' + JSON.stringify(o.obj.sampling)
+      + ';E:' + JSON.stringify(o.obj.emitter) + ';B:' + JSON.stringify(o.obj.behaviors);
   }
   if (o.kind === 'particle') {
     const ids = [...state.selected];
