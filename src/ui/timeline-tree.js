@@ -541,6 +541,26 @@ function renderFlatRow(row) {
 
 // —— 刷新 / 初始化 ——
 
+// 变量输入框回显当前播放头处的插值（编辑中的输入框不覆盖）。
+// 播放/拖动播放头只走这里，不重建 DOM；函数对象面板的旧 kf-synced 通路已并入。
+export function syncVarInputs() {
+  const root = document.getElementById('tl-tree');
+  if (!root) return;
+  root.querySelectorAll('input.tt-var-val').forEach(inp => {
+    if (document.activeElement === inp) return;
+    const fx = getFunction(inp.dataset.fxid);
+    const v = fx && fx.vars && fx.vars[inp.dataset.name];
+    if (!v) {
+      inp.value = '0';
+      inp.disabled = true;
+      return;
+    }
+    const kf = v.kf || [];
+    inp.disabled = false;
+    inp.value = fmtNum(kf.length > 0 ? varKfValue(kf, state.time) : (Number.isFinite(v.base) ? v.base : 0));
+  });
+}
+
 // 轻刷新：仅更新数值输入框（不重建 DOM、不画 canvas）
 export function drawTimelineTree() {
   const root = document.getElementById('tl-tree');
@@ -555,19 +575,7 @@ export function drawTimelineTree() {
     const comp = inp.dataset.comp;
     inp.value = fmtNum(targetComponentValue(id, prop, comp, state.time));
   });
-  root.querySelectorAll('input.tt-var-val').forEach(inp => {
-    if (document.activeElement === inp) return;
-    const fx = getFunction(inp.dataset.fxid);
-    const v = fx && fx.vars && fx.vars[inp.dataset.name];
-    if (!v) {
-      inp.value = '0';
-      inp.disabled = true;
-      return;
-    }
-    const kf = v.kf || [];
-    inp.disabled = false;
-    inp.value = fmtNum(kf.length > 0 ? varKfValue(kf, state.time) : (Number.isFinite(v.base) ? v.base : 0));
-  });
+  syncVarInputs();
 }
 
 // 结构刷新：仅在对象/展开状态/语言变化时重建 HTML，随后更新数值。

@@ -232,6 +232,15 @@ export function generateTextParticles(tx, opts = {}) {
   return tx;
 }
 
+// 成员粒子上是否存在关键帧（t>0）。改样式会删掉成员粒子的轨道，调用方据此决定要不要先确认；
+// 只有 0t 那条基础值记录的轨道不算，删掉不丢东西。
+export function textMembersHaveKeyframes(tx) {
+  const ids = new Set();
+  for (const c of tx.chars || []) for (const id of c.particles || []) ids.add(id);
+  if (ids.size === 0) return false;
+  return state.tracks.some(tr => tr.ids.some(id => ids.has(id)) && (tr.kf || []).some(k => k[0] > 0));
+}
+
 // 删除文字对象生成的粒子与它们自身的轨道（对象级 't:' 轨道保留；调用方负责 pushUndo/rebuildPoints）
 export function removeTextParticles(tx) {
   const ids = new Set();

@@ -8,11 +8,9 @@ import { localizeScriptError } from '../core/script-error-i18n.js';
 import { state, getFunction } from '../core/constants.js';
 import { modalAlert, rgbToHex, hexToRgb } from './ui.js';
 import { pushUndo } from '../state/undo.js';
-import { varKfValue } from '../core/easing.js';
 import { rebuildFunctionObject } from '../core/generators.js';
 import { openBlockDrawer } from './blocks-ui.js';
 import { createScriptEditor } from './script-editor.js';
-import { r3 } from '../io/io.js';
 import { fitCanvasDpr } from './canvas-fit.js';
 // 动态属性面板（菱形启用轨道 / 按选中对象渲染）由 prop-panel.js 提供。
 export { updatePropPanel, refreshPropPanel } from './prop-panel.js';
@@ -353,17 +351,4 @@ export function refreshFxTerminal(fx) {
   }
   // 有新输出时自动滚到底部，始终显示最新一行。
   term.scrollTop = term.scrollHeight;
-}
-
-// 实时同步「有关键帧」变量输入框显示的当前帧插值值（不重建面板）
-export function syncFunctionVarValues() {
-  document.querySelectorAll('input.kf-synced').forEach(inp => {
-    const sep = inp.dataset.fxKf.indexOf('|');
-    const fxId = inp.dataset.fxKf.slice(0, sep);
-    const name = inp.dataset.fxKf.slice(sep + 1);
-    const fx = getFunction(fxId);
-    const v = fx && fx.vars && fx.vars[name];
-    const kf = v && v.kf;
-    if (kf && kf.length > 0) inp.value = r3(varKfValue(kf, state.time)).toFixed(2);
-  });
 }

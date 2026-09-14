@@ -9,7 +9,7 @@ import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 import { rebuildPoints } from '../core/animation.js';
 import {
   buildTextObject, generateTextParticles, removeTextParticles, deleteTextObject,
-  ensureTextFonts, findTextObjectByName,
+  ensureTextFonts, findTextObjectByName, textMembersHaveKeyframes,
 } from '../core/text-objects.js';
 import { refreshTimelineTree } from './timeline-tree.js';
 import { refreshAllPanelsLight } from './timeline-layers.js';
@@ -52,7 +52,23 @@ function textCenterNow(tx) {
 
 // 样式实时编辑：写入样式字段并立即重新生成粒子（保留 't:' 轨道）。
 // continuous=true 表示连续编辑（输入过程），撤销只在第一次推。
+// 成员粒子带关键帧时先确认一次：只在一次连续编辑会话里问第一次，避免改字号时逐字弹窗。
+let kfLossOkFor = null;
+let kfLossPrompting = false;
+
 export function applyTextStyle(tx, patch, continuous = false) {
+  if (kfLossOkFor !== tx.id && textMembersHaveKeyframes(tx)) {
+    if (kfLossPrompting) return;
+    kfLossPrompting = true;
+    void modalConfirm(t('textObj.regenTitle'), t('textObj.regenWarn')).then(ok => {
+      kfLossPrompting = false;
+      // 拒绝时不重生成，输入框会由属性面板的每帧回显还原成原值
+      if (!ok) return;
+      kfLossOkFor = tx.id;
+      applyTextStyle(tx, patch, continuous);
+    });
+    return;
+  }
   if (continuous) beginContinuous(); else pushUndo();
   const center = textCenterNow(tx);
   removeTextParticles(tx);
@@ -70,7 +86,7 @@ export function applyTextStyle(tx, patch, continuous = false) {
 }
 
 // 结束连续样式编辑（输入框 change 调用）
-export function endTextStyleEdit() { endContinuous(); }
+export function endTextStyleEdit() { kfLossOkFor = null; endContinuous(); }
 
 // 对象级广告牌批量设置：应用到文字全部成员粒子
 export function setTextBillboard(tx, on) {

@@ -18,9 +18,9 @@ import { pushUndo, undo, redo, beginContinuous, endContinuous } from './state/un
 import { deleteSelected, selectAll } from './interaction/interaction.js';
 import { createGroup } from './ui/tree.js';
 import { createFunctionObject } from './core/generators.js';
-import { syncFunctionVarValues, drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel, refreshPropPanel } from './ui/panels.js';
+import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel, refreshPropPanel } from './ui/panels.js';
 import { drawTimelineLayers, tlInitLayerEvents } from './ui/timeline-layers.js';
-import { initTimelineTree, refreshTimelineTree, tlTreeState } from './ui/timeline-tree.js';
+import { initTimelineTree, refreshTimelineTree, syncVarInputs, tlTreeState } from './ui/timeline-tree.js';
 import { initObjectTree, refreshObjectTree } from './ui/object-tree.js';
 import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive } from './ui/texture-editor.js';
 import { applyWorkspaceState } from './ui/blocks-ui.js';
@@ -45,7 +45,7 @@ import { updateAudioPlayback, stopAudio } from './core/audio-playback.js';
 export function applyTimeChange() {
   updateTimeUI();
   rebuildPoints(false);
-  syncFunctionVarValues();
+  syncVarInputs();
 }
 
 export function updateTimeUI() {
@@ -69,7 +69,7 @@ export function togglePlay() {
       state.time = 0;
       updateTimeUI();
       rebuildPoints();
-      syncFunctionVarValues();
+      syncVarInputs();
     }
   }
   state.playing = !state.playing;
@@ -590,7 +590,7 @@ export function animate(now) {
     }
     updateTimeUI();
     rebuildPointsTime(false);
-    syncFunctionVarValues();
+    syncVarInputs();
   }
   // 仅动画贴图粒子需要每帧随墙钟推进 UV 帧：轻量更新（只改 sx/sy），
   // 避免对数十万粒子每帧完整 rebuildPoints 造成卡顿。

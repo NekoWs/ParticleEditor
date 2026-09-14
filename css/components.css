@@ -219,7 +219,6 @@ body:has(> .easing-editor) > .csel-list {
 /* ---- 函数对象面板 ---- */
 /* 面板行的排版与行高由 layout.css 定义，这里只管面板内部件的样式 */
 .fx-panel { display: flex; flex-direction: column; gap: 0; font-size: var(--fs-sm); }
-.fx-panel input.kf-synced { color: var(--accent); font-weight: var(--fw-strong); }
 /* 函数对象面板顶部「按预设新建」下拉：与旁边的按钮同高 */
 .vars-head .csel-btn { height: var(--h-btn-sm); padding: 0 26px 0 var(--sp-5); }
 #fx-preset-add { flex: 1; min-width: 0; height: var(--h-btn-sm); margin-right: var(--sp-5); }
