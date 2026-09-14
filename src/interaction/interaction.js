@@ -4,11 +4,11 @@
 import * as THREE from 'three';
 import { t } from '../core/i18n.js';
 import { hasTouch, addLongPress } from '../core/device.js';
-import { state, getParticle, getFunction, getCamera, isDerivedParticle, RAD2DEG, ROT_SNAP, PLANES, DEG2RAD, nextGroupName, DEFAULT_CAMERA_ID } from '../core/constants.js';
+import { state, getParticle, getFunction, getCamera, isDerivedParticle, RAD2DEG, ROT_SNAP, DEG2RAD, nextGroupName, DEFAULT_CAMERA_ID } from '../core/constants.js';
 import { shiftHeld } from './input-state.js';
 import { camera, renderer, controls, raycaster, pointer, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, AXIS_RING_COLORS, GIZMO_FACE_DEFS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, resetWorldAxisState, focalLengthPx, setMatColor } from '../scene/scene.js';
-import { currentVisual, rebuildPoints, setPreview, clearPreview, rotVectorAt, spinVectorAt, orbitCenterAt, trackValueAt, findTrackByPr, groupScaleAt, spinMatrix, mat3VecArray, applyLocalSpinRotation, applyLocalSpinRotationVec, applyLocalOrbitRotation, applyLocalOrbitRotationVec, eulerNearPrevDeg, ownerSpinSpace, ownerRotSpace } from '../core/animation.js';
-import { screenToNdc, planePointAt, worldToUV, computeShapePositions, snapGrid, snapValue, pickParticleAt, particleAt, projectToScreen, distToSegment, planeInfo, selectionCentroid, updateGizmo, updateGizmoFrame } from './gizmo.js';
+import { currentVisual, componentValueAt, rebuildPoints, setPreview, clearPreview, rotVectorAt, spinVectorAt, orbitCenterAt, trackValueAt, findTrackByPr, groupScaleAt, spinMatrix, mat3VecArray, applyLocalSpinRotation, applyLocalSpinRotationVec, applyLocalOrbitRotation, applyLocalOrbitRotationVec, eulerNearPrevDeg, ownerSpinSpace, ownerRotSpace } from '../core/animation.js';
+import { screenToNdc, planePointAt, worldToUV, viewToWorld, computeShapePositions, snapGrid, snapValue, pickParticleAt, particleAt, projectToScreen, distToSegment, selectionCentroid, updateGizmo, updateGizmoFrame } from './gizmo.js';
 import { ownerCurrentCentroid, ownerCentroidValue, deleteGroup, createGroup } from '../ui/tree.js';
 import { refreshFunctionPanel } from '../ui/panels.js';
 import { refreshTimelineTree, syncSelectionClasses } from '../ui/timeline-tree.js';
@@ -246,8 +246,7 @@ export function enterGrab(clientX, clientY, axis, face) {
     const pose = cameraPoseAt(cam.id, T);
     if (!pose) return;
     const c = pose.pos;
-    const pt = planePointAt(clientX, clientY);
-    modal = { type: 'camera-grab', camId: cam.id, startPos: c, centroid: c, axis: axis || null, axisKey: axis, face: face || null, startWorld: pt ? { x: pt.x, z: pt.z } : null, startClient: { x: clientX, y: clientY }, y: c[1], faceStart: null };
+    modal = { type: 'camera-grab', camId: cam.id, startPos: c, centroid: c, axis: axis || null, axisKey: axis, face: face || null };
     setDragAxisHighlight();
     controls.enabled = false;
     return;
@@ -257,18 +256,19 @@ export function enterGrab(clientX, clientY, axis, face) {
     pushUndo();
     const startDelta = fxPosDeltaAt(fx.id, Math.round(state.time));
     const c = fxCurrentPos(fx.id, Math.round(state.time));
-    const pt = planePointAt(clientX, clientY);
-    modal = { type: 'fx-grab', fxId: fx.id, startDelta, centroid: c, axis: axis || null, axisKey: axis, face: face || null, startWorld: pt ? { x: pt.x, z: pt.z } : null, startClient: { x: clientX, y: clientY }, y: c[1], faceStart: null };
+    modal = { type: 'fx-grab', fxId: fx.id, startDelta, centroid: c, axis: axis || null, axisKey: axis, face: face || null };
     setDragAxisHighlight();
     controls.enabled = false;
     return;
   }
   const gname = beginSelectionTransform(() => enterGrab(clientX, clientY, axis, face));
   if (gname === undefined) return;
-  const origins = snapshotSelection(p => currentVisual(p).pos.slice());
+  // 快照粒子当前的分量级 pos 值（base → set 覆盖 → op 增量，不含组/自转/公转变换）：
+  // 拖动写回时直接覆盖该值，避免把变换后的视觉位置当基础值写导致变换二次叠加。
+  const T = Math.round(state.time);
+  const origins = snapshotSelection(p => ['x', 'y', 'z'].map(c => componentValueAt(p, 'pos', c, T)));
   const c = gname ? ownerCurrentCentroid(gname, 'pos') : selectionCentroid();
-  const pt = planePointAt(clientX, clientY);
-  modal = { type: 'grab', groupName: gname, startDelta: gname ? groupPosDeltaAt(gname, Math.round(state.time)) : null, origins, axis: axis || null, axisKey: axis, face: face || null, startWorld: pt ? { x: pt.x, z: pt.z } : null, startClient: { x: clientX, y: clientY }, centroid: c, y: c ? c[1] : 0, faceStart: null };
+  modal = { type: 'grab', groupName: gname, startDelta: gname ? groupPosDeltaAt(gname, Math.round(state.time)) : null, origins, axis: axis || null, axisKey: axis, face: face || null, centroid: c };
   setDragAxisHighlight();
   controls.enabled = false;
 }
@@ -296,6 +296,18 @@ export function rayOnAxisPlane(clientX, clientY, axisVec, centroid) {
   screenToNdc(clientX, clientY);
   raycaster.setFromCamera(pointer, camera);
   const normal = new THREE.Vector3(axisVec[0], axisVec[1], axisVec[2]);
+  const origin = new THREE.Vector3(centroid[0], centroid[1], centroid[2]);
+  const plane = new THREE.Plane(normal, -normal.dot(origin));
+  const hit = new THREE.Vector3();
+  return raycaster.ray.intersectPlane(plane, hit) ? hit : null;
+}
+
+// 移动 gizmo 拖动平面：过质心、垂直于相机朝向，屏幕位移与世界位移天然跟手
+export function rayOnViewPlane(clientX, clientY, centroid) {
+  screenToNdc(clientX, clientY);
+  raycaster.setFromCamera(pointer, camera);
+  const normal = new THREE.Vector3();
+  camera.getWorldDirection(normal);
   const origin = new THREE.Vector3(centroid[0], centroid[1], centroid[2]);
   const plane = new THREE.Plane(normal, -normal.dot(origin));
   const hit = new THREE.Vector3();
@@ -619,7 +631,7 @@ export const FACE_PLANES = {
   YZ: { dir: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1] },
 };
 
-// 按 modal 计算世界位移 delta（x/y/z），面移动器 / XZ 轴 / Y 轴 共用
+// 按 modal 计算世界位移 delta（x/y/z）：面移动器用面法线平面，轴/自由移动用过质心、垂直视线的平面
 export function grabDelta(clientX, clientY, m) {
   if (m.face) {
     // 面移动器：在「过质心、法线=面法线」的平面上求交，取面内两轴的位移
@@ -636,24 +648,16 @@ export function grabDelta(clientX, clientY, m) {
       du * def.u[2] + dv * def.v[2],
     ];
   }
-  // Y 轴移动：仅依赖鼠标 Y 位移（避免镜头水平时求交失败产生“空气墙”）
-  if (m.axis === 'Y') {
-    const dy = -(clientY - m.startClient.y) * 0.02;
-    return [0, dy, 0];
-  }
-  if (!m.startWorld) {
-    const pt = planePointAt(clientX, clientY);
-    if (!pt) return null;
-    m.startWorld = { x: pt.x, z: pt.z };
-    m.startClient = { x: clientX, y: clientY };
-  }
-  // 普通轴：绘制平面（默认 XZ）上求交，取对应轴分量（位移，不吸附）
-  const pt = planePointAt(clientX, clientY);
-  if (!pt) return null;
-  let dx = pt.x - m.startWorld.x, dz = pt.z - m.startWorld.z;
-  if (m.axis === 'X') dz = 0;
-  else if (m.axis === 'Z') dx = 0;
-  return [dx, 0, dz];
+  // 轴/自由移动：首次移动锁定起点（位移从 0 起，按下瞬间无跳变），
+  // 之后取相对位移；单轴约束投影到对应世界轴。
+  const p = rayOnViewPlane(clientX, clientY, m.centroid);
+  if (!p) return null;
+  if (!m.grabStart) { m.grabStart = { x: p.x, y: p.y, z: p.z }; return null; }
+  const dx = p.x - m.grabStart.x, dy = p.y - m.grabStart.y, dz = p.z - m.grabStart.z;
+  if (!m.axis) return [dx, dy, dz];
+  const a = AXIS_VECTORS[m.axis];
+  const d = dx * a[0] + dy * a[1] + dz * a[2];
+  return [a[0] * d, a[1] * d, a[2] * d];
 }
 
 export function updateGrab(clientX, clientY) {
@@ -1104,7 +1108,13 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
     if (!gatedTouchIds.has(ev.pointerId)) return;
     ev.preventDefault();
   }
-  if (ev.button === 1 || ev.button === 2) { renderer.domElement.style.cursor = 'grabbing'; return; }
+  if (ev.button === 2) {
+    // 绘制拖动中右键 = 打断当前笔：阻止后续监听（相机平移/数量编辑框）继续处理这次按下
+    if (drag && isDrawTool()) { cancelDrawStroke(); ev.stopImmediatePropagation(); }
+    renderer.domElement.style.cursor = 'grabbing';
+    return;
+  }
+  if (ev.button === 1) { renderer.domElement.style.cursor = 'grabbing'; return; }
   if (ev.button !== 0) return;
   if (modal) { confirmModal(); return; }
   // 锁定摄像机时不做点选/框选/工具操作
@@ -1175,8 +1185,8 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
     if (pt) {
       pushUndo();
       const [u, v] = worldToUV(pt);
-      const [x, y, z] = PLANES[state.drawPlane].toWorld(snapGrid(u), snapGrid(v), planeInfo().off);
-      addParticle({ pos: [x, y, z] });
+      const pos = viewToWorld(snapGrid(u), snapGrid(v));
+      addParticle({ pos });
       rebuildPoints();
     }
     return;
@@ -1205,11 +1215,11 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
     const [u, v] = worldToUV(pt);
     controls.enabled = false;
     const su = shiftHeld ? snapValue(u) : u, sv = shiftHeld ? snapValue(v) : v;
-    drag = { mode: state.tool, start: { u, v }, off: planeInfo().off, last: { u: su, v: sv }, startIndex: state.particles.length, snapU: su - u, snapV: sv - v };
+    drag = { mode: state.tool, start: { u, v }, last: { u: su, v: sv }, startIndex: state.particles.length, snapU: su - u, snapV: sv - v };
     if (state.tool === 'freehand') {
       pushUndo();
-      const [x, y, z] = PLANES[state.drawPlane].toWorld(su, sv, drag.off);
-      addParticle({ pos: [x, y, z] });
+      const pos = viewToWorld(su, sv);
+      addParticle({ pos });
       rebuildPoints();
     }
   }
@@ -1254,8 +1264,8 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
       const pt = planePointAt(ev.clientX, ev.clientY);
       if (pt) {
         const [u, v] = worldToUV(pt);
-        const [x, y, z] = PLANES[state.drawPlane].toWorld(snapValue(u), snapValue(v), planeInfo().off);
-        setPreview([[x, y, z]]);
+        const pos = viewToWorld(snapValue(u), snapValue(v));
+        setPreview([pos]);
       } else {
         clearPreview();
       }
@@ -1272,8 +1282,8 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     const du = u + drag.snapU, dv = v + drag.snapV;
     const d = Math.hypot(du - drag.last.u, dv - drag.last.v);
     if (d >= 0.25) {
-      const [x, y, z] = PLANES[state.drawPlane].toWorld(du, dv, drag.off);
-      addParticle({ pos: [x, y, z] });
+      const pos = viewToWorld(du, dv);
+      addParticle({ pos });
       drag.last = { u: du, v: dv };
       rebuildPoints();
     }
@@ -1284,7 +1294,7 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
   const pt = planePointAt(ev.clientX, ev.clientY);
   if (pt) {
     const [u, v] = worldToUV(pt);
-    setPreview(computeShapePositions(drag.mode, drag.start.u, drag.start.v, u, v, drag.off));
+    setPreview(computeShapePositions(drag.mode, drag.start.u, drag.start.v, u, v));
   }
 });
 
@@ -1304,7 +1314,7 @@ renderer.domElement.addEventListener('pointerup', (ev) => {
     const pt = planePointAt(ev.clientX, ev.clientY);
     if (pt) {
       const [u, v] = worldToUV(pt);
-      const positions = computeShapePositions(drag.mode, drag.start.u, drag.start.v, u, v, drag.off);
+      const positions = computeShapePositions(drag.mode, drag.start.u, drag.start.v, u, v);
       pushUndo();
       const startIndex = state.particles.length;
       for (const pos of positions) addParticle({ pos });
@@ -1319,7 +1329,7 @@ renderer.domElement.addEventListener('pointerup', (ev) => {
   rebuildPoints();
 });
 
-renderer.domElement.addEventListener('contextmenu', (ev) => { ev.preventDefault(); if (modal) cancelModal(); });
+renderer.domElement.addEventListener('contextmenu', (ev) => { ev.preventDefault(); if (modal) cancelModal(); else if (drag && isDrawTool()) cancelDrawStroke(); });
 
 // 屏蔽浏览器右键菜单：空白处/按钮等不再弹出系统菜单；输入框与可编辑区保留复制/粘贴菜单。
 window.addEventListener('contextmenu', (ev) => {
@@ -1335,6 +1345,9 @@ renderer.domElement.addEventListener('pointercancel', () => {
     boxSel = null;
     document.getElementById('box-overlay').style.display = 'none';
   }
+  // 触屏拖动被系统打断：清理残留，避免 controls 一直禁用、下一次按下被强制收尾
+  if (modal) confirmModal();
+  if (drag) { drag = null; controls.enabled = true; clearPreview(); }
 });
 window.addEventListener('pointerup', () => { renderer.domElement.style.cursor = ''; });
 
@@ -1371,6 +1384,8 @@ window.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey && k === 'c') { ev.preventDefault(); copySelected(); return; }
   if (ev.ctrlKey && k === 'v') { ev.preventDefault(); pasteClipboard(); return; }
   if (k === ' ') { ev.preventDefault(); togglePlay(); return; }
+  // Esc 打断当前绘制笔（与右键等效）
+  if (k === 'escape' && drag && isDrawTool()) { cancelDrawStroke(); return; }
   if (modal) {
     if (k === 'escape') cancelModal();
     else if (k === 'enter') confirmModal();
@@ -1492,6 +1507,19 @@ export const DRAW_COUNT_MAX = 1000;
 
 export function isDrawTool() { return DRAW_TOOLS.includes(state.tool); }
 
+// 右键 / Esc 打断当前绘制笔：丢弃本次按下以来新增的粒子与预览，不产生撤销步。
+export function cancelDrawStroke() {
+  if (!drag || !isDrawTool()) return;
+  if (drag.mode === 'freehand') {
+    // 按下时 pushUndo 的快照：弹出并恢复，Ctrl+Z 回到更早的编辑
+    if (undoStack.length > 0) restore(undoStack.pop());
+  }
+  drag = null;
+  controls.enabled = true;
+  clearPreview();
+  rebuildPoints();
+}
+
 export let rightDownPos = null;
 export let drawCountEditor = null;
 export let drawCountDismiss = null; // document pointerdown 关闭监听器
@@ -1561,7 +1589,7 @@ renderer.domElement.addEventListener('wheel', (ev) => {
     const pt = planePointAt(lastMouse.x, lastMouse.y);
     if (pt) {
       const [u, v] = worldToUV(pt);
-      setPreview(computeShapePositions(drag.mode, drag.start.u, drag.start.v, u, v, drag.off));
+      setPreview(computeShapePositions(drag.mode, drag.start.u, drag.start.v, u, v));
     }
   }
 }, { passive: true });

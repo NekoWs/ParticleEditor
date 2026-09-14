@@ -478,6 +478,8 @@ function writePointBuffers(full) {
     const v = currentVisual(sel[i]);
     const off = velOffsetAt(sel[i], state.time);
     spos[i * 3] = v.pos[0] + off[0]; spos[i * 3 + 1] = v.pos[1] + off[1]; spos[i * 3 + 2] = v.pos[2] + off[2];
+    // 描边着色器按粒子颜色亮度选白/黑边，颜色与主渲染同源
+    rpSelCol[i * 4] = v.color[0]; rpSelCol[i * 4 + 1] = v.color[1]; rpSelCol[i * 4 + 2] = v.color[2]; rpSelCol[i * 4 + 3] = v.color[3];
     // 与主循环一致：使用用户设置的 texSize 计算粒子尺寸
     const suv = resolveUV(sel[i]).uv;
     const texW = (suv && suv.texSize) ? (suv.texSize[0] || 16) : 16;

@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { state, DEFAULT_CAMERA_ID } from '../core/constants.js';
-import { camera, renderer, controls, grid, worldAxes, setWorldAxisVisible, camTransition, setCamTransition } from '../scene/scene.js';
+import { camera, renderer, controls, worldAxes, camTransition, setCamTransition } from '../scene/scene.js';
 import { palette, paletteHex, paletteRgba } from '../core/palette.js';
 export const gizmoCanvas = document.getElementById('axis-gizmo');
 export const gizmoCtx = gizmoCanvas.getContext('2d');
@@ -45,7 +45,7 @@ export let navDrag = null;           // gizmo 拖拽 { x, y, moved }
 export let midDrag = null;           // 中键拖拽 { x, y }
 export let rightPanDrag = null;      // 右键拖拽平移 { x, y }
 export let lastAxis = null;          // 上次点击 { axis:'X'|'Y'|'Z', sign:+1|-1 }
-export let navOriented = false;      // 切到轴视图后为 true，转动视角时恢复 XZ 并置 false
+export let navOriented = false;      // 切到轴视图后为 true，转动视角时恢复轴遮挡并置 false
 
 export const _invQ = new THREE.Quaternion();
 export const _pv = new THREE.Vector3();
@@ -54,20 +54,6 @@ export const _forward = new THREE.Vector3();
 export const _yAxis = new THREE.Vector3(0, 1, 0);
 export const _qEnd = new THREE.Quaternion();
 export const _qInterp = new THREE.Quaternion();
-
-// 网格旋转映射：把底部网格转到 2D 视图对应的平面
-export const GRID_ROT = {
-  XZ: [0, 0, 0],
-  YZ: [0, 0, Math.PI / 2],
-  XY: [Math.PI / 2, 0, 0],
-};
-
-// 每个 2D 平面内显示的世界轴（隐藏视线方向那条，避免投影退化/被网格遮挡）
-export const PLANE_AXES = {
-  XZ: ['X', 'Z'],
-  YZ: ['Y', 'Z'],
-  XY: ['X', 'Y'],
-};
 
 // 世界方向 → 屏幕坐标（返回相机空间深度 z，范围约 [-1,1]，z 越小越靠前）
 export function projectDir(dir) {
@@ -228,10 +214,10 @@ export function panCamera(dx, dy) {
   controls.target.add(pan);
 }
 
-// gizmo 拖动自由旋转：打断过渡动画、恢复 XZ 后走 turntable
+// gizmo 拖动自由旋转：打断过渡动画、恢复轴遮挡后走 turntable
 export function orbitCamera(dx, dy) {
   if (camTransition) setCamTransition(null);
-  if (navOriented) { setDrawPlane('XZ'); setWorldAxesOccluded(true); navOriented = false; }
+  if (navOriented) { setWorldAxesOccluded(true); navOriented = false; }
   turntableRotate(dx, dy);
 }
 
@@ -289,14 +275,15 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
   if (state.activeCamera && state.activeCamera !== DEFAULT_CAMERA_ID) return;
   if (ev.button === 1) {
     if (camTransition) setCamTransition(null);
-    if (navOriented) { setDrawPlane('XZ'); setWorldAxesOccluded(true); navOriented = false; }
+    if (navOriented) { setWorldAxesOccluded(true); navOriented = false; }
     midDrag = { x: ev.clientX, y: ev.clientY };
     renderer.domElement.setPointerCapture(ev.pointerId);
     return;
   }
   if (ev.button === 2) {
+    // 绘制拖动中的右键在 interaction.js 先被拦截（stopImmediatePropagation），不会走到这里
     if (camTransition) setCamTransition(null);
-    if (navOriented) { setDrawPlane('XZ'); setWorldAxesOccluded(true); navOriented = false; }
+    if (navOriented) { setWorldAxesOccluded(true); navOriented = false; }
     rightPanDrag = { x: ev.clientX, y: ev.clientY };
     renderer.domElement.setPointerCapture(ev.pointerId);
   }
@@ -323,28 +310,12 @@ renderer.domElement.addEventListener('pointerup', (ev) => {
 
 renderer.domElement.addEventListener('pointercancel', () => { midDrag = null; rightPanDrag = null; });
 
-// 触屏 OrbitControls 开始旋转/缩放时，若仍处于轴视图则先恢复 XZ 与轴遮挡，
-// 否则网格/世界轴停留在切换后的平面，随手指旋转会出现错位。
+// 触屏 OrbitControls 开始旋转/缩放时，若仍处于轴视图则恢复轴遮挡，
+// 否则穿透显示的世界轴随手指旋转会出现错位。
 controls.addEventListener('start', () => {
   if (camTransition) setCamTransition(null);
-  if (navOriented) { setDrawPlane('XZ'); setWorldAxesOccluded(true); navOriented = false; }
+  if (navOriented) { setWorldAxesOccluded(true); navOriented = false; }
 });
-
-export function setDrawPlane(p) {
-  state.drawPlane = p;
-  // 同步底部网格到 2D 视图对应的平面
-  if (typeof grid !== 'undefined' && grid) {
-    const r = GRID_ROT[p] || GRID_ROT.XZ;
-    grid.rotation.set(r[0], r[1], r[2]);
-  }
-  // 世界轴可见性：显示该平面内的两个轴，隐藏视线方向的轴
-  const axes = PLANE_AXES[p] || PLANE_AXES.XZ;
-  if (typeof setWorldAxisVisible === 'function') {
-    setWorldAxisVisible('X', axes.indexOf('X') >= 0);
-    setWorldAxisVisible('Y', axes.indexOf('Y') >= 0);
-    setWorldAxisVisible('Z', axes.indexOf('Z') >= 0);
-  }
-}
 
 // 世界轴遮挡开关：切 2D 视图时穿透显示（避免被网格遮挡），移动视角后恢复遮挡
 export function setWorldAxesOccluded(occluded) {
@@ -362,7 +333,7 @@ export function slerp(a, b, t) {
   return a.clone().applyQuaternion(_qInterp);
 }
 
-// 平滑切到 dir 方向的正交视图：保持当前距离、绕当前旋转中心转过去、更新绘制平面
+// 平滑切到 dir 方向的正交视图：保持当前距离、绕当前旋转中心转过去
 export function orientToAxis(dir) {
   const target = controls.target.clone();
   const dist = camera.position.distanceTo(target);
@@ -371,9 +342,6 @@ export function orientToAxis(dir) {
   const endDir = endPos.clone().sub(target).normalize();
   const endUp = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
   setCamTransition({ startDir, endDir, startUp: camera.up.clone(), endUp, target, dist, t0: performance.now(), dur: 320 });
-  if (Math.abs(dir.x) > 0.5) setDrawPlane('YZ');
-  else if (Math.abs(dir.y) > 0.5) setDrawPlane('XZ');
-  else setDrawPlane('XY');
   setWorldAxesOccluded(false); // 2D 视图穿透显示世界轴
   navOriented = true;
 }

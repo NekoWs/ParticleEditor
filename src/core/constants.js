@@ -30,6 +30,7 @@ export const EASINGS = [
   ['EASE_OUT_ELASTIC', 0.25, -0.61, 0.44, 0.99],
 ];
 
+// 文字对象摆放平面（仅文字光栅化使用；粒子绘制工具一律在面向相机的视图平面上进行）
 export const PLANES = {
   XZ: { axes: ['X', 'Z'], constant: 'Y', normal: new THREE.Vector3(0, 1, 0), toWorld: (u, v, o) => [u, o, v] },
   XY: { axes: ['X', 'Y'], constant: 'Z', normal: new THREE.Vector3(0, 0, 1), toWorld: (u, v, o) => [u, v, o] },
@@ -160,7 +161,6 @@ export const state = {
   selectedFunction: null,
   rotMode: 'spin',    // 旋转 gizmo 编辑目标：默认自转；按住 R 时临时改为公转(orbit)
   tool: 'select',
-  drawPlane: 'XZ',
   drawCount: 30,
   selected: new Set(),
   selectedGroup: null,

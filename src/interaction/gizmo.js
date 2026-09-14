@@ -4,7 +4,7 @@
 
 
 import * as THREE from 'three';
-import { state, PLANES, SNAP_STEP, getFunction } from '../core/constants.js';
+import { state, SNAP_STEP, getFunction } from '../core/constants.js';
 import { shiftHeld } from './input-state.js';
 import { camera, controls, renderer, raycaster, pointer, pointsPick, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoAxisHint, AXIS_RING_COLORS, RING_NORMALS, RING_SEG_ARC, GIZMO_FACE_DEFS, setWorldAxisVisible, setWorldAxisGlow, resetWorldAxisState, setMatColor } from '../scene/scene.js';
 import { AXIS_COLORS, AXIS_VECTORS, modal, setGizmoHover, selectedOwnerId, selectedCameraForRotate, selectionHasDerived, derivedFxIdFromSelection, fxCurrentPos, hoverColor, currentSpinTarget, currentRotTarget, spinQuaternion } from './interaction.js';
@@ -302,12 +302,36 @@ export function screenToNdc(clientX, clientY) {
   pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 }
 
-export function planeInfo() {
-  const def = PLANES[state.drawPlane] || PLANES.XZ;
-  return { def, plane: new THREE.Plane(def.normal, 0), off: 0 };
+// —— 视图绘制平面 ——
+// 粒子绘制一律在「过轨道枢轴（controls.target）、垂直于相机朝向」的平面上进行，
+// u/v 基 = 相机右/上向量。拖动期间相机被锁定，整笔内平面参数稳定。
+const _viewN = new THREE.Vector3(), _viewU = new THREE.Vector3(), _viewV = new THREE.Vector3(), _viewA = new THREE.Vector3();
+const _viewRel = new THREE.Vector3();
+
+export function viewPlaneInfo() {
+  camera.getWorldDirection(_viewN);
+  _viewU.crossVectors(_viewN, camera.up);
+  // 视线近乎竖直时 cross 退化，退回世界 X 轴作右向量
+  if (_viewU.lengthSq() < 1e-10) _viewU.set(1, 0, 0);
+  _viewU.normalize();
+  _viewV.crossVectors(_viewU, _viewN).normalize();
+  _viewA.set(controls.target.x, controls.target.y, controls.target.z);
+  return {
+    plane: new THREE.Plane(_viewN, -_viewN.dot(_viewA)),
+    anchor: _viewA.clone(),
+    u: _viewU.clone(),
+    v: _viewV.clone(),
+  };
 }
 
-// 让指定轴发光（绘制平面脉冲用）：显示并变亮（透过网格线也能看到）
+export function planePointAt(clientX, clientY) {
+  screenToNdc(clientX, clientY);
+  raycaster.setFromCamera(pointer, camera);
+  const hit = new THREE.Vector3();
+  return raycaster.ray.intersectPlane(viewPlaneInfo().plane, hit) ? hit : null;
+}
+
+// 让指定轴发光（轴视图切换脉冲用）：显示并变亮（透过网格线也能看到）
 export function setAxisGlow(axes, glow) {
   for (const axis of axes) {
     setWorldAxisVisible(axis, true);
@@ -316,13 +340,6 @@ export function setAxisGlow(axes, glow) {
 }
 
 export function restoreAxisColors() { resetWorldAxisState(); }
-
-export function planePointAt(clientX, clientY) {
-  screenToNdc(clientX, clientY);
-  raycaster.setFromCamera(pointer, camera);
-  const hit = new THREE.Vector3();
-  return raycaster.ray.intersectPlane(planeInfo().plane, hit) ? hit : null;
-}
 
 export function pickParticleAt(clientX, clientY) {
   screenToNdc(clientX, clientY);
@@ -356,22 +373,32 @@ export function distToSegment(px, py, ax, ay, bx, by) {
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
+// 世界点 → 视图平面 UV（相对锚点、沿相机右/上轴的坐标）
 export function worldToUV(p) {
-  if (state.drawPlane === 'XZ') return [p.x, p.z];
-  if (state.drawPlane === 'XY') return [p.x, p.y];
-  return [p.y, p.z];
+  const info = viewPlaneInfo();
+  _viewRel.set(p.x - info.anchor.x, p.y - info.anchor.y, p.z - info.anchor.z);
+  return [_viewRel.dot(info.u), _viewRel.dot(info.v)];
+}
+
+// 视图平面 UV → 世界坐标
+export function viewToWorld(u, v) {
+  const info = viewPlaneInfo();
+  return [
+    info.anchor.x + info.u.x * u + info.v.x * v,
+    info.anchor.y + info.u.y * u + info.v.y * v,
+    info.anchor.z + info.u.z * u + info.v.z * v,
+  ];
 }
 
 export const shapeCount = () => Math.max(2, state.drawCount || 30);
 
-export function computeShapePositions(mode, u0, v0, u1, v1, off) {
-  const toWorld = PLANES[state.drawPlane].toWorld;
+export function computeShapePositions(mode, u0, v0, u1, v1) {
   const out = [];
   const su0 = shiftHeld ? snapValue(u0) : u0;
   const sv0 = shiftHeld ? snapValue(v0) : v0;
   const sU0 = su0, sV0 = sv0;
   const sU1 = u1 + (su0 - u0), sV1 = v1 + (sv0 - v0);
-  const push = (u, v) => { const [x, y, z] = toWorld(u, v, off); out.push([x, y, z]); };
+  const push = (u, v) => out.push(viewToWorld(u, v));
   if (mode === 'line') {
     const n = shapeCount();
     for (let i = 0; i < n; i++) { const t = n === 1 ? 0.5 : i / (n - 1); push(sU0 + (sU1 - sU0) * t, sV0 + (sV1 - sV0) * t); }

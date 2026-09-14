@@ -21,7 +21,7 @@ export async function openTextCreate(pos) {
   await ensureTextFonts();
   pushUndo();
   const tx = buildTextObject({ st: Math.round(state.time), life: 3000 });
-  tx.plane = state.drawPlane === 'XY' || state.drawPlane === 'YZ' ? state.drawPlane : 'XZ';
+  tx.plane = 'XZ';
   try {
     generateTextParticles(tx, { pos, plane: tx.plane });
   } catch (e) {

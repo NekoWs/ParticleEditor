@@ -166,14 +166,14 @@ function rgbaCss(c) {
 
 /**
  * 按当前样式生成粒子（调用方负责 pushUndo 与 rebuildPoints）。
- * opts.pos = 文字中心世界坐标；opts.plane = 摆放平面（'XZ'|'XY'|'YZ'，默认取 state.drawPlane）。
+ * opts.pos = 文字中心世界坐标；opts.plane = 摆放平面（'XZ'|'XY'|'YZ'，默认 'XZ'）。
  * 每光栅像素一个粒子，间距/尺寸 0.2 blocks，整体居中于 pos。
  */
 export function generateTextParticles(tx, opts = {}) {
   if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
     throw new Error('text rasterization requires a browser canvas');
   }
-  const plane = PLANES[opts.plane || state.drawPlane] ? (opts.plane || state.drawPlane) : 'XZ';
+  const plane = PLANES[opts.plane] ? opts.plane : 'XZ';
   const plan = PLANES[plane];
   // opts.pos 允许数组 / {x,y,z} / THREE.Vector3（planePointAt 返回 Vector3）
   const pin = opts.pos || [0, 0, 0];

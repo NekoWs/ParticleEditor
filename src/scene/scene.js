@@ -46,9 +46,10 @@ export const raycaster = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vect
 export const pointer = new THREE.Vector2();
 
 // 写材质颜色（LineBasicMaterial / MeshBasicMaterial 等联合类型下的统一入口）。
-export function setMatColor(material, hex) {
+// 用 Color.set：同时接受数字 hex 与 THREE.Color 对象（setHex 遇 Color 对象会 Math.floor 成 NaN 变黑）。
+export function setMatColor(material, color) {
   // noinspection JSUnresolvedVariable
-  material.color.setHex(hex);
+  material.color.set(color);
 }
 
 // 把 RGBA 颜色写入实例颜色缓冲的第 i 个粒子（欢迎页/预设预览与主渲染共用）。
@@ -89,7 +90,6 @@ scene.add(grid);
 export function applySceneTheme() {
   renderer.setClearColor(paletteNum('stageClear'), 1);
   setMatColor(grid.material, paletteNum('gridColor'));
-  selectedMaterial.uniforms.uOutline.value.setHex(paletteNum('orange'));
   for (const key of Object.keys(WORLD_AXIS_DEFS)) {
     const w = worldAxes[key];
     if (!w) continue;
@@ -357,20 +357,24 @@ export function rebuildAtlas() {
   pointsMaterial.uniforms.uMap.value = texAtlasTexture;
 }
 
-// 选中描边（方形边框，中心透明露出粒子本色）；描边色用 uniform 传入，随主题切换
+// 选中描边（方形边框，中心透明露出粒子本色）。描边色按粒子自身亮度取反：
+// 亮粒子配黑边、暗粒子配白边，保证描边与粒子始终有足够对比度。
 export const selectedMaterial = new THREE.ShaderMaterial({
-  uniforms: { uMap: { value: makeRingTexture() }, uOpacity: { value: 1.0 }, uOutline: { value: new THREE.Color(paletteNum('orange')) } },
+  uniforms: { uMap: { value: makeRingTexture() }, uOpacity: { value: 1.0 } },
   vertexShader: `
     attribute vec3 aSize;
     attribute vec3 aPosition;
     attribute vec4 aQuat;
+    attribute vec4 aColor;
     varying vec2 vUv;
+    varying vec4 vColor;
     vec3 quatRotate(vec4 q, vec3 v) {
       vec3 t = 2.0 * cross(q.xyz, v);
       return v + q.w * t + cross(q.xyz, t);
     }
     void main() {
       vUv = uv;
+      vColor = aColor;
       vec3 offset;
       if (aSize.z > 0.5) {
         vec3 camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
@@ -388,11 +392,13 @@ export const selectedMaterial = new THREE.ShaderMaterial({
   fragmentShader: `
     uniform sampler2D uMap;
     uniform float uOpacity;
-    uniform vec3 uOutline;
     varying vec2 vUv;
+    varying vec4 vColor;
     void main() {
       vec4 tex = texture2D(uMap, vUv);
-      gl_FragColor = vec4(uOutline, 1.0) * tex.a * uOpacity;
+      float lum = dot(vColor.rgb, vec3(0.299, 0.587, 0.114));
+      vec3 edge = lum > 0.5 ? vec3(0.0) : vec3(1.0);
+      gl_FragColor = vec4(edge, 1.0) * tex.a * uOpacity;
     }
   `,
   transparent: true,
