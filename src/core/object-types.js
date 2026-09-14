@@ -12,6 +12,7 @@
 
 import { registerObjectType, getObjectType, listObjectTypes } from './object-registry.js';
 import { PRIMITIVES, PRIMITIVE_PARAMS, defaultParamsFor, coerceParams } from './geometry-primitives.js';
+import { defaultEmitter, EMITTER_PARAMS, PLACEMENT_PARAMS } from './emitters.js';
 
 // 采样方法的中文/英文名走 i18n（obj.sample.<method>），这里只列合法值。
 export const MESH_SAMPLERS = ['surface', 'voxel', 'vertex'];

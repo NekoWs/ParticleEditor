@@ -233,7 +233,7 @@ export function cmdRemoveObject(id) {
         Object.assign(dup, {
           visible: row.visible, locked: row.locked, name: row.name,
           nameMeta: row.nameMeta, instanceOf: row.instanceOf, overrides: row.overrides,
-          sampling: row.sampling, emitters: row.emitters, behaviors: row.behaviors, graph: row.graph,
+          sampling: row.sampling, emitter: row.emitter, behaviors: row.behaviors, graph: row.graph,
         });
         if (row.transform) dup.transform = row.transform;
         // 最后统一修正父级：重建期间父级可能还没到位

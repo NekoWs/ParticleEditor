@@ -11,6 +11,8 @@ import { listObjects } from './objects.js';
 import { getObjectType } from './object-registry.js';
 import { evalObject } from './object-eval.js';
 import { compileMeshObject, MAX_PARTICLES, MAX_INSTRUCTIONS } from './compile.js';
+import { compileEmitter } from './emit-compile.js';
+import { coerceEmitter, emitterCount } from './emitters.js';
 
 // 预算阈值集中在这里；面板与导出共用同一个判定，避免「面板说能导、导出却报错」。
 export const BUDGET = {
@@ -19,12 +21,45 @@ export const BUDGET = {
 };
 
 /**
+ * 物体是否由「发射器 + 行为」驱动（而不是几何采样）。
+ * 有 sampling 的几何物体走 compile.js；有 emitter 的走 emit-compile.js。
+ */
+export function hasEmitter(obj) {
+  return !!(obj && obj.emitter && obj.emitter.enabled !== false);
+}
+
+/**
  * 估算一个物体的生成程序代价。
  * @returns {{ok:boolean, reason?:string, particles:number, instructions:number, chars:number}}
  */
 export function estimateObject(obj, opts = {}) {
   const desc = getObjectType(obj.type);
   if (!desc) return { ok: false, reason: `未注册的类型 ${obj.type}`, particles: 0, instructions: 0, chars: 0 };
+
+  // 发射器驱动的物体：粒子数由排布决定，程序由 emit-compile 生成
+  if (hasEmitter(obj)) {
+    const em = coerceEmitter(obj.emitter);
+    const n = emitterCount(em);
+    const maxP = opts.maxParticles == null ? BUDGET.maxParticles : opts.maxParticles;
+    if (n > maxP) {
+      return {
+        ok: false, particles: n, instructions: 0, chars: 0,
+        reason: `粒子数 ${n} 超过上限 ${maxP}；请降低排布密度（网格调小行列，其余调小 count）`,
+      };
+    }
+    const r = compileEmitter(em, obj.behaviors || []);
+    if (!r.ok) return { ok: false, reason: r.reason, particles: n, instructions: 0, chars: 0 };
+    // 行为在 process 里逐粒子跑，指令数按「粒子 × 行为数 × 常数」粗估
+    const instructions = n * (10 + 12 * (obj.behaviors || []).length);
+    if (instructions > BUDGET.maxInstructions) {
+      return {
+        ok: false, particles: n, instructions, chars: r.source.length,
+        reason: `估算指令数 ${Math.round(instructions)} 超过上限 ${BUDGET.maxInstructions}；请减少粒子数或行为`,
+      };
+    }
+    return { ok: true, particles: n, instructions, chars: r.source.length, source: r.source };
+  }
+
   if (desc.outputs !== 'geometry') {
     // 非几何物体（脚本/文字/音频句柄）不产生生成程序
     return { ok: true, particles: 0, instructions: 0, chars: 0, skipped: true };

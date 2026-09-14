@@ -35,7 +35,10 @@ export function blankObject(id, type, params, name) {
     },
     params: params || {},
     sampling: { method: 'surface', density: 8, seed: 0, jitter: 0.5 },
-    emitters: [],
+    // emitter: null = 用采样铺点（几何源）；对象 = 改用「发射器 + 行为」生成（§4.2、Phase 1）。
+    // behaviors 只在 emitter 模式下有意义。放在物体顶层而不是 params 里：
+    // 它们是**结构**（谁来产生粒子），不是几何参数。
+    emitter: null,
     behaviors: [],
     graph: { nodes: [], edges: [], output: null },
   };
@@ -139,6 +142,8 @@ export function createObject(type, opts = {}) {
   if (!opts.name) obj.nameMeta = nextObjectNameMeta();
   obj.parent = opts.parent || null;
   if (Array.isArray(opts.pos)) obj.transform.pos = opts.pos.slice(0, 3);
+  if (opts.emitter) obj.emitter = deepCopy(opts.emitter);
+  if (Array.isArray(opts.behaviors)) obj.behaviors = deepCopy(opts.behaviors);
   // 无变换的物体（采样器之外的纯资产）没有 transform 段
   if (desc.transform === false) obj.transform = null;
 
@@ -295,7 +300,7 @@ export function duplicateObject(id, opts = {}) {
   copy.locked = src.locked;
   copy.transform = deepCopy(src.transform);
   copy.sampling = deepCopy(src.sampling);
-  copy.emitters = deepCopy(src.emitters);
+  copy.emitter = deepCopy(src.emitter);
   copy.behaviors = deepCopy(src.behaviors);
   copy.graph = deepCopy(src.graph);
   copy.instanceOf = src.instanceOf;
@@ -320,7 +325,7 @@ export function serializeObjects(nameSeq) {
         transform: deepCopy(o.transform),
         params: deepCopy(o.params),
         sampling: deepCopy(o.sampling),
-        emitters: deepCopy(o.emitters),
+        emitter: deepCopy(o.emitter),
         behaviors: deepCopy(o.behaviors),
         graph: deepCopy(o.graph),
         instanceOf: o.instanceOf,
@@ -365,7 +370,7 @@ export function loadObjects(payload) {
       obj.transform = { ...obj.transform, ...row.transform };
     }
     if (row.sampling) obj.sampling = { ...obj.sampling, ...row.sampling };
-    if (Array.isArray(row.emitters)) obj.emitters = row.emitters;
+    if (row.emitter) obj.emitter = row.emitter;
     if (Array.isArray(row.behaviors)) obj.behaviors = row.behaviors;
     if (row.graph) obj.graph = row.graph;
     obj.instanceOf = row.instanceOf != null ? row.instanceOf : null;
