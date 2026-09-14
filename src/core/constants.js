@@ -61,7 +61,9 @@ export const PARTICLE_SCALE_COMPS = ['x', 'y'];
 // 按对象 id 取属性的可编辑分量列表：粒子 scl 仅 X/Y；fov 无分量（标量）；其余按 TRACK_COMPS
 export function propComps(id, prop) {
   if (prop === 'fov') return []; // 标量，无分量
-  if (prop === 'scl' && id && !id.startsWith('g:') && !id.startsWith('f:') && !id.startsWith('c:') && !id.startsWith('t:')) return PARTICLE_SCALE_COMPS;
+  // 粒子（含派生）的 scale 只有 X/Y；带前缀的属主（组/函数对象/摄像机/文字/物体）是三分量
+  if (prop === 'scl' && id && !id.startsWith('g:') && !id.startsWith('f:')
+      && !id.startsWith('c:') && !id.startsWith('t:') && !id.startsWith('o:')) return PARTICLE_SCALE_COMPS;
   return TRACK_COMPS[prop];
 }
 

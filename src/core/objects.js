@@ -60,6 +60,12 @@ export function setObjectStore(next) {
 
 export function getObjectStore() { return store; }
 
+// 物体在轨道系统里的属主 id：'o:<objId>'（与组 g: / 函数对象 f: / 摄像机 c: / 文字 t: 同族）。
+// 前缀的真源在 object-registry.js 的 trackPrefixFor，这里只做拼接。
+export function objectTrackId(id) {
+  return 'o:' + id;
+}
+
 // 索引重建。所有会改动 store 的路径结束时都要调一次。
 function reindex() {
   if (!store.byId) store.byId = new Map();
