@@ -121,6 +121,8 @@ export const TOUR_STEPS = [
     body: 'guide.s2.body',
     waitKey: 'guide.s2.wait',
     check: () => modalOpen(),
+    // 动手的步骤做完就自动进下一步，不必每步都点「下一步」
+    autoNext: true,
   },
   {
     step: 3,
@@ -128,6 +130,7 @@ export const TOUR_STEPS = [
     body: 'guide.s3.body',
     waitKey: 'guide.s3.wait',
     check: () => !!state.hasProject,
+    autoNext: true,
   },
   {
     step: 4,
@@ -162,13 +165,14 @@ export const TOUR_STEPS = [
     prepare: prepareKeyframe,
     waitKey: 'guide.s8a.wait',
     check: () => kfCount() > latch.kf0,
+    autoNext: true,
   },
   {
     step: 8, sub: 2, subCount: 2,
     target: () => compInput('x'),
     body: 'guide.s8b.body',
     waitKey: 'guide.s8b.wait',
-    // 这一步改的必须是刚建的那一帧：改完帧值不再等于建帧时的基础值
+    // 这一步不自动前进：输入即时生效，自动跳会让人刚敲第一个字符就走掉
     check: () => {
       const v = kfValAt(1000);
       return v != null && latch.baseVal != null && Math.abs(v - latch.baseVal) > 1e-6;
@@ -180,7 +184,8 @@ export const TOUR_STEPS = [
     body: 'guide.s9a.body',
     prepare: () => { pausePlayback(); ensurePanelOpen('timeline'); },
     waitKey: 'guide.s9a.wait',
-    check: () => state.time <= 100,
+    check: () => state.time <= 100 && !state.scrubbing,
+    autoNext: true,
   },
   {
     step: 9, sub: 2, subCount: 2,
@@ -188,6 +193,7 @@ export const TOUR_STEPS = [
     body: 'guide.s9b.body',
     prepare: () => { latch.played = false; },
     waitKey: 'guide.s5.wait',
+    // 播放这一步不自动前进：留时间看粒子真的动起来
     check: () => latch.played,
   },
   {
@@ -217,6 +223,7 @@ export const TOUR_STEPS = [
     },
     waitKey: 'guide.s10b.wait',
     check: () => latch.exportClicked,
+    autoNext: true,
     // 鼠标滑出菜单区域会把菜单收起、目标随之消失：退回上一步重新展开，而不是只能跳过
     backOnLost: true,
   },
