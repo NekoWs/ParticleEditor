@@ -18,7 +18,7 @@ import {
 } from '../core/edit.js';
 import { targetComponentValue, startRename, showContextMenu, deleteGroup } from './tree.js';
 import { deleteFunctionObject } from '../core/generators.js';
-import { pushUndo } from '../state/undo.js';
+import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 import { varKfValue } from '../core/easing.js';
 import { SCRIPT_FUNCTION_NAMES } from '../core/script-lang.js';
 import { modalAlert, modalConfirm } from './ui.js';
@@ -618,6 +618,9 @@ export function initTimelineTree() {
     root.addEventListener('click', onTreeClick);
     root.addEventListener('dblclick', onTreeDblClick);
     root.addEventListener('change', onTreeChange);
+    // 行内数值输入与属性面板保持一致：输入即时生效（连续编辑只产生一个撤销点），
+    // 否则改完不按回车 / 不失焦就一直不生效，看起来像「改了没反应」。
+    root.addEventListener('input', onTreeInput);
     root.addEventListener('contextmenu', onTreeContextMenu);
 
     // 触屏没有可靠的 dblclick：手动识别双击，复用同一处理逻辑（展开/折叠、双击重命名）。
@@ -1104,18 +1107,34 @@ function onTreeContextMenu(ev) {
   ev.preventDefault();
 }
 
+// 行内数值输入写入：播放头恰在该分量关键帧刻度上时改那一帧，否则改基础值（见 core/edit.js）
+function commitTreeValue(target) {
+  const id = target.dataset.id;
+  const prop = target.dataset.prop;
+  const comp = target.dataset.comp;
+  const v = parseFloat(target.value);
+  if (!isFinite(v)) return false;
+  const p = getParticle(id);
+  if (p && isDerivedParticle(p)) return false; // 派生粒子基础属性只读
+  editComponentValue(id, prop, comp, Math.round(state.time), v);
+  return true;
+}
+
+function onTreeInput(ev) {
+  const target = ev.target;
+  if (!target.classList || !target.classList.contains('tt-val')) return;
+  if (!commitTreeValue(target)) return;
+  beginContinuous();
+  drawTimelineTree();
+}
+
 function onTreeChange(ev) {
   const target = ev.target;
   if (target.classList && target.classList.contains('tt-val')) {
-    const id = target.dataset.id;
-    const prop = target.dataset.prop;
-    const comp = target.dataset.comp;
-    const v = parseFloat(target.value);
-    if (!isFinite(v)) return;
-    const p = getParticle(id);
-    if (p && isDerivedParticle(p)) return; // 派生粒子基础属性只读
-    editComponentValue(id, prop, comp, Math.round(state.time), v);
-    refreshTimelineTree();
+    if (commitTreeValue(target)) {
+      endContinuous();
+      refreshTimelineTree();
+    }
     return;
   }
   if (target.classList && target.classList.contains('tt-var-val')) {

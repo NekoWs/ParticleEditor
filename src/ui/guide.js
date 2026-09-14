@@ -78,6 +78,39 @@ function closeAllMenus() {
 // 打开「教程」面板（停靠区没有就按默认停靠位打开）
 export function openGuidePanel() {
   ensurePanelOpen('guide');
+  holdWelcomeForReading();
+  renderPanel();
+}
+
+// 欢迎页是不透明的全屏层，盖在停靠面板之上：在欢迎页读教程时先把它让开，
+// 教程面板一收起（或已经建了工程）就还回来。
+let welcomeHeld = false;
+let welcomeTimer = 0;
+
+function holdWelcomeForReading() {
+  if (!document.querySelector('.welcome-overlay')) return;
+  // 教程面板没开着就别动欢迎页，否则会闪一下
+  const pane = document.getElementById('pane-guide');
+  if (!pane || !pane.closest('.ws-group, .ws-float')) return;
+  document.body.classList.add('guide-reading');
+  welcomeHeld = true;
+  if (welcomeTimer) return;
+  welcomeTimer = setInterval(() => {
+    if (!welcomeHeld) { clearInterval(welcomeTimer); welcomeTimer = 0; return; }
+    const p = document.getElementById('pane-guide');
+    const mounted = !!(p && p.closest('.ws-group, .ws-float'));
+    if (state.hasProject || !mounted) {
+      document.body.classList.remove('guide-reading');
+      welcomeHeld = false;
+      clearInterval(welcomeTimer);
+      welcomeTimer = 0;
+    }
+  }, 400);
+}
+
+// 仅供 workspace 的面板刷新钩子调用：只重画内容，绝不能再回头调 ensurePanelOpen，
+// 否则 refreshPanelHook → openGuidePanel → ensurePanelOpen → refreshPanelHook 会无限循环、把工作区刷爆。
+export function refreshGuidePanel() {
   renderPanel();
 }
 
@@ -116,14 +149,32 @@ function setRect(node, x, y, w, h) {
   node.style.height = Math.round(h) + 'px';
 }
 
+// 步骤目标：可以是元素，也可以是 { el, rect } —— 后者用于「洞要同时罩住两块 UI」的场合
+// （例如展开的菜单：只罩按钮的话，鼠标停在按钮上会因为按钮被遮罩盖住而触发 mouseleave，菜单又被收起）
 function currentTarget() {
   const st = TOUR_STEPS[tour.i];
-  let node = null;
-  try { node = st.target(); } catch (e) { node = null; }
-  if (!node || !node.isConnected) return null;
-  const r = node.getBoundingClientRect();
+  let v = null;
+  try { v = st.target(); } catch (e) { v = null; }
+  if (!v) return null;
+  if (v.rect) {
+    const r = v.rect;
+    if (!r || r.width <= 0 || r.height <= 0) return null;
+    return { node: v.el || null, r };
+  }
+  if (!v.isConnected) return null;
+  const r = v.getBoundingClientRect();
   if (r.width <= 0 || r.height <= 0) return null;
-  return { node, r };
+  return { node: v, r };
+}
+
+// 目标在可视区外时先滚进来：时间轴左轨是可滚动的，展开到分量行后目标常常在视野之外
+function revealTarget() {
+  const hit = currentTarget();
+  if (!hit || !hit.node) return;
+  const r = hit.node.getBoundingClientRect();
+  const vh = window.innerHeight, vw = window.innerWidth;
+  if (r.top >= 0 && r.bottom <= vh && r.left >= 0 && r.right <= vw) return;
+  try { hit.node.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* 忽略 */ }
 }
 
 const PAD = 6;
@@ -244,9 +295,12 @@ function updateBubbleState() {
   if (next) next.disabled = !ok;
   const wait = bubbleEl.querySelector('.guide-bubble-wait');
   if (wait) {
-    const text = ok ? '' : (st.waitKey ? t(st.waitKey) : t('guide.waitAction'));
+    // 需要动手的步骤完成后明确提示「还要点下一步」，避免看起来像卡住或自动跳走
+    const text = ok
+      ? (st.check && !st.autoNext ? t('guide.doneHint') : '')
+      : (st.waitKey ? t(st.waitKey) : t('guide.waitAction'));
     if (wait.textContent !== text) wait.textContent = text;
-    wait.hidden = ok;
+    wait.hidden = !text;
   }
   return ok;
 }
@@ -260,8 +314,21 @@ function poll() {
   // 从「未完成」变为「完成」时把整体重排一次（有些完成动作会改变布局）
   if (ok && !wasOk) layout();
   tour.lastOk = ok;
+
+  // 目标消失（例如鼠标滑出菜单区域让菜单收起）：退回上一步重来，而不是只剩「跳过」。
+  // 必须「曾经出现过目标」才回退，否则会和 autoNext 互相踢皮球。
+  const hasTarget = !!currentTarget();
+  if (hasTarget) tour.hadTarget = true;
+  if (!ok && st.backOnLost && tour.hadTarget && !hasTarget) {
+    tour.hadTarget = false;
+    enterStep(tour.i - 1);
+    return;
+  }
+
+  // 菜单类步骤一满足就自动前进：用户移向「下一步」时鼠标会离开菜单、让它又收起
+  if (st.autoNext && ok) { recordStep('done'); enterStep(tour.i + 1); return; }
+
   if (!ok && !currentTarget()) {
-    // 目标既找不到、检查也不通过：清掉等待提示，避免用户以为要一直等
     const wait = bubbleEl && bubbleEl.querySelector('.guide-bubble-wait');
     if (wait) wait.textContent = t('guide.missing');
   }
@@ -283,11 +350,19 @@ function enterStep(i) {
   tour.lastOk = null;
   const st = TOUR_STEPS[tour.i];
   if (st.prepare) { try { st.prepare(); } catch (e) { /* 准备失败按目标缺失处理 */ } }
+  tour.hadTarget = false;
+  revealTarget();
   renderBubble();
   layout();
   // 面板/弹窗布局稳定后再定位一次
   const at = i;
-  setTimeout(() => { if (tour && tour.i === at) { renderBubble(); layout(); updateBubbleState(); } }, 260);
+  setTimeout(() => {
+    if (!tour || tour.i !== at) return;
+    revealTarget();
+    renderBubble();
+    layout();
+    updateBubbleState();
+  }, 260);
 }
 
 function nextStep() {
@@ -354,6 +429,8 @@ function cleanupTour() {
 
 // 首次启动（还没有工程、也没完成过引导）自动开始
 export function maybeAutoStartTour() {
+  // 教程面板如果是工作区恢复出来的，欢迎页同样要让位（否则它盖在面板上，目录点不动）
+  holdWelcomeForReading();
   if (guideTourDone()) return;
   startTour();
 }

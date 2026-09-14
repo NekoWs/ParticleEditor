@@ -197,6 +197,9 @@ body.guide-lock .app-tooltip { display: none !important; }
 }
 .guide-video a { color: var(--accent); }
 
+/* 在欢迎页读教程时把不透明的欢迎层让开（教程面板收起后自动还回来） */
+body.guide-reading .welcome-overlay { display: none; }
+
 /* ---- 示例工程列表 ---- */
 .example-list { display: flex; flex-direction: column; gap: var(--sp-2); max-height: 52vh; overflow: auto; }
 .example-card {

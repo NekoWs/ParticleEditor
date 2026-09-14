@@ -666,7 +666,7 @@ function refreshPanelHook(id) {
   else if (id === 'preset') import('./preset-panel.js').then((m) => m.refreshPresetPanel()).catch(() => {});
   else if (id === 'timeline') import('./timeline-layers.js').then((m) => m.drawTimelineLayers()).catch(() => {});
   else if (id === 'tree') import('./object-tree.js').then((m) => m.refreshObjectTree()).catch(() => {});
-  else if (id === 'guide') import('./guide.js').then((m) => m.openGuidePanel()).catch(() => {});
+  else if (id === 'guide') import('./guide.js').then((m) => m.refreshGuidePanel()).catch(() => {});
 }
 
 // 确保某面板在停靠区打开（已在其他槽位打开则不动）；供「选中文字对象自动切到属性页」等路径使用。
