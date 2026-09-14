@@ -27,7 +27,14 @@ export function registerBuiltinTypes() {
     label: 'obj.type.mesh',
     outputs: 'geometry',
     samplers: MESH_SAMPLERS,
-    defaultParams: () => ({ primitive: 'box', ...defaultParamsFor('box') }),
+    // defaultParams 接收当前参数：据此决定这次该要求哪些键（图元不同，键集不同）
+    defaultParams: (cur) => {
+      const prim = PRIMITIVES.includes(cur && cur.primitive) ? cur.primitive : 'box';
+      return { primitive: prim, ...defaultParamsFor(prim) };
+    },
+    // mesh 的合法参数键随图元变化（box 有 width/height/depth，球有 radius/segU/segV）。
+    // 键集 = primitive + 全部图元参数的并集；具体用哪些由图元的 PRIMITIVE_PARAMS 决定。
+    paramKeys: () => ['primitive', ...allPrimitiveParamKeys()],
     // 图元名必须是已知图元；参数交给 coerceParams 钳制（不在这里报错，
     // 因为面板改尺寸时会出现中间态）。
     validate: (p) => (PRIMITIVES.includes(p.primitive) ? [] : [`未知图元: ${p.primitive}`]),
@@ -75,6 +82,16 @@ export function registerBuiltinTypes() {
 // 面板自己知道分组（图元参数归「形状」段），这里只提供查询。
 export function meshParamKeys(primitive) {
   return Object.keys(PRIMITIVE_PARAMS[primitive] || {});
+}
+
+// 全部图元参数的键并集（mesh 类型的动态 paramKeys 用）
+export function allPrimitiveParamKeys() {
+  const set = new Set();
+  for (const defs of Object.values(PRIMITIVE_PARAMS)) {
+    for (const k of Object.keys(defs)) set.add(k);
+  }
+  if (PRIMITIVES.includes('curve')) set.add('points');
+  return [...set];
 }
 
 export function isBuiltinType(id) {

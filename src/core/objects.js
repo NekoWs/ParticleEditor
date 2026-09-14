@@ -115,17 +115,11 @@ export function createObject(type, opts = {}) {
   ensureIndex();
   if (!hasObjectType(type)) throw new Error(`未注册的物体类型: ${type}`);
   const desc = getObjectType(type);
-  const params = normalizeParams(type, opts.params);
-  const errs = validateParams(type, normalizeParams(type, opts.params));
-  // normalizeParams 会丢掉未知键，所以先单独把「未知参数」抓出来：
-  // 静默吞掉拼错的参数名，会让用户在面板上改了没反应且毫无提示。
-  if (opts.params) {
-    const known = desc.defaultParams();
-    for (const k of Object.keys(opts.params)) {
-      if (!Object.prototype.hasOwnProperty.call(known, k)) errs.push(`未知参数: ${k}`);
-    }
-  }
+  // 先校验**原始**参数再归一化：图元名决定合法键集，归一化会把它默认成 box，
+  // 那一来球体的 radius 就会被误判成「未知参数」。
+  const errs = validateParams(type, opts.params || {});
   if (errs.length) throw new Error(`物体参数非法: ${[...new Set(errs)].join('; ')}`);
+  const params = normalizeParams(type, opts.params);
 
   if (opts.parent != null && !store.byId.has(opts.parent)) {
     throw new Error(`父物体不存在: ${opts.parent}`);

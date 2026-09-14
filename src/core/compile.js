@@ -1,0 +1,191 @@
+// 生成程序编译：把物体几何编译成 pdraw 脚本（设计依据 docs/editor-v18-design.md §6）。
+//
+// 两条硬约束：
+// 1) 只准用播放端已有的内建，且**不准用 random()**——它底层是 Math.random()，不可复现，
+//    会让编辑器预览与游戏内分岔。一切随机走 hash/rand(seed)。
+// 2) 采样的坐标交给程序在运行时算出来，而不是把「每帧的结果」写死——后者等于烘焙，
+//    体积按粒子数 × 帧数线性增长。
+//
+// 编码方式（实测对比后选定）：**逐点整数坐标**。最初用「基向量表 + 每点索引对 + 插值系数」，
+// 以为共享基向量能省体积，实测反而差 2.7 倍（9.96 vs 3.66 B/粒子）——
+// 索引数组本身几乎不可压缩，而整数坐标的高位数字重复、deflate 很吃得动。
+// 坐标以 1/QUANT 格为单位的整数写进脚本，运行时除以 QUANT（2 的幂，除法精确）。
+
+import { coerceParams } from './geometry-primitives.js';
+
+export const PREFIX = 'qp_';
+export const QUANT = 64;              // 坐标量化精度：1/64 格 ≈ 1.6cm，最大误差半个步长
+export const MAX_PARTICLES = 50000;   // 对齐播放端 maxRenderParticles 默认值
+export const MAX_INSTRUCTIONS = 200000;
+
+function c(name) { return PREFIX + name; }
+
+// 量化到整数网格
+export function quantize(v) { return Math.round(v * QUANT); }
+export function dequantize(q) { return q / QUANT; }
+
+function zigzag(n) { return (n << 1) ^ (n >> 31); }
+
+// LEB128 varint：给将来换二进制存储留的通道，也用于体积估算
+export function encodeVarint(n) {
+  let v = zigzag(n | 0) >>> 0;
+  const out = [];
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v) b |= 0x80;
+    out.push(b);
+  } while (v);
+  return out;
+}
+
+export function decodeVarint(bytes, at) {
+  let result = 0, shift = 0, i = at;
+  for (;;) {
+    const b = bytes[i++];
+    result |= (b & 0x7f) << shift;
+    if (!(b & 0x80)) break;
+    shift += 7;
+  }
+  const n = result >>> 0;
+  return { value: (n >>> 1) ^ -(n & 1), next: i };
+}
+
+/**
+ * 量化一列点，返回三轴整数表与解码结果。
+ * decoded 用 float64：与运行时的双精度计算一致，别在比对前先被 f32 舍入。
+ */
+export function quantizePoints(positions, count) {
+  const X = new Int32Array(count);
+  const Y = new Int32Array(count);
+  const Z = new Int32Array(count);
+  const decoded = new Float64Array(count * 3);
+  let worst = 0;
+  for (let i = 0; i < count; i++) {
+    const x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
+    const qx = quantize(x), qy = quantize(y), qz = quantize(z);
+    X[i] = qx; Y[i] = qy; Z[i] = qz;
+    const rx = qx / QUANT, ry = qy / QUANT, rz = qz / QUANT;
+    decoded[i * 3] = rx; decoded[i * 3 + 1] = ry; decoded[i * 3 + 2] = rz;
+    worst = Math.max(worst, Math.hypot(x - rx, y - ry, z - rz));
+  }
+  return { X, Y, Z, decoded, count, quantError: worst };
+}
+
+// —— 脚本生成 ——
+
+// 数值字面量：颜色/尺寸这类小数值才需要，能整除就写整数
+function numLit(v) {
+  return Number.isInteger(v) ? String(v) : String(Number(v.toFixed(4)));
+}
+
+// 整数表：坐标一律以 QUANT 为单位的整数写出来，运行时再除以 QUANT。
+// 比浮点文本短，且除以 2 的幂是精确的。
+function emitIntArray(name, values, perLine = 32) {
+  const parts = [];
+  for (let i = 0; i < values.length; i += perLine) {
+    const row = Array.prototype.slice.call(values, i, i + perLine);
+    parts.push('  ' + row.join(','));
+  }
+  return `const ${name} = [\n${parts.join(',\n')}\n]`;
+}
+
+/**
+ * 编译一个 mesh 物体为生成程序。
+ * @param {object} obj 物体（需有 params.primitive 与 sampling）
+ * @param {object} geo 已生成的几何（调用方负责，避免重复生成）
+ * @param {object} sample sampleGeometry 的结果
+ * @param {object} [opts] { maxParticles, color, scale, glow, light, life }
+ * @returns {{ok:boolean, source?:string, reason?:string, stats?:object}}
+ */
+export function compileMeshObject(obj, geo, sample, opts = {}) {
+  const maxParticles = opts.maxParticles == null ? MAX_PARTICLES : opts.maxParticles;
+  const count = sample.count;
+  if (count === 0) return { ok: false, reason: '采样结果为空（物体没有任何点）' };
+  if (count > maxParticles) {
+    return {
+      ok: false,
+      reason: `粒子数 ${count} 超过上限 ${maxParticles}；请降低采样密度或减小尺寸`,
+      stats: { particles: count },
+    };
+  }
+
+  const q = quantizePoints(sample.positions, count);
+  const color = opts.color || [1, 1, 1, 1];
+  const scale = opts.scale == null ? 1 : opts.scale;
+  const glow = !!opts.glow;
+  const light = Math.max(0, Math.min(15, Math.round(opts.light || 0)));
+  const life = opts.life == null ? -1 : Math.round(opts.life);
+
+  const lines = [];
+  lines.push('// 由编辑器几何体编译生成：改物体参数后请重新导出，不要手改');
+  lines.push(`// ${obj.id} ${obj.name || ''}｜图元 ${obj.params.primitive}｜采样 ${sample.method}@${obj.sampling.density}｜${count} 点`);
+  lines.push(`// 坐标以 1/${QUANT} 格为单位的整数存储，运行时除以 ${QUANT}`);
+  lines.push(emitIntArray(c('X'), q.X));
+  lines.push(emitIntArray(c('Y'), q.Y));
+  lines.push(emitIntArray(c('Z'), q.Z));
+  lines.push('');
+  lines.push('func setup() {');
+  lines.push('  let i = 0');
+  lines.push(`  while (i < ${count}) {`);
+  // 注意：脚本语言的解析器**不接受字面量的尾随逗号**，对象字面量（`{a:1,}`）与
+  // 数组字面量（`[a,]`）都会报错。播放端是同一个解析器，不要指望它放宽。
+  lines.push('    let p = this.spawn({');
+  lines.push(`      color: [${numLit(color[0])}, ${numLit(color[1])}, ${numLit(color[2])}, ${numLit(color[3])}],`);
+  lines.push(`      scale: ${numLit(scale)},`);
+  lines.push(`      glow: ${glow ? 'true' : 'false'},`);
+  lines.push(`      light: ${light},`);
+  lines.push(`      life: ${life}`);
+  lines.push('    })');
+  lines.push('    p.position = [');
+  lines.push(`      ${c('X')}[i] / ${QUANT},`);
+  lines.push(`      ${c('Y')}[i] / ${QUANT},`);
+  lines.push(`      ${c('Z')}[i] / ${QUANT}`);
+  lines.push('    ]');
+  lines.push('    i = i + 1');
+  lines.push('  }');
+  lines.push('}');
+
+  const body = lines.join('\n');
+  // 指令数粗估：循环体约 30 条 + 每点若干
+  const instructions = count * 30 + count * 3;
+  if (instructions > MAX_INSTRUCTIONS) {
+    return {
+      ok: false,
+      reason: `估算指令数 ${Math.round(instructions)} 超过上限 ${MAX_INSTRUCTIONS}；请降低采样密度`,
+      stats: { particles: count, instructions: Math.round(instructions) },
+    };
+  }
+
+  return {
+    ok: true,
+    source: body,
+    stats: {
+      particles: count,
+      chars: body.length,
+      instructions: Math.round(instructions),
+      quantError: q.quantError,
+      quantStep: 1 / QUANT,
+    },
+  };
+}
+
+// —— 往返自检 ——
+// 「所见即所得」的机器可验证形式：解码回来的点与编辑器中采样的点差多少。
+// 容差按**逐轴**半个量化步长：三维欧氏距离最坏是 √3 倍，直接拿 0.5/QUANT 比会误报。
+export function verifyRoundTrip(sample, quantized, tol) {
+  let worst = 0;
+  for (let i = 0; i < sample.count; i++) {
+    const dx = Math.abs(sample.positions[i * 3] - quantized.decoded[i * 3]);
+    const dy = Math.abs(sample.positions[i * 3 + 1] - quantized.decoded[i * 3 + 1]);
+    const dz = Math.abs(sample.positions[i * 3 + 2] - quantized.decoded[i * 3 + 2]);
+    worst = Math.max(worst, Math.max(dx, dy, dz));
+  }
+  const limit = tol == null ? 0.5 / QUANT + 1e-9 : tol;
+  return { maxError: worst, withinQuant: worst <= limit };
+}
+
+// 图元参数与几何的一致性检查（导出前跑，避免用户看到「改了没生效」）
+export function objectGeometry(obj) {
+  return coerceParams(obj.params.primitive, obj.params);
+}

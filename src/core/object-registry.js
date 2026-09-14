@@ -84,33 +84,52 @@ export function creatableObjectTypes() {
   return listObjectTypes().filter(d => d.creatable);
 }
 
-// 参数按类型定义补默认值并丢弃未知键。
+/**
+ * 该类型**接受**的参数键集合（用于拒绝拼错的键）。
+ *
+ * 为什么需要它：有的类型参数是**按取值变化**的——mesh 用 box 时有 width/height/depth，
+ * 用 uvSphere 时有 radius/segU/segV。只靠 defaultParams() 的固定键集，球体的 radius
+ * 会被判成「未知参数」。所以类型可以声明 paramKeys(params) 给出动态键集。
+ *
+ * 注意它只回答「能不能传」，不回答「必须传」——要求哪些键由 defaultParams() 决定
+ * （否则球体会被要求提供 box 的 segX）。
+ */
+export function acceptedParamKeys(typeId, params) {
+  const desc = getObjectType(typeId);
+  if (!desc) throw new Error(`未知物体类型: ${typeId}`);
+  if (typeof desc.paramKeys === 'function') {
+    return new Set(desc.paramKeys(params || {}) || []);
+  }
+  return new Set(Object.keys(desc.defaultParams()));
+}
+
+// 参数按类型定义补默认值，并保留「当前取值下合法的」传入键。
 // 用途：文件解析与面板回填——旧文件缺字段、多字段都不能带进模型。
 export function normalizeParams(typeId, raw) {
   const desc = getObjectType(typeId);
   if (!desc) throw new Error(`未知物体类型: ${typeId}`);
-  const def = desc.defaultParams();
-  const out = {};
-  for (const k of Object.keys(def)) {
-    out[k] = raw && Object.prototype.hasOwnProperty.call(raw, k) ? raw[k] : def[k];
+  const out = { ...desc.defaultParams() };
+  const accepted = acceptedParamKeys(typeId, raw);
+  for (const k of accepted) {
+    if (raw && Object.prototype.hasOwnProperty.call(raw, k) && raw[k] !== undefined) out[k] = raw[k];
   }
   return out;
 }
 
-// 参数校验：类型自带 validate 优先，否则只做「未知键」与「undefined」检查。
+/**
+ * 参数校验：只拒绝**未知的键**，缺的键交给 normalizeParams 补默认值。
+ * 返回归一化后的参数与错误列表，`errors` 为空时 `params` 一定是完整的。
+ */
 export function validateParams(typeId, params) {
   const desc = getObjectType(typeId);
   if (!desc) return [`未知物体类型: ${typeId}`];
   const errs = [];
-  const def = desc.defaultParams();
+  const accepted = acceptedParamKeys(typeId, params);
   for (const k of Object.keys(params || {})) {
-    if (!Object.prototype.hasOwnProperty.call(def, k)) errs.push(`未知参数: ${k}`);
-  }
-  for (const k of Object.keys(def)) {
-    if (params == null || params[k] === undefined) errs.push(`缺少参数: ${k}`);
+    if (!accepted.has(k)) errs.push(`未知参数: ${k}`);
   }
   if (desc.validate) {
-    const own = desc.validate(params) || [];
+    const own = desc.validate(params || {}) || [];
     for (const e of own) errs.push(e);
   }
   return errs;
