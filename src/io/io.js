@@ -364,8 +364,12 @@ export function exportProject() {
   if (Object.keys(texData).length > 0) result.texData = texData;
   // 文字对象源记录（v15 新增；v17 起无组：粒子本体在 p，对象级轨道属主 't:id'）
   if (state.texts.length > 0) result.texts = state.texts.map(serializeText);
-  // 下拉时间轴启用集（v17）：对象键 → 启用属性列表
-  if (Object.keys(state.tlEnabled).length > 0) result.tlen = JSON.parse(JSON.stringify(state.tlEnabled));
+  // 下拉时间轴启用集（v17）：对象键 → 启用属性列表（空键与空表不写入）
+  const tlen = {};
+  for (const [key, props] of Object.entries(state.tlEnabled || {})) {
+    if (key && Array.isArray(props) && props.length > 0) tlen[key] = props.slice();
+  }
+  if (Object.keys(tlen).length > 0) result.tlen = tlen;
   // 音频资产（v16 新增）：元数据 + 量化特征列；原始音频字节进 audioData
   if (state.audios.length > 0) {
     result.audios = state.audios.map(serializeAudioAsset);
@@ -452,7 +456,8 @@ export async function importProject(obj) {
   state.tlEnabled = {};
   if (obj.tlen && typeof obj.tlen === 'object') {
     for (const [key, props] of Object.entries(obj.tlen)) {
-      if (Array.isArray(props)) state.tlEnabled[key] = props.slice();
+      if (!key || !Array.isArray(props) || props.length === 0) continue; // 丢弃历史空键与空属性表
+      state.tlEnabled[key] = props.slice();
     }
   }
   // 原始音频字节（base64）写回资产

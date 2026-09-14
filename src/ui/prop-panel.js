@@ -33,12 +33,25 @@ function fmt(v) {
 }
 
 // —— 当前面板目标 ——
+// 普通粒子的轨道按粒子 id 归属（与时间轴树一致）；派生粒子由脚本生成，不参与轨道。
+function particleSelIds() {
+  const ids = [];
+  for (const id of state.selected) {
+    const p = getParticle(id);
+    if (p && !isDerivedParticle(p)) ids.push(id);
+  }
+  return ids;
+}
+
 function propPanelTarget() {
   if (state.selectedFunction) return { kind: 'fx', key: 'f:' + state.selectedFunction };
   if (state.selectedText) return { kind: 'text', key: 't:' + state.selectedText };
   const g = selectedGroupName();
   if (g) return { kind: 'group', key: 'g:' + g };
-  if (state.selected.size > 0) return { kind: 'particle', key: '' };
+  if (state.selected.size > 0) {
+    const ids = particleSelIds();
+    return { kind: 'particle', key: ids[0] || [...state.selected][0], ids };
+  }
   if (state.selectedCamera) return { kind: 'camera', key: 'c:' + state.selectedCamera };
   return null;
 }
@@ -49,32 +62,40 @@ function refreshTlAfterToggle() {
   import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
   updatePropPanel();
 }
-function toggleTrackEnable(key, prop) {
-  if (isPropEnabled(key, prop)) {
-    if (propHasKeyframes(key, prop)) {
+// 菱形开关的属主状态：多选粒子时全部点亮才算点亮
+function tracksOn(keys, prop) {
+  return keys.length > 0 && keys.every(k => isPropEnabled(k, prop));
+}
+function toggleTrackEnable(keys, prop) {
+  if (keys.length === 0) return;
+  if (tracksOn(keys, prop)) {
+    if (keys.some(k => propHasKeyframes(k, prop))) {
       modalConfirm(t('propPanel.removeTrackTitle'), t('propPanel.removeTrackMsg')).then(ok => {
         if (!ok) return;
         pushUndo();
-        removePropTracks(key, prop);
-        setPropEnabled(key, prop, false);
+        for (const k of keys) { removePropTracks(k, prop); setPropEnabled(k, prop, false); }
         refreshTlAfterToggle();
       });
       return;
     }
-    setPropEnabled(key, prop, false);
+    for (const k of keys) setPropEnabled(k, prop, false);
   } else {
-    setPropEnabled(key, prop, true);
+    for (const k of keys) setPropEnabled(k, prop, true);
   }
   refreshTlAfterToggle();
 }
-function diamondBtn(key, prop) {
-  const b = el('button', 'pp-diamond' + (isPropEnabled(key, prop) ? ' on' : ''));
+// disabledTitle 非空时禁用按钮（派生粒子没有可加帧的轨道）
+function diamondBtn(keys, prop, disabledTitle) {
+  const on = tracksOn(keys, prop);
+  const b = el('button', 'pp-diamond' + (on ? ' on' : ''));
   b.type = 'button';
   b.textContent = '◆';
-  b.title = t(isPropEnabled(key, prop) ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
-  b.dataset.key = key;
+  b.disabled = !!disabledTitle;
+  b.title = disabledTitle || t(on ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
+  b.dataset.key = keys[0] || '';
   b.dataset.prop = prop;
-  b.addEventListener('click', () => toggleTrackEnable(key, prop));
+  b._trackKeys = keys;
+  b.addEventListener('click', () => toggleTrackEnable(keys, prop));
   return b;
 }
 
@@ -144,10 +165,10 @@ function spaceBtn(kind, key, which) {
 }
 
 // 数值属性行（含菱形 + XYZ/标量输入 + 可选 W/L 按钮）
-function numericRow(body, { kind, key, prop, title, comps, withSpace }) {
+function numericRow(body, { kind, key, keys, prop, title, comps, withSpace, diamondTitle }) {
   const row = el('div', 'prow');
   const head = el('div', 'prow-head');
-  head.appendChild(diamondBtn(key, prop));
+  head.appendChild(diamondBtn(keys || [key], prop, diamondTitle));
   const lab = el('span', 'prow-label');
   lab.textContent = title;
   head.appendChild(lab);
@@ -180,10 +201,10 @@ function numericRow(body, { kind, key, prop, title, comps, withSpace }) {
 }
 
 // 颜色行（十六进制 + 取色器；rgba 四分量）
-function colorRow(body, kind, key, title, onColor) {
+function colorRow(body, kind, key, title, keys, diamondTitle, onColor) {
   const row = el('div', 'prow');
   const head = el('div', 'prow-head');
-  head.appendChild(diamondBtn(key, 'col'));
+  head.appendChild(diamondBtn(keys || [key], 'col', diamondTitle));
   const lab = el('span', 'prow-label');
   lab.textContent = title;
   head.appendChild(lab);
@@ -241,10 +262,12 @@ function plainRow(body, labelText, ctrl) {
 }
 
 // —— 各对象类型面板区 ——
-function buildTrackRows(body, kind, key, props) {
+function buildTrackRows(body, kind, key, props, opts) {
+  const keys = (opts && opts.keys) || [key];
+  const diamondTitle = opts && opts.diamondTitle;
   for (const prop of props) {
     if (prop === 'col') {
-      colorRow(body, kind, key, t('prop.' + prop), (rgba) => {
+      colorRow(body, kind, key, t('prop.' + prop), keys, diamondTitle, (rgba) => {
         if (!rgba) return;
         const t0 = Math.round(state.time);
         const comps = ['r', 'g', 'b', 'a'];
@@ -261,9 +284,9 @@ function buildTrackRows(body, kind, key, props) {
       });
       continue;
     }
-    const comps = propComps(key || '', prop);
+    const comps = propComps(key, prop);
     numericRow(body, {
-      kind, key, prop,
+      kind, key, keys, prop, diamondTitle,
       title: prop === 'rot' && kind === 'camera' ? t('prop.rotCam') : t('prop.' + prop),
       comps,
       withSpace: prop === 'spin' ? 'spin' : prop === 'rot' ? 'rot' : null,
@@ -286,8 +309,17 @@ function lifeRowEl() {
   return { row, inp };
 }
 
-function buildParticleSection(body) {
-  buildTrackRows(body, 'particle', '', ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl']);
+function buildParticleSection(body, target) {
+  const ids = (target && target.ids) || [];
+  // 选中的都是派生粒子时没有可加帧的轨道：菱形禁用并说明原因
+  const derivedHint = ids.length === 0 ? t('propPanel.derivedHint') : null;
+  if (derivedHint) {
+    const hint = el('p', 'hint');
+    hint.textContent = derivedHint;
+    body.appendChild(hint);
+  }
+  buildTrackRows(body, 'particle', target.key, ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl'],
+    { keys: ids, diamondTitle: derivedHint });
   const glowChk = el('input', 'pp-chk');
   glowChk.type = 'checkbox';
   glowChk.id = 'pp-glow';
@@ -614,7 +646,7 @@ function rebuildPropPanel(panel) {
   }
   panel.dataset.kind = o.kind;
   panel.dataset.key = o.key;
-  if (o.kind === 'particle') buildParticleSection(panel);
+  if (o.kind === 'particle') buildParticleSection(panel, o);
   else if (o.kind === 'text') {
     const tx = getTextObject(o.key.slice(2));
     if (tx) {
@@ -656,7 +688,9 @@ function updatePropPanelValues(panel) {
   const kind = panel.dataset.kind;
   const key = panel.dataset.key;
   panel.querySelectorAll('.pp-diamond').forEach(b => {
-    b.classList.toggle('on', isPropEnabled(b.dataset.key, b.dataset.prop));
+    if (b.disabled) return;
+    const keys = b._trackKeys || (b.dataset.key ? [b.dataset.key] : []);
+    b.classList.toggle('on', tracksOn(keys, b.dataset.prop));
   });
   panel.querySelectorAll('input.pp-num').forEach(inp => {
     if (document.activeElement === inp) return;

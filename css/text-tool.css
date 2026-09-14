@@ -70,6 +70,8 @@
 }
 .pp-diamond:hover { opacity: 1; }
 .pp-diamond.on { color: var(--accent); opacity: 1; text-shadow: 0 0 4px currentColor; }
+.pp-diamond:disabled { cursor: default; opacity: 0.35; }
+.pp-diamond:disabled:hover { opacity: 0.35; }
 .pp-space {
   flex: 0 0 auto; width: 20px; height: 17px; padding: 0;
   background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);

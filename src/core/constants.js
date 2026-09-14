@@ -204,6 +204,7 @@ export function isPropEnabled(key, prop) {
   return enabledPropsOf(key).includes(prop);
 }
 export function setPropEnabled(key, prop, on) {
+  if (!key) return; // 空键不是合法的轨道属主，拒绝写入
   const arr = enabledPropsOf(key).slice();
   const i = arr.indexOf(prop);
   if (on && i < 0) arr.push(prop);
