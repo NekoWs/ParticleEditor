@@ -8,13 +8,17 @@
 
 import { t, applyI18nDom } from '../core/i18n.js';
 import { modalPrompt, modalConfirm } from './ui.js';
+import { GUIDE_ENABLED } from '../core/features.js';
 
 const LS_ACTIVE = 'pdraw-workspace-active-v3';
 const LS_ACTIVE_LEGACY = 'pdraw-workspace-active-v2';
 const LS_CUSTOM = 'pdraw-workspace-custom-v2';
 const LS_CUSTOM_LEGACY = 'pdraw-workspace-custom';
 
-const PANELS = ['tree', 'props', 'fx', 'texEditor', 'uv', 'preset', 'timeline', 'guide'];
+// 面板注册表：图标栏、停靠归属、工作区存档的合法性都以它为准。
+// 引导停用时把 guide 摘掉，旧存档里的 guide 会被 normalize() 自动过滤，不会留下点不开的图标。
+const PANELS = ['tree', 'props', 'fx', 'texEditor', 'uv', 'preset', 'timeline', 'guide']
+  .filter((id) => id !== 'guide' || GUIDE_ENABLED);
 const SECTIONS = ['left', 'right', 'bottom'];
 const PANE_EL_ID = {
   tree: 'pane-tree', props: 'pane-props', fx: 'pane-fx', texEditor: 'pane-tex-editor',
@@ -46,12 +50,15 @@ const ACT_ICONS = {
 
 const EMPTY_MAX = { left: -1, right: -1, bottom: -1 };
 
+// 右栏图标默认顺序（左栏/底部已放 tree 与 timeline）
+const RIGHT_STRIP = ['props', 'fx', 'texEditor', 'uv', 'preset', 'guide'].filter((id) => PANELS.includes(id));
+
 function defaultState() {
   return {
     v: 3,
     strips: {
       left: { top: ['tree'], bottom: ['timeline'] },
-      right: { top: ['props', 'fx', 'texEditor', 'uv', 'preset', 'guide'], bottom: [] },
+      right: { top: RIGHT_STRIP.slice(), bottom: [] },
     },
     dock: {
       tree: 'left', props: 'right', fx: 'right', texEditor: 'right', uv: 'right',

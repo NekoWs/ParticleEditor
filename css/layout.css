@@ -123,6 +123,8 @@
 }
 .dd-check { margin-left: auto; color: var(--accent); font-weight: var(--fw-strong); }
 .dd-sep { height: 1px; margin: var(--sp-2) 0; background: var(--border-soft); }
+/* .dd-item/.dd-sep 自带 display，[hidden] 需要显式覆盖才会真的消失（停用的菜单项用） */
+.dd-item[hidden], .dd-sep[hidden] { display: none; }
 .dd-text { padding: var(--sp-3) var(--sp-4); color: var(--muted); }
 
 /* 顶栏内的文本输入（工程重命名等） */

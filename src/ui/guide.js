@@ -11,6 +11,7 @@ import { TOUR_STEPS, tourTick } from './guide-steps.js';
 import { GUIDE_CHAPTERS, GUIDE_VIDEO_URLS } from './guide-content.js';
 import { GUIDE_KINDS, GUIDE_PROP_DEFS, GUIDE_EXTRA_DEFS } from '../core/guide-prop-defs.js';
 import { guideFigure } from './guide-figures.js';
+import { GUIDE_ENABLED } from '../core/features.js';
 
 const LS_KEY = 'pdraw-guide';
 
@@ -45,22 +46,30 @@ function injectHelpMenu() {
   menu.innerHTML = `
     <button class="menu-btn" data-menu="help" data-i18n="menu.help">帮助</button>
     <div class="dropdown" id="menu-help">
-      <button class="dd-item" id="help-tour"><span data-i18n="guide.menuTour">开始引导</span></button>
-      <button class="dd-item" id="help-panel"><span data-i18n="guide.menuPanel">打开教程</span></button>
-      <div class="dd-sep"></div>
+      <button class="dd-item guide-only" id="help-tour"><span data-i18n="guide.menuTour">开始引导</span></button>
+      <button class="dd-item guide-only" id="help-panel"><span data-i18n="guide.menuPanel">打开教程</span></button>
+      <div class="dd-sep guide-only"></div>
       <button class="dd-item" id="help-example"><span data-i18n="guide.menuExample">打开示例工程…</span></button>
-      <div class="dd-sep"></div>
-      <button class="dd-item" id="help-reset"><span data-i18n="guide.menuReset">重置引导进度</span></button>
+      <div class="dd-sep guide-only"></div>
+      <button class="dd-item guide-only" id="help-reset"><span data-i18n="guide.menuReset">重置引导进度</span></button>
     </div>`;
   menubar.appendChild(menu);
   applyI18nDom(menu);
 
-  document.getElementById('help-tour').addEventListener('click', () => { closeAllMenus(); startTour(); });
-  document.getElementById('help-panel').addEventListener('click', () => { closeAllMenus(); openGuidePanel(); });
   document.getElementById('help-example').addEventListener('click', () => {
     closeAllMenus();
     import('./examples.js').then((m) => m.openExampleWindow()).catch(() => {});
   });
+
+  // 引导停用：菜单项留在代码里（恢复只需改 core/features.js），界面上先藏起来，
+  // 帮助菜单只保留与引导无关的「打开示例工程」。
+  if (!GUIDE_ENABLED) {
+    menu.querySelectorAll('.guide-only').forEach((n) => { n.hidden = true; });
+    return;
+  }
+
+  document.getElementById('help-tour').addEventListener('click', () => { closeAllMenus(); startTour(); });
+  document.getElementById('help-panel').addEventListener('click', () => { closeAllMenus(); openGuidePanel(); });
   document.getElementById('help-reset').addEventListener('click', () => {
     closeAllMenus();
     modalConfirm(t('guide.menuReset'), t('guide.resetMsg')).then((ok) => {
@@ -77,6 +86,7 @@ function closeAllMenus() {
 
 // 打开「教程」面板（停靠区没有就按默认停靠位打开）
 export function openGuidePanel() {
+  if (!GUIDE_ENABLED) return;
   ensurePanelOpen('guide');
   holdWelcomeForReading();
   renderPanel();
@@ -384,6 +394,7 @@ function startIndex() {
 }
 
 export function startTour() {
+  if (!GUIDE_ENABLED) return;
   if (tour) return;
   buildTourDom();
   tour = { i: 0, record: {}, lastOk: null };
@@ -428,6 +439,7 @@ function cleanupTour() {
 
 // 首次启动（还没有工程、也没完成过引导）自动开始
 export function maybeAutoStartTour() {
+  if (!GUIDE_ENABLED) return;
   // 教程面板如果是工作区恢复出来的，欢迎页同样要让位（否则它盖在面板上，目录点不动）
   holdWelcomeForReading();
   if (guideTourDone()) return;
@@ -587,6 +599,8 @@ let themeHooked = false;
 
 export function initGuide() {
   injectHelpMenu();
+  // 引导停用时只保留帮助菜单（示例工程入口），不再画面板、也不挂主题/行高重绘
+  if (!GUIDE_ENABLED) return;
   renderPanel();
   if (!themeHooked) {
     themeHooked = true;

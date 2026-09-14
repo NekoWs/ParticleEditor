@@ -634,7 +634,7 @@ initUI();
 void initTitleBar();
 updateTopbarTitle();
 if (!state.hasProject) showWelcome();
-// 首次使用（没有工程、也没完成过引导）时自动开始分步引导
+// 首次使用的分步引导（当前已停用，见 core/features.js，调用保留以便恢复）
 maybeAutoStartTour();
 requestAnimationFrame(animate);
 
