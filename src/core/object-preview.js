@@ -1,0 +1,139 @@
+// 物体预览点：把物体的采样点按层级变换后整理成渲染缓冲（视口里看见"我建了什么"）。
+//
+// 为什么不用预览粒子：物体不是粒子（D2），它只在导出时变成生成程序。视口要画的是
+// 「这个物体的采样点长什么样」，与真实粒子流是两回事，所以走独立缓冲，不混进 state.particles。
+//
+// 本模块只算数据，不碰 Three.js / DOM，可在 Node 下裸测。
+
+import { objectsInHierarchyOrder, getObject } from './objects.js';
+import { evalObject } from './object-eval.js';
+
+// 与 constants.js 的 PARTICLE_SIZE_FACTOR 同值。刻意不 import：constants.js 会连带拉起
+// Three.js 与 i18n，而这个模块要能在 Node 下裸测。改那里时必须同步这一行。
+const PARTICLE_SIZE_FACTOR = 0.2;
+
+// 预览点上限：视口预览是给人看的，不需要全量。超了按步长抽稀（与采样阶段同一策略）。
+export const MAX_PREVIEW_POINTS = 20000;
+
+const DEG2RAD = Math.PI / 180;
+
+// 三层变换：先缩放、再旋转（XYZ 欧拉，与面板/脚本一致）、最后平移。
+// 与 animation-eval 的粒子变换顺序保持一致（缩放 → 旋转 → 平移）。
+function applyTRS(out, p, pos, rotDeg, scl) {
+  const rx = rotDeg[0] * DEG2RAD, ry = rotDeg[1] * DEG2RAD, rz = rotDeg[2] * DEG2RAD;
+  const sx = p[0] * scl[0], sy = p[1] * scl[1], sz = p[2] * scl[2];
+  // Rx
+  const y1 = sy * Math.cos(rx) - sz * Math.sin(rx);
+  const z1 = sy * Math.sin(rx) + sz * Math.cos(rx);
+  // Ry
+  const x2 = sx * Math.cos(ry) + z1 * Math.sin(ry);
+  const z2 = -sx * Math.sin(ry) + z1 * Math.cos(ry);
+  // Rz
+  const x3 = x2 * Math.cos(rz) - y1 * Math.sin(rz);
+  const y3 = x2 * Math.sin(rz) + y1 * Math.cos(rz);
+  out[0] = x3 + pos[0];
+  out[1] = y3 + pos[1];
+  out[2] = z2 + pos[2];
+}
+
+// 沿祖先链把点从物体局部空间带到世界空间（父级先于子级）
+function localToWorld(point, obj) {
+  const out = [point[0], point[1], point[2]];
+  const chain = [];
+  const seen = new Set();
+  let cur = obj;
+  while (cur) {
+    chain.push(cur);
+    if (cur.parent == null || seen.has(cur.id)) break;
+    seen.add(cur.id);
+    cur = getObject(cur.parent);
+  }
+  // 由内到外：先应用最近的祖先，最后应用根
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const t = chain[i].transform;
+    if (!t) continue;
+    const tmp = [0, 0, 0];
+    applyTRS(tmp, out, t.pos || [0, 0, 0], t.rot || [0, 0, 0], t.scl || [1, 1, 1]);
+    out[0] = tmp[0]; out[1] = tmp[1]; out[2] = tmp[2];
+  }
+  return out;
+}
+
+// 一组世界坐标点 → 渲染缓冲（位置/颜色/尺寸），供 InstancedMesh 直写。
+// 颜色按物体给一个可区分的浅色调，尺寸沿用粒子尺寸因子，保证「和最终粒子一样大」。
+export function buildPreviewBuffers(points, color, scale) {
+  const n = points.length / 3;
+  const positions = new Float32Array(n * 3);
+  const colors = new Float32Array(n * 4);
+  const sizes = new Float32Array(n * 3);
+  const size = PARTICLE_SIZE_FACTOR * (scale == null ? 1 : scale);
+  for (let i = 0; i < n; i++) {
+    positions[i * 3] = points[i * 3];
+    positions[i * 3 + 1] = points[i * 3 + 1];
+    positions[i * 3 + 2] = points[i * 3 + 2];
+    colors[i * 4] = color[0]; colors[i * 4 + 1] = color[1];
+    colors[i * 4 + 2] = color[2]; colors[i * 4 + 3] = color[3];
+    sizes[i * 3] = size; sizes[i * 3 + 1] = size; sizes[i * 3 + 2] = 1;
+  }
+  return { positions, colors, sizes, count: n };
+}
+
+/**
+ * 收集所有可见物体的预览点，并直接整理成渲染缓冲。
+ *
+ * 返回的字段名与 `setPointsGeometry(pts, positions, colors, sizes)` 一一对应——
+ * 曾经这里返回 `color`（单数）而调用处读 `colors`，结果 aColor/aSize 被塞进
+ * 长度为 undefined 的数组，three 在渲染循环里才炸（且报的是 byteLength 的错，很难查）。
+ * 契约统一在这里，调用方不要再自己拼缓冲。
+ *
+ * @param {object} opts { maxPoints, color }
+ * @returns {{positions:Float32Array, colors:Float32Array, sizes:Float32Array,
+ *            count:number, truncated:boolean, byObject:Map}}
+ */
+export function collectObjectPreview(opts = {}) {
+  const maxPoints = opts.maxPoints == null ? MAX_PREVIEW_POINTS : opts.maxPoints;
+  const color = opts.color || [0.55, 0.78, 1, 0.85];
+  const ordered = objectsInHierarchyOrder();
+  const all = [];
+  const byObject = new Map();
+
+  for (const obj of ordered) {
+    if (obj.visible === false) continue;
+    const ev = evalObject(obj);
+    if (!ev || !ev.sample || ev.sample.count === 0) continue;
+    const src = ev.sample.positions;
+    const start = all.length / 3;
+    for (let i = 0; i < ev.sample.count; i++) {
+      const p = [src[i * 3], src[i * 3 + 1], src[i * 3 + 2]];
+      const w = localToWorld(p, obj);
+      all.push(w[0], w[1], w[2]);
+    }
+    byObject.set(obj.id, { start, count: ev.sample.count, truncated: ev.truncated });
+  }
+
+  let positions = Float32Array.from(all);
+  let truncated = false;
+  if (positions.length / 3 > maxPoints) {
+    const keep = new Float32Array(maxPoints * 3);
+    const step = positions.length / 3 / maxPoints;
+    for (let i = 0; i < maxPoints; i++) {
+      const src = Math.min(positions.length / 3 - 1, Math.floor(i * step));
+      keep[i * 3] = positions[src * 3];
+      keep[i * 3 + 1] = positions[src * 3 + 1];
+      keep[i * 3 + 2] = positions[src * 3 + 2];
+    }
+    positions = keep;
+    truncated = true;
+  }
+
+  const count = positions.length / 3;
+  const buffers = buildPreviewBuffers(positions, color, 1);
+  return {
+    positions,
+    colors: buffers.colors,
+    sizes: buffers.sizes,
+    count,
+    truncated,
+    byObject,
+  };
+}

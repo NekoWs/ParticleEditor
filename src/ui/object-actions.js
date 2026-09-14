@@ -12,6 +12,7 @@ import { PRIMITIVES } from '../core/geometry-primitives.js';
 import { objectsInHierarchyOrder, objectDisplayName, getObject } from '../core/objects.js';
 import { applyCommand, cmdCreateObject, cmdRemoveObject, cmdRenameObject, cmdSetParent } from '../state/commands.js';import { rebuildPoints } from '../core/animation.js';
 import { invalidateObject } from '../core/object-eval.js';
+import { invalidateObjectPreview } from '../scene/render.js';
 import { showContextMenu } from './tree.js';
 import { refreshTimelineTree } from './timeline-tree.js';
 
@@ -117,6 +118,7 @@ export function renameObjectUI(id, name) {
 // 物体集合变化后的统一收尾
 export function afterObjectChange() {
   invalidateObject(null);
+  invalidateObjectPreview();
   rebuildPoints();
   refreshTimelineTree();
   import('./object-tree.js').then(m => m.refreshObjectTree(true)).catch(() => {});

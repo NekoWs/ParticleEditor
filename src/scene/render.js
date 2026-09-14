@@ -2,8 +2,11 @@
 // 并在 rebuildPoints 里统筹索引重建、UV 计算、gizmo/面板/树刷新。
 
 import { PARTICLE_SIZE_FACTOR, DEG2RAD, state, functionIndexCache, getFunction } from '../core/constants.js';
-import { points, selectedPoints, previewPoints, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
+import { points, selectedPoints, previewPoints, objectPoints, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
 import { cameraPoseAt } from '../core/cameras.js';
+import { objectsInHierarchyOrder } from '../core/objects.js';
+import { evalObject } from '../core/object-eval.js';
+import { collectObjectPreview } from '../core/object-preview.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from '../interaction/gizmo.js';
 import { drawTimeline, updatePropPanel, refreshFxTerminal } from '../ui/panels.js';
@@ -41,6 +44,16 @@ function syncPickGeometry(n, positionsArray) {
 // quats 为可选的非广告牌朝向四元数（缺省 = 单位四元数）。
 export function setPointsGeometry(pts, positions, colors, sizes, quats = null) {
   const n = positions.length / 3;
+  // 三个缓冲长度必须自洽：instance attribute 长度对不上时，three 会在渲染管线里
+  // 拿 undefined 的 array 建 buffer（报 "Cannot read properties of undefined (reading 'byteLength')"），
+  // 而且崩的是渲染循环、不是调用点，很难查。这里直接把调用点报出来。
+  if (colors.length !== n * 4 || sizes.length !== n * 3 || (quats && quats.length !== n * 4)) {
+    throw new Error(
+      `setPointsGeometry 缓冲长度不匹配：positions=${positions.length}(=${n} 点) ` +
+      `colors=${colors.length}(应为 ${n * 4}) sizes=${sizes.length}(应为 ${n * 3})` +
+      (quats ? ` quats=${quats.length}(应为 ${n * 4})` : '')
+    );
+  }
   const geo = pts.geometry;
   const posAttr = geo && geo.getAttribute('aPosition');
   // noinspection JSUnresolvedVariable
@@ -572,6 +585,43 @@ export function setPreview(positions) {
 }
 
 export function clearPreview() { setPointsGeometry(previewPoints, new Float32Array(0), new Float32Array(0), new Float32Array(0)); }
+
+// —— 物体预览（v18）——
+// 物体不是粒子：它只在导出时编译成生成程序。这里画的是「这个物体的采样点会长什么样」，
+// 用独立 mesh + 独立缓冲，不混进 state.particles。
+//
+// 只在物体变化时重建（参数/采样/层级/可见性）；物体目前没有关键帧变换，
+// 所以不需要每帧重算——真有轨道之后再挂到时间变化上。
+let _lastObjPreviewSig = null;
+export function objectPreviewSignature() {
+  const rows = [];
+  for (const o of objectsInHierarchyOrder()) {
+    const ev = evalObject(o);
+    rows.push(o.id, o.visible === false ? '0' : '1',
+      o.parent || '-',
+      o.transform ? o.transform.pos.join(',') + '|' + o.transform.rot.join(',') + '|' + o.transform.scl.join(',') : '-',
+      ev && ev.sample ? ev.sample.count : -1);
+  }
+  return rows.join(';');
+}
+
+export function rebuildObjectPreview(force = false) {
+  const sig = objectPreviewSignature();
+  if (!force && sig === _lastObjPreviewSig) return false;
+  _lastObjPreviewSig = sig;
+  const pv = collectObjectPreview();
+  setPointsGeometry(objectPoints, pv.positions, pv.colors, pv.sizes);
+  setPointUVAttributes(objectPoints.geometry, {
+    uv: new Float32Array(pv.count * 4), uvScale: new Float32Array(pv.count * 4),
+    uvAnim: new Float32Array(pv.count * 4), uvTex: new Float32Array(pv.count * 2),
+    uvMode: new Float32Array(pv.count),
+  });
+  objectPoints.count = pv.count;
+  return true;
+}
+
+// 物体变了就作废签名，主循环下一次会自动重建
+export function invalidateObjectPreview() { _lastObjPreviewSig = null; }
 
 // —— 摄像机可视化更新（每帧） ——
 // 同步 widget 增删：新建摄像机建 widget，删除的销毁 widget，所以新建/删除/导入/清空都不用

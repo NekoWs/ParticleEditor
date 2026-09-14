@@ -19,6 +19,7 @@ import { getObjectType, trackPrefixFor } from '../core/object-registry.js';
 import { PRIMITIVE_PARAMS, PRIMITIVES } from '../core/geometry-primitives.js';
 import { SAMPLE_METHODS } from '../core/sampling.js';
 import { objectStats, invalidateObject } from '../core/object-eval.js';
+import { invalidateObjectPreview } from '../scene/render.js';
 import { getObject, objectDisplayName } from '../core/objects.js';
 import { applyCommand, reversible, cmdSetParams, cmdSetTransform, cmdRenameObject } from '../state/commands.js';
 
@@ -836,6 +837,7 @@ function buildObjectSection(body, obj) {
 // 物体编辑后的统一收尾：清求值缓存 + 重绘。走轻量刷新，避免每敲一个字符就重建面板。
 function refreshAfterObjectEdit() {
   invalidateObject(state.selectedObject || null);
+  invalidateObjectPreview();
   rebuildPoints();
   refreshTimelineTreeSoon();
 }
