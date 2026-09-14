@@ -30,6 +30,20 @@ export function defaultCurve(type = 'const') {
   return { type: 'const', v: 0 };
 }
 
+/**
+ * 曲线「看起来有多长」（毫秒）：关键帧曲线取最后一个关键帧的时刻，正弦取一个周期。
+ *
+ * 给编辑器当横轴用——曲线本身不带时长（时长属于函数对象/动画），所以这里只回答
+ * 「至少要把轴画到多长才看得全」。返回值一定 > 0，调用方可以直接拿去做分母。
+ */
+export function curveDurationOf(raw) {
+  const c = coerceCurve(raw);
+  if (c.type === 'const') return 1000;
+  if (c.type === 'sine') return Math.max(1, c.periodMs);
+  const last = c.keys[c.keys.length - 1];
+  return Math.max(1, last ? last[0] : 1000);
+}
+
 // 钳制并排序关键帧：时间必须是非负有限数、严格递增；至少保留两个（否则退化成常量）
 export function coerceCurve(raw) {
   const type = isCurve(raw) ? raw.type : 'const';

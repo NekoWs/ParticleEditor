@@ -216,6 +216,52 @@ body:has(> .easing-editor) > .csel-list {
   background: var(--panel-2);
 }
 
+/* ---- 时序曲线按钮与编辑器（ui/curve-editor.js）---- */
+/* 与缓动按钮同形：窄栏里也要放得下，所以固定 26px 宽 */
+.curve-btn {
+  flex: none; width: 30px; height: var(--h-input-sm); padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
+}
+.curve-btn:hover { border-color: var(--accent); }
+/* 已经是曲线的参数：描边点亮 + 输入框也标一下，一眼看出「这个值不是常数」 */
+.curve-btn.is-curve { border-color: var(--accent); background: var(--panel); }
+.curve-btn svg { display: block; }
+.curve-thumb-flat { stroke: var(--muted); stroke-width: 1.4; }
+.curve-thumb-curve { stroke: var(--accent); stroke-width: 1.8; }
+.pp-num.is-curve { color: var(--accent); }
+
+.curve-editor {
+  position: fixed; z-index: var(--z-popover); width: 260px; padding: var(--sp-5);
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--r-md); box-shadow: var(--shadow);
+  transform-origin: top left;
+  animation: eePopIn var(--dur-2) var(--ease);
+}
+.ce-row { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.ce-type {
+  flex: 1; min-width: 0; height: var(--h-input-sm); padding: 0 var(--sp-3);
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text); font-size: var(--fs-sm);
+}
+.ce-canvas { display: block; margin: 0 auto; border-radius: var(--r-sm); cursor: crosshair; touch-action: none; }
+.ce-hint { margin-top: var(--sp-3); color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; }
+.ce-tools { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
+.ce-tools button {
+  flex: 1; height: var(--h-input-sm); padding: 0 var(--sp-3);
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text); font-size: var(--fs-sm); cursor: pointer;
+}
+.ce-tools button:hover { border-color: var(--accent); }
+/* 曲线编辑器的下拉与缓动弹层同理：单例列表默认在弹层下面 */
+body:has(> .curve-editor) > .csel-list {
+  z-index: calc(var(--z-popover) + 1);
+  width: 232px; min-width: 0;
+  background: var(--panel-2);
+}
+
 /* ---- 函数对象面板 ---- */
 /* 面板行的排版与行高由 layout.css 定义，这里只管面板内部件的样式 */
 .fx-panel { display: flex; flex-direction: column; gap: 0; font-size: var(--fs-sm); }

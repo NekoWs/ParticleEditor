@@ -24,8 +24,27 @@ import { getObject, objectDisplayName } from '../core/objects.js';
 import { applyCommand, reversible, cmdSetParams, cmdSetTransform, cmdRenameObject, cmdSetObjectField } from '../state/commands.js';
 import { PLACEMENTS, PLACEMENT_PARAMS, EMITTER_PARAMS, BEHAVIORS, defaultEmitter, defaultBehavior } from '../core/emitters.js';
 import { estimateObject } from '../core/export-objects.js';
+import { isCurve, curveValueAt } from '../core/curves.js';
+import { makeCurveBtn } from './curve-editor.js';
 
 const FONT_CUSTOM = '__custom__';
+
+// 可以做成时序曲线的发射器参数：与粒子无关、在生成程序里循环外求值一次的那些量。
+// 结构性的参数（count/mode/cols/rows/burstCount…）不进这个集合——
+// 让「每帧重新决定粒子数」这种事发生会直接破坏预算闸门。
+const CURVE_PARAM_KEYS = new Set([
+  'scale', 'speed', 'scaleJitter', 'lifeJitter', 'speedJitter', 'jitter',
+]);
+
+function round4(v) { return Number.isFinite(v) ? Number(v.toFixed(4)) : 0; }
+
+// 曲线横轴的长度：优先用物体自己的时长，没有就用一个直观的默认值
+function curveDurationFor(obj) {
+  const em = obj && obj.emitter;
+  if (em && Number.isFinite(em.duration) && em.duration > 0) return em.duration;
+  if (em && Number.isFinite(em.burstMs) && em.burstMs > 0) return em.burstMs * 6;
+  return 4000;
+}
 
 // 半透明色块底衬：与 .checker-bg 同一组令牌（色板覆盖其上时用）
 function checkerBg() {
@@ -955,12 +974,15 @@ function behaviorParamControl(body, obj, index, key, pdef) {
     sel.addEventListener('change', () => commit(sel.value));
     seg.appendChild(sel);
   } else {
+    const cur = obj.behaviors[index].params[key];
+    const isC = isCurve(cur);
     const inp = el('input', 'pp-num');
     inp.type = 'number';
     if (pdef.min != null) inp.min = String(pdef.min);
     if (pdef.max != null) inp.max = String(pdef.max);
     if (pdef.step != null) inp.step = String(pdef.step);
-    inp.value = String(obj.behaviors[index].params[key] ?? pdef.def);
+    inp.value = String(isC ? round4(curveValueAt(cur, state.time || 0)) : (cur ?? pdef.def));
+    if (isC) inp.classList.add('is-curve');
     inp.addEventListener('input', () => {
       const v = Number(inp.value);
       if (!Number.isFinite(v)) return;
@@ -970,6 +992,15 @@ function behaviorParamControl(body, obj, index, key, pdef) {
       commit(n);
     });
     seg.appendChild(inp);
+    // 行为参数都可以是曲线（生成程序里按循环外求值一次处理，见 emit-compile 的 resolveNum）。
+    // 例外：轴/枚举走上面的分支；`floor` 这类「占比」参数做成曲线意义不大但无害，照样给。
+    const btn = makeCurveBtn(isC ? cur : Number(cur ?? pdef.def), {
+      min: pdef.min, max: pdef.max, step: pdef.step,
+      duration: curveDurationFor(obj),
+      onChange: (next) => commit(next),
+    });
+    btn.dataset.curveKey = 'bhv:' + index + ':' + key;
+    seg.appendChild(btn);
   }
   wrap.appendChild(seg);
   row.appendChild(wrap);
@@ -1092,21 +1123,39 @@ function emitterParamControl(body, obj, key, def) {
     sel.addEventListener('change', () => commit(sel.value));
     seg.appendChild(sel);
   } else {
+    const cur = obj.emitter[key];
+    const isC = isCurve(cur);
     const inp = el('input', 'pp-num');
     inp.type = 'number';
     if (def.min != null) inp.min = String(def.min);
     if (def.max != null) inp.max = String(def.max);
     if (def.step != null) inp.step = String(def.step);
-    inp.value = String(obj.emitter[key] ?? def.def);
+    // 是曲线时输入框显示「当前时刻的取值」：面板上永远只呈现一个数，
+    // 逐时变化的形状交给右边的曲线按钮（点开就是编辑器）。
+    inp.value = String(isC ? round4(curveValueAt(cur, state.time || 0)) : (cur ?? def.def));
+    if (isC) inp.classList.add('is-curve');
     inp.addEventListener('input', () => {
       const v = Number(inp.value);
       if (!Number.isFinite(v)) return;
       let n = def.int ? Math.round(v) : v;
       if (def.min != null) n = Math.max(def.min, n);
       if (def.max != null) n = Math.min(def.max, n);
+      // 手动输入数字 = 明确表示「不要曲线了」，于是退回常量
       commit(n);
     });
     seg.appendChild(inp);
+
+    // 只有「与粒子无关的数值参数」才挂曲线按钮：这类参数在生成程序里是循环外求值一次的量，
+    // 曲线才有意义。逐粒子序号、布尔、枚举都不该出现曲线入口。
+    if (CURVE_PARAM_KEYS.has(key)) {
+      const btn = makeCurveBtn(isC ? cur : Number(cur ?? def.def), {
+        min: def.min, max: def.max, step: def.step,
+        duration: curveDurationFor(obj),
+        onChange: (next) => commit(next),
+      });
+      btn.dataset.curveKey = key;
+      seg.appendChild(btn);
+    }
   }
   wrap.appendChild(seg);
   row.appendChild(wrap);

@@ -357,6 +357,8 @@ export function cmdSetObjectField(id, patch, opts = {}) {
     name: opts.name || 'object.field',
     __id: id,
     __keys: [...keys].sort(),
+    // 这次写入的「形状」（曲线类型 / 标量 / 数组…）。合并判定用它，见 mergeFieldCmd。
+    __shape: fieldShapeOf(patch),
     before: null,
     after: null,
     do() {
@@ -385,12 +387,22 @@ function mergeFieldCmd(prev, next) {
   if (!prev || prev.name !== next.name || prev.__id !== next.__id) return null;
   if (!Array.isArray(prev.__keys) || prev.__keys.join(',') !== next.__keys.join(',')) return null;
   if (!prev.before) return next;
+  // 形状变了就不合并：滑块连拖（同一形状的数值变化）该合成一步，
+  // 但「常量 → 关键帧 → 常量」这种**结构变化**必须各占一步。
+  // 不这么分的话，用户在曲线上刚调好的关键帧会被后面一次「切回常量」一起吞掉，
+  // 撤销一次直接跳回最初的样子（走查 §13.5-9 抓到的）。
+  //
+  // 比的是显式记下的 `__shape`，不是 `prev.after`：合并的时机是「next.do() 之后、
+  // 入栈之前」，那时两个 after 都还在，但一旦命令链更长（prev 本身是合并产物）
+  // 就容易读到一个还在变的引用。记一份不可变的形状字符串最稳。
+  if (prev.__shape && next.__shape && prev.__shape !== next.__shape) return null;
   const id = next.__id;
   const keys = next.__keys;
   const merged = {
     name: next.name,
     __id: id,
     __keys: keys,
+    __shape: next.__shape,
     before: prev.before,
     after: next.after,
     do() {
@@ -404,6 +416,22 @@ function mergeFieldCmd(prev, next) {
   };
   merged.coalesceWith = (p) => mergeFieldCmd(p, merged);
   return merged;
+}
+
+// 一份字段值的「形状」签名：足以判断「这还是同一次连续编辑吗」。
+// 曲线看**类型**（const/keys/smooth/sine 之间是换了一种东西，不是调了个数，必须各占一步撤销），
+// 嵌套对象看内部同名键的形状，其余按标量/数组/null 粗分——不深比内容，否则滑块连拖就再也合并不了。
+function fieldShapeOf(patch) {
+  const shape = (v) => {
+    if (v == null) return 'null';
+    if (Array.isArray(v)) return 'array';
+    if (typeof v !== 'object') return typeof v;
+    const inner = Object.keys(v).sort().map(k => k + ':' + shape(v[k])).join(',');
+    return '{' + (v.type ? v.type + '|' : '') + inner + '}';
+  };
+  const out = {};
+  for (const k of Object.keys(patch || {}).sort()) out[k] = shape(patch[k]);
+  return JSON.stringify(out);
 }
 
 /**
@@ -482,7 +510,18 @@ function readCurrent(io, keys) {
 
 // 参数改动：连续拖滑块时合并成一步。
 
-function cloneVal(v) { return Array.isArray(v) ? v.slice() : v; }
+// 深拷贝。**必须是深拷贝**：命令的 before/after 快照与对象树共享同一批嵌套对象时，
+// `do()` 往对象上写新值会连带改掉快照，undo 就「恢复」成了刚写入的值。
+// 真实踩坑：`emitter.scale` 从 1 变成曲线、再切回常量，撤销一次却回到 `1`——
+// 因为 before 里那个 `{...scale: 曲线}` 的 scale 与被改的 scale 是同一个对象。
+// 这里的数据全是纯 JSON（emitter/behaviors/params/transform），没有函数与原型，structuredClone 够用。
+function cloneVal(v) {
+  if (v == null || typeof v !== 'object') return v;
+  if (typeof structuredClone === 'function') {
+    try { return structuredClone(v); } catch { /* 含不可克隆值时退到 JSON */ }
+  }
+  try { return JSON.parse(JSON.stringify(v)); } catch { return v; }
+}
 
 export function cmdDuplicateObject(id, opts = {}) {
   let copy = null;

@@ -355,6 +355,11 @@ export var LANGS = {
     'obj.param.jitter': '位置随机', 'obj.param.seed': '随机种子',
     'obj.param.speedJitter': '初速随机',
     'obj.emitMode.all': '一次性铺满', 'obj.emitMode.bursts': '分批爆发', 'obj.emitMode.spawn': '持续补粒',
+    // —— 时序曲线编辑器 ——
+    'curve.editTitle': '时序曲线：让这个参数随时间变化',
+    'curve.hint': '拖关键帧改时间与取值；双击删掉一个；类型里可换成常量或正弦',
+    'curve.addKey': '加关键帧',
+    'curve.type.const': '常量', 'curve.type.keys': '关键帧', 'curve.type.smooth': '平滑', 'curve.type.sine': '正弦',
     'obj.param.axis': '轴', 'obj.param.amp': '振幅', 'obj.param.freq': '频率',
     'obj.param.speed': '速度', 'obj.param.amt': '幅度', 'obj.param.x': 'X',
     'obj.param.z': 'Z', 'obj.param.r': 'R', 'obj.param.g': 'G', 'obj.param.b': 'B',
@@ -1010,6 +1015,11 @@ export var LANGS = {
     'obj.param.speedJitter': 'Speed jitter',
     'obj.param.jitter': 'Position jitter', 'obj.param.seed': 'Random seed',
     'obj.emitMode.all': 'All at once', 'obj.emitMode.bursts': 'Bursts', 'obj.emitMode.spawn': 'Continuous',
+    // —— Time curve editor ——
+    'curve.editTitle': 'Time curve: make this parameter change over time',
+    'curve.hint': 'Drag keyframes to change time and value; double-click removes one; switch type for constant or sine',
+    'curve.addKey': 'Add keyframe',
+    'curve.type.const': 'Constant', 'curve.type.keys': 'Keyframes', 'curve.type.smooth': 'Smooth', 'curve.type.sine': 'Sine',
     'obj.param.axis': 'Axis', 'obj.param.amp': 'Amplitude', 'obj.param.freq': 'Frequency',
     'obj.param.speed': 'Speed', 'obj.param.amt': 'Amount', 'obj.param.x': 'X',
     'obj.param.z': 'Z', 'obj.param.r': 'R', 'obj.param.g': 'G', 'obj.param.b': 'B',
