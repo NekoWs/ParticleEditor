@@ -54,14 +54,33 @@ export const PLACEMENT_PARAMS = {
   },
 };
 
+// —— 发射方式 ——
+// `all`     ：setup 一次性铺满（静态网格、波形这类）
+// `bursts`  ：tick 里按 `burstMs` 分批爆发（烟花、连击），每批粒子共享同一批心 → 真正的径向迸发
+// `spawn`   ：process 里按帧持续补粒（粒子流、灰烬）
+export const EMIT_MODES = ['all', 'bursts', 'spawn'];
+
 // —— 发射参数（所有排布共用） ——
 export const EMITTER_PARAMS = {
+  mode: { def: 'all', type: 'enum', options: EMIT_MODES },
   count: { def: 2500, min: 1, max: 50000, step: 1, int: true },
   scale: { def: 1, min: 0.01, max: 32, step: 0.05 },
   glow: { def: false, type: 'bool' },
   light: { def: 0, min: 0, max: 15, step: 1, int: true },
   life: { def: -1, min: -1, max: 600000, step: 50, int: true },
   seed: { def: 0, min: -2147483648, max: 2147483647, step: 1, int: true },
+  // bursts 模式：一批几个粒子、每批间隔多久
+  burstCount: { def: 256, min: 1, max: 50000, step: 1, int: true },
+  burstMs: { def: 800, min: 1, max: 600000, step: 50, int: true },
+  // spawn 模式：每隔多少毫秒补粒（0 = 每帧）
+  intervalMs: { def: 0, min: 0, max: 60000, step: 10, int: true },
+  // 逐粒子随机（确定性，用 hash 而不是 random——§6.4）
+  scaleJitter: { def: 0, min: 0, max: 1, step: 0.02 },
+  lifeJitter: { def: 0, min: 0, max: 1, step: 0.02 },
+  speed: { def: 0, min: 0, max: 256, step: 0.1 },
+  speedJitter: { def: 0, min: 0, max: 1, step: 0.02 },
+  // 初始位置随机偏移半径（球面/立方体排布用；0 = 严格贴合形状）
+  jitter: { def: 0, min: 0, max: 64, step: 0.05 },
 };
 
 export function defaultEmitter(placement = 'grid') {
@@ -110,6 +129,7 @@ export function coerceEmitter(raw) {
   for (const [k, d] of Object.entries(defs)) {
     const v = raw && raw[k] !== undefined ? raw[k] : d.def;
     if (d.type === 'bool') { out[k] = !!v; continue; }
+    if (d.type === 'enum') { out[k] = d.options.includes(v) ? v : d.def; continue; }
     out[k] = coerceNumParam(v, d);
   }
   return out;
@@ -162,6 +182,35 @@ export const BEHAVIORS = {
       g: { def: 0.5, min: 0, max: 1, step: 0.05 },
       b: { def: 0.7, min: 0, max: 1, step: 0.05 },
       speed: { def: 1, min: -32, max: 32, step: 0.05 },
+    },
+  },
+  jitter: {
+    label: 'bhv.jitter',
+    params: {
+      speed: { def: 0.6, min: 0, max: 64, step: 0.05 },
+    },
+  },
+  gravity: {
+    label: 'bhv.gravity',
+    params: {
+      g: { def: -9.8, min: -256, max: 256, step: 0.1 },
+      drag: { def: 0.6, min: 0, max: 8, step: 0.05 },
+    },
+  },
+  spray: {
+    label: 'bhv.spray',
+    params: {
+      speed: { def: 8, min: 0, max: 256, step: 0.1 },
+      spread: { def: 0.25, min: 0, max: 2, step: 0.02 },
+      damp: { def: 0.8, min: 0, max: 4, step: 0.02 },
+      maxR: { def: 32, min: 0, max: 512, step: 0.5 },
+    },
+  },
+  fade: {
+    label: 'bhv.fade',
+    params: {
+      period: { def: 2400, min: 1, max: 600000, step: 50 },
+      floor: { def: 0, min: 0, max: 0.95, step: 0.01 },
     },
   },
 };

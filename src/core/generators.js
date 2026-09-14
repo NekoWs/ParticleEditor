@@ -330,6 +330,8 @@ function ensureRuntime(fx) {
     // 上一次已处理到的 50ms tick 边界（下一个边界 = cursorMs + 50）
     cursorMs: Math.ceil(st / 50) * 50 - 50,
     curMs: st,
+    // 上一次跑过 tick/process 的时刻（`this.delta` 的分母）；null = 还没跑过，delta 记 0
+    lastPhaseMs: null,
     objState,
     program,
   };
@@ -355,11 +357,17 @@ function ensureRuntime(fx) {
 }
 
 function makeCtx(fx, runtime, T) {
+  // `this.delta`：距**上一次真正跑过 process/tick** 的毫秒数，按内容封顶。
+  // 生成的物理（重力、阻尼、位移积分）全靠它；早期版本没给这个字段，
+  // 于是生成程序里的 `this.delta` 直接抛 "this.delta is not available here"。
+  // 封顶是为了让卡顿/跳帧不会把粒子一口气甩飞（与真实 dt 的常见做法一致）。
+  const dt = runtime.lastPhaseMs == null ? 0 : Math.max(0, Math.min(MAX_PHASE_DELTA_MS, T - runtime.lastPhaseMs));
   return {
     t: T,
     st: fx.st || 0,
     duration: fx.duration || 0,
     maxMs: maxMs(),
+    delta: dt,
     vars: varsAt(fx, T),
     particles: runtime.particles,
     spawn: (config) => spawnFor(fx, runtime, config),
@@ -368,6 +376,9 @@ function makeCtx(fx, runtime, T) {
     print: line => fxTerminalPush(fx, line, 'info'),
   };
 }
+
+// 单个帧步长上限：100ms。超过按 100ms 算（20fps 以下就当成卡顿，不做大幅积分）。
+const MAX_PHASE_DELTA_MS = 100;
 
 // —— 帧调度：把函数对象推进到时间 T（毫秒） ——
 // T < st：只保证 setup 已执行（初始粒子存在，渲染层按 st 隐藏）。
@@ -416,6 +427,7 @@ export function evaluateFxFrame(fx, T) {
     if (runtime.program.tick) {
       try {
         runTick(runtime.program, runtime.objState, makeCtx(fx, runtime, b));
+        runtime.lastPhaseMs = b;
       } catch (e) {
         markFxError(fx, e);
         break;
@@ -429,6 +441,7 @@ export function evaluateFxFrame(fx, T) {
   if (runtime.program.process) {
     try {
       runProcessFrame(runtime.program, runtime.objState, makeCtx(fx, runtime, T));
+      runtime.lastPhaseMs = T;
     } catch (e) {
       markFxError(fx, e);
     }

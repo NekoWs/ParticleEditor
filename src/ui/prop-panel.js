@@ -1078,6 +1078,19 @@ function emitterParamControl(body, obj, key, def) {
     cb.checked = obj.emitter[key] === true;
     cb.addEventListener('change', () => commit(cb.checked));
     seg.appendChild(cb);
+  } else if (def.type === 'enum') {
+    // 枚举参数（目前只有发射方式 mode）：下拉而不是数字框，否则 'all' 会被 Number() 变成 NaN
+    const sel = el('select', 'pp-select');
+    sel.dataset.paramKey = key;
+    for (const opt of def.options || []) {
+      const o = document.createElement('option');
+      o.value = opt;
+      o.textContent = t('obj.emitMode.' + opt);
+      if (obj.emitter[key] === opt) o.selected = true;
+      sel.appendChild(o);
+    }
+    sel.addEventListener('change', () => commit(sel.value));
+    seg.appendChild(sel);
   } else {
     const inp = el('input', 'pp-num');
     inp.type = 'number';

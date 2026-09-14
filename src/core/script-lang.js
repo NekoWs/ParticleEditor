@@ -1262,6 +1262,12 @@ function ctxRead(field, rt, node) {
   const st = fx && fx.st != null ? fx.st : 0;
   if (field === 'time') return t - st;
   if (field === 'animTime') return t;
+  // `this.delta`：距上一次跑 process/tick 的毫秒数，由调用方按帧算好放进 ctx.delta。
+  // 生成程序里的物理积分（重力/阻尼/位移）全靠它；缺省 0 表示「还没跑过」。
+  if (field === 'delta') {
+    const d = fx && fx.delta != null ? Number(fx.delta) : 0;
+    return Number.isFinite(d) ? d : 0;
+  }
   if (field === 'duration') {
     const d = fx && fx.duration != null ? fx.duration : 0;
     return d > 0 ? d : (fx && fx.maxMs != null ? fx.maxMs : 0);
