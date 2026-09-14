@@ -838,7 +838,10 @@ Blender 的「工具 + 算子 + 属性面板 + 右键菜单 + 模态操作」照
 | 阶段 | 状态 | 备注 |
 |---|---|---|
 | 设计 | 已完成 | 本文件 |
-| Phase 0 | 未开始 | |
+| Phase 0 · 地基模块 | 进行中 | 已完成：类型注册表（`object-registry.js`）、内置类型登记（`object-types.js`）、物体模型（`objects.js`）、图元几何（`geometry-primitives.js`）、点云采样（`sampling.js`）、`mulberry32` 入 `fastmath.js`；新模块 36 项测试 + 全量 354 项全绿；提交 `e18ae43` |
+| Phase 0 · 命令式撤销 | 未开始 | 下一步：`state/commands.js` + `pushUndo` 兼容垫片 |
+| Phase 0 · v18 读写与导出链路 | 未开始 | `.pdraw` v18（不读 v17）+ 物体→生成程序→`functions` section |
+| Phase 0 · UI 接入 | 未开始 | 属性面板 / 结构树 / 时间轴接 `o:` 前缀与物体类型 |
 | Phase 1 | 未开始 | 验收已定为 `38-wave-grid` + `40-fireworks` 视觉等效 + 体积同量级 |
 | Phase 2 | 未开始 | |
 | Phase 3 | 未开始 | |
