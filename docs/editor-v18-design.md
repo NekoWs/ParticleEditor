@@ -327,6 +327,28 @@ deflate 反而吃得动。**逐点整数坐标快 2.7 倍。**
 即 10 万粒子约 470 KB。**小物体被 101 B 的固定开销主导**，所以「单体素对象 < 2 KB」
 这条验收在低密度下才宽松；高密度下体积按 4.7 B/点线性长。
 
+### 6.6 发射器与行为：复刻 `38-wave-grid`（Phase 1 的机器可验证形式）
+
+`core/emitters.js` + `core/emit-compile.js` 把「排布 + 发射器 + 行为」编译成同一份 pdraw 脚本：
+`setup()` 里按排布 spawn 并把位置算好，`process()` 里逐粒子按行为改位置/颜色/缩放。
+8 种排布（grid / line / ring / disc / sphere / cube / volume / point）、5 种行为
+（wave / spin / drift / pulse / spectrum）。
+
+**验收方式**：`test/emitter.test.js` 用同一份脚本运行时跑「示例的等效参考实现」与
+「编译器产物」，对 2500 粒子 × 4 个时刻**逐粒子对账**位置与颜色，误差要求 < 1e-6。
+
+过程中踩到并定下的三条脚本语言约束（写进代码注释，避免以后再撞）：
+
+1. **不能对取回来的 vec3 取索引**：`p.position[0]` 在 `for...of` 的粒子上会报
+   "index access requires an array…"。读分量要用 `.x/.y/.z`；赋值写成构造完整数组
+   （`p.position = [p.position.x, wv, p.position.z]`）。
+2. **`+` 只做数值加法**：字符串与数字不能相加，所以不能用 `"a" + n` 拼调试输出。
+3. **临时变量名必须唯一**：同一循环体里多个行为都声明 `let ph` 会报 duplicate declaration；
+   命名空间在整个 `process` 块上共享。
+
+**u/v 从位置反推**（不是从自定义字段）：位置是单一真源，任何几何源都给得出位置，
+行为因此对图元、点云、以后的网格一视同仁。
+
 ---
 
 ## 7. 坐标、单位、数值
@@ -882,7 +904,11 @@ Blender 的「工具 + 算子 + 属性面板 + 右键菜单 + 模态操作」照
 | 时间轴 `o:` 行 | 已完成 | 物体行 + 展开的变换轨道 + 点选；`propComps`/`baseValueFor`/`editComponentBase` 认 `o:` 前缀；提交 `50acd89` |
 | 视口物体预览 | 已完成 | `object-preview.js` + 独立实例缓冲；层级变换级联、变化签名去重；提交 `b239fa0` |
 | 已知问题：`.pdrawc` 互操作测试 | 待查 | `npm run test:interop` 失败（Java 验签不过），但 Node 自验通过、播放端能播现有文件；该脚本仍是 v2 时代的字段与断言（`version=2`、`fx0count`/`fx0code`），判断为**测试工具过时**而非生产问题。改动前后都失败，非本轮引入 |
-| Phase 1 | 未开始 | 验收已定为 `38-wave-grid` + `40-fireworks` 视觉等效 + 体积同量级 |
+| Phase 1 · 发射器与行为编译 | 已完成（核心） | `core/emitters.js`（8 种排布 + 5 种行为）+ `core/emit-compile.js`；**`38-wave-grid` 已可用参数复刻**：2500 粒子 × 4 个时刻与示例逐粒子对账，位置与颜色误差 < 1e-6；提交本轮 |
+| Phase 1 · 发射器面板与时间轴 | 未开始 | 参数表单（数值/枚举/布尔）、行为增删与排序、密度实时预估、导出走 `compileEmitter` |
+| Phase 1 · 时序曲线 | 未开始 | 参数随时间变化的曲线（贝塞尔 + 阶跃 + 预设），`curve-editor.js` |
+| Phase 1 · `40-fireworks` 验收 | 未开始 | 含**运行时随机迸发**：需要 `rand(seed)` 逐粒子随机 + 爆发时序（burst 发射器），不能靠预烘 |
+| Phase 1 · 示例重做为可视化 | 未开始 | 6 个示例改用发射器搭建；当前只有脚本函数对象这一种表达 |
 | Phase 2 | 未开始 | |
 | Phase 3 | 未开始 | |
 | Phase 4 | 未开始 | |
