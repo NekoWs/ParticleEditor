@@ -315,7 +315,9 @@ export var LANGS = {
     // —— 默认命名 ——
     'default.particleName': '粒子', 'default.groupName': '组', 'default.cameraName': '摄像机', 'default.textName': '文字',
     // —— 物体类型与参数 ——
-    'obj.defaultName': '物体',
+    // {0} = 序号。**必须留占位符**：去掉它之后每个自动命名的物体在结构树/时间轴里
+    // 都显示成同一个「物体」，一排行看起来完全一样、分不出谁是谁（走查时截图发现的）。
+    'obj.defaultName': '物体 {0}',
     'obj.type.mesh': '几何体', 'obj.type.points': '点云', 'obj.type.script': '脚本',
     'obj.type.text': '文字', 'obj.type.camera': '摄像机',
     'obj.sample.surface': '表面', 'obj.sample.voxel': '体积填充', 'obj.sample.vertex': '顶点',
@@ -970,7 +972,7 @@ export var LANGS = {
     // —— 默认命名 ——
     'default.particleName': 'Particle', 'default.groupName': 'Group', 'default.cameraName': 'Camera', 'default.textName': 'Text',
     // —— 物体类型与参数 ——
-    'obj.defaultName': 'Object',
+    'obj.defaultName': 'Object {0}',
     'obj.type.mesh': 'Mesh', 'obj.type.points': 'Point Cloud', 'obj.type.script': 'Script',
     'obj.type.text': 'Text', 'obj.type.camera': 'Camera',
     'obj.sample.surface': 'Surface', 'obj.sample.voxel': 'Voxel fill', 'obj.sample.vertex': 'Vertex',

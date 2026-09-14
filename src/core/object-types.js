@@ -38,7 +38,9 @@ export function registerBuiltinTypes() {
     paramKeys: () => ['primitive', ...allPrimitiveParamKeys()],
     // 图元名必须是已知图元；参数交给 coerceParams 钳制（不在这里报错，
     // 因为面板改尺寸时会出现中间态）。
-    validate: (p) => (PRIMITIVES.includes(p.primitive) ? [] : [`未知图元: ${p.primitive}`]),
+    // 只拒绝「写了但写错」的图元。缺失不算错误：`defaultParams` 会把缺省图元补成 box，
+    // 校验却因此报「未知图元: undefined」的话，`createObject('mesh')` 这种最自然的调用就用不了。
+    validate: (p) => (p.primitive == null || PRIMITIVES.includes(p.primitive) ? [] : [`未知图元: ${p.primitive}`]),
     // 图元参数变化时给出规整后的几何参数（供采样与预览用）
     geometryParams: (p) => coerceParams(p.primitive, p),
   });
