@@ -315,12 +315,12 @@ function poll() {
   if (ok && !wasOk) layout();
   tour.lastOk = ok;
 
-  // 目标消失（例如鼠标滑出菜单区域让菜单收起）：退回上一步重来，而不是只剩「跳过」。
-  // 必须「曾经出现过目标」才回退，否则会和 autoNext 互相踢皮球。
+  // 目标消失（例如鼠标滑出菜单区域让菜单收起）：先做收尾、再退回上一步重来，
+  // 而不是只剩「跳过」。收尾（onLost）很重要：退回上一步后如果目标又立刻满足，
+  // 就会和 autoNext 来回踢皮球。
   const hasTarget = !!currentTarget();
-  if (hasTarget) tour.hadTarget = true;
-  if (!ok && st.backOnLost && tour.hadTarget && !hasTarget) {
-    tour.hadTarget = false;
+  if (!ok && st.backOnLost && !hasTarget) {
+    if (typeof st.onLost === 'function') { try { st.onLost(); } catch (e) { /* 忽略 */ } }
     enterStep(tour.i - 1);
     return;
   }
@@ -350,7 +350,6 @@ function enterStep(i) {
   tour.lastOk = null;
   const st = TOUR_STEPS[tour.i];
   if (st.prepare) { try { st.prepare(); } catch (e) { /* 准备失败按目标缺失处理 */ } }
-  tour.hadTarget = false;
   revealTarget();
   renderBubble();
   layout();

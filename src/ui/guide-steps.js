@@ -87,8 +87,17 @@ function welcomeCard(id) { return document.querySelector('.welcome-card[data-gui
 function panelEl(id) { return document.querySelector('.ws-icon[data-panel="' + id + '"]'); }
 function modalOpen() { return !!document.querySelector('.ui-modal-overlay .ui-modal'); }
 
-// 文件菜单：展开后把「按钮 + 下拉列表」作为一个整体高亮，
-// 这样鼠标停在按钮上时不会被遮罩挡掉 hover、菜单也就不会自己收起。
+// 文件菜单是否展开
+function fileMenuOpen() {
+  const dd = document.getElementById('menu-file');
+  return !!dd && getComputedStyle(dd).display !== 'none';
+}
+
+// 收起所有菜单：从 10.2 退回 10.1 时用，免得「我们又把它打开 → 又自动前进」来回踢
+function closeAllMenus() {
+  document.querySelectorAll('.menu.open').forEach(m => m.classList.remove('open'));
+}
+
 // 文件菜单：展开后把「按钮 + 下拉列表」作为一个整体高亮，
 // 这样鼠标停在按钮上时不会被遮罩挡掉 hover、菜单也就不会自己收起。
 // allowButtonFallback=true（10.1）在菜单未展开时退到按钮；false（10.2）则返回 null，
@@ -201,8 +210,8 @@ export const TOUR_STEPS = [
     target: () => fileMenuTarget(true),
     body: 'guide.s10a.body',
     waitKey: 'guide.s10a.wait',
-    // 菜单一展开就进下一步：否则用户移向「下一步」时鼠标离开菜单会让它收起，按钮又变灰
-    check: () => !!document.querySelector('.menu.open'),
+    // 只看文件菜单是否展开（不是「有任意菜单打开」），否则悬停到别的菜单也会被当成完成
+    check: fileMenuOpen,
     autoNext: true,
   },
   {
@@ -224,8 +233,9 @@ export const TOUR_STEPS = [
     waitKey: 'guide.s10b.wait',
     check: () => latch.exportClicked,
     autoNext: true,
-    // 鼠标滑出菜单区域会把菜单收起、目标随之消失：退回上一步重新展开，而不是只能跳过
+    // 菜单被收起（鼠标滑出/点到别处）→ 目标消失，退回上一步重新展开
     backOnLost: true,
+    onLost: closeAllMenus,
   },
   {
     step: 11,
