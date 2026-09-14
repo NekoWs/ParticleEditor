@@ -11,6 +11,8 @@
 // 硬约束（§6.4）：表达式的取子集必须落在播放端已有内建里——只用
 // sin/cos/floor/abs/min/max/sqrt、四则运算与 this.time，不引入 random()。
 
+import { coerceCurve, isCurve } from './curves.js';
+
 // —— 参数模式 ——
 // 每个参数 { def, min, max, step, int?, type }；面板按它生成控件，校验按它钳制。
 export const PLACEMENTS = ['grid', 'line', 'ring', 'disc', 'sphere', 'cube', 'volume', 'point'];
@@ -74,7 +76,33 @@ function pickDefaults(defs) {
   return out;
 }
 
-// 钳制并取整（与图元参数同一套规则）
+// 数值参数的统一钳制：字面量钳到 [min,max] 并取整；**曲线对象要透传**，
+// 只钳制它的取值（否则曲线会被当成 NaN 抹成默认值——踩过）。
+function coerceNumParam(value, d) {
+  if (isCurve(value)) {
+    const c = coerceCurve(value);
+    const clamp = (v) => {
+      let n = Number(v);
+      if (!Number.isFinite(n)) n = d.def;
+      if (d.int) n = Math.round(n);
+      if (d.min != null) n = Math.max(d.min, n);
+      if (d.max != null) n = Math.min(d.max, n);
+      return n;
+    };
+    if (c.type === 'sine') {
+      return { type: 'sine', base: clamp(c.base), amp: clamp(c.amp), periodMs: c.periodMs, phase: c.phase };
+    }
+    return { type: c.type, v: c.v, keys: c.keys ? c.keys.map(([t, v]) => [t, clamp(v)]) : undefined };
+  }
+  let n = Number(value);
+  if (!Number.isFinite(n)) n = d.def;
+  if (d.int) n = Math.round(n);
+  if (d.min != null) n = Math.max(d.min, n);
+  if (d.max != null) n = Math.min(d.max, n);
+  return n;
+}
+
+// 钳制并取整（与图元参数同一套规则）；曲线参数透传给 coerceNumParam 处理取值
 export function coerceEmitter(raw) {
   const placement = PLACEMENTS.includes(raw && raw.placement) ? raw.placement : 'grid';
   const defs = { ...EMITTER_PARAMS, ...(PLACEMENT_PARAMS[placement] || {}) };
@@ -82,12 +110,7 @@ export function coerceEmitter(raw) {
   for (const [k, d] of Object.entries(defs)) {
     const v = raw && raw[k] !== undefined ? raw[k] : d.def;
     if (d.type === 'bool') { out[k] = !!v; continue; }
-    let n = Number(v);
-    if (!Number.isFinite(n)) n = d.def;
-    if (d.int) n = Math.round(n);
-    if (d.min != null) n = Math.max(d.min, n);
-    if (d.max != null) n = Math.min(d.max, n);
-    out[k] = n;
+    out[k] = coerceNumParam(v, d);
   }
   return out;
 }
@@ -158,12 +181,7 @@ export function coerceBehavior(raw) {
   for (const [k, d] of Object.entries(def.params)) {
     const v = raw.params && raw.params[k] !== undefined ? raw.params[k] : d.def;
     if (d.type === 'enum') { params[k] = d.options.includes(v) ? v : d.def; continue; }
-    let n = Number(v);
-    if (!Number.isFinite(n)) n = d.def;
-    if (d.int) n = Math.round(n);
-    if (d.min != null) n = Math.max(d.min, n);
-    if (d.max != null) n = Math.min(d.max, n);
-    params[k] = n;
+    params[k] = coerceNumParam(v, d);
   }
   return { type: raw.type, params };
 }

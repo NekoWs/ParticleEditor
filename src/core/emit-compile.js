@@ -10,12 +10,24 @@
 // 与 compile.js（几何 → 程序）的分工：那边解决「点在哪」，这边解决「点怎么生、怎么动」。
 
 import { coerceEmitter, emitterCount, coerceBehavior, AXIS_INDEX } from './emitters.js';
+import { isCurve, compileCurve } from './curves.js';
 
 const F = (v) => {
   if (!Number.isFinite(v)) return '0';
   if (Number.isInteger(v)) return String(v);
   return String(Number(v.toFixed(4)));
 };
+
+// 数值参数：既可能是字面量，也可能是时序曲线。
+// 与粒子无关的（振幅、频率、速度…）一律在**循环外**求值一次，循环内只引用变量——
+// 否则每个粒子每帧都要重算一遍嵌套三元，白烧指令。
+// 返回 { pre: 循环外语句, expr: 循环内表达式 }。
+function resolveNum(raw, ctx) {
+  if (!isCurve(raw)) return { pre: [], expr: F(Number(raw) || 0) };
+  const v = ctx.name('cv');
+  const { pre, expr } = compileCurve(raw, 'this.time', null);
+  return { pre: [`let ${v} = ${expr}`], expr: v };
+}
 
 /**
  * 排布 → setup 里算位置的语句，以及「从位置反推归一化坐标」的表达式。
@@ -50,7 +62,10 @@ function emitPlacement(em) {
   }
 
   if (em.placement === 'line') {
-    put(`let u = ${n} > 1 ? i / ${n - 1} : 0`);
+    // n=1 时必须走 i/1 那条分支：`1 > 1 ? i / 0 : 0` 语法上成立，
+    // 但 VM 会先算 `i / 0`（除零是硬错误）——踩过，点位为 1 的直线直接跑不起来。
+    const d = Math.max(1, n - 1);
+    put(`let u = i / ${d}`);
     return {
       lines,
       u: `(${PX} / ${F(em.length)} + 0.5)`,
@@ -132,13 +147,22 @@ function emitPlacement(em) {
 // 临时变量名必须唯一：多个行为挂在同一个循环体里，都声明 `let ph` 会触发
 // 「duplicate declaration」。命名空间由调用方（compileEmitter）在**整个 process 块**
 // 上共享，不是每个行为一份。
+// 返回 { pre, body }：pre 是**循环外**的语句（与粒子无关的量、时序曲线求值），
+// body 是循环体内的语句。
 function emitBehavior(bhv, ctx) {
   const { uv, name } = ctx;
   const p = bhv.params;
-  const L = [];
-  const put = (s) => L.push('    ' + s);
+  const pre = [];
+  const body = [];
+  const put = (s) => body.push('    ' + s);
   const ai = AXIS_INDEX[p.axis] ?? 1;
   const AX = ['x', 'y', 'z'][ai];
+  // 参数可以是曲线：在循环外求一次，循环内只引用变量
+  const num = (key) => {
+    const r = resolveNum(p[key], ctx);
+    for (const s of r.pre) pre.push('  ' + s);
+    return r.expr;
+  };
 
   if (bhv.type === 'wave') {
     // 经典正弦波网格：某轴上的位移 = amp · sin(u·freq + t) · cos(v·freq − 0.8t)
@@ -146,35 +170,42 @@ function emitBehavior(bhv, ctx) {
     // 赋值一律写成「构造完整位置数组」而不是 `p.position[i] = ...`：
     // 一是不支持在取回来的 vec3 上取索引，二是完整数组更明确地表达「新位置」。
     // u/v 从**位置反推**（见 emitPlacement），位置是单一真源。
+    const amp = num('amp'), freq = num('freq'), speed = num('speed');
     const ph = name('ph'), wv = name('wv');
-    put(`let ${ph} = this.time / 400 * ${F(p.speed)}`);
-    put(`let ${wv} = ${F(p.amp)} * sin(${uv.u} * ${F(p.freq)} + ${ph}) * cos(${uv.v} * ${F(p.freq)} - ${ph} * 0.8)`);
+    put(`let ${ph} = this.time / 400 * ${speed}`);
+    put(`let ${wv} = ${amp} * sin(${uv.u} * ${freq} + ${ph}) * cos(${uv.v} * ${freq} - ${ph} * 0.8)`);
     const c = ['p.position.x', 'p.position.y', 'p.position.z'];
     c[ai] = wv;
     put(`p.position = [${c[0]}, ${c[1]}, ${c[2]}]`);
-    return L;
+    return { pre, body };
   }
   if (bhv.type === 'spin') {
-    put(`p.rotation.${AX} = p.rotation.${AX} + ${F(p.speed)} * this.delta / 1000`);
-    return L;
+    put(`p.rotation.${AX} = p.rotation.${AX} + ${num('speed')} * this.delta / 1000`);
+    return { pre, body };
   }
   if (bhv.type === 'drift') {
-    put(`p.position = [p.position.x + ${F(p.x)} * this.delta / 1000, p.position.y + ${F(p.y)} * this.delta / 1000, p.position.z + ${F(p.z)} * this.delta / 1000]`);
-    return L;
+    const x = num('x'), y = num('y'), z = num('z');
+    put(`p.position = [p.position.x + ${x} * this.delta / 1000, p.position.y + ${y} * this.delta / 1000, p.position.z + ${z} * this.delta / 1000]`);
+    return { pre, body };
   }
   if (bhv.type === 'pulse') {
+    const amt = num('amt'), speed = num('speed');
     const sc = name('sc');
-    put(`let ${sc} = 1 + ${F(p.amt)} * sin(this.time / 1000 * ${F(p.speed)} * 6.2831853)`);
-    put(`p.scale = [p.scale[0] * ${sc}, p.scale[1] * ${sc}]`);
-    return L;
+    put(`let ${sc} = 1 + ${amt} * sin(this.time / 1000 * ${speed} * 6.2831853)`);
+    // `p.scale` 是标量（docs/script-lang-spec.md：particle.scale 为 num，spawn 的 scale 也是 num）。
+    // 早先这里写成 `p.scale[0] * sc`，在编辑器 VM 里会直接抛
+    // "index access requires an array…, got num"，而且 spawn 给的就是数字。
+    put(`p.scale = p.scale * ${sc}`);
+    return { pre, body };
   }
   if (bhv.type === 'spectrum') {
+    const r = num('r'), g = num('g'), b = num('b'), speed = num('speed');
     const ph = name('ph');
-    put(`let ${ph} = this.time / 400 * ${F(p.speed)}`);
-    put(`p.color = [${F(p.r)} + ${F(p.r)} * sin(${uv.u} * 4 + ${ph}), ${F(p.g)} + ${F(p.g)} * cos(${uv.v} * 4 - ${ph}), ${F(p.b)} + ${F(1 - p.b)} * sin(p.position.y), 1]`);
-    return L;
+    put(`let ${ph} = this.time / 400 * ${speed}`);
+    put(`p.color = [${r} + ${r} * sin(${uv.u} * 4 + ${ph}), ${g} + ${g} * cos(${uv.v} * 4 - ${ph}), ${b} + ${F(1 - (Number(p.b) || 0))} * sin(p.position.y), 1]`);
+    return { pre, body };
   }
-  return L;
+  return { pre, body };
 }
 
 /**
@@ -214,7 +245,6 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
   if (behaviors.length > 0) {
     lines.push('');
     lines.push('func process() {');
-    lines.push('  for (const p of this.particles) {');
     // 临时变量命名空间在整个 process 块上共享，避免多个行为各自声明 `let ph`
     const used = new Set();
     const ctx = {
@@ -227,7 +257,17 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
         return base + i;
       },
     };
-    for (const b of behaviors) for (const l of emitBehavior(b, ctx)) lines.push(l);
+    // 先收集：与粒子无关的量（含时序曲线求值）放到循环外，循环内只跑逐粒子的部分
+    const preLines = [];
+    const bodyLines = [];
+    for (const b of behaviors) {
+      const r = emitBehavior(b, ctx);
+      for (const s of r.pre) preLines.push(s);
+      for (const s of r.body) bodyLines.push(s);
+    }
+    for (const s of preLines) lines.push(s);
+    lines.push('  for (const p of this.particles) {');
+    for (const s of bodyLines) lines.push(s);
     lines.push('  }');
     lines.push('}');
   }
