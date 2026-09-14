@@ -14,16 +14,16 @@ const LS_ACTIVE_LEGACY = 'pdraw-workspace-active-v2';
 const LS_CUSTOM = 'pdraw-workspace-custom-v2';
 const LS_CUSTOM_LEGACY = 'pdraw-workspace-custom';
 
-const PANELS = ['tree', 'props', 'fx', 'texEditor', 'uv', 'preset', 'timeline'];
+const PANELS = ['tree', 'props', 'fx', 'texEditor', 'uv', 'preset', 'timeline', 'guide'];
 const SECTIONS = ['left', 'right', 'bottom'];
 const PANE_EL_ID = {
   tree: 'pane-tree', props: 'pane-props', fx: 'pane-fx', texEditor: 'pane-tex-editor',
-  uv: 'pane-uv', preset: 'pane-preset', timeline: 'pane-timeline',
+  uv: 'pane-uv', preset: 'pane-preset', timeline: 'pane-timeline', guide: 'pane-guide',
 };
 const FLOAT_SIZES = {
   tree: { w: 300, h: 520 }, props: { w: 340, h: 480 }, fx: { w: 340, h: 480 },
   texEditor: { w: 560, h: 460 }, uv: { w: 380, h: 460 }, preset: { w: 360, h: 520 },
-  timeline: { w: 780, h: 420 },
+  timeline: { w: 780, h: 420 }, guide: { w: 620, h: 520 },
 };
 
 const ICONS = {
@@ -34,6 +34,7 @@ const ICONS = {
   uv: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.75" y="2.75" width="12.5" height="12.5" rx="1.25"/><path d="M2.75 9h12.5M9 2.75v12.5"/></svg>',
   preset: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5l1.6 3.4 3.4 1.6-3.4 1.6L9 12.5 7.4 9.1 4 7.5l3.4-1.6z"/><path d="M13.75 11.75l.7 1.5 1.5.7-1.5.7-.7 1.5-.7-1.5-1.5-.7 1.5-.7z"/></svg>',
   timeline: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="3.75" width="12.5" height="10.5" rx="1.25"/><path d="M5.75 3.75v10.5M9.75 3.75v10.5"/><circle cx="7.75" cy="9" r="1.35" fill="currentColor" stroke="none"/></svg>',
+  guide: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.25c-2.9 0-5.25 2.1-5.25 4.7 0 1.5.8 2.85 2.05 3.7v2.1l2.1-1.05c.35.05.7.1 1.1.1 2.9 0 5.25-2.1 5.25-4.85S11.9 3.25 9 3.25z"/><path d="M7.4 7.95a1.6 1.6 0 1 1 2.1 1.5c-.4.15-.6.45-.6.85"/><circle cx="9" cy="12.1" r=".8" fill="currentColor" stroke="none"/></svg>',
 };
 
 const ACT_ICONS = {
@@ -50,11 +51,11 @@ function defaultState() {
     v: 3,
     strips: {
       left: { top: ['tree'], bottom: ['timeline'] },
-      right: { top: ['props', 'fx', 'texEditor', 'uv', 'preset'], bottom: [] },
+      right: { top: ['props', 'fx', 'texEditor', 'uv', 'preset', 'guide'], bottom: [] },
     },
     dock: {
       tree: 'left', props: 'right', fx: 'right', texEditor: 'right', uv: 'right',
-      preset: 'right', timeline: 'bottom',
+      preset: 'right', timeline: 'bottom', guide: 'right',
     },
     open: {
       left: [{ tabs: ['tree'], active: 'tree' }],
@@ -665,6 +666,7 @@ function refreshPanelHook(id) {
   else if (id === 'preset') import('./preset-panel.js').then((m) => m.refreshPresetPanel()).catch(() => {});
   else if (id === 'timeline') import('./timeline-layers.js').then((m) => m.drawTimelineLayers()).catch(() => {});
   else if (id === 'tree') import('./object-tree.js').then((m) => m.refreshObjectTree()).catch(() => {});
+  else if (id === 'guide') import('./guide.js').then((m) => m.openGuidePanel()).catch(() => {});
 }
 
 // 确保某面板在停靠区打开（已在其他槽位打开则不动）；供「选中文字对象自动切到属性页」等路径使用。

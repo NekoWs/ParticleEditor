@@ -1,0 +1,234 @@
+/* 分步引导（tour）与「教程」面板 */
+
+/* ---- 引导遮罩：四块拼接，中间留出可点的「洞」 ---- */
+.guide-root {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-guide);
+  pointer-events: none;
+}
+.guide-root[hidden] { display: none; }
+.guide-mask {
+  position: fixed;
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  pointer-events: auto;
+}
+.guide-hole {
+  position: fixed;
+  pointer-events: none;
+  border: 2px solid var(--accent);
+  border-radius: var(--r-sm);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent), 0 0 14px color-mix(in srgb, var(--accent) 40%, transparent);
+  transition: left var(--dur-2) var(--ease), top var(--dur-2) var(--ease), width var(--dur-2) var(--ease), height var(--dur-2) var(--ease);
+}
+/* 引导期间不弹悬停气泡，避免盖住引导气泡 */
+body.guide-lock .app-tooltip { display: none !important; }
+
+/* ---- 引导气泡 ---- */
+.guide-bubble {
+  position: fixed;
+  max-width: 320px;
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-lg);
+  pointer-events: auto;
+  font-size: var(--fs-sm);
+}
+.guide-bubble-title {
+  font-weight: var(--fw-strong);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  margin-bottom: var(--sp-2);
+}
+.guide-bubble-body {
+  color: var(--text);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.guide-bubble-wait {
+  margin-top: var(--sp-2);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.guide-bubble-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.guide-bubble-row .spacer { flex: 1; }
+.guide-btn {
+  height: var(--h-btn-sm);
+  padding: 0 var(--sp-4);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.guide-btn:disabled { opacity: 0.45; cursor: default; }
+.guide-btn.ghost {
+  background: none;
+  color: var(--muted);
+  border-color: transparent;
+  padding: 0 var(--sp-3);
+}
+.guide-btn.ghost:hover { color: var(--text); }
+.guide-btn.tiny { font-size: var(--fs-2xs); padding: 0 var(--sp-2); height: auto; line-height: 1.6; }
+.guide-btn.tiny.quit { color: var(--danger); }
+.guide-keys {
+  margin-top: var(--sp-2);
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  display: none;
+}
+.guide-bubble:hover .guide-keys { display: block; }
+
+/* ---- 教程面板 ---- */
+.guide-panel {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  font-size: var(--fs-sm);
+}
+.guide-toc {
+  flex: 0 0 148px;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--sp-2);
+  border-right: 1px solid var(--border-soft);
+}
+.guide-toc-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: var(--sp-2) var(--sp-2);
+  background: none;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  text-align: left;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.guide-toc-item:hover { background: var(--panel-2); color: var(--text); }
+.guide-toc-item.active { background: var(--panel-3); color: var(--text); }
+.guide-toc-read { color: var(--accent); font-size: var(--fs-2xs); }
+.guide-body {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--sp-4) var(--sp-5) var(--sp-6);
+}
+.guide-ch-title {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-strong);
+  margin: 0 0 var(--sp-3);
+}
+.guide-body p { margin: 0 0 var(--sp-3); line-height: 1.65; color: var(--text); }
+.guide-body h3 {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-strong);
+  margin: var(--sp-5) 0 var(--sp-2);
+}
+.guide-body h4 {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-strong);
+  color: var(--accent);
+  margin: var(--sp-4) 0 var(--sp-1);
+}
+.guide-body ul { margin: 0 0 var(--sp-3); padding-left: var(--sp-5); }
+.guide-body li { line-height: 1.65; margin-bottom: var(--sp-1); }
+.guide-body code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  background: var(--panel-3);
+  padding: 0 3px;
+  border-radius: var(--r-xs);
+}
+.guide-note {
+  border-left: 2px solid var(--accent);
+  background: var(--panel-2);
+  padding: var(--sp-2) var(--sp-3);
+  margin: 0 0 var(--sp-3);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+.guide-symptom {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  margin: 0 0 var(--sp-1);
+}
+.guide-fig {
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-3);
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  overflow-x: auto;
+}
+.guide-fig svg { display: block; }
+.guide-fig-cap { color: var(--muted); font-size: var(--fs-2xs); margin-top: var(--sp-2); }
+.guide-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+.guide-table th, .guide-table td {
+  text-align: left;
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--border-soft);
+  vertical-align: top;
+}
+.guide-table th { color: var(--muted); font-weight: var(--fw-strong); }
+.guide-table td.mono { font-family: var(--font-mono); white-space: nowrap; }
+.guide-ch-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: var(--sp-5);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border-soft);
+}
+.guide-video {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.guide-video a { color: var(--accent); }
+
+/* ---- 示例工程列表 ---- */
+.example-list { display: flex; flex-direction: column; gap: var(--sp-2); max-height: 52vh; overflow: auto; }
+.example-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: var(--sp-3);
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.example-card:hover { border-color: var(--accent); background: var(--panel-3); }
+.example-name { color: var(--text); font-size: var(--fs-sm); margin-bottom: 2px; }
+.example-desc { color: var(--muted); font-size: var(--fs-xs); }
+
+/* 窄屏：目录收成顶部一行，气泡贴底 */
+@media (max-width: 1024px) {
+  .guide-panel { flex-direction: column; }
+  .guide-toc {
+    flex: 0 0 auto;
+    display: flex;
+    gap: var(--sp-1);
+    overflow-x: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .guide-toc-item { white-space: nowrap; }
+  .guide-bubble {
+    max-width: none;
+    left: var(--sp-3) !important;
+    right: var(--sp-3);
+    width: auto !important;
+  }
+}

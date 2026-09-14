@@ -280,6 +280,7 @@ export function showWelcome() {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'welcome-card';
+    card.dataset.guidePreset = id;   // 引导靠这个锚点高亮某张预设卡
     const preview = document.createElement('div');
     preview.className = 'welcome-card-preview';
     preview.setAttribute('role', 'img');

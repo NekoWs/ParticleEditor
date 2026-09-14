@@ -33,6 +33,7 @@ import { showWelcome } from './ui/welcome.js';
 import { initWorkspace } from './ui/workspace.js';
 import { initTitleBar } from './ui/titlebar.js';
 import { initPresetPanel, refreshPresetPanel } from './ui/preset-panel.js';
+import { initGuide, maybeAutoStartTour } from './ui/guide.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, loadFile, confirmDiscardChanges, ensureProjectKey } from './io/io.js';
 import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
@@ -230,6 +231,7 @@ export function initUI() {
   initRowScale();
   initImportMenu();
   initAudioImportMenu();
+  initGuide();
   syncPlayButton();
   const tlEase = document.getElementById('tl-easing');
   tlEase.innerHTML = easingCurveSVG(state.defaultEasing);
@@ -632,6 +634,8 @@ initUI();
 void initTitleBar();
 updateTopbarTitle();
 if (!state.hasProject) showWelcome();
+// 首次使用（没有工程、也没完成过引导）时自动开始分步引导
+maybeAutoStartTour();
 requestAnimationFrame(animate);
 
 // 关闭页面前若未保存则提示
