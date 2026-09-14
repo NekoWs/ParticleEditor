@@ -11,7 +11,7 @@ import { showAboutModal, hexToRgba, rgbaGradientCss } from './ui/ui.js';
 import { easeInOut } from './core/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
 import { customSelect, refreshCustomSelect } from './ui/select.js';
-import { viewport, renderer, camera, controls, scene, pointsMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme } from './scene/scene.js';
+import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme } from './scene/scene.js';
 import { rebuildPoints, rebuildPointsTime, maxMs, updateAnimatedUV, updateCameraWidgets } from './core/animation.js';
 import { editSelectionUniform, editSelectionRotationUniform } from './core/edit.js';
 import { pushUndo, undo, redo, beginContinuous, endContinuous } from './state/undo.js';
@@ -609,6 +609,7 @@ export function animate(now) {
     applyCameraPose(state.activeCamera, state.time);
   }
   pointsMaterial.uniforms.uTime.value = performance.now() / 1000;
+  selectedMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
   // 摄像机可视化：每帧按当前 time 求姿态并更新线框（位置/朝向/视锥张角/高亮）
   updateCameraWidgets(state.time);
   renderer.render(scene, camera);

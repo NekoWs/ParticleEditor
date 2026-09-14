@@ -682,7 +682,11 @@ export function updateGrab(clientX, clientY) {
     let nd = [d[0] + delta[0], d[1] + delta[1], d[2] + delta[2]];
     // Shift：绝对位置吸附到世界网格（center + 增量 → snap → 减 center）
     if (shiftHeld && fx) nd = nd.map((v, i) => snapValue(fx.center[i] + v) - fx.center[i]);
-    editOwnerPosMove('f:' + m.fxId, nd, d);
+    // prevDelta = 上一次写入的增量：editOwnerPosMove 拿差值做增量平移，
+    // 传 startDelta 会让累计位移被反复叠加（轻微拖动即飞出）。
+    const prev = m.prevDelta || d;
+    editOwnerPosMove('f:' + m.fxId, nd, prev);
+    m.prevDelta = nd.slice();
   } else if (m.groupName) {
     const d = m.startDelta || [0, 0, 0];
     let nd = [d[0] + delta[0], d[1] + delta[1], d[2] + delta[2]];
@@ -690,7 +694,9 @@ export function updateGrab(clientX, clientY) {
       const base = ownerCentroidValue(m.groupName, 'pos');
       nd = nd.map((v, i) => snapValue(base[i] + v) - base[i]);
     }
-    editOwnerPosMove(m.groupName, nd, d);
+    const prev = m.prevDelta || d;
+    editOwnerPosMove(m.groupName, nd, prev);
+    m.prevDelta = nd.slice();
   } else {
     // 粒子：Shift 时把每个粒子的绝对位置吸附到世界网格
     editParticles([...m.origins].map(([id, orig]) => {

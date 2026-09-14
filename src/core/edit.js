@@ -314,8 +314,9 @@ export function editScaleVector(id, values) {
   rebuildPoints();
 }
 
-// gizmo 移动（owner/函数对象）：totalDelta 为绝对 op 增量目标，prevTotalDelta 为本次拖动前的增量。
-// 播放头上有 pos op 关键帧 → 更新该帧；否则平移成员/中心基础值。
+// gizmo 移动（owner/函数对象）：totalDelta 为绝对 op 增量目标，prevTotalDelta 为上一次写入的增量
+//（差值 totalDelta - prevTotalDelta 是本次平移量，加到基础值上；不能传拖动起始增量，否则累计位移重复叠加）。
+// 播放头上有 pos op 关键帧 → 更新该帧为绝对目标；否则平移成员/中心基础值。
 export function editOwnerPosMove(id, totalDelta, prevTotalDelta) {
   const t = Math.round(state.time);
   const comps = ['x', 'y', 'z'];

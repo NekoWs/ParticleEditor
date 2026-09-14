@@ -113,6 +113,7 @@ export function ensurePointsGeometry(pts, n) {
 export let rpPos = null, rpCol = null, rpSize = null, rpSelPos = null, rpSelCol = null, rpSelSize = null;
 export let rpQuat = null;
 export let rpSelQuat = null;
+export let rpSelUV = null, rpSelUVScale = null, rpSelUVAnim = null, rpSelUVTex = null, rpSelUVMode = null;
 // 非广告牌朝向四元数换算的复用临时对象（每帧循环内避免分配）
 const _orientEuler = new THREE.Euler();
 const _orientQ = new THREE.Quaternion();
@@ -288,8 +289,11 @@ function writePointBuffers(full) {
   // UV 表达式求值复用的 this 上下文（仅对含表达式的粒子填写，避免每粒子分配）。
   const uvCtxOut = { pos: [0, 0, 0], color: [1, 1, 1, 1], vel: [0, 0, 0], scale: 1, glow: false, light: 0, life: -1 };
   const uvCtx = { i: 0, n, t: T, dt: 0, duration: maxMs(), life: -1, uv_x: 0, uv_y: 0, vars: {}, out: uvCtxOut };
+  // 顺带收集选中粒子（含其在 state.particles 里的下标，供选中描边的 UV 求值复用）
+  const selEntries = [];
   for (let i = 0; i < n; i++) {
     const p = state.particles[i];
+    if (state.selected.size > 0 && state.selected.has(p.id)) selEntries.push({ p, i });
     let px, py, pz, cr, cg, cb, ca, ssx, ssy;
     let gate = p;
     let plife = -1;
@@ -468,40 +472,68 @@ function writePointBuffers(full) {
     setPointUVAttributes(points.geometry, { uv: rpUV, uvScale: rpUVScale, uvAnim: rpUVAnim, uvTex: rpUVTex, uvMode: rpUVMode });
   }
 
-  const sel = state.selected.size > 0 ? state.particles.filter(p => state.selected.has(p.id)) : [];
+  const sel = selEntries;
   if (!rpSelPos || rpSelPos.length !== sel.length * 3) rpSelPos = new Float32Array(sel.length * 3);
   if (!rpSelCol || rpSelCol.length !== sel.length * 4) rpSelCol = new Float32Array(sel.length * 4);
   if (!rpSelSize || rpSelSize.length !== sel.length * 3) rpSelSize = new Float32Array(sel.length * 3);
   if (!rpSelQuat || rpSelQuat.length !== sel.length * 4) rpSelQuat = new Float32Array(sel.length * 4);
+  if (!rpSelUV || rpSelUV.length !== sel.length * 4) rpSelUV = new Float32Array(sel.length * 4);
+  if (!rpSelUVScale || rpSelUVScale.length !== sel.length * 4) rpSelUVScale = new Float32Array(sel.length * 4);
+  if (!rpSelUVAnim || rpSelUVAnim.length !== sel.length * 4) rpSelUVAnim = new Float32Array(sel.length * 4);
+  if (!rpSelUVTex || rpSelUVTex.length !== sel.length * 2) rpSelUVTex = new Float32Array(sel.length * 2);
+  if (!rpSelUVMode || rpSelUVMode.length !== sel.length) rpSelUVMode = new Float32Array(sel.length);
   const spos = rpSelPos, ssiz = rpSelSize;
-  for (let i = 0; i < sel.length; i++) {
-    const v = currentVisual(sel[i]);
-    const off = velOffsetAt(sel[i], state.time);
-    spos[i * 3] = v.pos[0] + off[0]; spos[i * 3 + 1] = v.pos[1] + off[1]; spos[i * 3 + 2] = v.pos[2] + off[2];
-    // 描边着色器按粒子颜色亮度选白/黑边，颜色与主渲染同源
-    rpSelCol[i * 4] = v.color[0]; rpSelCol[i * 4 + 1] = v.color[1]; rpSelCol[i * 4 + 2] = v.color[2]; rpSelCol[i * 4 + 3] = v.color[3];
+  for (let j = 0; j < sel.length; j++) {
+    const p = sel[j].p, pi = sel[j].i;
+    const v = currentVisual(p);
+    const off = velOffsetAt(p, state.time);
+    spos[j * 3] = v.pos[0] + off[0]; spos[j * 3 + 1] = v.pos[1] + off[1]; spos[j * 3 + 2] = v.pos[2] + off[2];
+    // 描边着色器按粒子显示颜色（实例色 × 贴图）的亮度选白/黑边，颜色与主渲染同源
+    rpSelCol[j * 4] = v.color[0]; rpSelCol[j * 4 + 1] = v.color[1]; rpSelCol[j * 4 + 2] = v.color[2]; rpSelCol[j * 4 + 3] = v.color[3];
     // 与主循环一致：使用用户设置的 texSize 计算粒子尺寸
-    const suv = resolveUV(sel[i]).uv;
+    const suv = resolveUV(p).uv;
     const texW = (suv && suv.texSize) ? (suv.texSize[0] || 16) : 16;
     const texH = (suv && suv.texSize) ? (suv.texSize[1] || 16) : 16;
     const texScaleX = Math.max(1, texW) / 16;
     const texScaleY = Math.max(1, texH) / 16;
     const sx = v.scale[0] * PARTICLE_SIZE_FACTOR * texScaleX, sy = v.scale[1] * PARTICLE_SIZE_FACTOR * texScaleY;
-    ssiz[i * 3] = Math.max(0.02, sx);
-    ssiz[i * 3 + 1] = Math.max(0.02, sy);
-    const orient = particleOrientAt(sel[i], state.time);
+    ssiz[j * 3] = Math.max(0.02, sx);
+    ssiz[j * 3 + 1] = Math.max(0.02, sy);
+    const orient = particleOrientAt(p, state.time);
     if (orient.billboard) {
-      ssiz[i * 3 + 2] = 1;
-      rpSelQuat[i * 4] = 0; rpSelQuat[i * 4 + 1] = 0; rpSelQuat[i * 4 + 2] = 0; rpSelQuat[i * 4 + 3] = 1;
+      ssiz[j * 3 + 2] = 1;
+      rpSelQuat[j * 4] = 0; rpSelQuat[j * 4 + 1] = 0; rpSelQuat[j * 4 + 2] = 0; rpSelQuat[j * 4 + 3] = 1;
     } else {
-      ssiz[i * 3 + 2] = 0;
+      ssiz[j * 3 + 2] = 0;
       _orientEuler.set(orient.rot[0] * DEG2RAD, orient.rot[1] * DEG2RAD, orient.rot[2] * DEG2RAD, orient.space === 'local' ? 'XYZ' : 'ZYX');
       _orientQ.setFromEuler(_orientEuler);
-      rpSelQuat[i * 4] = _orientQ.x; rpSelQuat[i * 4 + 1] = _orientQ.y;
-      rpSelQuat[i * 4 + 2] = _orientQ.z; rpSelQuat[i * 4 + 3] = _orientQ.w;
+      rpSelQuat[j * 4] = _orientQ.x; rpSelQuat[j * 4 + 1] = _orientQ.y;
+      rpSelQuat[j * 4 + 2] = _orientQ.z; rpSelQuat[j * 4 + 3] = _orientQ.w;
+    }
+    // 选中描边的贴图采样参数（与主循环同源）：贴图黑时描边转白
+    const uv = resolveUV(p).uv;
+    const tex = (uv && uv.texture) ? texAtlasMap[uv.texture] : null;
+    if (uv && tex) {
+      if (hasUvExpressions(uv)) {
+        const plife = p.fx ? (typeof p.life === 'number' ? p.life : -1) : -1;
+        const ctxOut = { pos: v.pos.slice(), color: v.color.slice(), vel: particleValueAt(p, 'vel', T), scale: v.scale[0], glow: !!p.glow, light: p.lightLevel || 0, life: plife };
+        const ctx = { i: (p.fx && p._fxIdx != null) ? p._fxIdx : pi, n, t: T, dt: 0, duration: maxMs(), life: plife, uv_x: 0, uv_y: 0, vars: {}, out: ctxOut };
+        evalUVInto(uv, ctx, UV_EVAL);
+      } else {
+        evalUVInto(uv, null, UV_EVAL);
+      }
+      computeParticleUVFrom(uv, tex, UV_EVAL, UVOUT);
+      const j4 = j * 4;
+      rpSelUV[j4] = UVOUT.au0; rpSelUV[j4 + 1] = UVOUT.av0; rpSelUV[j4 + 2] = UVOUT.au1; rpSelUV[j4 + 3] = UVOUT.av1;
+      rpSelUVScale[j4] = UVOUT.sx; rpSelUVScale[j4 + 1] = UVOUT.sy; rpSelUVScale[j4 + 2] = UVOUT.sw; rpSelUVScale[j4 + 3] = UVOUT.sh;
+      rpSelUVAnim[j4] = UVOUT.stepx; rpSelUVAnim[j4 + 1] = UVOUT.stepy; rpSelUVAnim[j4 + 2] = UVOUT.fps; rpSelUVAnim[j4 + 3] = UVOUT.maxFrame;
+      rpSelUVTex[j * 2] = UVOUT.tw; rpSelUVTex[j * 2 + 1] = UVOUT.th;
+      rpSelUVMode[j] = UVOUT.mode;
     }
   }
   setPointsGeometry(selectedPoints, spos, rpSelCol, ssiz, rpSelQuat);
+  // UV attribute 恒写（无贴图时全 0、mode=0），避免 shader 读到缺失 attribute 的垃圾值
+  setPointUVAttributes(selectedPoints.geometry, { uv: rpSelUV, uvScale: rpSelUVScale, uvAnim: rpSelUVAnim, uvTex: rpSelUVTex, uvMode: rpSelUVMode });
 
   updateGizmo();
   drawTimeline();

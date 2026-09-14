@@ -355,19 +355,30 @@ export function rebuildAtlas() {
   texAtlasTexture.wrapT = THREE.ClampToEdgeWrapping;
   texAtlasTexture.needsUpdate = true;
   pointsMaterial.uniforms.uMap.value = texAtlasTexture;
+  selectedMaterial.uniforms.uAtlas.value = texAtlasTexture;
 }
 
-// 选中描边（方形边框，中心透明露出粒子本色）。描边色按粒子自身亮度取反：
-// 亮粒子配黑边、暗粒子配白边，保证描边与粒子始终有足够对比度。
+// 选中描边（方形边框，中心透明露出粒子本色）。描边色按粒子实际显示颜色（实例色 × 贴图）的
+// Rec.709 亮度取反：亮粒子配黑边、暗粒子配白边，保证描边与粒子边缘始终有足够对比度。
 export const selectedMaterial = new THREE.ShaderMaterial({
-  uniforms: { uMap: { value: makeRingTexture() }, uOpacity: { value: 1.0 } },
+  uniforms: { uMap: { value: makeRingTexture() }, uAtlas: { value: makeSquareTexture() }, uOpacity: { value: 1.0 }, uTime: { value: 0.0 } },
   vertexShader: `
     attribute vec3 aSize;
     attribute vec3 aPosition;
     attribute vec4 aQuat;
     attribute vec4 aColor;
+    attribute vec4 aUV;
+    attribute vec4 aUVScale;
+    attribute vec4 aUVAnim;
+    attribute vec2 aUVTex;
+    attribute float aUVMode;
     varying vec2 vUv;
     varying vec4 vColor;
+    varying vec4 vUV;
+    varying vec4 vUVScale;
+    varying vec4 vUVAnim;
+    varying vec2 vUVTex;
+    varying float vUVMode;
     vec3 quatRotate(vec4 q, vec3 v) {
       vec3 t = 2.0 * cross(q.xyz, v);
       return v + q.w * t + cross(q.xyz, t);
@@ -375,6 +386,7 @@ export const selectedMaterial = new THREE.ShaderMaterial({
     void main() {
       vUv = uv;
       vColor = aColor;
+      vUV = aUV; vUVScale = aUVScale; vUVAnim = aUVAnim; vUVTex = aUVTex; vUVMode = aUVMode;
       vec3 offset;
       if (aSize.z > 0.5) {
         vec3 camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
@@ -391,12 +403,27 @@ export const selectedMaterial = new THREE.ShaderMaterial({
   `,
   fragmentShader: `
     uniform sampler2D uMap;
+    uniform sampler2D uAtlas;
     uniform float uOpacity;
     varying vec2 vUv;
     varying vec4 vColor;
+    varying vec4 vUV;
+    varying vec4 vUVScale;
+    varying vec4 vUVAnim;
+    varying vec2 vUVTex;
+    varying float vUVMode;
     void main() {
       vec4 tex = texture2D(uMap, vUv);
-      float lum = dot(vColor.rgb, vec3(0.299, 0.587, 0.114));
+      // 与主渲染同源的贴图采样：得到粒子在该像素的实际显示颜色
+      vec3 shown = vColor.rgb;
+      if (vUVMode >= 0.5) {
+        vec2 sp = vUVScale.xy / vUVTex;
+        vec2 ep = sp + vUVScale.zw / vUVTex;
+        vec2 coef = clamp(mix(sp, ep, vUv), 0.0, 1.0);
+        vec2 atlasCoord = mix(vUV.xy, vUV.zw, coef);
+        shown = shown * texture2D(uAtlas, atlasCoord).rgb;
+      }
+      float lum = dot(shown, vec3(0.299, 0.587, 0.114));
       vec3 edge = lum > 0.5 ? vec3(0.0) : vec3(1.0);
       gl_FragColor = vec4(edge, 1.0) * tex.a * uOpacity;
     }
