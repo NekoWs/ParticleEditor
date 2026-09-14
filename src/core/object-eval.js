@@ -1,0 +1,123 @@
+// 物体求值管线：物体 → 几何 → 采样 → 缓存。
+//
+// 属性面板要显示「会有多少粒子」，视口要画预览点云，导出要拿同一份点集——
+// 三处必须同源，否则会出现「面板说 5000、视口画的是旧的、导出又是另一份」。
+// 这里把这条链收在一处并加缓存，键是「物体 id + 参数指纹」。
+//
+// 不含渲染、不含 DOM：可以在 Node 下裸测。
+
+import { getObjectType } from './object-registry.js';
+import { buildPrimitiveGeometry } from './geometry-primitives.js';
+import { sampleGeometry, insideTestFor, MAX_SAMPLE_POINTS } from './sampling.js';
+
+// 每个物体的求值结果：{ geometry, sample, meshError, truncated }
+const cache = new Map();
+
+// 参数指纹：参数一变就重算。JSON 序列化对纯数据参数足够稳，且键序由对象插入序保证。
+export function paramFingerprint(obj) {
+  const s = obj.sampling || {};
+  return JSON.stringify([obj.type, obj.params, s.method, s.density, s.seed, s.jitter, s.shellOnly === true]);
+}
+
+export function invalidateObject(id) {
+  if (id == null) cache.clear();
+  else cache.delete(id);
+}
+
+/**
+ * 求值一个物体。
+ * @returns {null | {geometry, sample, meshError, truncated, exact}}
+ *   null 表示这个类型没有几何产物（如 script / camera）。
+ */
+export function evalObject(obj, opts = {}) {
+  if (!obj) return null;
+  const desc = getObjectType(obj.type);
+  if (!desc) return null;
+  if (desc.outputs !== 'geometry') return null;
+
+  const key = obj.id + '@' + paramFingerprint(obj);
+  const hit = cache.get(obj.id);
+  if (hit && hit.key === key) return hit.value;
+
+  let geometry = null;
+  let meshError = null;
+  try {
+    if (obj.type === 'mesh') {
+      geometry = buildPrimitiveGeometry(obj.params.primitive, obj.params);
+    } else if (typeof desc.buildMesh === 'function') {
+      geometry = desc.buildMesh(obj.params);
+    }
+  } catch (e) {
+    meshError = e.message || String(e);
+  }
+
+  let sample = null;
+  let truncated = false;
+  if (geometry) {
+    const s = obj.sampling || {};
+    const out = sampleGeometry(geometry, {
+      method: s.method,
+      density: s.density,
+      seed: s.seed,
+      jitter: s.jitter,
+      shellOnly: s.shellOnly === true,
+      insideTest: obj.type === 'mesh' ? insideTestFor(obj.params.primitive, obj.params) : undefined,
+      limit: opts.limit == null ? MAX_SAMPLE_POINTS : opts.limit,
+    });
+    sample = out;
+    truncated = out.truncated;
+  }
+
+  const value = {
+    geometry,
+    sample,
+    meshError,
+    truncated,
+    exact: sample ? sample.exact : true,
+  };
+  cache.set(obj.id, { key, value });
+  return value;
+}
+
+// 面板/导出要用的汇总：粒子数、是否抽稀、量化误差、体积估算
+export function objectStats(obj, opts = {}) {
+  const ev = evalObject(obj, opts);
+  if (!ev) return { kind: 'none' };
+  if (ev.meshError) return { kind: 'error', error: ev.meshError };
+  if (!ev.sample) return { kind: 'error', error: '没有几何' };
+  return {
+    kind: 'ok',
+    triangles: ev.geometry.triangleCount,
+    vertices: ev.geometry.vertexCount,
+    particles: ev.sample.count,
+    truncated: ev.truncated,
+    exact: ev.exact,
+    method: ev.sample.method,
+  };
+}
+
+/**
+ * 按层级顺序列出物体及其预览数据（结构树与视口共用）。
+ * 大工程里不必给每个物体都求值：传 `eval:false` 只拿层级，调用方自己决定给谁求真值。
+ */
+export function collectObjectTree(ordered, opts = {}) {
+  const depthOf = (obj) => {
+    let d = 0;
+    let cur = obj;
+    const seen = new Set();
+    while (cur && cur.parent != null && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      cur = ordered.find(o => o.id === cur.parent) || null;
+      d++;
+    }
+    return d;
+  };
+  return ordered.map(obj => ({
+    obj,
+    depth: depthOf(obj),
+    eval: opts.eval === false ? null : evalObject(obj, opts),
+  }));
+}
+
+// 仅测试用
+export function _clearObjectEvalCache() { cache.clear(); }

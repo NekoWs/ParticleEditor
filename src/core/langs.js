@@ -332,6 +332,7 @@ export var LANGS = {
     'obj.param.seed': '种子', 'obj.param.method': '方式', 'obj.param.shellOnly': '仅外壳',
     'obj.count': '{0} 个点', 'obj.countTruncated': '{0} 个点（已按上限抽稀）',
     'obj.voxelApprox': '该形状没有精确内外判定，体积填充按包围盒近似',
+    'obj.genError': '几何生成失败：',
     // —— 文字对象 ——
     'tool.text': '文字（点按放置）',
     'textObj.createTitle': '新建文字', 'textObj.renameTitle': '重命名文字对象',
@@ -345,6 +346,7 @@ export var LANGS = {
     'textObj.lineHeight': '行距', 'textObj.letterSpacing': '字间距',
     'textObj.editStyle': '编辑属性', 'textObj.regenTitle': '重新生成文字', 'textObj.regenWarn': '重新生成会删除当前粒子及其关键帧，继续？',
     'propPanel.noSelection': '选中一个对象以编辑属性',
+    'propPanel.name': '名称',
     'propPanel.diamondOn': '点击菱形：在时间轴显示该属性轨道', 'propPanel.diamondOff': '点击菱形：从时间轴移除该属性轨道',
     'propPanel.removeTrackTitle': '移除轨道', 'propPanel.removeTrackMsg': '该属性轨道包含关键帧，移除会删除这些关键帧。确定？',
     'propPanel.billboard': '广告牌（始终朝向相机；关闭后可编辑自转）',
@@ -948,6 +950,7 @@ export var LANGS = {
     'obj.param.seed': 'Seed', 'obj.param.method': 'Method', 'obj.param.shellOnly': 'Shell only',
     'obj.count': '{0} points', 'obj.countTruncated': '{0} points (thinned to limit)',
     'obj.voxelApprox': 'This shape has no exact inside test; voxel fill falls back to the bounding box',
+    'obj.genError': 'Geometry failed: ',
     // —— 文字对象 ——
     'tool.text': 'Text (click to place)',
     'textObj.createTitle': 'New Text', 'textObj.renameTitle': 'Rename Text Object',
@@ -961,6 +964,7 @@ export var LANGS = {
     'textObj.lineHeight': 'Line height', 'textObj.letterSpacing': 'Letter spacing',
     'textObj.editStyle': 'Edit Properties', 'textObj.regenTitle': 'Regenerate Text', 'textObj.regenWarn': 'Regenerating deletes the current particles and their keyframes. Continue?',
     'propPanel.noSelection': 'Select an object to edit its properties',
+    'propPanel.name': 'Name',
     'propPanel.diamondOn': 'Click diamond: show this property track in the timeline', 'propPanel.diamondOff': 'Click diamond: remove this property track from the timeline',
     'propPanel.removeTrackTitle': 'Remove Track', 'propPanel.removeTrackMsg': 'This track has keyframes; removing it deletes them. Continue?',
     'propPanel.billboard': 'Billboard (always face camera; disable to edit spin)',

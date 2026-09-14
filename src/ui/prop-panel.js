@@ -4,7 +4,7 @@
 // 值编辑语义：播放头恰在该分量关键帧刻度时编辑该帧，否则改基础值（0t 永不建帧）。
 // 面板重建只在选中对象/启用集/语言变化时进行；文字样式与其他非轨道字段在刷新时轻量回显。
 
-import { t, LANG } from '../core/i18n.js';
+import { t, tf, LANG } from '../core/i18n.js';
 import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../core/constants.js';
 import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../core/animation.js';
 import { currentSelected, selectedGroupName } from '../interaction/interaction.js';
@@ -15,6 +15,12 @@ import { palette } from '../core/palette.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '../core/edit.js';
 import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../core/text-objects.js';
+import { getObjectType, trackPrefixFor } from '../core/object-registry.js';
+import { PRIMITIVE_PARAMS, PRIMITIVES } from '../core/geometry-primitives.js';
+import { SAMPLE_METHODS } from '../core/sampling.js';
+import { objectStats, invalidateObject } from '../core/object-eval.js';
+import { getObject, objectDisplayName } from '../core/objects.js';
+import { applyCommand, reversible, cmdSetParams, cmdSetTransform, cmdRenameObject } from '../state/commands.js';
 
 const FONT_CUSTOM = '__custom__';
 
@@ -44,6 +50,11 @@ function particleSelIds() {
 }
 
 function propPanelTarget() {
+  // 物体是 v18 的主线，优先于旧的粒子/组选择
+  if (state.selectedObject) {
+    const obj = getObject(state.selectedObject);
+    if (obj) return { kind: 'object', key: trackPrefixFor('object') + obj.id, obj };
+  }
   if (state.selectedFunction) return { kind: 'fx', key: 'f:' + state.selectedFunction };
   if (state.selectedText) return { kind: 'text', key: 't:' + state.selectedText };
   const g = selectedGroupName();
@@ -632,6 +643,213 @@ function buildCameraSection(body) {
   buildTrackRows(body, 'camera', propPanelTarget().key, ['pos', 'rot', 'target', 'fov']);
 }
 
+// —— 物体面板（v18）——
+// 参数表单由注册表 + 图元参数表驱动：加图元或改参数定义，这里不用动。
+// 数值控件按定义给出的 min/max/step 生成，输入即生效（与属性面板其他行一致）。
+function objectParamControl(body, obj, key, def) {
+  const row = el('div', 'prow');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t('obj.param.' + key);
+  head.appendChild(lab);
+  row.appendChild(head);
+
+  const wrap = el('div', 'vec3');
+  const seg = el('div', 'vec3-seg');
+
+  const commit = (value) => {
+    applyCommand(cmdSetParams(obj.id, { [key]: value }));
+    refreshAfterObjectEdit();
+  };
+
+  if (typeof def.def === 'boolean') {
+    const cb = el('input', 'pp-check');
+    cb.type = 'checkbox';
+    cb.checked = obj.params[key] === true;
+    cb.addEventListener('change', () => commit(cb.checked));
+    seg.appendChild(cb);
+  } else {
+    const inp = el('input', 'pp-num');
+    inp.type = 'number';
+    inp.dataset.objParam = key;
+    if (def.min != null) inp.min = String(def.min);
+    if (def.max != null) inp.max = String(def.max);
+    if (def.step != null) inp.step = String(def.step);
+    inp.value = String(obj.params[key] ?? def.def);
+    inp.addEventListener('input', () => {
+      const v = Number(inp.value);
+      if (!Number.isFinite(v)) return;
+      let n = def.int ? Math.round(v) : v;
+      if (def.min != null) n = Math.max(def.min, n);
+      if (def.max != null) n = Math.min(def.max, n);
+      commit(n);
+    });
+    seg.appendChild(inp);
+  }
+  wrap.appendChild(seg);
+  row.appendChild(wrap);
+  body.appendChild(row);
+}
+
+function objectSelectRow(body, obj, key, labelKey, options, labelPrefix) {
+  const row = el('div', 'prow');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t(labelKey);
+  head.appendChild(lab);
+  row.appendChild(head);
+
+  const sel = el('select', 'pp-select');
+  const current = key === 'method' ? (obj.sampling && obj.sampling.method) : obj.params[key];
+  for (const opt of options) {
+    const op = document.createElement('option');
+    op.value = opt;
+    op.textContent = t(labelPrefix + opt);
+    if (opt === current) op.selected = true;
+    sel.appendChild(op);
+  }
+  sel.addEventListener('change', () => {
+    if (key === 'method') {
+      applyCommand(reversible('object.sampling', () => {
+        const before = obj.sampling.method;
+        obj.sampling.method = sel.value;
+        return before;
+      }, (before) => { obj.sampling.method = before; }));
+    } else {
+      // 换图元要同时换成该图元的默认参数，否则会留下上一个图元的键
+      const def = getObjectType('mesh').defaultParams({ primitive: sel.value });
+      applyCommand(cmdSetParams(obj.id, def));
+    }
+    refreshAfterObjectEdit();
+  });
+  row.appendChild(sel);
+  body.appendChild(row);
+}
+
+function buildObjectSection(body, obj) {
+  const desc = getObjectType(obj.type);
+
+  // 名字
+  const sec = el('div', 'pp-section');
+  const head = el('div', 'pp-section-head');
+  head.textContent = objectDisplayName(obj, (k, n) => tf(k, n));
+  sec.appendChild(head);
+  body.appendChild(sec);
+
+  const nameRow = el('div', 'prow');
+  const nameHead = el('div', 'prow-head');
+  const nameLab = el('span', 'prow-label');
+  nameLab.textContent = t('propPanel.name');
+  nameHead.appendChild(nameLab);
+  nameRow.appendChild(nameHead);
+  const nameInp = el('input', 'pp-text');
+  nameInp.type = 'text';
+  nameInp.maxLength = 64;
+  nameInp.value = obj.name || '';
+  nameInp.placeholder = objectDisplayName(obj, (k, n) => tf(k, n));
+  nameInp.addEventListener('change', () => {
+    if ((obj.name || '') === nameInp.value) return;
+    applyCommand(cmdRenameObject(obj.id, nameInp.value));
+    refreshAfterObjectEdit();
+  });
+  nameRow.appendChild(nameInp);
+  body.appendChild(nameRow);
+
+  // 形状参数（图元 + 该图元的参数）
+  const canSample = Array.isArray(desc.samplers) && desc.samplers.length > 0;
+  if (obj.type === 'mesh') {
+    const shapeSec = el('div', 'pp-section');
+    const shapeHead = el('div', 'pp-section-head');
+    shapeHead.textContent = t('obj.sec.shape');
+    shapeSec.appendChild(shapeHead);
+    body.appendChild(shapeSec);
+    objectSelectRow(body, obj, 'primitive', 'obj.param.primitive', PRIMITIVES, 'obj.primitive.');
+    const defs = PRIMITIVE_PARAMS[obj.params.primitive] || {};
+    for (const [key, def] of Object.entries(defs)) objectParamControl(body, obj, key, def);
+  }
+
+  // 采样
+  if (canSample) {
+    const sampSec = el('div', 'pp-section');
+    const sampHead = el('div', 'pp-section-head');
+    sampHead.textContent = t('obj.sec.sampling');
+    sampSec.appendChild(sampHead);
+    body.appendChild(sampSec);
+    if (desc.samplers.length > 1) {
+      objectSelectRow(body, obj, 'method', 'obj.param.method', desc.samplers, 'obj.sample.');
+    }
+    objectParamControl(body, obj, 'density', { def: 8, min: 0.5, max: 64, step: 0.5 });
+    objectParamControl(body, obj, 'jitter', { def: 0.5, min: 0, max: 1, step: 0.05 });
+    objectParamControl(body, obj, 'seed', { def: 0, min: -2147483648, max: 2147483647, step: 1, int: true });
+  }
+
+  // 变换（数值精确定位；与时间轴的关键帧求值共用同一份基础值）
+  if (obj.transform) {
+    const tfSec = el('div', 'pp-section');
+    const tfHead = el('div', 'pp-section-head');
+    tfHead.textContent = t('obj.sec.transform');
+    tfSec.appendChild(tfHead);
+    body.appendChild(tfSec);
+    for (const [prop, comps] of [['pos', ['x', 'y', 'z']], ['rot', ['x', 'y', 'z']], ['scl', ['x', 'y', 'z']]]) {
+      const row = el('div', 'prow');
+      const rh = el('div', 'prow-head');
+      const rl = el('span', 'prow-label');
+      rl.textContent = t('prop.' + prop);
+      rh.appendChild(rl);
+      row.appendChild(rh);
+      const vec = el('div', 'vec3');
+      for (const comp of comps) {
+        const seg = el('div', 'vec3-seg');
+        const inp = el('input', 'pp-num');
+        inp.type = 'number';
+        inp.step = prop === 'scl' ? '0.1' : '0.1';
+        inp.dataset.objProp = prop;
+        inp.dataset.objComp = comp;
+        inp.value = fmt(obj.transform[prop][['x', 'y', 'z'].indexOf(comp)]);
+        inp.addEventListener('input', () => {
+          const v = Number(inp.value);
+          if (!Number.isFinite(v)) return;
+          const next = obj.transform[prop].slice();
+          next[['x', 'y', 'z'].indexOf(comp)] = v;
+          applyCommand(cmdSetTransform(obj.id, { [prop]: next }));
+          refreshAfterObjectEdit();
+        });
+        seg.appendChild(inp);
+        vec.appendChild(seg);
+      }
+      row.appendChild(vec);
+      body.appendChild(row);
+    }
+  }
+
+  // 粒子数反馈：面板上直接看得到代价，不用等导出
+  const st = objectStats(obj);
+  const info = el('p', 'hint');
+  if (st.kind === 'error') info.textContent = t('obj.genError') + st.error;
+  else if (st.kind === 'ok') {
+    info.textContent = st.truncated ? tf('obj.countTruncated', st.particles) : tf('obj.count', st.particles);
+    if (!st.exact) info.textContent += ' · ' + t('obj.voxelApprox');
+  }
+  if (info.textContent) body.appendChild(info);
+}
+
+// 物体编辑后的统一收尾：清求值缓存 + 重绘。走轻量刷新，避免每敲一个字符就重建面板。
+function refreshAfterObjectEdit() {
+  invalidateObject(state.selectedObject || null);
+  rebuildPoints();
+  refreshTimelineTreeSoon();
+}
+
+let tlRefreshTimer = null;
+function refreshTimelineTreeSoon() {
+  if (tlRefreshTimer) return;
+  tlRefreshTimer = setTimeout(() => {
+    tlRefreshTimer = null;
+    import('./timeline-tree.js').then(m => m.refreshTimelineTree()).catch(() => {});
+    import('./object-tree.js').then(m => m.refreshObjectTree()).catch(() => {});
+  }, 120);
+}
+
 // —— 面板装配 ——
 function rebuildPropPanel(panel) {
   const o = propPanelTarget();
@@ -646,7 +864,8 @@ function rebuildPropPanel(panel) {
   }
   panel.dataset.kind = o.kind;
   panel.dataset.key = o.key;
-  if (o.kind === 'particle') buildParticleSection(panel, o);
+  if (o.kind === 'object') buildObjectSection(panel, o.obj);
+  else if (o.kind === 'particle') buildParticleSection(panel, o);
   else if (o.kind === 'text') {
     const tx = getTextObject(o.key.slice(2));
     if (tx) {
@@ -665,6 +884,10 @@ function propPanelSig() {
   const o = propPanelTarget();
   if (!o) return 'none';
   let s = o.kind + ':' + o.key + ';L:' + LANG + ';E:' + enabledPropsOf(o.key || '').join(',');
+  if (o.kind === 'object') {
+    // 参数与图元都进签名：改了才重建表单（名字/变换走轻量回显，不重建以免打断输入）
+    s += ';T:' + o.obj.type + ';P:' + JSON.stringify(o.obj.params) + ';S:' + JSON.stringify(o.obj.sampling);
+  }
   if (o.kind === 'particle') {
     const ids = [...state.selected];
     s += ';N:' + ids.length;
