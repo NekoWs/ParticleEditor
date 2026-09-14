@@ -186,6 +186,10 @@ export const state = {
   selectedText: null,    // 在底部时间轴树选中的文字对象 id
   audios: [],            // 音频资产数组（见 core/audio-assets.js：原始字节 + 量化特征列 + 拍点表）
   selectedAudio: null,   // 在底部时间轴树选中的音频资产 id
+  // v18 物体模型（见 core/objects.js）：物体是新的主线，粒子是它的求值产物。
+  // 与旧粒子模型并存，迁移完成前两条线各自独立。
+  objects: { objects: [], byId: new Map(), nameSeq: 1 },
+  selectedObject: null,  // 在结构树/时间轴选中的物体 id
   tlEnabled: {},         // 下拉时间轴启用集：对象键（'p0' | 'g:名' | 'f:fx0' | 'c:cam1' | 't:txt1'）→ [prop...]
 };
 
@@ -225,6 +229,11 @@ export function clearObjectState() {
   state.cameras = []; state.activeCamera = null; state.selectedCamera = null;
   state.texts = []; state.selectedText = null;
   state.audios = []; state.selectedAudio = null;
+  // 物体 store 原地清空（不能换对象：objects.js 持有同一个引用）
+  state.objects.objects.length = 0;
+  state.objects.byId.clear();
+  state.objects.nameSeq = 1;
+  state.selectedObject = null;
   state.tlEnabled = {};
   state.selected.clear(); state.selectedGroup = null; state.selectedFunction = null;
   state.expandedParticles.clear(); state.expandedProps.clear();

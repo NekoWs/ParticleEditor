@@ -35,6 +35,8 @@ import { initTitleBar } from './ui/titlebar.js';
 import { initPresetPanel, refreshPresetPanel } from './ui/preset-panel.js';
 import { initGuide, maybeAutoStartTour } from './ui/guide.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, loadFile, confirmDiscardChanges, ensureProjectKey } from './io/io.js';
+import { registerBuiltinTypes } from './core/object-types.js';
+import { setObjectStore } from './core/objects.js';
 import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
 import { getCamera, DEFAULT_CAMERA_ID } from './core/constants.js';
@@ -226,6 +228,9 @@ function handleCameraTabDblClick(ev) {
 export function initUI() {
   applyI18nDom();
   void ensureProjectKey(); // 启动时就把密钥建好，没点「新建」直接编辑保存也能带私钥
+  // 物体类型与 store 必须在任何物体读写之前就位（导入、面板、时间轴都依赖它）
+  registerBuiltinTypes();
+  setObjectStore(state.objects);
   initTooltip();
   initMobileUI();
   initRowScale();

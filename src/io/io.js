@@ -14,6 +14,8 @@ import { refreshLoadedTextures, refreshTexturePanel } from '../ui/texture-editor
 import { buildModal, modalPrompt, modalAlert } from '../ui/ui.js';
 import { generateKeyPair, KEY_ALG, base64ToBytes, bytesToBase64 } from '../core/crypto.js';
 import { buildPdrawc } from '../core/pdrawc.js';
+import { serializeObjects, loadObjects } from '../core/objects.js';
+import { registerBuiltinTypes } from '../core/object-types.js';
 import * as tauriBridge from './tauri-bridge.js';
 
 export const r3 = x => Math.round(x * 1000) / 1000;
@@ -351,7 +353,7 @@ export function exportProject() {
   for (const [name, space] of Object.entries(state.groupSpinSpace || {})) if (space === 'local') gss[name] = 1;
   const grs = {};
   for (const [name, space] of Object.entries(state.groupRotSpace || {})) if (space === 'local') grs[name] = 1;
-  const result = { v: 17, loop: state.loop, g, p, t, f, tex, guv };
+  const result = { v: 18, loop: state.loop, g, p, t, f, tex, guv };
   if (Object.keys(gss).length > 0) result.gss = gss;
   if (Object.keys(grs).length > 0) result.grs = grs;
   // 默认摄像机不持久化，只存用户新建的摄像机
@@ -382,6 +384,9 @@ export function exportProject() {
       if (a.data && a.data.length) result.audioData[a.name] = bytesToBase64(a.data);
     }
   }
+  // 物体模型（v18）：源数据 + 层级；粒子由物体求值产生，不在这里存
+  const objs = serializeObjects();
+  if (objs.rows.length > 0) result.objs = objs;
   return result;
 }
 
@@ -449,6 +454,13 @@ export async function importProject(obj) {
   parseParticlesTracks(obj);
   await applyProjectKey(obj);
   state.functions = (obj.f || []).map(parseFunction);
+  // 物体模型（v18）：跳过未注册类型（例如别人用更新版本的编辑器加的物体类型）
+  registerBuiltinTypes();
+  const { skipped } = loadObjects(obj.objs || { rows: [] });
+  state.selectedObject = null;
+  if (skipped.length) {
+    console.warn('导入时跳过了未注册的物体类型：' + skipped.join(', '));
+  }
   state.textures = {};
   state.currentTexture = null;
   state.selectedFunction = null;
@@ -516,7 +528,7 @@ export async function loadFile(file) {
   const text = await file.text();
   const obj = JSON.parse(text);
   if (file.name.toLowerCase().endsWith('.pdraw') || obj.f || obj.v >= 2) {
-    if (obj.v !== 17) {
+    if (obj.v !== 18) {
       await modalAlert(t('filePicker.oldVersionTitle'), t('filePicker.oldVersionMsg'));
       return;
     }
