@@ -129,5 +129,8 @@ export const OBJECT_I18N_KEYS = [
   'obj.primitive.box', 'obj.primitive.plane', 'obj.primitive.uvSphere', 'obj.primitive.icoSphere',
   'obj.primitive.cylinder', 'obj.primitive.cone', 'obj.primitive.torus', 'obj.primitive.curve',
   // 计数与提示
-  'obj.count', 'obj.countTruncated', 'obj.voxelApprox', 'obj.genError',
+  'obj.count', 'obj.countTruncated', 'obj.voxelApprox', 'obj.genError', 'obj.genErrorShort',
+  // 结构树里的物体行
+  'objectTree.root.objects', 'objectTree.setParent', 'objectTree.parentNone',
+  'objectTree.deleteWithChildrenTitle', 'objectTree.deleteWithChildrenMsg',
 ];

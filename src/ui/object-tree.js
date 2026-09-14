@@ -16,7 +16,12 @@ import {
 } from '../core/edit.js';
 import { deleteFunctionObject } from '../core/generators.js';
 import { getTextObject, textMemberIds } from '../core/text-objects.js';
+import { objectsInHierarchyOrder, objectDisplayName, getObject } from '../core/objects.js';
+import { getObjectType } from '../core/object-registry.js';
+import { objectStats } from '../core/object-eval.js';
+import { showAddObjectMenu, showObjectMenu, objectTypeLabel, renameObjectUI } from './object-actions.js';
 import { pushUndo } from '../state/undo.js';
+import { applyCommand, cmdRemoveObject, cmdRenameObject } from '../state/commands.js';
 import { setDragIds } from '../interaction/input-state.js';
 import { refreshTimelineTree, syncSelectionClasses } from './timeline-tree.js';
 import { showContextMenu, startRename, deleteGroup } from './tree.js';
@@ -28,6 +33,7 @@ import { updateGizmo } from '../interaction/gizmo.js';
 
 const ROOT_PARTICLES = 'r:particles';
 const ROOT_TEXTS = 'r:texts';
+const ROOT_OBJECTS = 'r:objects';
 const DRAG_CLASS = 'ot-drop';  // 拖动时目标行的高亮类
 const DRAG_MIN_PX = 5;         // 超过该位移才判定为拖动，避免与点击冲突
 
@@ -150,6 +156,14 @@ function structureSig(loose) {
   }
   parts.push('CC:' + state.cameras.length);
 
+  // v18 物体：id + 类型 + 名 + 父级 + 粒子数（计数是行右侧信息；参数改动会改计数）
+  for (const o of objectsInHierarchyOrder()) {
+    const st = objectStats(o);
+    parts.push('O:' + o.id + ':' + o.type + ':' + hashStr(o.name || '', 0) + ':' + (o.parent || '-')
+      + ':' + (st.kind === 'ok' ? st.particles : -1));
+  }
+  parts.push('OC:' + state.objects.objects.length + ':' + (isExpanded(ROOT_OBJECTS) ? 1 : 0));
+
   // 展开状态：组与容器的展开键在 expandedParticles，粒子属性展开键在 expandedProps
   parts.push('E:' + [...state.expandedParticles].sort().join('|'));
   parts.push('EP:' + [...state.expandedProps].sort().join('|'));
@@ -168,9 +182,11 @@ function pushParticleRow(rows, p, depth, textIds) {
 function buildRows() {
   const rows = [];
   const loose = looseParticles(textIds);
+  const objectCount = (state.objects && state.objects.objects) ? state.objects.objects.length : 0;
   const hasAny = loose.length > 0 || Object.keys(state.groups).length > 0
     || state.functions.length > 0 || state.texts.length > 0
-    || state.audios.length > 0 || state.cameras.length > 0;
+    || state.audios.length > 0 || state.cameras.length > 0
+    || objectCount > 0;
 
   // 「粒子」是拖拽移出组的落点，任何情况下都保留
   rows.push({ kind: 'container', key: ROOT_PARTICLES, depth: 0, name: t('objectTree.root.particles'), count: loose.length });
@@ -220,6 +236,29 @@ function buildRows() {
       kind: 'camera', key: 'c:' + cam.id, id: cam.id, depth: 0, name: cam.name,
       info: tf('objectTree.camInfo', Math.round(cam.fov)),
     });
+  }
+
+  // v18 物体：顶层容器 + 按层级展开的物体行（组可展开列成员）
+  const all = objectsInHierarchyOrder();
+  rows.push({ kind: 'container', key: ROOT_OBJECTS, depth: 0, name: t('objectTree.root.objects'), count: all.length });
+  if (isExpanded(ROOT_OBJECTS)) {
+    const depthOf = new Map();
+    for (const o of all) depthOf.set(o.id, o.parent == null ? 1 : (depthOf.get(o.parent) || 1) + 1);
+    for (const o of all) {
+      // 折叠的父级下的后代不显示
+      let hidden = false;
+      for (let p = o.parent; p != null; p = (getObject(p) || {}).parent) {
+        if (!isExpanded('o:' + p)) { hidden = true; break; }
+      }
+      if (hidden) continue;
+      const st = objectStats(o);
+      rows.push({
+        kind: 'object', key: 'o:' + o.id, id: o.id, depth: depthOf.get(o.id) || 1,
+        name: objectDisplayName(o, (k, n) => tf(k, n)),
+        typeLabel: objectTypeLabel(o.type),
+        info: st.kind === 'ok' ? tf('obj.count', st.particles) : (st.kind === 'error' ? t('obj.genErrorShort') : ''),
+      });
+    }
   }
 
   return { rows, hasAny, loose };
@@ -357,6 +396,16 @@ function renderRow(row) {
       div.appendChild(makeCount(row.info));
       break;
     }
+    case 'object': {
+      div.dataset.selkind = 'object';
+      div.dataset.objid = row.id;
+      if (state.selectedObject === row.id) div.classList.add('selected');
+      div.appendChild(makeArrow(row.key, open));
+      div.appendChild(makeDot('object'));
+      div.appendChild(makeLabel(row.name, 'ot-label', row.name + ' · ' + row.typeLabel));
+      if (row.info) div.appendChild(makeCount(row.info));
+      break;
+    }
   }
   return div;
 }
@@ -447,6 +496,7 @@ function clearObjects() {
   state.selectedCamera = null;
   state.selectedText = null;
   state.selectedAudio = null;
+  state.selectedObject = null;
   anchor = null;
 }
 
@@ -477,6 +527,7 @@ function syncTreeSelection() {
     else if (kind === 'text') r.classList.toggle('selected', state.selectedText === r.dataset.txtid);
     else if (kind === 'audio') r.classList.toggle('selected', state.selectedAudio === r.dataset.audid);
     else if (kind === 'camera') r.classList.toggle('selected', state.selectedCamera === r.dataset.camid);
+    else if (kind === 'object') r.classList.toggle('selected', state.selectedObject === r.dataset.objid);
   });
 }
 
@@ -537,6 +588,16 @@ function onClick(ev) {
     refreshTimelineTree();
     syncSelectionClasses();
     updateGizmo();
+    return;
+  }
+  if (kind === 'object') {
+    clearObjects();
+    state.selectedObject = rowEl.dataset.objid;
+    syncTreeSelection();
+    refreshPropPanel();
+    refreshTimelineTree();
+    syncSelectionClasses();
+    updateGizmo();
   }
 }
 
@@ -544,9 +605,26 @@ function onDblClick(ev) {
   const rowEl = ev.target.closest('.ot-row');
   if (!rowEl) return;
   if (ev.target.closest('input') || ev.target.closest('button') || ev.target.closest('.ot-arrow')) return;
+  // 物体行双击 = 行内重命名（与组/粒子一致）
+  if (rowEl.dataset.kind === 'object') {
+    const label = ev.target.closest('.ot-label');
+    if (label) startRenameObjectInline(rowEl.dataset.objid, label);
+    return;
+  }
   const label = ev.target.closest('.ot-label');
   if (label && beginRename(rowEl, label)) return;
   if (rowEl.dataset.key) toggleRow(rowEl.dataset.key, rowEl.dataset.kind);
+}
+
+// 物体行的行内重命名：写完立刻走命令（可撤销）
+function startRenameObjectInline(id, label) {
+  const obj = getObject(id);
+  if (!obj) return;
+  startRename(label, (v) => {
+    const nn = (v || '').trim();
+    if (nn !== (obj.name || '')) renameObjectUI(id, nn);
+    refreshObjectTree(true);
+  }, () => refreshObjectTree(true));
 }
 
 // 双击名字进入行内重命名；返回 true 表示已接管
@@ -733,6 +811,7 @@ function onContextMenu(ev) {
     return;
   }
   if (kind === 'camera') return cameraMenu(x, y, rowEl.dataset.camid);
+  if (kind === 'object') return showObjectMenu(x, y, rowEl.dataset.objid);
 }
 
 // 文字 / 音频的菜单与底部时间轴一致，动作复用 text-tool / audio-tool 的实现

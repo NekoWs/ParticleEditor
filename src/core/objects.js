@@ -62,13 +62,15 @@ export function getObjectStore() { return store; }
 
 // 索引重建。所有会改动 store 的路径结束时都要调一次。
 function reindex() {
+  if (!store.byId) store.byId = new Map();
   store.byId.clear();
   for (const o of store.objects) store.byId.set(o.id, o);
 }
 
-// 索引可能因外部直接改写 store.objects 而失真，读取前自检一次。
+// 索引可能因外部直接改写 store 而失真（例如没走过 setObjectStore 就直接用），
+// 读取前自检并自愈——让这个模块在 Node / 独立加载下也能直接工作。
 function ensureIndex() {
-  if (store.byId.size !== store.objects.length) reindex();
+  if (!store.byId || store.byId.size !== store.objects.length) reindex();
 }
 
 export function getObject(id) {

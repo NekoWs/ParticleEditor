@@ -29,6 +29,7 @@ import { initMobileUI } from './ui/mobile.js';
 import { initRowScale } from './ui/row-scale.js';
 import { initImportMenu } from './ui/import-image.js';
 import { initAudioImportMenu } from './ui/audio-tool.js';
+import { initAddObjectMenu } from './ui/object-actions.js';
 import { showWelcome } from './ui/welcome.js';
 import { initWorkspace } from './ui/workspace.js';
 import { initTitleBar } from './ui/titlebar.js';
@@ -231,11 +232,11 @@ export function initUI() {
   // 物体类型与 store 必须在任何物体读写之前就位（导入、面板、时间轴都依赖它）
   registerBuiltinTypes();
   setObjectStore(state.objects);
-  initTooltip();
-  initMobileUI();
+  initTooltip();  initMobileUI();
   initRowScale();
   initImportMenu();
   initAudioImportMenu();
+  initAddObjectMenu();
   initGuide();
   syncPlayButton();
   const tlEase = document.getElementById('tl-easing');
