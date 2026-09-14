@@ -2125,30 +2125,6 @@ const BUILTIN_TABLE = new Map([
   }),
 ]);
 
-// 内建函数归类。默认全部可见，本轮无 import 语法。
-const BUILTIN_PKG = {
-  print: 'debug', assert: 'debug',
-  vec2: 'vec', vec3: 'vec', vec4: 'vec', vec: 'vec', mat3: 'vec',
-  translate: 'vec', scale: 'vec', rotate: 'vec', lookAt: 'vec',
-  rotX: 'vec', rotY: 'vec', rotZ: 'vec', rotAxis: 'vec',
-  rotateX: 'vec', rotateY: 'vec', rotateZ: 'vec',
-  norm: 'math',
-  clamp: 'math', map_range: 'math', remap: 'math', int: 'math', float: 'math', bool: 'math',
-  sin: 'math', cos: 'math', tan: 'math', asin: 'math', acos: 'math', atan: 'math', atan2: 'math',
-  sqrt: 'math', abs: 'math', sign: 'math', exp: 'math', log: 'math', ln: 'math',
-  floor: 'math', ceil: 'math', round: 'math', fract: 'math', pow: 'math', min: 'math', max: 'math',
-  step: 'math', smoothstep: 'math', mod: 'math',
-  hash: 'math',
-  noise: 'noise', fbm: 'noise', rand: 'noise', random: 'noise',
-  ease_linear: 'ease', ease_in_out: 'ease', ease_out_back: 'ease', ease_in_elastic: 'ease',
-  phases: 'collection', repeat: 'collection', unique: 'collection', reverse: 'collection', sort: 'collection',
-  color: 'color', red: 'color', green: 'color', blue: 'color', alpha: 'color',
-  hue: 'color', saturation: 'color', value: 'color', rgb2hsv: 'color', hsv2rgb: 'color',
-};
-for (const [name, entry] of BUILTIN_TABLE) {
-  entry.pkg = BUILTIN_PKG[name] || 'math';
-}
-
 function callBuiltin(name, args, rt, node) {
   const entry = BUILTIN_TABLE.get(name);
   if (!entry) throw runtimeError(`unknown builtin '${name}'`, node);

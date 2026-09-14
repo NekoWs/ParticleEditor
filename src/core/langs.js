@@ -9,8 +9,8 @@ export var LANGS = {
     // —— 窗口 / 工作区 ——
     'menu.window': '窗口',
     'titlebar.minimize': '最小化', 'titlebar.maximize': '最大化', 'titlebar.restore': '还原', 'titlebar.close': '关闭',
-    'ws.presets': '工作区预设', 'ws.preset.default': '默认', 'ws.preset.left': '面板居左', 'ws.preset.draw': '专注绘制',
-    'ws.preset.animate': '动画编辑', 'ws.preset.timelineTop': '时间轴上置',
+    
+    
     'ws.toggleSidebar': '显示/隐藏侧栏', 'ws.toggleTimeline': '显示/隐藏时间轴',
     'ws.custom': '自定义工作区', 'ws.noCustom': '（还没有自定义工作区）',
     'ws.save': '保存工作区…', 'ws.manage': '管理工作区…', 'ws.reset': '重置工作区',
@@ -18,46 +18,46 @@ export var LANGS = {
     'ws.overwriteMsg': '已存在同名工作区，覆盖？',
     'ws.renameTitle': '重命名工作区', 'ws.renameMsg': '新的名字',
     'ws.deleteTitle': '删除工作区', 'ws.deleteMsg': '确定删除该工作区？',
-    'ws.gripSidebar': '拖动以停靠侧栏（左/右）', 'ws.gripTimeline': '拖动以停靠时间轴（上/下）',
+    
     'ws.autoLayout': '自动布局', 'ws.dockBack': '停靠', 'ws.float': '浮动',
-    'ws.maximize': '最大化', 'ws.restore': '还原', 'ws.minimize': '最小化',
-    'ws.floatHint': '拖到中间区域浮动', 'ws.mergeHint': '拖回侧栏标签合并',
+    'ws.minimize': '最小化',
+    
     // —— 菜单 ——
-    'menu.file': '文件', 'menu.import': '导入', 'menu.edit': '编辑', 'menu.lang': '语言', 'menu.theme': '配色', 'menu.about': '关于',
+    'menu.file': '文件', 'menu.import': '导入', 'menu.edit': '编辑',
     'theme.dark': '暗色', 'theme.light': '亮色',
     'menu.openEllipsis': '打开…', 'menu.saveAs': '另存为…', 'menu.exportAnim': '导出动画…', 'menu.clear': '清空',
     'menu.selectAll': '全选', 'menu.deleteSelected': '删除选中', 'menu.group': '建立组',
     // —— 面板 / 选项卡 ——
-    'panel.particleList': '粒子列表',
-    'mobile.panels': '属性 / 函数 / 贴图', 'mobile.timeline': '时间轴',
+    
+    
     'tab.props': '属性', 'tab.fx': '函数对象', 'tab.texture': '贴图 / UV', 'tab.import': '导入',
     'tab.texEditor': '贴图编辑器', 'tab.uv': 'UV', 'tab.timeline': '时间轴', 'tab.tree': '工程结构树',
     // —— 场景工具栏 ——
     'tool.select': '选择（框选）', 'tool.move': '移动', 'tool.rotate': '旋转',
-    'tool.rotateSpin': '旋转（自转模式，按 R 切换）', 'tool.rotateOrbit': '旋转（公转模式，按 R 切换）',
-    'rotMode.spin': '自', 'rotMode.orbit': '公',
+    
+    
     'spinSpace.world': 'W', 'spinSpace.local': 'L', 'spinSpace.hint': 'W：世界坐标系\nL：局部坐标系',
     'rotSpace.world': 'W', 'rotSpace.local': 'L', 'rotSpace.hint': 'W：世界坐标系\nL：局部坐标系',
     'tool.pencil': '铅笔（点按放置）', 'tool.line': '直线', 'tool.circle': '圆', 'tool.rect': '矩形', 'tool.freehand': '手绘',
     // —— 属性面板 ——
-    'props.opacity': '透明度', 'props.scale': '缩放', 'props.glow': '发光', 'props.light': '光照等级',
+    'props.glow': '发光', 'props.light': '光照等级',
     'props.life': '寿命(ms)', 'props.lifeHint': '-1 或留空 = 无限（活到动画结束）',
     'prop.pos': '位置', 'prop.target': '目标', 'prop.rot': '公转', 'prop.rotCam': '旋转', 'prop.spin': '自转', 'prop.center': '公转中心', 'prop.vel': '速度', 'prop.col': '颜色', 'prop.scl': '缩放', 'prop.fov': 'FOV',
     // —— 函数对象 ——
     'fx.addPresetTitle': '按预设新建函数对象', 'fx.noSelection': '选中一个函数对象以编辑属性',
-    'fx.exprError': '表达式错误', 'fx.sampleCount': '采样数 ', 'fx.center': '中心点 ',
-    'fx.noVars': '暂无变量',
+    'fx.exprError': '表达式错误', 'fx.center': '中心点 ',
+    
     'fx.duration': '时长（秒） ', 'fx.codeBlock': '公式代码块', 'fx.puzzle': '🧩 拼图',
-    'fx.setupBlock': '初始化', 'fx.tickBlock': '每 50ms tick', 'fx.processBlock': '每帧 process', 'fx.funcsBlock': '顶层函数', 'fx.seed': '随机种子 ',
+    'fx.seed': '随机种子 ',
     'fx.fastMath': '快速数学近似',
     'fx.frameSync': '帧级同步',
     'fx.frameSyncHint': '关闭＝播放器按 game tick 同步派生粒子，与普通粒子一致（约 50ms 渲染延迟）；开启＝每渲染帧精确同步，无延迟（与编辑器预览一致）',
     'fx.puzzleHint': '以拼图形式编辑代码段', 'fx.varList': '变量列表', 'fx.addVar': '新建变量',
-    'fx.collapseKf': '折叠关键帧列表', 'fx.expandKf': '展开关键帧列表',
-    'fx.kfSyncedHint': '有关键帧：值由时间轴驱动（删除全部关键帧后可编辑表达式）',
+    
+    
     'fx.varNameError': '变量名错误', 'fx.varNameReserved': '变量名 {0} 是属性保留字',
     'fx.varNameInvalid': '变量名 {0} 无效（需以字母或下划线开头，仅含字母、数字、下划线）', 'fx.varNameExists': '变量名 {0} 已存在',
-    'fx.kfCountHint': '关键帧数（点击 ▸ 展开查看）', 'fx.addKf': '+ 关键帧',
+    
     'fx.defaultName': '函数对象',
     'fx.preset.blank': '空', 'fx.preset.sin': 'SIN 函数', 'fx.preset.sphere': '球体', 'fx.preset.cube': '立方体',
     'fx.preset.torus': '甜甜圈', 'fx.preset.cylinder': '圆柱', 'fx.preset.cone': '圆锥', 'fx.preset.helix': '螺旋线',
@@ -129,19 +129,19 @@ export var LANGS = {
     'timeline.resizeTitle': '拖拽调整时间轴模块高度', 'timeline.loop': '循环',
     'timeline.easing': '缓动函数', 'timeline.play': '▶ 播放', 'timeline.pause': '⏸ 暂停',
     // —— 粒子列表 / 树 ——
-    'tree.addParticle': '添加粒子',
+    
     'tree.edit': '编辑',
     'tree.hint': '提示', 'tree.selectParticlesFirst': '请先选中粒子', 'tree.derivedNoGroup': '派生粒子不可建立普通组',
-    'tree.empty': '暂无粒子，请使用右侧工具绘制', 'tree.dblclickRename': '双击重命名',
-    'tree.trackCount': '{0} 轨道', 'tree.deleteParticle': '删除粒子', 'tree.addKfHint': '添加关键帧（当前时间）',
+    'tree.empty': '暂无粒子，请使用右侧工具绘制',
+    'tree.deleteParticle': '删除粒子', 'tree.addKfHint': '添加关键帧（当前时间）',
     'tree.memberCount': '{0} 成员', 'tree.deleteGroup': '删除组及其粒子',
     'objectTree.root.particles': '粒子', 'objectTree.root.texts': '文字对象',
     'objectTree.empty': '工程里还没有任何对象', 'objectTree.varCount': '{0} 变量',
     'objectTree.camInfo': 'FOV {0}', 'objectTree.selectMembers': '选中成员',
     'objectTree.removeFromGroup': '移出组', 'objectTree.activateCamera': '切换到此视角',
     'objectTree.confirmDelete': '删除「{0}」？',
-    'tree.particleListCount': '粒子列表 ({0})', 'tree.fxParticleCount': '{0} 粒子', 'tree.deleteFx': '删除函数对象',
-    'tree.deleteKf': '删除关键帧', 'tree.editKf': '编辑关键帧 · {0} {1}', 'tree.editVarKf': '编辑变量关键帧 · {0}', 'tree.time': '时间', 'tree.value': '值',
+    'tree.particleListCount': '粒子列表 ({0})', 'tree.deleteFx': '删除函数对象',
+    'tree.editKf': '编辑关键帧 · {0} {1}', 'tree.editVarKf': '编辑变量关键帧 · {0}', 'tree.time': '时间', 'tree.value': '值',
     'tree.easingLabel': '缓动',
     'draw.countLabel': '粒子数量',
     // —— 文件流程 ——
@@ -152,17 +152,17 @@ export var LANGS = {
     'confirm.discard': '不保存', 'confirm.saveAnd': '保存并',
     'filePicker.project': 'ParticleDrawing 工程', 'filePicker.projectFile': '工程文件',
     'filePicker.oldVersionTitle': '工程版本过旧', 'filePicker.oldVersionMsg': '当前版本不支持旧版工程，请新建工程。',
-    'filePicker.playback': 'ParticleDrawing 播放文件', 'filePicker.playbackFile': '播放文件 (.pdrawc)',
-    'import.hint': '选择图片或 GIF，按像素生成粒子并自动建组（GIF 取第一帧）',
+    'filePicker.playback': 'ParticleDrawing 播放文件',
+    
     'import.image': '导入图片', 'import.gif': '导入动图',
-    'import.resolution': '分辨率（横向粒子数）', 'import.button': '选择图片 / GIF',
+    'import.resolution': '分辨率（横向粒子数）',
     'import.resolutionTitle': '导入分辨率', 'import.cols': '横向粒子数', 'import.rows': '纵向粒子数',
     'import.particleCount': '粒子数：{0}',
     'import.tooMany': '粒子数超过上限 {0}，请降低分辨率', 'import.empty': '图片中没有不透明像素',
     'import.gifUnsupported': '当前浏览器不支持 GIF 逐帧解析，请使用 Chrome/Edge', 'import.tooComplex': 'GIF 颜色变化过多（超过 {0} 个关键帧），请降低分辨率',
     'alert.importFailed': '导入失败',
     'alert.cryptoUnsupported': '当前浏览器不支持 Ed25519 签名，请升级浏览器后再导出',
-    'alert.exportKeyMissing': '工程缺少签名私钥，请先保存工程后再导出',
+    
     // —— 关于 ——
     'about.title': '关于 ParticleDrawing',
     'about.desc': 'ParticleDrawing 粒子动画编辑器 — 用于创作 .pdraw 动画并在 Minecraft 中播放。',
@@ -176,9 +176,9 @@ export var LANGS = {
     'default.particleName': '粒子', 'default.groupName': '组', 'default.cameraName': '摄像机', 'default.textName': '文字',
     // —— 文字对象 ——
     'tool.text': '文字（点按放置）',
-    'textObj.createTitle': '新建文字', 'textObj.editTitle': '编辑文字样式', 'textObj.renameTitle': '重命名文字对象',
+    'textObj.createTitle': '新建文字', 'textObj.renameTitle': '重命名文字对象',
     'textObj.defaultText': '请输入文本', 'textObj.genFailed': '文字生成失败：文本过大或无可见像素',
-    'textObj.text': '文本', 'textObj.textPlaceholder': '输入文本，可多行', 'textObj.textEmpty': '文本不能为空',
+    'textObj.text': '文本', 'textObj.textPlaceholder': '输入文本，可多行',
     'textObj.font': '字体', 'textObj.fontCustom': '自定义…', 'textObj.fontCustomPlaceholder': '输入字体名，如 Arial',
     'textObj.fontPixel': '像素字体', 'textObj.fontSans': '无衬线（系统中文字体）', 'textObj.fontMono': '等宽', 'textObj.fontSerif': '衬线',
     'textObj.fontSize': '字号', 'textObj.weight': '粗细', 'textObj.weightNormal': '常规', 'textObj.weightBold': '粗体',
@@ -192,7 +192,7 @@ export var LANGS = {
     'propPanel.billboard': '广告牌（始终朝向相机；关闭后可编辑自转）',
     'propPanel.derivedHint': '派生粒子由脚本生成，属性随脚本走，不能加关键帧',
     'textObj.deleteTitle': '删除文字对象', 'textObj.deleteMsg': '删除「{0}」将连同其生成的所有粒子一起删除，确定？',
-    'textObj.errTitle': '文字生成失败', 'textObj.namePlaceholder': '新的名称', 'textObj.nameEmpty': '名称不能为空',
+    'textObj.namePlaceholder': '新的名称', 'textObj.nameEmpty': '名称不能为空',
     'textObj.nameTaken': '已存在同名对象「{0}」',
     'tree.charCount': '{0} 字符',
     // —— 音频资产 ——
@@ -215,12 +215,12 @@ export var LANGS = {
     'alert.texExists': '已存在同名贴图「{0}」',
     'alert.deleteTexConfirm': '确定删除「{0}」吗？\n引用它的对象将恢复为无贴图。',
     // —— 表达式错误 ——
-    'err.dotNeedsVec': 'dot 需要向量', 'err.crossNeedsVec': 'cross 需要向量', 'err.normNeedsVec': 'norm 需要向量',
-    'err.rotAxisNeedsVec': 'rotAxis 需要向量轴', 'err.negType': '一元负号类型不支持',
-    'err.opAdd': '运算符 + 类型不匹配', 'err.opSub': '运算符 - 类型不匹配', 'err.opMul': '运算符 * 类型不匹配',
-    'err.opDiv': '运算符 / 类型不匹配', 'err.opMod': '运算符 % 仅支持标量', 'err.opPow': '运算符 ^ 仅支持标量',
-    'err.unknownOp': '未知运算符: {0}', 'err.compNeedsVec': '分量访问需要向量', 'err.unknownVar': '未知变量: {0}',
-    'err.propScalar': '属性 {0} 需要标量值', 'err.missingEq': '表达式缺少 = : {0}',
+    
+    
+    
+    
+    
+    
     'err.assignCount': '赋值数量不匹配', 'err.assignCount2': '赋值数量不匹配: {0}',
     'err.unknownExprNode': '未知表达式节点: {0}', 'err.unknownStmt': '未知语句块: {0}',
     'err.exprNeed': '表达式缺少 {0} : {1}', 'err.exprEnd': '表达式意外结束',
@@ -229,7 +229,7 @@ export var LANGS = {
     'err.stmtNeedParen': '语句缺少括号', 'err.stmtNeedBrace': '语句缺少花括号',
     'err.unknownPack': '无法识别的打包赋值: {0}', 'err.unknownUnpack': '无法识别的向量拆包: {0}',
     'err.glowBinary': '发光赋值只能是 0 或 1: {0}',
-    'err.varCycle': '变量循环引用: {0}', 'err.varReserved': '变量名 {0} 是属性保留字，请换名',
+    
     // —— 脚本语言错误（script-lang，运行时与解析）——
     'err.script.unterminatedBlockComment': '未闭合的块注释', 'err.script.unterminatedString': '未闭合的字符串字面量',
     'err.script.unexpectedChar': '非法字符 \'{0}\'',
@@ -347,14 +347,14 @@ export var LANGS = {
     'err.script.exprNotNumber': '表达式结果必须是数字，实际是 {0}',
     // —— 拼图 UI ——
     'blk.title': '拼图代码块', 'blk.palette': '积木面板', 'blk.scene': '场景', 'blk.code': '代码',
-    'blk.lensHint': '拖动到拼图上查看含义',
+    
     'blk.openFailTitle': '无法用拼图打开', 'blk.parseFail': '代码解析失败\n{0}\n\n请先在文本视图修正代码。',
-    'blk.varExprErrTitle': '变量表达式错误', 'blk.varExprErr': '变量 {0} 的表达式解析失败：{1}',
-    'blk.start': '每帧 process', 'blk.tick': '每刻 tick', 'blk.setup': '初始化', 'blk.fragment': '碎片', 'blk.block': '积木',
+    
+    'blk.start': '每帧 process', 'blk.tick': '每刻 tick', 'blk.setup': '初始化', 'blk.fragment': '碎片',
     'blk.addParam': '添加参数', 'blk.funcParam': '函数参数 {0}',
     'blk.varHasKf': '{0}（有关键帧，由时间轴驱动）',
     'blk.attrRefHint': '拖入表达式以引用属性 {0}',
-    'blk.clickSwapComp': '点击切换分量', 'blk.addTerm': '+ 项', 'blk.addTermHint': '拖入数值或运算符以追加',
+    
     'blk.glowOn': '发光:开', 'blk.glowOff': '发光:关', 'blk.colorPicker': '取色器', 'blk.customFunc': '自定义函数',
     'blk.chain': '算式', 'blk.chainDesc': '动态算式（可追加项）',
     'blk.chaincall': '方法链', 'blk.chaincall.desc': '链式调用（对象依次调用方法）',
@@ -376,10 +376,10 @@ export var LANGS = {
     // —— 拼图：类型 / 内置变量 / 调色板 / 运算符 / 参数 ——
     'blk.type.scalar': '数字', 'blk.type.vec': '向量', 'blk.type.mat': '矩阵', 'blk.type.any': '任意',
     'blk.stmt.if': '如果', 'blk.stmt.while': '当循环', 'blk.stmt.for': '计数循环', 'blk.stmt.do': '直到循环', 'blk.stmt.func': '函数', 'blk.stmt.global': '全局变量', 'blk.stmt.const': '常量', 'blk.stmt.static': '静态变量', 'blk.stmt.break': '跳出循环', 'blk.stmt.continue': '继续循环', 'blk.stmt.return': '返回', 'blk.stmt.else': '否则', 'blk.stmt.else_if': '否则如果', 'blk.stmt.else.desc': '为如果块添加否则分支', 'blk.stmt.else_if.desc': '为如果块添加否则如果分支', 'blk.stmt.setup.desc': '对象初始化时执行一次', 'blk.stmt.tick.desc': '每 50ms 执行一次', 'blk.stmt.process.desc': '每个渲染帧执行一次', 'blk.stmt.func.desc': '定义顶层函数（可递归，供 setup/tick/process 调用）', 'blk.repeatTimes': '次',
-    'blk.var.i': '粒子序号（0 ~ n-1）', 'blk.var.n': '采样数（粒子总数）', 'blk.var.t': '当前时间（毫秒）',
+    'blk.var.t': '当前时间（毫秒）',
     'blk.var.time': '当前时间（this.time）',
     'blk.var.duration': '动画总时长（this.duration）', 'blk.var.particles': '当前函数对象的粒子列表（this.particles）',
-    'blk.pal.start': '起始块', 'blk.pal.funcs': '自定义函数', 'blk.pal.pos': '位置 / 速度', 'blk.pal.color': '颜色', 'blk.pal.appearance': '外观', 'blk.pal.logic': '逻辑', 'blk.pal.math': '数学',
+    'blk.pal.start': '起始块', 'blk.pal.funcs': '自定义函数', 'blk.pal.color': '颜色', 'blk.pal.logic': '逻辑', 'blk.pal.math': '数学',
     'blk.pal.vec': '向量', 'blk.pal.mat': '矩阵', 'blk.pal.var': '变量', 'blk.pal.const': '常量',
     'blk.pal.props': '属性', 'blk.pal.array': '数组',
     // —— 拼图：合并块下拉 ——
@@ -393,7 +393,7 @@ export var LANGS = {
     // —— 拼图：上下文短显示名 ——
     'blk.ctx.time': '时间',
     'blk.ctx.duration': '总时长', 'blk.ctx.particles': '粒子列表',
-    'blk.ctx.uvx': '网格U', 'blk.ctx.uvy': '网格V',
+    
     // —— 拼图：数组方法短显示名 ——
     'blk.method.push.label': '追加', 'blk.method.insert.label': '插入', 'blk.method.remove.label': '删除',
     'blk.method.slice.label': '截取', 'blk.method.size.label': '长度', 'blk.method.find.label': '查找',
@@ -407,7 +407,7 @@ export var LANGS = {
     'blk.op.eq': '等于', 'blk.op.ne': '不等于', 'blk.op.lt': '小于', 'blk.op.le': '小于等于', 'blk.op.gt': '大于', 'blk.op.ge': '大于等于', 'blk.op.and': '且', 'blk.op.or': '或',
     'blk.arg.angle': '角度', 'blk.arg.value': '值', 'blk.arg.base': '底数', 'blk.arg.exp': '指数',
     'blk.arg.lo': '下界', 'blk.arg.hi': '上界', 'blk.arg.edge': '边界', 'blk.arg.mod': '模',
-    'blk.arg.seed': '种子', 'blk.arg.salt': '盐', 'blk.arg.vec': '向量', 'blk.arg.axis': '轴', 'blk.arg.radius': '半径', 'blk.arg.obj': '对象',
+    'blk.arg.seed': '种子', 'blk.arg.salt': '盐', 'blk.arg.obj': '对象',
     'blk.slot.scale': '缩放', 'blk.slot.light': '光照',
     // —— 拼图：语句块 ——
     'blk.stmt.pos.label': '位置', 'blk.stmt.pos.desc': '设置 p.position = [x, y, z]',
@@ -434,26 +434,26 @@ export var LANGS = {
     'blk.func.asin.desc': '反正弦函数', 'blk.func.acos.desc': '反余弦函数', 'blk.func.atan.desc': '反正切函数',
     'blk.func.atan2.desc': '反正切函数', 'blk.func.sqrt.desc': '平方根', 'blk.func.abs.desc': '绝对值',
     'blk.func.sign.desc': '符号函数（正 1 / 负 -1 / 零 0）', 'blk.func.exp.desc': '指数函数 e^x',
-    'blk.func.log.desc': '以 10 为底的常用对数', 'blk.func.ln.desc': '以 e 为底的自然对数',
+    'blk.func.log.desc': '自然对数（与 ln 相同，没有以 10 为底的对数）', 'blk.func.ln.desc': '以 e 为底的自然对数',
     'blk.func.floor.desc': '向下取整', 'blk.func.ceil.desc': '向上取整', 'blk.func.round.desc': '四舍五入',
     'blk.func.fract.desc': '取小数部分', 'blk.func.pow.desc': '幂运算',
     'blk.func.min.desc': '取两者较小值', 'blk.func.max.desc': '取两者较大值',
-    'blk.func.clamp.desc': '把值限制在区间内', 'blk.func.lerp.desc': '线性插值 a→b',
+    'blk.func.clamp.desc': '把值限制在区间内',
     'blk.func.step.desc': '阶跃（x≥边界返回 1，否则 0）', 'blk.func.smoothstep.desc': '平滑阶跃插值',
     'blk.func.mod.desc': '取模（GLSL 语义）', 'blk.func.random.desc': '随机数（0 到 1 之间）',
     'blk.func.rand.desc': '固定伪随机（同一种子恒返回相同的 [0,1) 值）',
     'blk.func.vec.desc': '由分量构造向量', 'blk.func.mat3.desc': '由 3 个行向量构造矩阵', 'blk.func.mat4.desc': '由 4 个行向量构造矩阵',
-    'blk.func.dot.desc': '向量点积', 'blk.func.cross.desc': '向量叉积',
-    'blk.func.len.desc': '向量长度', 'blk.func.norm.desc': '索引归一化 a/(max(b-1,1))',
-    'blk.func.rotX.desc': '绕 X 轴旋转矩阵', 'blk.func.rotY.desc': '绕 Y 轴旋转矩阵', 'blk.func.rotZ.desc': '绕 Z 轴旋转矩阵',
-    'blk.func.rotAxis.desc': '绕任意轴旋转矩阵', 'blk.func.polar.desc': '极坐标转向量',
-    'blk.func.sphere.desc': '球坐标转向量', 'blk.func.torus.desc': '环面坐标转向量',
+    
+    'blk.func.norm.desc': '索引归一化 a/(max(b-1,1))',
+    
+    
+    
     'blk.func.hash.desc': '确定性哈希（seed 与 salt 混合成 [0,1)）',
-    'blk.func.color.desc': '构造颜色（r,g,b,a，0..1）', 'blk.func.red.desc': '设置红色分量',
-    'blk.func.green.desc': '设置绿色分量', 'blk.func.blue.desc': '设置蓝色分量', 'blk.func.alpha.desc': '设置透明度分量',
-    'blk.func.hue.desc': '设置色相', 'blk.func.saturation.desc': '设置饱和度', 'blk.func.value.desc': '设置明度',
-    'blk.func.rgb2hsv.desc': 'RGB 转 HSV', 'blk.func.hsv2rgb.desc': 'HSV 转 RGB',
-    'blk.func.rotateX.desc': '绕 X 轴旋转向量', 'blk.func.rotateY.desc': '绕 Y 轴旋转向量', 'blk.func.rotateZ.desc': '绕 Z 轴旋转向量',
+    'blk.func.color.desc': '构造颜色（r,g,b,a，0..1）',
+    
+    
+    
+    
     'blk.func.phases.desc': '按阶段阈值生成时间阶段',
   },
   en: {
@@ -464,8 +464,8 @@ export var LANGS = {
     // —— Window / Workspace ——
     'menu.window': 'Window',
     'titlebar.minimize': 'Minimize', 'titlebar.maximize': 'Maximize', 'titlebar.restore': 'Restore', 'titlebar.close': 'Close',
-    'ws.presets': 'Workspace Presets', 'ws.preset.default': 'Default', 'ws.preset.left': 'Panel Left', 'ws.preset.draw': 'Draw Focus',
-    'ws.preset.animate': 'Animation', 'ws.preset.timelineTop': 'Timeline Top',
+    
+    
     'ws.toggleSidebar': 'Show/Hide Sidebar', 'ws.toggleTimeline': 'Show/Hide Timeline',
     'ws.custom': 'Custom Workspaces', 'ws.noCustom': '(no custom workspaces yet)',
     'ws.save': 'Save Workspace…', 'ws.manage': 'Manage Workspaces…', 'ws.reset': 'Reset Workspace',
@@ -473,46 +473,46 @@ export var LANGS = {
     'ws.overwriteMsg': 'A workspace with this name exists. Overwrite?',
     'ws.renameTitle': 'Rename Workspace', 'ws.renameMsg': 'New name',
     'ws.deleteTitle': 'Delete Workspace', 'ws.deleteMsg': 'Delete this workspace?',
-    'ws.gripSidebar': 'Drag to dock sidebar (left/right)', 'ws.gripTimeline': 'Drag to dock timeline (top/bottom)',
+    
     'ws.autoLayout': 'Auto Layout', 'ws.dockBack': 'Dock', 'ws.float': 'Float',
-    'ws.maximize': 'Maximize', 'ws.restore': 'Restore', 'ws.minimize': 'Minimize',
-    'ws.floatHint': 'Drag to center to float', 'ws.mergeHint': 'Drag back to sidebar to dock',
+    'ws.minimize': 'Minimize',
+    
     // —— 菜单 ——
-    'menu.file': 'File', 'menu.import': 'Import', 'menu.edit': 'Edit', 'menu.lang': 'Language', 'menu.theme': 'Theme', 'menu.about': 'About',
+    'menu.file': 'File', 'menu.import': 'Import', 'menu.edit': 'Edit',
     'theme.dark': 'Dark', 'theme.light': 'Light',
     'menu.openEllipsis': 'Open…', 'menu.saveAs': 'Save As…', 'menu.exportAnim': 'Export Animation…', 'menu.clear': 'Clear',
     'menu.selectAll': 'Select All', 'menu.deleteSelected': 'Delete Selected', 'menu.group': 'Group',
     // —— 面板 / 选项卡 ——
-    'panel.particleList': 'Particle List',
-    'mobile.panels': 'Properties / FX / Texture', 'mobile.timeline': 'Timeline',
+    
+    
     'tab.props': 'Properties', 'tab.fx': 'Function Object', 'tab.texture': 'Texture / UV', 'tab.import': 'Import',
     'tab.texEditor': 'Texture Editor', 'tab.uv': 'UV', 'tab.timeline': 'Timeline', 'tab.tree': 'Project Tree',
     // —— 场景工具栏 ——
     'tool.select': 'Select (Box)', 'tool.move': 'Move', 'tool.rotate': 'Rotate',
-    'tool.rotateSpin': 'Rotate (Spin mode, press R to toggle)', 'tool.rotateOrbit': 'Rotate (Orbit mode, press R to toggle)',
-    'rotMode.spin': 'S', 'rotMode.orbit': 'O',
+    
+    
     'spinSpace.world': 'W', 'spinSpace.local': 'L', 'spinSpace.hint': 'W: World coordinate system\nL: Local coordinate system',
     'rotSpace.world': 'W', 'rotSpace.local': 'L', 'rotSpace.hint': 'W: World coordinate system\nL: Local coordinate system',
     'tool.pencil': 'Pencil (Click to Place)', 'tool.line': 'Line', 'tool.circle': 'Circle', 'tool.rect': 'Rectangle', 'tool.freehand': 'Freehand',
     // —— 属性面板 ——
-    'props.opacity': 'Opacity', 'props.scale': 'Scale', 'props.glow': 'Glow', 'props.light': 'Light Level',
+    'props.glow': 'Glow', 'props.light': 'Light Level',
     'props.life': 'Life (ms)', 'props.lifeHint': '-1 or empty = infinite (lives until animation ends)',
     'prop.pos': 'Position', 'prop.target': 'Target', 'prop.rot': 'Orbit', 'prop.rotCam': 'Rotate', 'prop.spin': 'Spin', 'prop.center': 'Orbit Center', 'prop.vel': 'Velocity', 'prop.col': 'Color', 'prop.scl': 'Scale', 'prop.fov': 'FOV',
     // —— 函数对象 ——
     'fx.addPresetTitle': 'Create function object from preset', 'fx.noSelection': 'Select a function object to edit its properties',
-    'fx.exprError': 'Expression Error', 'fx.sampleCount': 'Sample Count ', 'fx.center': 'Center ',
-    'fx.noVars': 'No variables',
+    'fx.exprError': 'Expression Error', 'fx.center': 'Center ',
+    
     'fx.duration': 'Duration (s) ', 'fx.codeBlock': 'Code Block', 'fx.puzzle': '🧩 Puzzle',
-    'fx.setupBlock': 'Init', 'fx.tickBlock': 'Tick', 'fx.processBlock': 'Process', 'fx.funcsBlock': 'Top-level Functions', 'fx.seed': 'Seed ',
+    'fx.seed': 'Seed ',
     'fx.fastMath': 'Fast math approximation',
     'fx.frameSync': 'Frame sync',
     'fx.frameSyncHint': 'Off = sync derived particles on game tick, consistent with regular particles (~50ms render lag); On = exact per-frame sync, no lag (matches editor preview)',
     'fx.puzzleHint': 'Edit code as puzzle blocks', 'fx.varList': 'Variables', 'fx.addVar': 'Add variable',
-    'fx.collapseKf': 'Collapse keyframes', 'fx.expandKf': 'Expand keyframes',
-    'fx.kfSyncedHint': 'Has keyframes: value is driven by the timeline (remove all keyframes to edit the expression)',
+    
+    
     'fx.varNameError': 'Invalid Variable Name', 'fx.varNameReserved': 'Variable name {0} is a reserved attribute name',
     'fx.varNameInvalid': 'Variable name {0} is invalid (must start with a letter or underscore and contain only letters, digits, and underscores)', 'fx.varNameExists': 'Variable name {0} already exists',
-    'fx.kfCountHint': 'Keyframe count (click ▸ to expand)', 'fx.addKf': '+ Keyframe',
+    
     'fx.defaultName': 'Function Object',
     'fx.preset.blank': 'Empty', 'fx.preset.sin': 'SIN Function', 'fx.preset.sphere': 'Sphere', 'fx.preset.cube': 'Cube',
     'fx.preset.torus': 'Torus', 'fx.preset.cylinder': 'Cylinder', 'fx.preset.cone': 'Cone', 'fx.preset.helix': 'Helix',
@@ -584,20 +584,20 @@ export var LANGS = {
     'timeline.resizeTitle': 'Drag to resize timeline module', 'timeline.loop': 'Loop',
     'timeline.easing': 'Easing', 'timeline.play': '▶ Play', 'timeline.pause': '⏸ Pause',
     // —— 粒子列表 / 树 ——
-    'tree.addParticle': 'Add Particle',
+    
     'tree.edit': 'Edit',
     'tree.hint': 'Notice', 'tree.selectParticlesFirst': 'Please select particles first', 'tree.derivedNoGroup': 'Derived particles cannot form a regular group',
     'tree.empty': 'No particles yet. Use the tools on the right to draw.',
-    'tree.dblclickRename': 'Double-click to rename',
-    'tree.trackCount': '{0} tracks', 'tree.deleteParticle': 'Delete Particle', 'tree.addKfHint': 'Add keyframe (at current time)',
+    
+    'tree.deleteParticle': 'Delete Particle', 'tree.addKfHint': 'Add keyframe (at current time)',
     'tree.memberCount': '{0} members', 'tree.deleteGroup': 'Delete Group and Its Particles',
     'objectTree.root.particles': 'Particles', 'objectTree.root.texts': 'Text Objects',
     'objectTree.empty': 'No objects in this project yet', 'objectTree.varCount': '{0} vars',
     'objectTree.camInfo': 'FOV {0}', 'objectTree.selectMembers': 'Select Members',
     'objectTree.removeFromGroup': 'Remove from Group', 'objectTree.activateCamera': 'Switch to This View',
     'objectTree.confirmDelete': 'Delete "{0}"?',
-    'tree.particleListCount': 'Particle List ({0})', 'tree.fxParticleCount': '{0} particles', 'tree.deleteFx': 'Delete Function Object',
-    'tree.deleteKf': 'Delete Keyframe', 'tree.editKf': 'Edit Keyframe · {0} {1}', 'tree.editVarKf': 'Edit Variable Keyframe · {0}', 'tree.time': 'Time', 'tree.value': 'Value',
+    'tree.particleListCount': 'Particle List ({0})', 'tree.deleteFx': 'Delete Function Object',
+    'tree.editKf': 'Edit Keyframe · {0} {1}', 'tree.editVarKf': 'Edit Variable Keyframe · {0}', 'tree.time': 'Time', 'tree.value': 'Value',
     'tree.easingLabel': 'Easing',
     'draw.countLabel': 'Particle Count',
     // —— 文件流程 ——
@@ -608,10 +608,10 @@ export var LANGS = {
     'confirm.discard': "Don't Save", 'confirm.saveAnd': 'Save & ',
     'filePicker.project': 'ParticleDrawing Project', 'filePicker.projectFile': 'Project File',
     'filePicker.oldVersionTitle': 'Project Version Too Old', 'filePicker.oldVersionMsg': 'This version does not support old projects. Please create a new project.',
-    'filePicker.playback': 'ParticleDrawing Playback File', 'filePicker.playbackFile': 'Playback File (.pdrawc)',
-    'import.hint': 'Choose an image or GIF to generate particles by pixels and auto-group them (GIF uses the first frame)',
+    'filePicker.playback': 'ParticleDrawing Playback File',
+    
     'import.image': 'Import Image', 'import.gif': 'Import GIF',
-    'import.resolution': 'Resolution (particles across)', 'import.button': 'Choose Image / GIF',
+    'import.resolution': 'Resolution (particles across)',
     'import.resolutionTitle': 'Import Resolution', 'import.cols': 'Horizontal particles', 'import.rows': 'Vertical particles',
     'import.particleCount': 'Particle count: {0}',
     'import.tooMany': 'Particle count exceeds the limit of {0}. Lower the resolution.',
@@ -620,7 +620,7 @@ export var LANGS = {
     'import.tooComplex': 'Too many GIF color changes (more than {0} keyframes). Lower the resolution.',
     'alert.importFailed': 'Import Failed',
     'alert.cryptoUnsupported': 'This browser does not support Ed25519 signing. Please upgrade your browser before exporting.',
-    'alert.exportKeyMissing': 'The project has no signing key. Save the project first, then export.',
+    
     // —— 关于 ——
     'about.title': 'About ParticleDrawing',
     'about.desc': 'ParticleDrawing Particle Animation Editor — create .pdraw animations and play them in Minecraft.',
@@ -634,9 +634,9 @@ export var LANGS = {
     'default.particleName': 'Particle', 'default.groupName': 'Group', 'default.cameraName': 'Camera', 'default.textName': 'Text',
     // —— 文字对象 ——
     'tool.text': 'Text (click to place)',
-    'textObj.createTitle': 'New Text', 'textObj.editTitle': 'Edit Text Style', 'textObj.renameTitle': 'Rename Text Object',
+    'textObj.createTitle': 'New Text', 'textObj.renameTitle': 'Rename Text Object',
     'textObj.defaultText': 'Enter text', 'textObj.genFailed': 'Text generation failed: too large or no visible pixels',
-    'textObj.text': 'Text', 'textObj.textPlaceholder': 'Type text, multiple lines allowed', 'textObj.textEmpty': 'Text cannot be empty',
+    'textObj.text': 'Text', 'textObj.textPlaceholder': 'Type text, multiple lines allowed',
     'textObj.font': 'Font', 'textObj.fontCustom': 'Custom…', 'textObj.fontCustomPlaceholder': 'Enter a font name, e.g. Arial',
     'textObj.fontPixel': 'Pixel font', 'textObj.fontSans': 'Sans (system CJK font)', 'textObj.fontMono': 'Monospace', 'textObj.fontSerif': 'Serif',
     'textObj.fontSize': 'Size', 'textObj.weight': 'Weight', 'textObj.weightNormal': 'Normal', 'textObj.weightBold': 'Bold',
@@ -650,7 +650,7 @@ export var LANGS = {
     'propPanel.billboard': 'Billboard (always face camera; disable to edit spin)',
     'propPanel.derivedHint': 'Derived particles come from the script; their properties follow the script and cannot be keyframed',
     'textObj.deleteTitle': 'Delete Text Object', 'textObj.deleteMsg': 'Remove "{0}" along with all particles it generated?',
-    'textObj.errTitle': 'Text Generation Failed', 'textObj.namePlaceholder': 'New name', 'textObj.nameEmpty': 'Name cannot be empty',
+    'textObj.namePlaceholder': 'New name', 'textObj.nameEmpty': 'Name cannot be empty',
     'textObj.nameTaken': 'An object named "{0}" already exists',
     'tree.charCount': '{0} chars',
     // —— 音频资产 ——
@@ -673,12 +673,12 @@ export var LANGS = {
     'alert.texExists': 'A texture named "{0}" already exists',
     'alert.deleteTexConfirm': 'Delete "{0}"?\nObjects referencing it will revert to no texture.',
     // —— 表达式错误 ——
-    'err.dotNeedsVec': 'dot requires a vector', 'err.crossNeedsVec': 'cross requires a vector', 'err.normNeedsVec': 'norm requires a vector',
-    'err.rotAxisNeedsVec': 'rotAxis requires a vector axis', 'err.negType': 'unary minus not supported for this type',
-    'err.opAdd': 'operator + type mismatch', 'err.opSub': 'operator - type mismatch', 'err.opMul': 'operator * type mismatch',
-    'err.opDiv': 'operator / type mismatch', 'err.opMod': 'operator % only supports scalars', 'err.opPow': 'operator ^ only supports scalars',
-    'err.unknownOp': 'unknown operator: {0}', 'err.compNeedsVec': 'component access requires a vector', 'err.unknownVar': 'unknown variable: {0}',
-    'err.propScalar': 'property {0} requires a scalar value', 'err.missingEq': 'expression missing = : {0}',
+    
+    
+    
+    
+    
+    
     'err.assignCount': 'assignment count mismatch', 'err.assignCount2': 'assignment count mismatch: {0}',
     'err.unknownExprNode': 'unknown expression node: {0}', 'err.unknownStmt': 'unknown statement block: {0}',
     'err.exprNeed': 'expression missing {0} : {1}', 'err.exprEnd': 'unexpected end of expression',
@@ -687,7 +687,7 @@ export var LANGS = {
     'err.stmtNeedParen': 'statement missing parenthesis', 'err.stmtNeedBrace': 'statement missing brace',
     'err.unknownPack': 'unrecognized packed assignment: {0}', 'err.unknownUnpack': 'unrecognized vector unpack: {0}',
     'err.glowBinary': 'glow assignment must be 0 or 1: {0}',
-    'err.varCycle': 'variable circular reference: {0}', 'err.varReserved': 'Variable name {0} is a reserved attribute name, please rename',
+    
     // —— 脚本语言错误（script-lang，运行时与解析）——
     'err.script.unterminatedBlockComment': 'Unterminated block comment', 'err.script.unterminatedString': 'Unterminated string literal',
     'err.script.unexpectedChar': "Unexpected character '{0}'",
@@ -805,14 +805,14 @@ export var LANGS = {
     'err.script.exprNotNumber': 'Expression must evaluate to a number, got {0}',
     // —— 拼图 UI ——
     'blk.title': 'Puzzle Code Blocks', 'blk.palette': 'Blocks', 'blk.scene': 'Scene', 'blk.code': 'Code',
-    'blk.lensHint': 'Drag onto a block to see its meaning',
+    
     'blk.openFailTitle': 'Cannot Open in Puzzle View', 'blk.parseFail': 'Failed to parse code\n{0}\n\nPlease fix the code in text view first.',
-    'blk.varExprErrTitle': 'Variable Expression Error', 'blk.varExprErr': 'Failed to parse expression of variable {0}: {1}',
-    'blk.start': 'Process', 'blk.tick': 'Tick', 'blk.setup': 'Init', 'blk.fragment': 'Fragment', 'blk.block': 'Block',
+    
+    'blk.start': 'Process', 'blk.tick': 'Tick', 'blk.setup': 'Init', 'blk.fragment': 'Fragment',
     'blk.addParam': 'Add parameter', 'blk.funcParam': 'Function parameter {0}',
     'blk.varHasKf': '{0} (has keyframes, driven by the timeline)',
     'blk.attrRefHint': 'Drop an expression to reference property {0}',
-    'blk.clickSwapComp': 'Click to cycle component', 'blk.addTerm': '+ Term', 'blk.addTermHint': 'Drop a number or operator to append',
+    
     'blk.glowOn': 'Glow: On', 'blk.glowOff': 'Glow: Off', 'blk.colorPicker': 'Color Picker', 'blk.customFunc': 'Custom function',
     'blk.chain': 'Expression', 'blk.chainDesc': 'Dynamic expression (appendable)',
     'blk.chaincall': 'Method chain', 'blk.chaincall.desc': 'Chained method calls',
@@ -834,10 +834,10 @@ export var LANGS = {
     // —— 拼图：类型 / 内置变量 / 调色板 / 运算符 / 参数 ——
     'blk.type.scalar': 'Number', 'blk.type.vec': 'Vector', 'blk.type.mat': 'Matrix', 'blk.type.any': 'Any',
     'blk.stmt.if': 'If', 'blk.stmt.while': 'While', 'blk.stmt.for': 'For', 'blk.stmt.do': 'Do-while', 'blk.stmt.func': 'Function', 'blk.stmt.global': 'Global', 'blk.stmt.const': 'Constant', 'blk.stmt.static': 'Static', 'blk.stmt.break': 'Break', 'blk.stmt.continue': 'Continue', 'blk.stmt.return': 'Return', 'blk.stmt.else': 'Else', 'blk.stmt.else_if': 'Else If', 'blk.stmt.else.desc': 'Add an else branch to an if block', 'blk.stmt.else_if.desc': 'Add an else-if branch to an if block', 'blk.stmt.setup.desc': 'Runs once during object init', 'blk.stmt.tick.desc': 'Runs once every 50ms', 'blk.stmt.process.desc': 'Runs once per rendered frame', 'blk.stmt.func.desc': 'Defines a top-level function (recursive, callable from setup/tick/process)', 'blk.repeatTimes': 'times',
-    'blk.var.i': 'Particle index (0 ~ n-1)', 'blk.var.n': 'Sample count (total particles)', 'blk.var.t': 'Current time (ms)',
+    'blk.var.t': 'Current time (ms)',
     'blk.var.time': 'Current time (this.time)',
     'blk.var.duration': 'Total animation duration (this.duration)', 'blk.var.particles': 'Particle list of this function object (this.particles)',
-    'blk.pal.start': 'Hat Blocks', 'blk.pal.funcs': 'Functions', 'blk.pal.pos': 'Position / Velocity', 'blk.pal.color': 'Color', 'blk.pal.appearance': 'Appearance', 'blk.pal.logic': 'Logic', 'blk.pal.math': 'Math',
+    'blk.pal.start': 'Hat Blocks', 'blk.pal.funcs': 'Functions', 'blk.pal.color': 'Color', 'blk.pal.logic': 'Logic', 'blk.pal.math': 'Math',
     'blk.pal.vec': 'Vector', 'blk.pal.mat': 'Matrix', 'blk.pal.var': 'Variable', 'blk.pal.const': 'Constants',
     'blk.pal.props': 'Properties', 'blk.pal.array': 'Array',
     // —— 拼图：合并块下拉 ——
@@ -851,7 +851,7 @@ export var LANGS = {
     // —— 拼图：上下文短显示名 ——
     'blk.ctx.time': 'Time',
     'blk.ctx.duration': 'Duration', 'blk.ctx.particles': 'Particles',
-    'blk.ctx.uvx': 'Grid U', 'blk.ctx.uvy': 'Grid V',
+    
     // —— 拼图：数组方法短显示名 ——
     'blk.method.push.label': 'Push', 'blk.method.insert.label': 'Insert', 'blk.method.remove.label': 'Remove',
     'blk.method.slice.label': 'Slice', 'blk.method.size.label': 'Size', 'blk.method.find.label': 'Find',
@@ -865,7 +865,7 @@ export var LANGS = {
     'blk.op.eq': 'Equal', 'blk.op.ne': 'Not equal', 'blk.op.lt': 'Less than', 'blk.op.le': 'Less or equal', 'blk.op.gt': 'Greater than', 'blk.op.ge': 'Greater or equal', 'blk.op.and': 'And', 'blk.op.or': 'Or',
     'blk.arg.angle': 'Angle', 'blk.arg.value': 'Value', 'blk.arg.base': 'Base', 'blk.arg.exp': 'Exponent',
     'blk.arg.lo': 'Lower bound', 'blk.arg.hi': 'Upper bound', 'blk.arg.edge': 'Edge', 'blk.arg.mod': 'Modulus',
-    'blk.arg.seed': 'Seed', 'blk.arg.salt': 'Salt', 'blk.arg.vec': 'Vector', 'blk.arg.axis': 'Axis', 'blk.arg.radius': 'Radius', 'blk.arg.obj': 'Object',
+    'blk.arg.seed': 'Seed', 'blk.arg.salt': 'Salt', 'blk.arg.obj': 'Object',
     'blk.slot.scale': 'Scale', 'blk.slot.light': 'Light',
     // —— 拼图：语句块 ——
     'blk.stmt.pos.label': 'Position', 'blk.stmt.pos.desc': 'Set p.position = [x, y, z]',
@@ -892,26 +892,26 @@ export var LANGS = {
     'blk.func.asin.desc': 'Arcsine function', 'blk.func.acos.desc': 'Arccosine function', 'blk.func.atan.desc': 'Arctangent function',
     'blk.func.atan2.desc': 'Arctangent function', 'blk.func.sqrt.desc': 'Square root', 'blk.func.abs.desc': 'Absolute value',
     'blk.func.sign.desc': 'Sign function (1 / -1 / 0)', 'blk.func.exp.desc': 'Exponential e^x',
-    'blk.func.log.desc': 'Base-10 logarithm', 'blk.func.ln.desc': 'Natural logarithm',
+    'blk.func.log.desc': 'Natural logarithm (same as ln; there is no base-10 log)', 'blk.func.ln.desc': 'Natural logarithm',
     'blk.func.floor.desc': 'Round down', 'blk.func.ceil.desc': 'Round up', 'blk.func.round.desc': 'Round to nearest',
     'blk.func.fract.desc': 'Fractional part', 'blk.func.pow.desc': 'Power',
     'blk.func.min.desc': 'Minimum of two values', 'blk.func.max.desc': 'Maximum of two values',
-    'blk.func.clamp.desc': 'Clamp value to a range', 'blk.func.lerp.desc': 'Linear interpolation a→b',
+    'blk.func.clamp.desc': 'Clamp value to a range',
     'blk.func.step.desc': 'Step (returns 1 when x ≥ edge, else 0)', 'blk.func.smoothstep.desc': 'Smoothstep interpolation',
     'blk.func.mod.desc': 'Modulo (GLSL semantics)', 'blk.func.random.desc': 'Random number (0 to 1)',
     'blk.func.rand.desc': 'Deterministic pseudo-random (same seed returns the same [0,1) value)',
     'blk.func.vec.desc': 'Construct vector from components', 'blk.func.mat3.desc': 'Construct matrix from 3 row vectors', 'blk.func.mat4.desc': 'Construct matrix from 4 row vectors',
-    'blk.func.dot.desc': 'Vector dot product', 'blk.func.cross.desc': 'Vector cross product',
-    'blk.func.len.desc': 'Vector length', 'blk.func.norm.desc': 'Index normalization a/(max(b-1,1))',
-    'blk.func.rotX.desc': 'Rotation matrix around X', 'blk.func.rotY.desc': 'Rotation matrix around Y', 'blk.func.rotZ.desc': 'Rotation matrix around Z',
-    'blk.func.rotAxis.desc': 'Rotation matrix around an axis', 'blk.func.polar.desc': 'Polar to vector',
-    'blk.func.sphere.desc': 'Spherical to vector', 'blk.func.torus.desc': 'Torus to vector',
+    
+    'blk.func.norm.desc': 'Index normalization a/(max(b-1,1))',
+    
+    
+    
     'blk.func.hash.desc': 'Deterministic hash (mixes seed and salt into [0,1))',
-    'blk.func.color.desc': 'Construct a color (r,g,b,a, 0..1)', 'blk.func.red.desc': 'Set red channel',
-    'blk.func.green.desc': 'Set green channel', 'blk.func.blue.desc': 'Set blue channel', 'blk.func.alpha.desc': 'Set alpha channel',
-    'blk.func.hue.desc': 'Set hue', 'blk.func.saturation.desc': 'Set saturation', 'blk.func.value.desc': 'Set value',
-    'blk.func.rgb2hsv.desc': 'Convert RGB to HSV', 'blk.func.hsv2rgb.desc': 'Convert HSV to RGB',
-    'blk.func.rotateX.desc': 'Rotate vector around X', 'blk.func.rotateY.desc': 'Rotate vector around Y', 'blk.func.rotateZ.desc': 'Rotate vector around Z',
+    'blk.func.color.desc': 'Construct a color (r,g,b,a, 0..1)',
+    
+    
+    
+    
     'blk.func.phases.desc': 'Derive time phases from thresholds',
   },
 };

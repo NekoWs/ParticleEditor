@@ -531,6 +531,7 @@ export function openPresetWindow(fxId, presetId) {
     playing = !playing;
     lastNow = 0;
     playBtn.textContent = playing ? '❚❚' : '▶';
+    playBtn.title = t(playing ? 'preset.play.pause' : 'preset.play.play');
     if (playing && previewT >= endT) { previewT = st; refreshPreview(); updateTimeUI(); drawSeek(); }
   });
   // 上一秒、上一帧 | 播放/暂停 | 下一帧、下一秒（播放键居中）

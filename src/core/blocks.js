@@ -194,9 +194,6 @@ export const FUNC_BLOCKS = {
   norm: { ret: T_SCALAR, args: [['a', T_SCALAR], ['b', T_SCALAR]], desc: 'blk.func.norm.desc' },
   color: { ret: T_ANY, args: [['r', T_SCALAR], ['g', T_SCALAR], ['b', T_SCALAR], ['a', T_SCALAR]], desc: 'blk.func.color.desc' },
   phases: { ret: T_ANY, args: [['t', T_SCALAR], ['blk.arg.obj', T_ANY]], desc: 'blk.func.phases.desc' },
-  polar: { ret: T_VEC, args: [['blk.arg.radius', T_SCALAR], ['blk.arg.angle', T_SCALAR]], desc: 'blk.func.polar.desc' },
-  sphere: { ret: T_VEC, args: [['blk.arg.radius', T_SCALAR], ['θ', T_SCALAR], ['φ', T_SCALAR]], desc: 'blk.func.sphere.desc' },
-  torus: { ret: T_VEC, args: [['R', T_SCALAR], ['r', T_SCALAR], ['θ', T_SCALAR], ['φ', T_SCALAR]], desc: 'blk.func.torus.desc' },
 };
 
 /* —— 语句块定义：label/desc 为 i18n 键（blk.stmt.<kind>.*），group 调色板分组 —— */

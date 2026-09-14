@@ -402,8 +402,9 @@ export function removeGroupAndTracks(name) {
   state.tracks = state.tracks.filter(tr => !tr.ids.includes('g:' + name));
   if (state.selectedGroup === name) state.selectedGroup = null;
   state.expandedParticles.delete('g:' + name);
-  state.expandedProps.delete('g:' + name + '|@members');
-  state.expandedProps.delete('g:' + name + '|@props');
+  // 组的成员/变量展开键都存在 expandedParticles 下（只有粒子才用 expandedProps）
+  state.expandedParticles.delete('g:' + name + '|@members');
+  state.expandedParticles.delete('g:' + name + '|@props');
 }
 
 export function renameParticle(oldId, newId) {

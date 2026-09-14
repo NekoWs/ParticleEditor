@@ -284,13 +284,12 @@ function encodeBody(state, texPngOf) {
     const hasUV = !!(fx.uv && fx.uv.texture && texIndex.has(fx.uv.texture));
     const fastMath = !!fx.fastMath;
     const frameSync = !!fx.frameSync;
-    const hasFuncs = !!(fx.funcs && String(fx.funcs).trim());
     const spinLocal = fx.spinSpace === 'local';
     const rotLocal = fx.rotSpace === 'local';
-    w.u8((hasEnt ? 1 : 0) | (hasUV ? 2 : 0) | (fastMath ? 4 : 0) | (hasFuncs ? 8 : 0) | (spinLocal ? 16 : 0) | (rotLocal ? 32 : 0) | (frameSync ? 64 : 0));
+    // bit3（旧 funcs 字符串）自 v12 起不再有数据，规范里读取端也直接跳过，这里不再写入
+    w.u8((hasEnt ? 1 : 0) | (hasUV ? 2 : 0) | (fastMath ? 4 : 0) | (spinLocal ? 16 : 0) | (rotLocal ? 32 : 0) | (frameSync ? 64 : 0));
     if (hasEnt) writeEnt(w, fx.ent);
     if (hasUV) writeUV(w, fx.uv, texIndex.get(fx.uv.texture));
-    if (hasFuncs) w.str(fx.funcs);
     const vars = Object.entries(fx.vars || {});
     w.varint(vars.length);
     for (const [name, v] of vars) {

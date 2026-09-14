@@ -458,7 +458,7 @@ export function buildPaletteGroup(g) {
       if (FUNC_BLOCKS[name]) items.push({ key: 'func:' + name, type: 'expr', template: { kind: 'func', name, args: [] }, label: name, info: funcInfo(name) });
     }
   } else if (g.id === 'vec') {
-    ['vec', 'polar', 'sphere', 'torus'].forEach(name => {
+    ['vec'].forEach(name => {
       if (FUNC_BLOCKS[name]) items.push({ key: 'func:' + name, type: 'expr', template: { kind: 'func', name, args: [] }, label: name, info: funcInfo(name) });
     });
     items.push({ key: 'expr:chaincall:vec', type: 'expr', template: { kind: 'chaincall', obj: { kind: 'func', name: 'vec', args: [] }, calls: [{ method: 'rotateY', args: [] }, { method: 'rotateX', args: [] }] }, label: t('blk.chaincall'), info: t('blk.chaincall.desc') });

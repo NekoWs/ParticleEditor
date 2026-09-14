@@ -68,12 +68,6 @@ export function propComps(id, prop) {
 export const PROP_LABELS = { pos: '位置', rot: '公转', spin: '自转', center: '公转中心', vel: '速度', col: '颜色', scl: '缩放', fov: 'FOV', target: '目标' };
 export const COMP_LABELS = { x: 'X', y: 'Y', z: 'Z', r: 'R', g: 'G', b: 'B', a: 'A' };
 
-// 通用可动画属性集：粒子/组/函数对象/文字对象统一复用（摄像机除外）。
-// 粒子的自转是四边形朝向（仅非广告牌时可见），组/函数/文字的 self 是绕质心的位置旋转。
-export const COMMON_PROP_DEFS = ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl'];
-// 摄像机专属可动画属性：位置/旋转(公转)/看向目标点/FOV（朝向由 lookAt(target) 自动计算，roll 为静态基值）
-export const CAMERA_PROP_DEFS = ['pos', 'rot', 'target', 'fov'];
-
 // 分量轨道 pr 拼接 / 解析
 export function compPr(prop, comp) { return comp ? prop + '.' + comp : prop; }
 export function splitCompPr(pr) { const i = pr.indexOf('.'); return i < 0 ? [pr, null] : [pr.slice(0, i), pr.slice(i + 1)]; }

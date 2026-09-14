@@ -13,7 +13,6 @@ export const AUDIO_HOP_MS = (AUDIO_FFT / AUDIO_SR) * 1000;
 export const AUDIO_BANDS = 16;
 export const AUDIO_NYQUIST = AUDIO_SR / 2;
 
-export const AUDIO_FORMATS = ['ogg', 'wav'];
 const MAX_AUDIO_BYTES = 50 * 1024 * 1024;   // 导入上限 50MB
 
 export function nextAudioId() {
