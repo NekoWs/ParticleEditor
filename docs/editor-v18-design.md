@@ -877,9 +877,11 @@ Blender 的「工具 + 算子 + 属性面板 + 右键菜单 + 模态操作」照
 | Phase 0 · 导出编译器 | 已完成 | `core/compile.js`：逐点整数坐标编码（3.66 B/点）、量化往返自检、在真实脚本运行时里验证可执行；16 项测试；提交 `7ff72c1` |
 | Phase 0 · v18 读写 | 已完成 | `.pdraw` v18：`objs` 段落、版本闸门改 18（不读 v17）、`state.objects` 与物体 store 接线；10 项往返测试；提交 `c34e16c` |
 | Phase 0 · 导入导出链路（图元 → 生成程序 → functions） | 已完成 | `core/export-objects.js`：物体编译成函数对象并入 `functions`（`of:1` 标记，导入时丢弃避免重复）；`.pdrawc` 实测 **4.7–4.9 B/点**（烘焙点云 12.16 B/点）；提交 `6c1dcb5` |
-| Phase 0 · 程序预算闸门 | 已完成 | `export-objects.js` 的 `BUDGET` + `estimateObject`；导出动画前报错并列出超限物体（§17.3） |
-| Phase 0 · UI 接入 | 进行中 | 已完成：属性面板物体表单、结构树物体行、工具条「添加物体」菜单、`object-eval.js` 求值缓存；提交 `edd9834`、`b718cdd`。未做：时间轴 `o:` 行、视口几何预览 |
-| Phase 0 · 示例工程重做 | 未开始 | `public/examples/` 的 6 个 v17 示例重做为 v18（§8.2） |
+| Phase 0 · 示例工程重做 | 已完成（按现有模型） | 6 个示例升到 v18 并加版本守卫测试（`test/examples.test.js`）；**用可视化搭出等效效果属于 Phase 1**（现在只有脚本函数对象这一种表达） |
+| Phase 0 · 绘制工具与导入改成点云物体（D2a） | 已完成（过渡形态） | 绘制工具与图片/GIF 导入的产额同时登记为点云物体（`registerPointCloud`），物体记录 `params.ids`；快照撤销已覆盖物体模型；提交 `9243b03`。**粒子仍是一等对象**，真正的「物体产出点」求值链路在建图阶段 |
+| 时间轴 `o:` 行 | 已完成 | 物体行 + 展开的变换轨道 + 点选；`propComps`/`baseValueFor`/`editComponentBase` 认 `o:` 前缀；提交 `50acd89` |
+| 视口物体预览 | 已完成 | `object-preview.js` + 独立实例缓冲；层级变换级联、变化签名去重；提交 `b239fa0` |
+| 已知问题：`.pdrawc` 互操作测试 | 待查 | `npm run test:interop` 失败（Java 验签不过），但 Node 自验通过、播放端能播现有文件；该脚本仍是 v2 时代的字段与断言（`version=2`、`fx0count`/`fx0code`），判断为**测试工具过时**而非生产问题。改动前后都失败，非本轮引入 |
 | Phase 1 | 未开始 | 验收已定为 `38-wave-grid` + `40-fireworks` 视觉等效 + 体积同量级 |
 | Phase 2 | 未开始 | |
 | Phase 3 | 未开始 | |
