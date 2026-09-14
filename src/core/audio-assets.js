@@ -138,12 +138,12 @@ export async function importAudioFile(file) {
   return asset;
 }
 
-// 由 BPM 网格 + 首拍偏移生成逐拍毫秒事件表（定速歌曲准确；变速曲会漂，已知限制）
+// 由 BPM 网格 + 首拍偏移生成逐拍毫秒事件表（整数毫秒，与 .pdrawc 的 varint 编码一致；变速曲会漂，已知限制）
 export function beatGrid(durMs, bpm, offsetMs) {
   if (!(bpm > 0)) return [];
   const step = 60000 / bpm;
   const beats = [];
-  for (let ms = offsetMs % step; ms < durMs; ms += step) beats.push(Math.round(ms * 100) / 100);
+  for (let ms = offsetMs % step; ms < durMs; ms += step) beats.push(Math.round(ms));
   return beats;
 }
 

@@ -17,7 +17,7 @@ import { customSelect, refreshCustomSelect } from './select.js';
 import { pushUndo } from '../state/undo.js';
 import { refreshFunctionPanel } from './panels.js';
 import { localizeScriptError } from '../core/script-error-i18n.js';
-import { buildPresetCode, applyPresetToSource, defaultPresetValues, getPreset, extractGradientStops } from '../core/presets.js';
+import { buildPresetCode, applyPresetToSource, defaultPresetValues, getPreset, extractGradientStops, extractPresetParams } from '../core/presets.js';
 import { createGradientBar } from './gradient-bar.js';
 import { createAngleControl, closeAngleDial, angleDialOpen } from './angle-dial.js';
 
@@ -117,11 +117,27 @@ export function openPresetWindow(fxId, presetId) {
   closePresetWindow();
 
   const values = defaultPresetValues(preset);
-  // 已应用过该预设时，从源码块注释还原色标，让色条延续上次设置
+  // 已应用过该预设时从源码块注释还原参数：色标在 ==pdraw-stops:，其余在 ==pdraw-params:
+  const saved = extractPresetParams(fx.source, preset.id);
   for (const p of preset.params) {
     if (p.type === 'gradient') {
       const applied = extractGradientStops(fx.source, preset.id);
       if (applied && applied.length >= 2) values[p.key] = applied;
+      continue;
+    }
+    if (!saved || !(p.key in saved)) continue;
+    const v = saved[p.key];
+    if (p.type === 'angle' && v && typeof v === 'object') {
+      values[p.key] = { x: Number(v.x) || 0, y: Number(v.y) || 0, z: Number(v.z) || 0 };
+    } else if (p.type === 'color' && Array.isArray(v) && v.length >= 4) {
+      values[p.key] = v.slice(0, 4).map(Number);
+    } else if (p.type === 'bool') {
+      values[p.key] = !!v;
+    } else if (p.type === 'num') {
+      const n = Number(v);
+      if (Number.isFinite(n)) values[p.key] = n;
+    } else if (p.type === 'enum') {
+      values[p.key] = String(v);
     }
   }
   const overlay = document.createElement('div');
@@ -694,7 +710,7 @@ export function openPresetWindow(fxId, presetId) {
   applyBtn.addEventListener('click', () => {
     const code = buildPresetCode(preset, values);
     pushUndo();
-    fx.source = applyPresetToSource(fx.source, preset.id, code, preset.target);
+    fx.source = applyPresetToSource(fx.source, preset.id, code, preset.target, values);
     try {
       rebuildFunctionObject(fx);
     } catch (e) {

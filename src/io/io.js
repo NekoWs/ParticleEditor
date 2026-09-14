@@ -18,6 +18,8 @@ import * as tauriBridge from './tauri-bridge.js';
 
 export const r3 = x => Math.round(x * 1000) / 1000;
 export const roundArr = a => a.map(r3);
+// 导出兜底：缺字段或值非法的颜色不应让整份工程保存/导出失败
+const safeColor = (c) => (Array.isArray(c) && c.length >= 4 && c.slice(0, 4).every(Number.isFinite)) ? c : [1, 1, 1, 1];
 export function encodeEasing(e) { return Array.isArray(e) ? e.map(r3) : e; }
 
 // 解析 .pdraw 工程里的密钥；无效/缺失返回 null。
@@ -98,8 +100,8 @@ export function serializeUV(uv) {
     mode: uv.mode || 'static',
     texSize: (uv.texSize || [16, 16]).slice(0, 2),
     uvStart: (uv.uvStart || [0, 0]).slice(0, 2),
-    uvSize: (uv.uvSize || [16, 16]).slice(0, 2),
-    uvStep: (uv.uvStep || [16, 0]).slice(0, 2),
+    uvSize: (uv.uvSize || [0, 0]).slice(0, 2),
+    uvStep: (uv.uvStep || [0, 0]).slice(0, 2),
     fps: uv.fps != null ? uv.fps : 1,
     maxFrame: uv.maxFrame != null ? uv.maxFrame : 1,
     loop: uv.loop != null ? !!uv.loop : true,
@@ -142,8 +144,9 @@ export function parseUV(o) {
 
 // 粒子序列化：省略等于默认值的字段，减小工程文件体积（解析侧均有默认回退）
 export function serializeParticle(pt) {
-  const o = { id: pt.id, pos: roundArr(pt.pos) };
-  if (!isDefaultColor(pt.color)) o.c = roundArr(pt.color);
+  const o = { id: pt.id, pos: roundArr(pt.pos || [0, 0, 0]) };
+  const col = safeColor(pt.color);
+  if (!isDefaultColor(col)) o.c = roundArr(col);
   const s = pt.scale || [1, 1, 1];
   if (s[0] !== 1 || s[1] !== 1 || s[2] !== 1) o.sc = roundArr([s[0], s[1], s[2]]);
   if (pt.glow) o.g = 1;
@@ -227,16 +230,17 @@ export function serializeText(tx) {
   if (tx.italic) o.italic = 1;
   if (tx.life != null && tx.life >= 0) o.life = tx.life;
   if (tx.plane && tx.plane !== 'XZ') o.plane = tx.plane;
-  if (!isDefaultColor(tx.color)) o.color = roundArr(tx.color);
+  const tcol = safeColor(tx.color);
+  if (!isDefaultColor(tcol)) o.color = roundArr(tcol);
   if (tx.strokeColor && tx.strokeWidth > 0) {
-    o.strokeColor = roundArr(tx.strokeColor);
+    o.strokeColor = roundArr(safeColor(tx.strokeColor));
     o.strokeWidth = r3(tx.strokeWidth);
   }
   if (tx.spinSpace === 'world') o.ss = 1;
   if (tx.rotSpace === 'world') o.rs = 1;
   if (tx.billboard === false) o.bb = 0;
   o.chars = (tx.chars || []).map(c => ({
-    i: c.index, c: c.code, pos: c.pos.map(r3), sz: c.size.map(r3), p: (c.particles || []).slice(),
+    i: c.index, c: c.code, pos: (c.pos || [0, 0, 0]).map(r3), sz: (c.size || [0, 0]).map(r3), p: (c.particles || []).slice(),
   }));
   return o;
 }
@@ -296,7 +300,7 @@ export function serializeAudioAsset(a) {
     bpm: r3(a.bpm || 0),
     beatOffsetMs: r3(a.beatOffsetMs || 0),
     onsetMax: r3(a.onsetMax || 1),
-    beats: (a.beats || []).map(r3),
+    beats: (a.beats || []).map(x => Math.round(Number(x) || 0)),
     rms: u16ToB64(a.rms), peak: u16ToB64(a.peak), centroid: u16ToB64(a.centroid),
     onset: u8ToB64(a.onset), rolloff: u8ToB64(a.rolloff), bands: u8ToB64(a.bands),
   };

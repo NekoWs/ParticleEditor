@@ -66,6 +66,55 @@ export function extractGradientStops(src, presetId) {
   return null;
 }
 
+// 参数元数据行（写进块内注释，重开窗口时用来还原表单）。色标另有 ==pdraw-stops: 行。
+const metaScalar = (v) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v * 10000) / 10000 : null;
+  if (typeof v === 'boolean' || typeof v === 'string') return v;
+  return null;
+};
+function metaValue(v) {
+  const s = metaScalar(v);
+  if (s !== null) return s;
+  if (Array.isArray(v)) {
+    const out = v.map(metaScalar);
+    return out.every((x) => x !== null) ? out : null;   // 数组里含对象（色标）时整体不进参数行
+  }
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      const mv = metaScalar(x);
+      if (mv === null) return null;
+      out[k] = mv;
+    }
+    return out;
+  }
+  return null;
+}
+export function paramsMetaLine(values) {
+  const out = {};
+  for (const [k, v] of Object.entries(values || {})) {
+    const mv = metaValue(v);
+    if (mv !== null) out[k] = mv;
+  }
+  return '// ==pdraw-params:' + JSON.stringify(out) + '==';
+}
+
+// 从源码里指定预设的块注释还原参数；没有/损坏返回 null。
+export function extractPresetParams(src, presetId) {
+  const s = String(src || '');
+  const bi = s.indexOf(PRESET_MARK_BEGIN + presetId + '==');
+  if (bi < 0) return null;
+  const ei = s.indexOf(PRESET_MARK_END, bi);
+  const block = ei < 0 ? s.slice(bi) : s.slice(bi, ei);
+  const m = /\/\/ ==pdraw-params:({.*?})==/.exec(block);
+  if (!m) return null;
+  try {
+    const o = JSON.parse(m[1]);
+    return o && typeof o === 'object' && !Array.isArray(o) ? o : null;
+  } catch (e) { /* 元数据损坏：忽略 */ }
+  return null;
+}
+
 // 依据轴/距离/序号/时间的原始取值表达式（进程内，0..1 归一化前）
 const AXIS_RAW = {
   x: 'p.position.x',
@@ -561,11 +610,34 @@ export function stripPresetBlock(src, presetId) {
   }
 }
 
-// 把预设代码块插入目标函数末尾；目标函数不存在时在源码末尾补一个空函数包裹。
-export function applyPresetToSource(src, presetId, code, target) {
-  const clean = stripPresetBlock(src, presetId).trimEnd();
+// 块文本：起始标记 + 可选参数元数据行 + 生成的代码 + 结束标记
+function presetBlockText(presetId, code, values) {
   const indent2 = (text) => text.split('\n').map((l) => '  ' + l).join('\n');
-  const block = PRESET_MARK_BEGIN + presetId + '==\n' + indent2(code) + '\n  ' + PRESET_MARK_END;
+  const meta = values ? '  ' + paramsMetaLine(values) + '\n' : '';
+  return PRESET_MARK_BEGIN + presetId + '==\n' + meta + indent2(code) + '\n  ' + PRESET_MARK_END;
+}
+
+// 应用预设代码块：已有同 id 的块**就地替换**（保留用户手动挪过的位置），没有才插到目标函数末尾；
+// 目标函数不存在时在源码末尾补一个空函数包裹。values 有值时把参数写进块注释供下次还原。
+export function applyPresetToSource(src, presetId, code, target, values) {
+  const text = String(src || '');
+  const begin = PRESET_MARK_BEGIN + presetId + '==';
+  const block = presetBlockText(presetId, code, values);
+  const bi = text.indexOf(begin);
+  if (bi >= 0) {
+    const ei = text.indexOf(PRESET_MARK_END, bi);
+    if (ei >= 0) {
+      let ls = bi;
+      while (ls > 0 && text[ls - 1] !== '\n') ls--;
+      let le = ei;
+      while (le < text.length && text[le] !== '\n') le++;
+      const head = text.slice(0, ls);
+      const tail = text.slice(le);
+      // 尾部若还有同 id 的重复块就一并清掉（不能对整段调 stripPresetBlock，否则会删掉刚写好的这块）
+      return head + block + (tail.includes(begin) ? stripPresetBlock(tail, presetId) : tail);
+    }
+  }
+  const clean = stripPresetBlock(text, presetId).trimEnd();
   const close = funcBodyCloseIndex(clean, target || 'process');
   if (close >= 0) {
     return clean.slice(0, close) + '\n' + block + '\n' + clean.slice(close);

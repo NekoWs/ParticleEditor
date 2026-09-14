@@ -30,6 +30,21 @@
 
 **版本**：
 - `v17`（当前）：文字对象**去组**（轨道引用新增 kind=4=文字对象，合成 `t:<id>`）；粒子 flags 新增 bit4=非广告牌、bit5=自转空间 world；文字 flags 新增 bit3=自转空间 world、bit4=公转空间 world、bit5=非广告牌；读取端**拒绝**旧版。
+
+### 空间（自转/公转）flags 位极性对照
+
+同一语义在二进制里按 section 分两套极性，**不要按字段名或位号推断**：
+
+| 位置 | 相关位 | 置位（=1）的含义 |
+|---|---|---|
+| 粒子 flags | bit4 / bit5 | bit4=非广告牌；bit5=自转空间 **world** |
+| 文字对象 flags | bit3 / bit4 / bit5 | bit3=自转 **world**；bit4=公转 **world**；bit5=非广告牌 |
+| 函数对象 flags | bit4 / bit5 | bit4=自转 **local**；bit5=公转 **local** |
+| 组级 gflags | bit0 / bit1 | bit0=自转 **local**；bit1=公转 **local** |
+| 摄像机 flags | bit0 | 旋转空间 **local** |
+
+即「粒子/文字：置位=world」与「函数对象/组/摄像机：置位=local」两套约定并存，自 v7–v17 沿用。
+若要统一约定，必须升 `PDRAWC_VERSION` 并两端同改（读取端拒绝旧版）。
 - `v16`（旧版）：新增**音频资产** audio section（元数据 + 量化特征列 + 原始音频字节，供游戏内播放与脚本 `this.get(id)` 只读访问）；读取端**拒绝**旧版。
 - `v15`（旧版）：新增**文字对象** `texts` section（生成器源记录：文本/样式/字符→粒子映射，供脚本 `this.get(id)` 只读访问；粒子本体已按普通粒子烘焙）；读取端**拒绝**旧版。
 - `v14`（旧版）：函数对象新增 `frameSync` 开关（flags bit6）：true=派生粒子按渲染帧精确同步（无 50ms 延迟）；false=按 game tick 同步，与普通粒子渲染一致；读取端**拒绝**旧版。
