@@ -191,6 +191,8 @@ export const state = {
   // 与旧粒子模型并存，迁移完成前两条线各自独立。
   objects: { objects: [], byId: new Map(), nameSeq: 1 },
   selectedObject: null,  // 在结构树/时间轴选中的物体 id
+  // 网格资产（§4.4）：导入的模型，物体可以引用它当形状。量化后的坐标随工程存
+  meshAssets: [],
   tlEnabled: {},         // 下拉时间轴启用集：对象键（'p0' | 'g:名' | 'f:fx0' | 'c:cam1' | 't:txt1'）→ [prop...]
 };
 
@@ -235,6 +237,9 @@ export function clearObjectState() {
   state.objects.byId.clear();
   state.objects.nameSeq = 1;
   state.selectedObject = null;
+  // 网格资产（§4.4）：也是工程级数据，清空工程时一起丢
+  if (Array.isArray(state.meshAssets)) state.meshAssets.length = 0;
+  else state.meshAssets = [];
   state.tlEnabled = {};
   state.selected.clear(); state.selectedGroup = null; state.selectedFunction = null;
   state.expandedParticles.clear(); state.expandedProps.clear();

@@ -16,6 +16,7 @@ import { generateKeyPair, KEY_ALG, base64ToBytes, bytesToBase64 } from '../core/
 import { buildPdrawc } from '../core/pdrawc.js';
 import { serializeObjects, loadObjects } from '../core/objects.js';
 import { registerBuiltinTypes } from '../core/object-types.js';
+import { serializeMeshAssets, loadMeshAssets } from '../core/mesh-registry.js';
 import { buildObjectFunctions } from '../core/export-objects.js';
 import { resetModes } from '../core/modes.js';
 import * as tauriBridge from './tauri-bridge.js';
@@ -392,6 +393,9 @@ export function exportProject() {
   // 物体模型（v18）：源数据 + 层级；粒子由物体求值产生，不在这里存
   const objs = serializeObjects();
   if (objs.rows.length > 0) result.objs = objs;
+  // 网格资产（v18，§4.4）：量化后的坐标随工程走。物体只记 `meshAsset` 这个 id。
+  const meshes = serializeMeshAssets();
+  if (meshes.length) result.meshes = meshes;
   // 物体的生成程序要和函数对象一起进 .pdraw：播放端只认 functions section，
   // 物体本身只有编辑器看得懂。两边都写，编辑器打开时用 objs 重建、不用这些产物。
   const built = buildObjectFunctions();
@@ -471,6 +475,9 @@ export async function importProject(obj) {
   // 物体模型（v18）：跳过未注册类型（例如别人用更新版本的编辑器加的物体类型）
   registerBuiltinTypes();
   const { skipped } = loadObjects(obj.objs || { rows: [] });
+  // 网格资产要在物体之前/之后都行（物体只存 id），但必须在**求值之前**就位——
+  // 于是放在这里：`loadObjects` 之后紧接着装资产，第一次重建预览时就能取到几何。
+  loadMeshAssets(obj.meshes || []);
   state.selectedObject = null;
   // 模式是编辑器 UI 状态，不写进 .pdraw（§7.1）：打开/新建工程一律回到物体模式。
   // 放在这里而不是靠「反正没选中就进不了编辑模式」——选中会在导入后被别处恢复。

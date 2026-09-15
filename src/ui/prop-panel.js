@@ -9,7 +9,7 @@ import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEn
 import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../core/animation.js';
 import { currentSelected, selectedGroupName } from '../interaction/interaction.js';
 import { targetComponentValue } from './tree.js';
-import { modalConfirm, rgbaToHex, hexToRgba } from './ui.js';
+import { modalConfirm, modalAlert, rgbaToHex, hexToRgba } from './ui.js';
 import { openColorPicker } from './color-picker.js';
 import { palette } from '../core/palette.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
@@ -18,11 +18,13 @@ import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../core/text-object
 import { getObjectType, trackPrefixFor } from '../core/object-registry.js';
 import { typeLabelKey } from '../core/object-types.js';
 import { coercePins } from '../core/point-pins.js';
+import { listMeshAssets, findMeshAsset, removeMeshAsset, importObjAsset } from '../core/mesh-registry.js';
+import { assetSummary } from '../core/mesh-assets.js';
 import { PRIMITIVE_PARAMS, PRIMITIVES } from '../core/geometry-primitives.js';
 import { SAMPLE_METHODS } from '../core/sampling.js';
 import { objectStats, invalidateObject } from '../core/object-eval.js';
 import { invalidateObjectPreview } from '../scene/render.js';
-import { getObject, objectDisplayName } from '../core/objects.js';
+import { getObject, objectDisplayName, listObjects } from '../core/objects.js';
 import { applyCommand, reversible, cmdSetParams, cmdSetTransform, cmdRenameObject, cmdSetObjectField } from '../state/commands.js';
 import { PLACEMENTS, PLACEMENT_PARAMS, EMITTER_PARAMS, BEHAVIORS, defaultEmitter, defaultBehavior } from '../core/emitters.js';
 import { estimateObject } from '../core/export-objects.js';
@@ -852,8 +854,123 @@ function objectParamControl(body, obj, key, def) {
   body.appendChild(row);
 }
 
-function objectSelectRow(body, obj, key, labelKey, options, labelPrefix) {
+/**
+ * 形状分区里的「网格资产」两行：选择资产 + 导入/移除（§4.4）。
+ *
+ * 资产是**工程级**数据（多个物体可以共用同一个模型），所以导入放在这里而不是物体参数里：
+ * 用户的心智是「先把这个模型导进工程，再让物体用它」。
+ */
+function meshAssetRows(body, obj) {
+  const assets = listMeshAssets();
   const row = el('div', 'prow');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t('obj.param.meshAsset');
+  head.appendChild(lab);
+  row.appendChild(head);
+
+  const sel = el('select', 'pp-select');
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = t('obj.meshAsset.none');
+  sel.appendChild(none);
+  for (const a of assets) {
+    const op = document.createElement('option');
+    op.value = a.id;
+    op.textContent = a.name;
+    if (a.id === obj.meshAsset) op.selected = true;
+    sel.appendChild(op);
+  }
+  if (obj.meshAsset && !findMeshAsset(obj.meshAsset)) {
+    // 资产被删了：明确列出来，别让下拉悄悄回到「无」
+    const op = document.createElement('option');
+    op.value = obj.meshAsset;
+    op.textContent = t('obj.meshAsset.missing');
+    op.selected = true;
+    sel.appendChild(op);
+  }
+  sel.addEventListener('change', () => {
+    applyCommand(cmdSetObjectField(obj.id, { meshAsset: sel.value || null }, { name: 'obj.meshAsset', coalesce: false }));
+    // 挂上资产时采样方式默认切到「棱」：导入模型做棱线是最常见的用法，
+    // 而且资产的顶点密度与「表面」采样的默认值往往不匹配（会得到几万个点）
+    if (sel.value) {
+      const a = findMeshAsset(sel.value);
+      applyCommand(cmdSetObjectField(obj.id, {
+        sampling: { ...(obj.sampling || {}), method: 'edge' },
+      }, { name: 'obj.sampler', coalesce: false }));
+      void a;
+    }
+    refreshAfterObjectEdit();
+    refreshPropPanel();
+  });
+  row.appendChild(sel);
+  body.appendChild(row);
+
+  const actRow = el('div', 'prow');
+  const actHead = el('div', 'prow-head');
+  const actLab = el('span', 'prow-label');
+  actLab.textContent = t('obj.meshAsset.import');
+  actHead.appendChild(actLab);
+  actRow.appendChild(actHead);
+  const file = el('input', 'pp-file');
+  file.type = 'file';
+  file.accept = '.obj';
+  file.addEventListener('change', () => {
+    const f = file.files && file.files[0];
+    if (!f) return;
+    void importMeshFileInto(f, obj.id).then(() => {
+      refreshAfterObjectEdit();
+      refreshPropPanel();
+    });
+  });
+  actRow.appendChild(file);
+  body.appendChild(actRow);
+
+  // 资产清单（工程级）：列出每个资产的规模与引用数，可删
+  if (assets.length) {
+    for (const a of assets) {
+      const r = el('div', 'prow');
+      const h = el('div', 'prow-head');
+      const l = el('span', 'prow-label');
+      l.textContent = a.name + ' · ' + assetSummary(a);
+      h.appendChild(l);
+      r.appendChild(h);
+      const del = el('button', 'pp-mini');
+      del.type = 'button';
+      del.textContent = '✕';
+      del.title = t('obj.meshAsset.removeHint');
+      del.addEventListener('click', () => {
+        removeMeshAsset(a.id);
+        // 引用它的物体不改形状、只把引用留空（避免「删个资产把形状换了」的错觉）
+        for (const o of listObjects()) {
+          if (o.meshAsset === a.id) applyCommand(cmdSetObjectField(o.id, { meshAsset: null }, { name: 'obj.meshAsset', coalesce: false }));
+        }
+        refreshAfterObjectEdit();
+        refreshPropPanel();
+      });
+      r.appendChild(del);
+      body.appendChild(r);
+    }
+  }
+}
+
+/** 读文件 → 解析 → 登记资产 → 挂到物体上（IO 收在这里，面板只管触发） */
+async function importMeshFileInto(file, objId) {
+  const text = await file.text();
+  const r = importObjAsset(text, file.name);
+  if (!r.ok) {
+    void modalAlert(t('obj.meshAsset.failed'), r.reason || '');
+    return null;
+  }
+  applyCommand(cmdSetObjectField(objId, {
+    meshAsset: r.asset.id,
+    // 顶点型资产（没有面）只能按顶点采样；有面的按棱采样
+    sampling: { ...(getObject(objId).sampling || {}), method: r.vertexOnly ? 'vertex' : 'edge' },
+  }, { name: 'obj.meshAsset', coalesce: false }));
+  return r.asset;
+}
+
+function objectSelectRow(body, obj, key, labelKey, options, labelPrefix) {  const row = el('div', 'prow');
   const head = el('div', 'prow-head');
   const lab = el('span', 'prow-label');
   lab.textContent = t(labelKey);
@@ -933,9 +1050,14 @@ function buildObjectSection(body, obj) {
   const canSample = Array.isArray(desc.samplers) && desc.samplers.length > 0;
   if (obj.type === 'mesh') {
     const shapeBody = section(body, 'shape', 'obj.sec.shape');
-    objectSelectRow(shapeBody, obj, 'primitive', 'obj.param.primitive', PRIMITIVES, 'obj.primitive.');
-    const defs = PRIMITIVE_PARAMS[obj.params.primitive] || {};
-    for (const [key, def] of Object.entries(defs)) objectParamControl(shapeBody, obj, key, def);
+    // 网格资产（§4.4）：挂了资产就**以资产为准**，图元那几行收进「退路」说明里——
+    // 不然用户会以为「改了半径没反应」（实际是资产覆盖了图元）。
+    meshAssetRows(shapeBody, obj);
+    if (!obj.meshAsset) {
+      objectSelectRow(shapeBody, obj, 'primitive', 'obj.param.primitive', PRIMITIVES, 'obj.primitive.');
+      const defs = PRIMITIVE_PARAMS[obj.params.primitive] || {};
+      for (const [key, def] of Object.entries(defs)) objectParamControl(shapeBody, obj, key, def);
+    }
   }
 
   // 采样

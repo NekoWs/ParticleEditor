@@ -10,8 +10,11 @@
 import { mulberry32 } from './fastmath.js';
 import { triangleArea, boundsOf } from './geometry-primitives.js';
 import { sampleSurfaceIndexed } from './sample-program.js';
+import { edgeTable } from './mesh-assets.js';
 
-export const SAMPLE_METHODS = ['surface', 'voxel', 'vertex'];
+// `edge`：沿网格的**棱**布点（正二十面体棱线那类效果）。它不是新几何，只是换个布点位置，
+// 所以与 surface 共用「按长度/面积分配 + hash 抖动」的套路（§4.4）。
+export const SAMPLE_METHODS = ['surface', 'edge', 'voxel', 'vertex'];
 
 // 单物体采样上限：与播放端 maxRenderParticles 默认值对齐（设计文档 §17.3）。
 export const MAX_SAMPLE_POINTS = 50000;
@@ -38,6 +41,7 @@ export function sampleGeometry(geo, opts = {}) {
   let out;
   if (method === 'vertex') out = sampleVertex(geo);
   else if (method === 'voxel') out = sampleVoxel(geo, density, seed, opts);
+  else if (method === 'edge') out = sampleEdges(geo, density, seed, Number(opts.jitter) || 0);
   else out = sampleSurface(geo, density, seed, Number(opts.jitter) || 0);
 
   let truncated = false;
@@ -77,6 +81,40 @@ export function sampleGeometry(geo, opts = {}) {
 // 两边要一致，编辑器侧就必须改用同一套索引化 hash（见设计文档 §19.1）。
 function sampleSurface(geo, density, seed, jitter) {
   return sampleSurfaceIndexed(geo, density, seed, jitter);
+}
+
+// —— 棱采样 ——
+// 按边长度加权分配点数，每条边上按 hash 取位置（与 surface 的「面积加权 + 重心抖动」同一套路，
+// 只是把「面积」换成「长度」）。抖动量 `jitter` 让点沿边的切线方向散开一点：
+// 0 = 严格落在棱上，1 = 完全随机（那种情况下棱线就糊了，所以面板默认给 0）。
+//
+// 与 surface 一样走索引化 hash：播放端脚本语言算不出 mulberry32（没有位运算符，§19.1），
+// 要「预览 = 游戏内」就只能用 `hash(seed, i*8+lane)`。
+function sampleEdges(geo, density, seed, jitter) {
+  const T = edgeTable(geo);
+  if (!T.a.length || !(T.total > 0)) return { positions: new Float32Array(0), count: 0, area: 0 };
+  const d = Math.max(0.0001, Number(density) || 8);
+  const count = Math.max(1, Math.min(MAX_SAMPLE_POINTS, Math.round(T.total * d)));
+  const positions = new Float32Array(count * 3);
+  const j = Math.min(1, Math.max(0, jitter));
+  const rnd = mulberry32((seed | 0) ^ 0x9e3779b9);
+  for (let i = 0; i < count; i++) {
+    // 目标长度 → 落在哪条边上（二分累加长度表）
+    const target = (i + 0.5) / count * T.total;
+    let lo = 0, hi = T.cum.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (T.cum[mid] <= target) lo = mid; else hi = mid;
+    }
+    const a = T.a[lo], b = T.b[lo];
+    const span = T.cum[lo + 1] - T.cum[lo];
+    let t = span > 1e-9 ? (target - T.cum[lo]) / span : 0;
+    if (j > 0) t = Math.min(1, Math.max(0, t + (rnd() - 0.5) * j * 0.5));
+    positions[i * 3] = geo.positions[a * 3] + (geo.positions[b * 3] - geo.positions[a * 3]) * t;
+    positions[i * 3 + 1] = geo.positions[a * 3 + 1] + (geo.positions[b * 3 + 1] - geo.positions[a * 3 + 1]) * t;
+    positions[i * 3 + 2] = geo.positions[a * 3 + 2] + (geo.positions[b * 3 + 2] - geo.positions[a * 3 + 2]) * t;
+  }
+  return { positions, count, area: T.total, exact: true };
 }
 
 // 旧的 mulberry32 流式实现，保留作为**对照**（测试用它证明新旧分布等价）。
@@ -248,6 +286,10 @@ export function estimateSampleCount(geo, opts = {}) {
   const method = opts.method || 'surface';
   const density = Math.max(0.0001, Number(opts.density) || 8);
   if (method === 'vertex') return geo.vertexCount;
+  if (method === 'edge') {
+    const T = edgeTable(geo);
+    return T.total > 0 ? Math.max(1, Math.round(T.total * density)) : 0;
+  }
   if (method === 'voxel') {
     const b = boundsOf(geo);
     const n = [0, 1, 2].map(c => Math.max(1, Math.floor((b.max[c] - b.min[c]) * density) + 1));

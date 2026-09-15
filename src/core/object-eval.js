@@ -13,6 +13,8 @@ import { getParticle } from './constants.js';
 import { evalGraph, _clearGraphCache } from './graph-eval.js';
 import { coercePins, hasPins, applyPinsToPositions } from './point-pins.js';
 import { evalEmitterPreview, quantizePreviewTime } from './emitter-preview.js';
+import { findMeshAsset } from './mesh-registry.js';
+import { assetGeometry } from './mesh-assets.js';
 
 // 每个物体的求值结果：{ geometry, sample, meshError, truncated }
 const cache = new Map();
@@ -135,7 +137,14 @@ export function evalObject(obj, opts = {}) {
   let geometry = null;
   let meshError = null;
   try {
-    if (obj.type === 'mesh') {
+    // 网格资产优先于内置图元：物体挂了资产就用资产那套几何（§4.4），
+    // `params.primitive` 只是「没挂资产时用什么图元」的退路。
+    if (obj.type === 'mesh' && obj.meshAsset) {
+      const asset = findMeshAsset(obj.meshAsset);
+      const g = assetGeometry(asset);
+      if (!g) meshError = `网格资产不存在或已损坏：${obj.meshAsset}`;
+      else geometry = g;
+    } else if (obj.type === 'mesh') {
       geometry = buildPrimitiveGeometry(obj.params.primitive, obj.params);
     } else if (typeof desc.buildMesh === 'function') {
       geometry = desc.buildMesh(obj.params);

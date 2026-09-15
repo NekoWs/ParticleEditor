@@ -15,7 +15,8 @@ import { PRIMITIVES, PRIMITIVE_PARAMS, defaultParamsFor, coerceParams } from './
 import { defaultEmitter, EMITTER_PARAMS, PLACEMENT_PARAMS } from './emitters.js';
 
 // 采样方法的中文/英文名走 i18n（obj.sample.<method>），这里只列合法值。
-export const MESH_SAMPLERS = ['surface', 'voxel', 'vertex'];
+// `edge`：沿网格的棱布点（导入模型做棱线特效用，§4.4）。
+export const MESH_SAMPLERS = ['surface', 'edge', 'voxel', 'vertex'];
 
 let registered = false;
 
@@ -121,12 +122,12 @@ export function typeLabelKey(id) {
 // 顺便当成「面板会有哪些词条」的清单。加参数/图元/采样方式时同步加一行。
 export const OBJECT_I18N_KEYS = [
   // 采样方式
-  'obj.sample.surface', 'obj.sample.voxel', 'obj.sample.vertex',
+  'obj.sample.surface', 'obj.sample.edge', 'obj.sample.voxel', 'obj.sample.vertex',
   // 面板分段
-  'obj.sec.shape', 'obj.sec.sampling', 'obj.sec.transform',
+  'obj.sec.shape', 'obj.sec.sampling', 'obj.sec.transform', 'obj.sec.look',
   // 类型级参数
   'obj.param.primitive', 'obj.param.method', 'obj.param.density', 'obj.param.seed',
-  'obj.param.jitter', 'obj.param.shellOnly',
+  'obj.param.jitter', 'obj.param.shellOnly', 'obj.param.meshAsset',
   // 图元参数
   'obj.param.width', 'obj.param.height', 'obj.param.depth',
   'obj.param.radius', 'obj.param.tube',
