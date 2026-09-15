@@ -10,19 +10,29 @@ import { getObjectType } from './object-registry.js';
 import { buildPrimitiveGeometry } from './geometry-primitives.js';
 import { sampleGeometry, insideTestFor, MAX_SAMPLE_POINTS } from './sampling.js';
 import { getParticle } from './constants.js';
+import { evalGraph, _clearGraphCache } from './graph-eval.js';
 
 // 每个物体的求值结果：{ geometry, sample, meshError, truncated }
 const cache = new Map();
 
 // 参数指纹：参数一变就重算。JSON 序列化对纯数据参数足够稳，且键序由对象插入序保证。
+// 图也要进指纹：阶段 2 起物体可以由节点图产出点云，「图改了但面板显示旧点数」是最难查的错。
 export function paramFingerprint(obj) {
   const s = obj.sampling || {};
-  return JSON.stringify([obj.type, obj.params, s.method, s.density, s.seed, s.jitter, s.shellOnly === true]);
+  return JSON.stringify([
+    obj.type, obj.params, s.method, s.density, s.seed, s.jitter, s.shellOnly === true,
+    obj.graph && obj.graph.nodes && obj.graph.nodes.length ? obj.graph : null,
+  ]);
 }
 
 export function invalidateObject(id) {
-  if (id == null) cache.clear();
+  if (id == null) { cache.clear(); _clearGraphCache(); }
   else cache.delete(id);
+}
+
+/** 物体是否由节点图产出点云（阶段 2 起优先于「图元 + 采样」那条老路） */
+export function hasGraph(obj) {
+  return !!(obj && obj.graph && Array.isArray(obj.graph.nodes) && obj.graph.nodes.length > 0);
 }
 
 /**
@@ -61,6 +71,29 @@ export function evalObject(obj, opts = {}) {
   const key = obj.id + '@' + paramFingerprint(obj);
   const hit = cache.get(obj.id);
   if (hit && hit.key === key) return hit.value;
+
+  // —— 节点图优先：图是核心（D5），老路「图元 + 采样」只是没有图时的退化形态 ——
+  if (hasGraph(obj)) {
+    const r = evalGraph(obj.graph, { maxPoints: opts.limit == null ? MAX_SAMPLE_POINTS : opts.limit });
+    const value = r.ok
+      ? {
+        geometry: null,
+        sample: {
+          positions: r.cloud.positions,
+          count: r.cloud.count,
+          method: 'graph',
+          exact: true,
+          truncated: false,
+          attrs: r.cloud.attrs,
+          sel: r.cloud.sel,
+        },
+        meshError: null, truncated: false, exact: true,
+        graphNodes: r.nodes,
+      }
+      : { geometry: null, sample: null, meshError: r.errors.join('；'), truncated: false, exact: true };
+    cache.set(obj.id, { key, value });
+    return value;
+  }
 
   let geometry = null;
   let meshError = null;
