@@ -45,6 +45,68 @@ function closeContextMenu() {
   setTimeout(() => m.remove(), 130); // 等收起动画（左上→右下展开的逆过程）播完再移除
 }
 
+// 关掉某一层菜单里的浮出子菜单（同一个父菜单同时只开一个，Blender 也是这样）
+function closeSubmenus(level) {
+  level.querySelectorAll(':scope > .cm-sub').forEach(e => e.remove());
+  level.querySelectorAll(':scope > .cm-item.has-sub.open').forEach(e => e.classList.remove('open'));
+}
+
+function placeMenu(menu, x, y) {
+  const w = menu.offsetWidth || 180;
+  const h = menu.offsetHeight || 0;
+  let left = x, top = y;
+  if (left + w > window.innerWidth - 8) left = Math.max(8, window.innerWidth - w - 8);
+  if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
+  menu.style.left = Math.round(left) + 'px';
+  menu.style.top = Math.round(top) + 'px';
+}
+
+/**
+ * 往一层菜单里填条目。支持的形状（`null` 的写法是历史用法，保留）：
+ *   null / undefined        → 分隔线
+ *   { header: '网格' }       → 不可点的小标题（分组用）
+ *   { label, action, danger?, disabled? }
+ *   { label, submenu: [...] } → 右侧浮出子菜单（Blender 的「网格 ▸」）
+ */
+function fillMenu(menu, items) {
+  for (const item of items) {
+    if (item === null || item === undefined) { const sep = document.createElement('div'); sep.className = 'cm-sep'; menu.appendChild(sep); continue; }
+    if (item.header) {
+      const hd = document.createElement('div');
+      hd.className = 'cm-head';
+      hd.textContent = item.header;
+      menu.appendChild(hd);
+      continue;
+    }
+    const sub = Array.isArray(item.submenu) ? item.submenu : null;
+    const btn = document.createElement('button');
+    btn.className = 'cm-item' + (item.danger ? ' danger' : '') + (sub ? ' has-sub' : '');
+    btn.disabled = !!item.disabled;
+    btn.textContent = item.label;
+    if (sub) {
+      const open = () => {
+        if (btn.classList.contains('open')) return;
+        closeSubmenus(menu);
+        const subMenu = document.createElement('div');
+        subMenu.className = 'context-menu cm-sub';
+        fillMenu(subMenu, sub);
+        menu.appendChild(subMenu);
+        const r = btn.getBoundingClientRect();
+        placeMenu(subMenu, r.right + 2, r.top - 4);
+        btn.classList.add('open');
+      };
+      btn.addEventListener('pointerenter', open);
+      btn.addEventListener('click', (e) => { e.stopPropagation(); if (btn.classList.contains('open')) closeSubmenus(menu); else open(); });
+      // 悬停到同层的普通项上时收起子菜单（否则两个浮层会同时挂着）
+      btn.addEventListener('pointerleave', () => { /* 交给下一项的 pointerenter 收起 */ });
+    } else {
+      btn.addEventListener('pointerenter', () => closeSubmenus(menu));
+      btn.onclick = () => { closeContextMenu(); item.action(); };
+    }
+    menu.appendChild(btn);
+  }
+}
+
 export function showContextMenu(x, y, items) {
   closeContextMenu();
   // 新菜单即将出现：立即清掉仍在播放收起动画的旧菜单，避免重叠
@@ -52,20 +114,18 @@ export function showContextMenu(x, y, items) {
   const menu = document.createElement('div');
   menu.id = 'context-menu';
   menu.className = 'context-menu';
-  for (const item of items) {
-    if (item === null) { const sep = document.createElement('div'); sep.className = 'cm-sep'; menu.appendChild(sep); continue; }
-    const btn = document.createElement('button');
-    btn.className = 'cm-item' + (item.danger ? ' danger' : '');
-    btn.textContent = item.label;
-    btn.onclick = () => { closeContextMenu(); item.action(); };
-    menu.appendChild(btn);
-  }
+  fillMenu(menu, items);
   document.body.appendChild(menu);
-  menu.style.left = Math.min(x, window.innerWidth - 160) + 'px';
-  menu.style.top = Math.min(y, window.innerHeight - items.length * 32 - 12) + 'px';
+  placeMenu(menu, x, y);
 }
 
-window.addEventListener('pointerdown', (e) => { if (!e.target.closest('#context-menu') && !e.target.closest('.kf-editor')) closeContextMenu(); });
+// 子菜单也要能挡住「点外面就关」的判定：closest('#context-menu') 对 .cm-sub 同样成立
+// （它带 .context-menu 类且 id 在父层上，所以这里额外放行带 .cm-sub 的元素）。
+window.addEventListener('pointerdown', (e) => {
+  const t = e.target;
+  if (t instanceof Element && (t.closest('#context-menu') || t.closest('.cm-sub') || t.closest('.kf-editor'))) return;
+  closeContextMenu();
+});
 
 // —— 重命名 ——
 

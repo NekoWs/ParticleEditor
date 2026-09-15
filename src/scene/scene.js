@@ -4,6 +4,11 @@
 import * as THREE from 'three';
 import { OrbitControls, state } from '../core/constants.js';
 import { paletteNum, onPaletteChange } from '../core/palette.js';
+import {
+  RING_RADIUS, RING_TUBE, VIEW_RING_RADIUS, VIEW_RING_TUBE,
+  ARROW_SHAFT_LEN, ARROW_SHAFT_R, ARROW_HEAD_H, ARROW_HEAD_R, ARROW_HEAD_AT_MOVE,
+  FACE_SIZE, FACE_AT, SCALE_CUBE_SIZE, SCALE_CUBE_AT, SCALE_PLANE_SIZE, SCALE_PLANE_AT,
+} from '../core/gizmo-layout.js';
 
 // 三轴语义色：色值只在 core/palette.js 定义，这里只做「轴 → 语义名」映射。
 const AXIS_COLOR_KEY = { X: 'axisX', Y: 'axisY', Z: 'axisZ' };
@@ -101,6 +106,12 @@ export function applySceneTheme() {
   for (const w of Object.values(cameraWidgetMap)) setMatColor(w.mat, CAM_WIDGET_COLOR);
   // 面移动器的描边只在构建时写一次，这里同步
   for (const f of Object.values(gizmoFaces)) if (f.userData.edgeMat) setMatColor(f.userData.edgeMat, paletteNum('onAccent'));
+  // 缩放手柄：轴方块用各自的轴色（与旋转环/箭头同源），面手柄描边同面移动器
+  for (const [axis, h] of Object.entries(gizmoScaleHandles)) setMatColor(h.cube.material, axisColorNum(axis));
+  for (const f of Object.values(gizmoScalePlanes)) {
+    setMatColor(f.material, GIZMO_SCALE_PLANE_DEFS[f.userData.face].color);
+    if (f.userData.edgeMat) setMatColor(f.userData.edgeMat, paletteNum('onAccent'));
+  }
 }
 // 主题事件直接刷新一次，避免调用方漏掉 applySceneTheme。
 onPaletteChange(applySceneTheme);
@@ -474,6 +485,7 @@ export const GIZMO_ARROW_RENDER_ORDER = 52;
 // 三个轴的圆环用分段弧拼成，只显示「从相机能看到」的一半（渲染上像放了个球体，环是球面的可见部分）；
 // 外面的视图环绕视线方向旋转。
 // 环/箭头/面移动器与轴语义色同源：用 getter 实时取色，主题切换后不留旧色。
+// **所有尺寸取自 core/gizmo-layout.js**：命中判定用的是同一份数字，改这里就够了。
 export const AXIS_RING_COLORS = {
   get X() { return axisColorNum('X'); },
   get Y() { return axisColorNum('Y'); },
@@ -492,7 +504,7 @@ export const gizmoRingSegDirs = {};                     // 各段中点方向（
     const segs = [], dirs = [];
     for (let i = 0; i < RING_SEGMENTS; i++) {
       // 圆环管（有粗细，管径 0.014）
-      const geo = new THREE.TorusGeometry(0.5, 0.006, 6, 6, RING_SEG_ARC);
+      const geo = new THREE.TorusGeometry(RING_RADIUS, RING_TUBE, 6, 6, RING_SEG_ARC);
       geo.rotateZ(i * RING_SEG_ARC);            // 段起点角度
       geo.applyQuaternion(align);               // 环面法线 Z -> 轴方向
       const mat = new THREE.MeshBasicMaterial({ color: AXIS_RING_COLORS[axis], depthWrite: false, depthTest: false, transparent: true });
@@ -512,7 +524,7 @@ export const gizmoRingSegDirs = {};                     // 各段中点方向（
 })();
 // 外部视图环（绕视线方向旋转）
 export const gizmoViewRing = new THREE.Mesh(
-  new THREE.TorusGeometry(0.62, 0.008, 10, 96),
+  new THREE.TorusGeometry(VIEW_RING_RADIUS, VIEW_RING_TUBE, 10, 96),
   new THREE.MeshBasicMaterial({ color: paletteNum('text'), depthWrite: false, depthTest: false, transparent: true, side: THREE.DoubleSide })
 );
 gizmoViewRing.renderOrder = GIZMO_RING_RENDER_ORDER - 1;
@@ -522,9 +534,9 @@ gizmoGroup.add(gizmoViewRing);
 // —— 面移动器：三轴之间的矩形，悬浮在该面上，始终正对相机（billboard） ——
 // 矩形固定朝向该面（法线沿该面正对的轴），颜色 = 该面正对的轴的颜色（如 XZ 面正对 Y 轴 → 绿色）
 export const GIZMO_FACE_DEFS = {
-  XY: { pos: [0.38, 0.38, 0], normal: [0, 0, 1], get color() { return axisColorNum('Z'); } },    // 正对 Z → 蓝，位于 XY 面（z=0）
-  XZ: { pos: [0.38, 0, 0.38], normal: [0, 1, 0], get color() { return axisColorNum('Y'); } },    // 正对 Y → 绿，位于 XZ 面（y=0）
-  YZ: { pos: [0, 0.38, 0.38], normal: [1, 0, 0], get color() { return axisColorNum('X'); } },    // 正对 X → 红，位于 YZ 面（x=0）
+  XY: { pos: [FACE_AT, FACE_AT, 0], normal: [0, 0, 1], get color() { return axisColorNum('Z'); } },    // 正对 Z → 蓝，位于 XY 面（z=0）
+  XZ: { pos: [FACE_AT, 0, FACE_AT], normal: [0, 1, 0], get color() { return axisColorNum('Y'); } },    // 正对 Y → 绿，位于 XZ 面（y=0）
+  YZ: { pos: [0, FACE_AT, FACE_AT], normal: [1, 0, 0], get color() { return axisColorNum('X'); } },    // 正对 X → 红，位于 YZ 面（x=0）
 };
 export const gizmoFaces = {};
 (function buildFacePlanes() {
@@ -532,7 +544,7 @@ export const gizmoFaces = {};
   for (const [name, def] of Object.entries(GIZMO_FACE_DEFS)) {
     // 半透明填充 + 白色描边；提高不透明度、缩小尺寸
     const mat = new THREE.MeshBasicMaterial({ color: def.color, transparent: true, opacity: 0.8, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
-    const geo = new THREE.PlaneGeometry(0.15, 0.15);
+    const geo = new THREE.PlaneGeometry(FACE_SIZE, FACE_SIZE);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(def.pos[0], def.pos[1], def.pos[2]);
     // 固定朝向：法线从 +Z 转到该面正对的轴方向（面始终平行于该面，不做 billboard）
@@ -556,22 +568,82 @@ export const gizmoArrows = {};
 (function buildMoveArrows() {
   const defs = { X: [1, 0, 0, axisColorNum('X')], Y: [0, 1, 0, axisColorNum('Y')], Z: [0, 0, 1, axisColorNum('Z')] };
   const up = new THREE.Vector3(0, 1, 0);
-  const shaftLen = 0.9, shaftR = 0.008, headH = 0.16, headR = 0.05;
+  const shaftLen = ARROW_SHAFT_LEN, shaftR = ARROW_SHAFT_R, headH = ARROW_HEAD_H, headR = ARROW_HEAD_R;
   for (const [axis, [x, y, z, color]] of Object.entries(defs)) {
     const dir = new THREE.Vector3(x, y, z);
     const group = new THREE.Group();
     group.name = axis;
-    // 柱身（有粗细）+ 实心锥头（箭头加回来）
+    // 柱身（有粗细）+ 实心锥头（箭头加回来）；锥头位置每帧按工具重设（见 updateGizmoFrame）
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(shaftR, shaftR, shaftLen, 10), new THREE.MeshBasicMaterial({ color, depthWrite: false, depthTest: false, transparent: true }));
     shaft.position.y = shaftLen / 2;
     const head = new THREE.Mesh(new THREE.ConeGeometry(headR, headH, 14), new THREE.MeshBasicMaterial({ color, depthWrite: false, depthTest: false, transparent: true }));
-    head.position.y = shaftLen + headH / 2;
+    head.position.y = ARROW_HEAD_AT_MOVE;
     group.add(shaft); group.add(head);
     group.quaternion.setFromUnitVectors(up, dir);
     shaft.renderOrder = GIZMO_ARROW_RENDER_ORDER;
     head.renderOrder = GIZMO_ARROW_RENDER_ORDER;
     gizmoArrows[axis] = { group, shaft, head };
     gizmoGroup.add(group);
+  }
+})();
+
+// —— 缩放控制器（Blender 观感）：轴端小方块 + 面手柄 ——
+//
+// Blender 的缩放 gizmo 与移动 gizmo 的区别只有两处：轴上是**小方块**而不是箭头，
+// 以及轴之间多一组**面手柄**（拖动时同时缩放面内的两个轴，不是移动那两个轴的那个面块）。
+// 所以这里与 `buildMoveArrows`/`buildFacePlanes` 同构地再建两套几何：
+//   - `gizmoScaleHandles`：每轴一个立方体，位于 `GIZMO_SCALE_CUBE_AT`
+//   - `gizmoScalePlanes` ：三个面内小方块，位于 `GIZMO_SCALE_PLANE_AT`（比移动面块更靠内、更小，
+//     这样「变换」工具下两套手柄同时显示时不会看起来像同一个东西被画了两遍）
+// 轴上的连线复用移动箭头的柱身（`gizmoArrows[axis].shaft`），所以缩放工具下只隐藏锥头。
+export const GIZMO_SCALE_CUBE_SIZE = SCALE_CUBE_SIZE;   // 轴手柄方块边长
+export const GIZMO_SCALE_CUBE_AT = SCALE_CUBE_AT;       // 轴手柄中心距（= 柱身末端）
+export const GIZMO_SCALE_PLANE_SIZE = SCALE_PLANE_SIZE;
+export const GIZMO_SCALE_PLANE_AT = SCALE_PLANE_AT;
+export const GIZMO_SCALE_PLANE_DEFS = {
+  XY: { pos: [SCALE_PLANE_AT, SCALE_PLANE_AT, 0], normal: [0, 0, 1], get color() { return axisColorNum('Z'); } },  // 正对 Z → 蓝
+  XZ: { pos: [SCALE_PLANE_AT, 0, SCALE_PLANE_AT], normal: [0, 1, 0], get color() { return axisColorNum('Y'); } },  // 正对 Y → 绿
+  YZ: { pos: [0, SCALE_PLANE_AT, SCALE_PLANE_AT], normal: [1, 0, 0], get color() { return axisColorNum('X'); } },  // 正对 X → 红
+};
+export const gizmoScaleHandles = {};   // { X: { group, cube }, ... }
+export const gizmoScalePlanes = {};    // { XY: mesh, ... }
+(function buildScaleHandles() {
+  const defs = { X: [1, 0, 0, axisColorNum('X')], Y: [0, 1, 0, axisColorNum('Y')], Z: [0, 0, 1, axisColorNum('Z')] };
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const [axis, [x, y, z, color]] of Object.entries(defs)) {
+    const dir = new THREE.Vector3(x, y, z);
+    const group = new THREE.Group();
+    group.name = axis;
+    const cube = new THREE.Mesh(
+      new THREE.BoxGeometry(GIZMO_SCALE_CUBE_SIZE, GIZMO_SCALE_CUBE_SIZE, GIZMO_SCALE_CUBE_SIZE),
+      new THREE.MeshBasicMaterial({ color, depthWrite: false, depthTest: false, transparent: true })
+    );
+    cube.position.y = GIZMO_SCALE_CUBE_AT;
+    cube.renderOrder = GIZMO_ARROW_RENDER_ORDER;
+    group.add(cube);
+    group.quaternion.setFromUnitVectors(up, dir);
+    gizmoScaleHandles[axis] = { group, cube };
+    gizmoGroup.add(group);
+  }
+  const zAxis = new THREE.Vector3(0, 0, 1);
+  for (const [name, def] of Object.entries(GIZMO_SCALE_PLANE_DEFS)) {
+    const mat = new THREE.MeshBasicMaterial({ color: def.color, transparent: true, opacity: 0.85, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+    const geo = new THREE.PlaneGeometry(GIZMO_SCALE_PLANE_SIZE, GIZMO_SCALE_PLANE_SIZE);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(def.pos[0], def.pos[1], def.pos[2]);
+    mesh.quaternion.setFromUnitVectors(zAxis, new THREE.Vector3().fromArray(def.normal));
+    mesh.userData.face = name;
+    mesh.userData.scalePlane = true;   // 命中判定要区分「移动的面移动器」与「缩放的面手柄」
+    mesh.renderOrder = GIZMO_FACE_RENDER_ORDER + 2;
+    const edge = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo),
+      new THREE.LineBasicMaterial({ color: paletteNum('onAccent'), transparent: true, opacity: 0.9, depthWrite: false, depthTest: false })
+    );
+    edge.renderOrder = GIZMO_FACE_RENDER_ORDER + 3;
+    mesh.add(edge);
+    mesh.userData.edgeMat = edge.material;
+    gizmoScalePlanes[name] = mesh;
+    gizmoGroup.add(mesh);
   }
 })();
 

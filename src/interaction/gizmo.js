@@ -6,9 +6,13 @@
 import * as THREE from 'three';
 import { state, SNAP_STEP, getFunction } from '../core/constants.js';
 import { shiftHeld } from './input-state.js';
-import { camera, controls, renderer, raycaster, pointer, pointsPick, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoAxisHint, AXIS_RING_COLORS, RING_NORMALS, RING_SEG_ARC, GIZMO_FACE_DEFS, setWorldAxisVisible, setWorldAxisGlow, resetWorldAxisState, setMatColor } from '../scene/scene.js';
+import { camera, controls, renderer, raycaster, pointer, pointsPick, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoScaleHandles, gizmoScalePlanes, GIZMO_SCALE_PLANE_DEFS, gizmoAxisHint, AXIS_RING_COLORS, RING_NORMALS, RING_SEG_ARC, GIZMO_FACE_DEFS, setWorldAxisVisible, setWorldAxisGlow, resetWorldAxisState, setMatColor } from '../scene/scene.js';
 import { AXIS_COLORS, AXIS_VECTORS, modal, setGizmoHover, selectedOwnerId, selectedCameraForRotate, selectionHasDerived, derivedFxIdFromSelection, fxCurrentPos, hoverColor, currentSpinTarget, currentRotTarget, spinQuaternion } from './interaction.js';
 import { currentVisual, orbitCenterAt, spinVectorAt } from '../core/animation.js';
+import {
+  GIZMO_SCREEN_SCALE as GIZMO_LAYOUT_SCREEN_SCALE, ARROW_HIT_LEN, arrowHeadAt,
+  RING_HIT_PX, AXIS_HIT_PX, RING_RADIUS, VIEW_RING_RADIUS, RING_TUBE as RING_TUBE_BASE, VIEW_RING_TUBE as VIEW_TUBE_BASE,
+} from '../core/gizmo-layout.js';
 import { paletteNum } from '../core/palette.js';
 import { ownerCurrentCentroid } from '../ui/tree.js';
 import { cameraPoseAt, camOrientationQuaternion } from '../core/cameras.js';
@@ -68,9 +72,16 @@ export function orbitGizmoTarget() {
 }
 
 // —— 变换控制器（gizmo） ——
-// 移动工具 = 三轴箭头 + 面移动器；旋转工具 = 三轴环 + 视图环；用世界坐标系（不随选中对象旋转）。
-export const GIZMO_SCREEN_SCALE = 0.14; // 屏幕恒定大小系数：世界缩放 = 视线深度 × 系数
-export const TRANSFORM_TOOLS = ['move', 'rotate']; // 仅移动/旋转工具显示 gizmo
+// 五种视口工具各自的控制器（§13.1.3）：
+//   move      → 三轴箭头 + 面移动器
+//   rotate    → 三轴环 + 视图环
+//   scale     → 三轴小方块（Blender 的缩放把手）+ 面手柄（同时缩该面内的两个轴）
+//   transform → 上面三套一起显示（Blender 里把 Move/Rotate/Scale 三个 gizmo 同时打开）
+//   select    → 不显示控制器
+// 用世界坐标系（不随选中对象旋转）。**所有尺寸来自 core/gizmo-layout.js**，
+// 命中判定与几何体用同一份数字，不会各自漂移。
+export const GIZMO_SCREEN_SCALE = GIZMO_LAYOUT_SCREEN_SCALE;
+export const TRANSFORM_TOOLS = ['move', 'rotate', 'scale', 'transform'];
 export const _gizmoTmp = new THREE.Vector3();
 // 拖拽中选中的控制器高亮：向白色混合 30%
 export function gizmoHl(c) { return hoverColor(c); }
@@ -168,9 +179,7 @@ export function updateGizmo() {
   setGizmoHover(null, null, null, false);
 }
 
-// 环管径：默认值（与场景构建一致）；摄像机模式按屏显线宽恒定动态收细。
-const RING_TUBE_BASE = 0.006;
-const VIEW_TUBE_BASE = 0.008;
+// 环管径：默认值来自 gizmo-layout（与场景构建同一份）；摄像机模式按屏显线宽恒定动态收细。
 const _lastRingTube = { ring: RING_TUBE_BASE, view: VIEW_TUBE_BASE };
 // 动态重设环管径（重建 torus 几何；相对变化 <3% 时不重建）。摄像机环半径随「相机到
 // 目标距离」放大，管径同步收细，使屏幕上的线宽与其他 gizmo 一致；退出摄像机模式时
@@ -185,14 +194,14 @@ function setRingTubeWidths(ringTube, viewTube) {
   for (const ax of ['X', 'Y', 'Z']) {
     const align = new THREE.Quaternion().setFromUnitVectors(zAxis, new THREE.Vector3().fromArray(RING_NORMALS[ax]));
     gizmoRingSegs[ax].forEach((m, i) => {
-      const geo = new THREE.TorusGeometry(0.5, ringTube, 6, 6, RING_SEG_ARC);
+      const geo = new THREE.TorusGeometry(RING_RADIUS, ringTube, 6, 6, RING_SEG_ARC);
       geo.rotateZ(i * RING_SEG_ARC);
       geo.applyQuaternion(align);
       m.geometry.dispose();
       m.geometry = geo;
     });
   }
-  const vGeo = new THREE.TorusGeometry(0.62, viewTube, 10, 96);
+  const vGeo = new THREE.TorusGeometry(VIEW_RING_RADIUS, viewTube, 10, 96);
   gizmoViewRing.geometry.dispose();
   gizmoViewRing.geometry = vGeo;
 }
@@ -202,8 +211,6 @@ function setRingTubeWidths(ringTube, viewTube) {
 export function updateGizmoFrame() {
   if (!gizmoGroup.visible) return;
   const c = gizmoGroup.position;
-  const showMove = state.tool === 'move';
-  const showRotate = state.tool === 'rotate';
   // 恒定屏幕大小：用「沿视线方向的深度」补偿，抵消透视下 gizmo 偏离
   // 屏幕中心时的误差，使缩放/移动视角时 gizmo 屏幕尺寸真正不变。
   // toGizmo：相机 -> gizmo 中心；depth：gizmo 沿视线方向的深度（正数）
@@ -243,17 +250,34 @@ export function updateGizmoFrame() {
   // 面移动器：固定朝向该面（构建时已设定），不做 billboard
 
   const m = modal;
-  const isGrab = m && (m.type === 'grab' || m.type === 'fx-grab' || m.type === 'camera-grab');
+  const isGrab = m && (m.type === 'grab' || m.type === 'fx-grab' || m.type === 'camera-grab' || m.type === 'obj-grab');
   const rotDragging = m && (m.type === 'rotate' || m.type === 'group-rotate' || m.type === 'fx-rotate'
     || m.type === 'view-rotate' || m.type === 'group-view-rotate' || m.type === 'fx-view-rotate'
-    || m.type === 'camera-rotate' || m.type === 'camera-view-rotate');
+    || m.type === 'camera-rotate' || m.type === 'camera-view-rotate' || m.type === 'obj-rotate'
+    || m.type === 'pt-rotate');
+  const scaleDragging = m && (m.type === 'scale' || m.type === 'fx-scale' || m.type === 'obj-scale' || m.type === 'pt-scale');
   const viewDragging = rotDragging && (m.type === 'view-rotate' || m.type === 'group-view-rotate'
     || m.type === 'fx-view-rotate' || m.type === 'camera-view-rotate');
   const camDir = toGizmo.clone().negate().normalize(); // gizmo -> 相机方向（环可见性判据）
 
-  // 面移动器 / 箭头显隐（按工具）
+  // 三件控制器各按自己在哪些工具下可见（「变换」工具三件全开）
+  const showMove = state.tool === 'move' || state.tool === 'transform';
+  const showRotate = state.tool === 'rotate' || state.tool === 'transform';
+  const showScale = state.tool === 'scale' || state.tool === 'transform';
+
+  // 箭头：柱身在「移动」与「缩放」下都要画（缩放靠它连到小方块），锥头只有移动/变换显示；
+  // 锥头位置按工具切换，实现「变换工具下箭头悬空」。
+  const headAt = arrowHeadAt(state.tool);
+  for (const ax of ['X', 'Y', 'Z']) {
+    const a = gizmoArrows[ax];
+    a.group.visible = showMove || showScale;
+    a.shaft.visible = true;
+    a.head.visible = showMove;
+    a.head.position.y = headAt;
+  }
+  for (const h of Object.values(gizmoScaleHandles)) h.group.visible = showScale;
+  for (const p of Object.values(gizmoScalePlanes)) p.visible = showScale;
   for (const f of Object.values(gizmoFaces)) f.visible = showMove;
-  for (const ax of ['X', 'Y', 'Z']) gizmoArrows[ax].group.visible = showMove;
 
   if (rotDragging) {
     // 旋转拖拽：选中轴环整环显示并高亮；其他环与白环隐藏
@@ -268,6 +292,23 @@ export function updateGizmoFrame() {
     gizmoViewRing.visible = showRotate && viewDragging;
     // 视图环：拖拽中高亮用强调色，平时用前景色
     setMatColor(gizmoViewRing.material, viewDragging ? paletteNum('accent') : paletteNum('text'));
+  } else if (scaleDragging) {
+    // 缩放拖拽：环与视图环隐藏；被拖的轴方块（或面手柄）高亮，其余保持轴色。
+    // 柱身跟着一起高亮——它在这套 gizmo 里就是「中心 → 方块」的那根连线。
+    for (const ax of ['X', 'Y', 'Z']) for (const seg of gizmoRingSegs[ax]) seg.visible = false;
+    gizmoViewRing.visible = false;
+    for (const ax of ['X', 'Y', 'Z']) {
+      const a = gizmoArrows[ax];
+      setMatColor(a.shaft.material, m.axisKey === ax ? gizmoHl(AXIS_COLORS[ax]) : AXIS_COLORS[ax]);
+      setMatColor(a.head.material, AXIS_COLORS[ax]);
+    }
+    for (const [ax, h] of Object.entries(gizmoScaleHandles)) {
+      setMatColor(h.cube.material, m.axisKey === ax ? gizmoHl(AXIS_COLORS[ax]) : AXIS_COLORS[ax]);
+    }
+    for (const [name, p] of Object.entries(gizmoScalePlanes)) {
+      const col = GIZMO_SCALE_PLANE_DEFS[name].color;
+      setMatColor(p.material, m.face === name ? gizmoHl(col) : col);
+    }
   } else if (isGrab) {
     // 移动拖拽：选中箭头/面高亮；环与视图环隐藏
     for (const ax of ['X', 'Y', 'Z']) for (const seg of gizmoRingSegs[ax]) seg.visible = false;
@@ -303,9 +344,9 @@ export function updateGizmoFrame() {
     gizmoViewRing.visible = showRotate;
   }
 
-  // 操作轴提示线：拖拽移动/旋转的某个轴时，在 gizmo 中心画一条高亮轴线（与移动线同粗）
+  // 操作轴提示线：拖拽移动/旋转/缩放的某个轴时，在 gizmo 中心画一条高亮轴线（与移动线同粗）
   const hintAxis = m && m.axisKey;
-  if (hintAxis && (isGrab || rotDragging)) {
+  if (hintAxis && (isGrab || rotDragging || scaleDragging)) {
     gizmoAxisHint.visible = true;
     const baseDir = new THREE.Vector3().fromArray(AXIS_VECTORS[hintAxis]);
     // 旋转时提示线沿本地轴；移动时沿世界轴

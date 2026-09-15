@@ -8,7 +8,7 @@
 import { t, tf } from '../core/i18n.js';
 import { state } from '../core/constants.js';
 import { listObjectTypes, getObjectType } from '../core/object-registry.js';
-import { PRIMITIVES } from '../core/geometry-primitives.js';
+import { PRIMITIVES, QUICK_PRIMITIVES } from '../core/geometry-primitives.js';
 import {
   objectsInHierarchyOrder, objectDisplayName, getObject, createObject, serializeObjects,
   isInstance, instanceDefinition,
@@ -253,28 +253,146 @@ export function afterObjectChange() {
 }
 
 /**
- * 「添加」菜单：由注册表可创建类型生成，不写死任何类型名——
- * 以后加物体类型只改注册表，这里自动出现。
+ * 工具栏「+」按钮的菜单：**只列最常用的五种几何体**（长方体/锥体/柱体/经纬球/棱角球）。
+ *
+ * 为什么与 Shift+A 的完整菜单分开：工具栏那个按钮是「快速建一个常见几何体」，
+ * 一屏能读完才有意义；完整清单（含平面/环体/曲线/文本/点云/摄像机）在 Shift+A 里。
+ * 两个入口、两套清单是有意的（见 §13.1.3）。清单本身在 geometry-primitives.js（可单测）。
  */
 export function showAddObjectMenu(x, y) {
-  const types = listObjectTypes().filter(d => d.creatable);
-  const items = [];
-  for (const desc of types) {
-    if (desc.id === 'mesh') {
-      // 几何体按图元展开成子菜单项：选中后先建一个默认尺寸的物体，
-      // 再进入**交互式新建**（拖动定底面 → 拉高 → 确认，§7.3）；
-      // 不拖直接按 Esc 就留在默认尺寸上，不会出现「点了菜单什么都没发生」。
-      for (const prim of PRIMITIVES) {
-        items.push({
-          label: t('obj.primitive.' + prim),
-          action: () => startPrimitiveCreateUI(prim),
-        });
-      }
-      continue;
-    }
-    items.push({ label: t(desc.label), action: () => createObjectUI(desc.id) });
+  const items = QUICK_PRIMITIVES.map(prim => ({
+    label: t('obj.primitive.' + prim),
+    action: () => startPrimitiveCreateUI(prim),
+  }));
+  showContextMenu(x, y, items);
+}
+
+/**
+ * Shift+A 的「添加」菜单：Blender 的完整添加清单。所有「能新增的东西」都在这里，
+ * 包括摄像机与文字——它们以前是两种视口工具，现在与 Blender 一致地归到添加菜单。
+ *
+ * 图元按 Blender 的做法收进「网格 ▸」子菜单（否则八项会把菜单撑成一整屏）。
+ */
+export function showAddMenu(x, y) {
+  const meshItems = PRIMITIVES.map(prim => ({
+    label: t('obj.primitive.' + prim),
+    action: () => startPrimitiveCreateUI(prim),
+  }));
+  const items = [
+    { label: t('add.mesh'), submenu: meshItems },
+    null,
+    { label: t('add.text'), action: () => addTextAtViewCenterUI() },
+    { label: t('add.points'), action: () => createObjectUI('points') },
+    { label: t('add.camera'), action: () => addCameraAtViewCenterUI() },
+  ];
+  showContextMenu(x, y, items);
+}
+
+/**
+ * 视口右键菜单（§13.2：右键不再是平移，而是上下文菜单）。
+ * 有选中物体时给出一整套物体操作，空选时只给「添加 / 全选」——
+ * 菜单项跟着「现在能对什么做事」变，而不是把所有项都列出来再置灰一半。
+ */
+export function showViewportContextMenu(x, y) {
+  if (getEditTargetId() != null) {
+    showContextMenu(x, y, editModeContextItems());
+    return;
+  }
+  const items = [
+    { label: t('menu.addEllipsis'), action: () => showAddMenu(x, y) },
+    null,
+    { label: t('menu.selectAll'), action: () => import('../interaction/interaction.js').then(m => m.selectAll()).catch(() => {}) },
+  ];
+  const id = state.selectedObject;
+  const obj = id ? getObject(id) : null;
+  if (obj) {
+    items.push(
+      null,
+      { label: t('ctx.duplicate'), action: () => duplicateObjectUI(id) },
+      { label: t('obj.array'), submenu: arraySubmenu(x, y, id) },
+      { label: t('ctx.parent'), submenu: parentSubmenu(id) },
+      {
+        label: t('ctx.instance'),
+        submenu: isInstance(obj)
+          ? [{ label: t('obj.unlinkInstance'), action: () => unlinkInstanceUI(id) }]
+          : [{ label: t('obj.makeInstance'), action: () => createInstanceUI(id) }],
+      },
+      null,
+      { label: t('common.rename'), action: () => startRenameObject(id) },
+      { label: t('ctx.resetTransform'), action: () => resetObjectTransformUI(id) },
+      null,
+      { label: t('common.delete'), danger: true, action: () => deleteObjectUI(id, null) },
+    );
   }
   showContextMenu(x, y, items);
+}
+
+// 编辑模式下的右键菜单：目前只有「选择」一类操作。挤出/内插/倒角/环切/切割这些
+// **算子**要等可编辑网格（Phase 3 的网格编辑）落地后才有意义，见 docs 的 §7.1.3。
+function editModeContextItems() {
+  const target = getEditTargetId() != null ? getObject(getEditTargetId()) : null;
+  const pinned = target && target.pins && target.pins.idx ? target.pins.idx.length : 0;
+  return [
+    { label: t('menu.selectAll'), action: () => import('../interaction/interaction.js').then(m => m.editSelectAll()).catch(() => {}) },
+    { label: t('ctx.selectNone'), action: () => import('../core/modes.js').then(m => m.clearPointSelection()).catch(() => {}) },
+    null,
+    {
+      label: tf('obj.pinsCount', pinned),
+      disabled: pinned === 0,
+      action: () => {
+        if (!target) return;
+        applyCommand(cmdSetObjectField(target.id, { pins: null }, { name: 'pins.clear', coalesce: false }));
+        invalidateObject(target.id);
+        invalidateObjectPreview();
+        rebuildPoints();
+      },
+    },
+  ];
+}
+
+function arraySubmenu(x, y, id) {
+  const axes = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] };
+  const items = [];
+  for (const [name, dir] of Object.entries(axes)) {
+    for (const n of [3, 5, 10]) {
+      items.push({
+        label: tf('obj.arrayItem', name, n),
+        action: () => duplicateObjectUI(id, { count: n, offset: dir.map(v => v * 2) }),
+      });
+    }
+  }
+  return items;
+}
+
+function parentSubmenu(id) {
+  const obj = getObject(id);
+  if (!obj) return [];
+  const items = [{ label: t('objectTree.parentNone'), action: () => setParentUI(id, null) }];
+  for (const cand of parentCandidates(obj)) {
+    items.push({ label: objectDisplayName(cand, (k, n) => tf(k, n)), action: () => setParentUI(id, cand.id) });
+  }
+  return items;
+}
+
+/** 重置物体变换（位置/旋转/缩放回默认）。可撤销。 */
+export function resetObjectTransformUI(id) {
+  const obj = getObject(id);
+  if (!obj || !obj.transform) return;
+  applyCommand(cmdSetTransform(id, {
+    pos: [0, 0, 0], rot: [0, 0, 0], scl: [1, 1, 1],
+  }, { name: 'obj.resetTransform', coalesce: false }));
+  invalidateObject(id);
+  afterObjectChange();
+}
+
+// 摄像机与文字的落点在 interaction.js（那里才有视图平面与相机状态）。
+// 动态 import 打断「object-actions ↔ interaction」的循环（interaction 静态引了本模块）。
+function addCameraAtViewCenterUI() {
+  void import('../interaction/interaction.js').then(m => m.addCameraAtViewCenter()).catch(() => {});
+}
+
+function addTextAtViewCenterUI() {
+  void import('../interaction/interaction.js').then(m => m.addTextAtViewCenter()).catch(() => {});
 }
 
 /**

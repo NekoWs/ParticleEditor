@@ -24,6 +24,16 @@
 .cm-item.danger:hover { background: var(--danger-soft); color: var(--danger); }
 .cm-item:disabled { opacity: 0.5; cursor: not-allowed; }
 .cm-sep { height: 1px; margin: var(--sp-2) 0; background: var(--border-soft); }
+/* 分组小标题（「网格」「实例」这类）：不可点，比条目弱一档 */
+.cm-head {
+  padding: var(--sp-2) var(--sp-5) var(--sp-1);
+  color: var(--muted); font-size: var(--fs-2xs); font-weight: var(--fw-strong);
+}
+/* 带子菜单的条目：右端一个 › 提示，Blender 的子菜单入口也是这个形状 */
+.cm-item.has-sub { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); }
+.cm-item.has-sub::after { content: '›'; color: var(--muted); font-size: var(--fs-lg); line-height: 1; }
+.cm-item.has-sub.open { background: var(--accent-selected); }
+.cm-sub { min-width: 150px; }
 
 /* ---- 时间轴：左侧标签轨 + 右侧 lane 画布 ---- */
 /* 左轨固定宽度（JS 写入 --tl-tree-w），右侧画布吃满剩余宽度 */

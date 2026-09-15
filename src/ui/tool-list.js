@@ -22,6 +22,16 @@ import { t } from '../core/i18n.js';
 
 // 工具注册表：id → { labelKey, icon, onPick? }
 // 图标与 index.html 里原来那排按钮同源（同一个 SVG 串），所以删掉平铺按钮不会丢图标。
+//
+// ## 为什么是这五项（对齐 Blender 的视口工具，§13.1.3）
+//
+// `select`（框选）/`move`/`rotate`/`scale`/`transform` 是**同一层的五种视口工具**：
+// 前四个各自只显示一件控制器，`transform` 是三件一起显示（Blender 里把 Move/Rotate/Scale
+// 三个 gizmo 同时打开的形态）。左键点选在五个工具下都有效——Blender 也是这样，
+// 工具体现的是「拖空白处/gizmo 时发生什么」，不是「能不能选中」。
+//
+// 「新建摄像机」「放置文字」**不是工具**：它们属于「添加物体」（Shift+A），
+// 与 Blender 一致。所以这里不再有 camera/text 两项。
 const TOOLS = [
   {
     id: 'select',
@@ -39,14 +49,16 @@ const TOOLS = [
     icon: '<path d="M14.5 9a5.5 5.5 0 1 1-1.7-3.9"/><path d="M13.6 1.6v3.6H10"/>',
   },
   {
-    id: 'camera',
-    labelKey: 'tool.camera',
-    icon: '<path d="M2.5 5.75h3l1-1.25h5l1 1.25h3a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-6.5a1 1 0 0 1 1-1z"/><circle cx="9" cy="9.6" r="2.5"/>',
+    // 缩放：中心的方块 + 两对外扩箭头（与「拖动小方块沿轴缩放」同一形状）
+    id: 'scale',
+    labelKey: 'tool.scale',
+    icon: '<rect x="6.4" y="6.4" width="5.2" height="5.2" rx="1"/><path d="M14.5 3.5v3M14.5 3.5h-3M14.5 3.5l-3.9 3.9M3.5 14.5v-3M3.5 14.5h3M3.5 14.5l3.9-3.9"/>',
   },
   {
-    id: 'text',
-    labelKey: 'tool.text',
-    icon: '<path d="M3.5 4.5h11M9 4.5v9.5M6.75 14h4.5"/>',
+    // 变换：十字箭头 + 中心方块（三件控制器合一的简写）
+    id: 'transform',
+    labelKey: 'tool.transform',
+    icon: '<path d="M9 2.5v13M2.5 9h13"/><rect x="6.4" y="6.4" width="5.2" height="5.2" rx="1"/>',
   },
 ];
 

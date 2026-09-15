@@ -11,6 +11,11 @@ import { mulberry32 } from './fastmath.js';
 
 export const PRIMITIVES = ['box', 'plane', 'uvSphere', 'icoSphere', 'cylinder', 'cone', 'torus', 'curve'];
 
+// 工具栏「+」按钮的快速清单（§13.1.3）：只列最常用的五种几何体。
+// 完整清单（含平面/环体/曲线 + 文本/点云/摄像机）在 Shift+A 的「添加」菜单里。
+// 放这里而不是 UI 里，是为了让它可被单测（UI 模块顶层会碰 DOM，node 下 import 不了）。
+export const QUICK_PRIMITIVES = ['box', 'cone', 'cylinder', 'uvSphere', 'icoSphere'];
+
 // 参数定义：与 object-registry 的 defaultParams 对接。
 // 每个字段 { def, min, max, step, int } —— 面板按它生成控件，校验按它钳制。
 export const PRIMITIVE_PARAMS = {

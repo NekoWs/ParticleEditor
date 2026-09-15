@@ -27,13 +27,19 @@ export var LANGS = {
     'theme.dark': '暗色', 'theme.light': '亮色',
     'menu.openEllipsis': '打开…', 'menu.saveAs': '另存为…', 'menu.exportAnim': '导出动画…', 'menu.clear': '清空',
     'menu.selectAll': '全选', 'menu.deleteSelected': '删除选中', 'menu.group': '建立组',
+    'menu.addEllipsis': '添加物体…',
+    // —— 添加菜单（Shift+A）与视口右键菜单 ——
+    'add.mesh': '网格', 'add.text': '文本', 'add.points': '点云', 'add.camera': '摄像机',
+    'ctx.duplicate': '复制物体', 'ctx.parent': '设置父级', 'ctx.instance': '实例',
+    'ctx.resetTransform': '重置变换', 'ctx.selectNone': '全不选',
     // —— 面板 / 选项卡 ——
     
     
     'tab.props': '属性', 'tab.fx': '函数对象', 'tab.texture': '贴图 / UV', 'tab.import': '导入',
     'tab.texEditor': '贴图编辑器', 'tab.uv': 'UV', 'tab.timeline': '时间轴', 'tab.tree': '工程结构树',
     // —— 场景工具栏 ——
-    'tool.select': '选择（框选）', 'tool.move': '移动', 'tool.rotate': '旋转',
+    'tool.select': '框选', 'tool.move': '移动', 'tool.rotate': '旋转',
+    'tool.scale': '缩放', 'tool.transform': '变换',
     'tool.switch': '工具',
     
     
@@ -363,9 +369,11 @@ export var LANGS = {
     'obj.emitterPreviewNote': '上面的点数与视口预览都来自发射器铺出来的点（跑的就是导出的那段程序，'
       + '所以与游戏内一致）。预览跟着时间轴播放头走：拖时间轴就能看到效果演进。',
     'obj.param.primitive': '图元',
-    'obj.primitive.box': '立方体', 'obj.primitive.plane': '平面', 'obj.primitive.uvSphere': '球体',
-    'obj.primitive.icoSphere': '多面体球', 'obj.primitive.cylinder': '圆柱', 'obj.primitive.cone': '圆锥',
-    'obj.primitive.torus': '圆环', 'obj.primitive.curve': '曲线',
+    // 图元名对齐 Blender 的中文用词（长方体/经纬球/棱角球…）：用户看到的菜单、面板
+    // 下拉、图节点参数都读这几个键，改名只需改这一处。
+    'obj.primitive.box': '长方体', 'obj.primitive.plane': '平面', 'obj.primitive.uvSphere': '经纬球',
+    'obj.primitive.icoSphere': '棱角球', 'obj.primitive.cylinder': '柱体', 'obj.primitive.cone': '锥体',
+    'obj.primitive.torus': '环体', 'obj.primitive.curve': '曲线',
     'obj.param.width': '宽', 'obj.param.height': '高', 'obj.param.depth': '深',
     'obj.param.radius': '半径', 'obj.param.tube': '管径', 'obj.param.segU': '径向段数',
     'obj.param.segV': '纵向段数', 'obj.param.segX': 'X 段数', 'obj.param.segY': 'Y 段数',
@@ -475,7 +483,6 @@ export var LANGS = {
     'prop.brush': '笔刷',
     'prop.brushRadius': '半径',
     'prop.brushStrength': '力度',
-    'tool.text': '文字（点按放置）',
     'tool.addObject': '添加物体',
     'textObj.createTitle': '新建文字', 'textObj.renameTitle': '重命名文字对象',
     'textObj.defaultText': '请输入文本', 'textObj.genFailed': '文字生成失败：文本过大或无可见像素',
@@ -507,7 +514,6 @@ export var LANGS = {
     'audioObj.deleteTitle': '删除音频资产', 'audioObj.deleteMsg': '删除「{0}」吗？引用它的脚本将报错。',
     'audioObj.rowInfo': '{0}s · {1} BPM',
     // —— 摄像机 ——
-    'tool.camera': '新建摄像机（点按放置）',
     'cam.default': '默认',
     // —— 贴图提示 ——
     'alert.uploadFailed': '上传失败', 'alert.texTooBig': '贴图超过 5MB 上限', 'alert.pngOnly': '仅支持 PNG 格式',
@@ -784,13 +790,19 @@ export var LANGS = {
     'theme.dark': 'Dark', 'theme.light': 'Light',
     'menu.openEllipsis': 'Open…', 'menu.saveAs': 'Save As…', 'menu.exportAnim': 'Export Animation…', 'menu.clear': 'Clear',
     'menu.selectAll': 'Select All', 'menu.deleteSelected': 'Delete Selected', 'menu.group': 'Group',
+    'menu.addEllipsis': 'Add Object…',
+    // —— 添加菜单（Shift+A）与视口右键菜单 ——
+    'add.mesh': 'Mesh', 'add.text': 'Text', 'add.points': 'Point Cloud', 'add.camera': 'Camera',
+    'ctx.duplicate': 'Duplicate Object', 'ctx.parent': 'Set Parent', 'ctx.instance': 'Instance',
+    'ctx.resetTransform': 'Reset Transform', 'ctx.selectNone': 'Deselect All',
     // —— 面板 / 选项卡 ——
     
     
     'tab.props': 'Properties', 'tab.fx': 'Function Object', 'tab.texture': 'Texture / UV', 'tab.import': 'Import',
     'tab.texEditor': 'Texture Editor', 'tab.uv': 'UV', 'tab.timeline': 'Timeline', 'tab.tree': 'Project Tree',
     // —— 场景工具栏 ——
-    'tool.select': 'Select (Box)', 'tool.move': 'Move', 'tool.rotate': 'Rotate',
+    'tool.select': 'Box Select', 'tool.move': 'Move', 'tool.rotate': 'Rotate',
+    'tool.scale': 'Scale', 'tool.transform': 'Transform',
     'tool.switch': 'Tool',
     
     
@@ -1087,8 +1099,8 @@ export var LANGS = {
     'obj.meshAsset.failed': 'Import failed',
     'obj.sec.shape': 'Shape', 'obj.sec.sampling': 'Sampling', 'obj.sec.transform': 'Transform',
     'obj.param.primitive': 'Primitive',
-    'obj.primitive.box': 'Cube', 'obj.primitive.plane': 'Plane', 'obj.primitive.uvSphere': 'Sphere',
-    'obj.primitive.icoSphere': 'Icosphere', 'obj.primitive.cylinder': 'Cylinder', 'obj.primitive.cone': 'Cone',
+    'obj.primitive.box': 'Cuboid', 'obj.primitive.plane': 'Plane', 'obj.primitive.uvSphere': 'UV Sphere',
+    'obj.primitive.icoSphere': 'Ico Sphere', 'obj.primitive.cylinder': 'Cylinder', 'obj.primitive.cone': 'Cone',
     'obj.primitive.torus': 'Torus', 'obj.primitive.curve': 'Curve',
     'obj.param.width': 'Width', 'obj.param.height': 'Height', 'obj.param.depth': 'Depth',
     'obj.param.radius': 'Radius', 'obj.param.tube': 'Tube', 'obj.param.segU': 'Radial segments',
@@ -1233,7 +1245,6 @@ export var LANGS = {
     'prop.brush': 'Brush',
     'prop.brushRadius': 'Radius',
     'prop.brushStrength': 'Strength',
-    'tool.text': 'Text (click to place)',
     'tool.addObject': 'Add object',
     'textObj.createTitle': 'New Text', 'textObj.renameTitle': 'Rename Text Object',
     'textObj.defaultText': 'Enter text', 'textObj.genFailed': 'Text generation failed: too large or no visible pixels',
@@ -1265,7 +1276,6 @@ export var LANGS = {
     'audioObj.deleteTitle': 'Delete Audio Asset', 'audioObj.deleteMsg': 'Delete "{0}"? Scripts referencing it will fail.',
     'audioObj.rowInfo': '{0}s · {1} BPM',
     // —— 摄像机 ——
-    'tool.camera': 'New camera (click to place)',
     'cam.default': 'Default',
     // —— 贴图提示 ——
     'alert.uploadFailed': 'Upload Failed', 'alert.texTooBig': 'Texture exceeds the 5MB limit', 'alert.pngOnly': 'Only PNG format is supported',

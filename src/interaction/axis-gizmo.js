@@ -42,8 +42,8 @@ export const AXIS_DEFS = [
 export let gizmoHovering = false;   // 鼠标是否悬停在 gizmo 上（决定白圆）
 export let snappedAxis = null;       // 当前吸附的轴球 key（'+X'/'-X'/...）
 export let navDrag = null;           // gizmo 拖拽 { x, y, moved }
-export let midDrag = null;           // 中键拖拽 { x, y }
-export let rightPanDrag = null;      // 右键拖拽平移 { x, y }
+export let midDrag = null;           // 中键拖拽 = 视角旋转 { x, y }
+export let shiftPanDrag = null;      // Shift+中键拖拽 = 视角平移 { x, y }
 export let lastAxis = null;          // 上次点击 { axis:'X'|'Y'|'Z', sign:+1|-1 }
 export let navOriented = false;      // 切到轴视图后为 true，转动视角时恢复轴遮挡并置 false
 
@@ -269,22 +269,17 @@ gizmoCanvas.addEventListener('pointerup', (ev) => {
   gizmoCanvas.style.cursor = inside ? 'pointer' : 'default';
 });
 
-// 中键自由旋转（与 gizmo 共用 turntable，方向一致）；右键平移（相机与 target 同步平移）。
-// 摄像机视角（activeCamera）下禁用中键旋转/右键平移：视角由关键帧驱动，不在此手动改姿态。
+// 中键自由旋转（与 gizmo 共用 turntable，方向一致）；**Shift+中键平移视线**。
+// 右键让给上下文菜单（§13.2 的键位表：Blender 的右键是菜单，平移在 Shift+中键），
+// 所以这里不再有右键拖动平移——早先那条路径与「右键弹菜单」抢同一个按键。
+// 摄像机视角（activeCamera）下禁用中键旋转/平移：视角由关键帧驱动，不在此手动改姿态。
 renderer.domElement.addEventListener('pointerdown', (ev) => {
   if (state.activeCamera && state.activeCamera !== DEFAULT_CAMERA_ID) return;
   if (ev.button === 1) {
     if (camTransition) setCamTransition(null);
     if (navOriented) { setWorldAxesOccluded(true); navOriented = false; }
-    midDrag = { x: ev.clientX, y: ev.clientY };
-    renderer.domElement.setPointerCapture(ev.pointerId);
-    return;
-  }
-  if (ev.button === 2) {
-    // 绘制拖动中的右键在 interaction.js 先被拦截（stopImmediatePropagation），不会走到这里
-    if (camTransition) setCamTransition(null);
-    if (navOriented) { setWorldAxesOccluded(true); navOriented = false; }
-    rightPanDrag = { x: ev.clientX, y: ev.clientY };
+    if (ev.shiftKey) shiftPanDrag = { x: ev.clientX, y: ev.clientY };
+    else midDrag = { x: ev.clientX, y: ev.clientY };
     renderer.domElement.setPointerCapture(ev.pointerId);
   }
 });
@@ -296,19 +291,18 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     turntableRotate(dx, dy);
     return;
   }
-  if (rightPanDrag) {
-    const dx = ev.clientX - rightPanDrag.x, dy = ev.clientY - rightPanDrag.y;
-    rightPanDrag.x = ev.clientX; rightPanDrag.y = ev.clientY;
+  if (shiftPanDrag) {
+    const dx = ev.clientX - shiftPanDrag.x, dy = ev.clientY - shiftPanDrag.y;
+    shiftPanDrag.x = ev.clientX; shiftPanDrag.y = ev.clientY;
     panCamera(dx, dy);
   }
 });
 
 renderer.domElement.addEventListener('pointerup', (ev) => {
-  if (midDrag && ev.button === 1) midDrag = null;
-  if (rightPanDrag && ev.button === 2) rightPanDrag = null;
+  if (ev.button === 1) { midDrag = null; shiftPanDrag = null; }
 });
 
-renderer.domElement.addEventListener('pointercancel', () => { midDrag = null; rightPanDrag = null; });
+renderer.domElement.addEventListener('pointercancel', () => { midDrag = null; shiftPanDrag = null; });
 
 // 触屏 OrbitControls 开始旋转/缩放时，若仍处于轴视图则恢复轴遮挡，
 // 否则穿透显示的世界轴随手指旋转会出现错位。

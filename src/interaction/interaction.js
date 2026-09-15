@@ -6,9 +6,10 @@ import { t } from '../core/i18n.js';
 import { hasTouch, addLongPress } from '../core/device.js';
 import { state, getParticle, getFunction, getCamera, isDerivedParticle, RAD2DEG, DEG2RAD, nextGroupName, DEFAULT_CAMERA_ID } from '../core/constants.js';
 import { shiftHeld } from './input-state.js';
-import { camera, renderer, controls, raycaster, pointer, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, AXIS_RING_COLORS, GIZMO_FACE_DEFS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, resetWorldAxisState, focalLengthPx, setMatColor } from '../scene/scene.js';
+import { camera, renderer, controls, raycaster, pointer, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoScaleHandles, gizmoScalePlanes, GIZMO_SCALE_PLANE_DEFS, AXIS_RING_COLORS, GIZMO_FACE_DEFS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, resetWorldAxisState, focalLengthPx, setMatColor } from '../scene/scene.js';
 import { currentVisual, componentValueAt, rebuildPoints, setPreview, clearPreview, rotVectorAt, spinVectorAt, orbitCenterAt, trackValueAt, findTrackByPr, groupScaleAt, spinMatrix, mat3VecArray, applyLocalSpinRotation, applyLocalSpinRotationVec, applyLocalOrbitRotation, applyLocalOrbitRotationVec, eulerNearPrevDeg, ownerSpinSpace, ownerRotSpace } from '../core/animation.js';
 import { screenToNdc, planePointAt, worldToUV, viewToWorld, snapValue, pickParticleAt, particleAt, projectToScreen, distToSegment, selectionCentroid, updateGizmo, updateGizmoFrame, pickPointInCloud } from './gizmo.js';
+import { ARROW_HIT_LEN, AXIS_HIT_PX, RING_HIT_PX, RING_RADIUS, VIEW_RING_RADIUS, SCALE_PLANE_AXES } from '../core/gizmo-layout.js';
 import { ownerCurrentCentroid, deleteGroup, createGroup } from '../ui/tree.js';
 import { refreshFunctionPanel } from '../ui/panels.js';
 import { refreshTimelineTree, syncSelectionClasses } from '../ui/timeline-tree.js';
@@ -41,6 +42,11 @@ export let modal = null;
 export let boxSel = null;
 export const lastMouse = { x: 0, y: 0 };
 
+// 视口工具（§13.1.3）：与 ui/tool-list.js 的注册表一一对应。放在这里是因为交互分派
+// 要按工具决定「拖 gizmo 的哪一件、拖空白处是否框选」——用一个常量而不是散落的
+// `state.tool === 'x' || state.tool === 'y'`，新增工具时不会漏掉某一处分支。
+export const VIEW_TOOLS = ['select', 'move', 'rotate', 'scale', 'transform'];
+
 // 锁定到某摄像机时视角由关键帧驱动，编辑类交互与工具一律禁用。
 export function cameraViewLocked() {
   return !!state.activeCamera && state.activeCamera !== DEFAULT_CAMERA_ID;
@@ -64,7 +70,7 @@ function touchGizmoHit(ev) {
     if (derived) return false;
     const viewDist = viewRingDistance(ev.clientX, ev.clientY);
     const ring = ringHitInfo(ev.clientX, ev.clientY);
-    return (viewDist < 15 && (!ring || viewDist <= ring.dist)) || !!(ring && ring.dist < 15);
+    return (viewDist < RING_HIT_PX && (!ring || viewDist <= ring.dist)) || !!(ring && ring.dist < RING_HIT_PX);
   }
   return false;
 }
@@ -286,18 +292,33 @@ export function enterGrab(clientX, clientY, axis, face) {
   controls.enabled = false;
 }
 
-export function enterScale(clientX) {
+/**
+ * 进入粒子/组/函数对象的缩放模态。
+ * `axisKey`/`faceKey`/`opts` 与 `enterObjectScale` 同义（见那里的注释）：
+ * 从 gizmo 手柄发起时按探测方向算倍数，键盘 `S` 时沿用横向位移。
+ */
+export function enterScale(clientX, clientY, axisKey, faceKey, opts = {}) {
+  const centroid = [gizmoGroup.position.x, gizmoGroup.position.y, gizmoGroup.position.z];
+  const handle = !!opts.handle;
+  const axes = faceKey ? (GIZMO_SCALE_PLANE_AXES[faceKey] || []) : (axisKey ? [axisKey] : []);
+  const probe = (handle && axes.length) ? scaleProbe(centroid, axes, gizmoGroup.scale.x || 1) : null;
+  let startProbe = 0;
+  if (probe) {
+    startProbe = probeValue(probe, clientX, clientY);
+    if (Math.abs(startProbe) < MIN_SCALE_PROBE_PX) startProbe = (startProbe < 0 ? -1 : 1) * MIN_SCALE_PROBE_PX;
+  }
+  const common = { axisKey: axisKey || null, face: faceKey || null, axes, handle, probe, startProbe };
   const fx = getFunction(state.selectedFunction);
   if (fx) {
     pushUndo();
-    modal = { type: 'fx-scale', fxId: fx.id, startScale: fxScaleValueAt(fx.id, Math.round(state.time)), startClient: { x: clientX } };
+    modal = { type: 'fx-scale', fxId: fx.id, startScale: fxScaleValueAt(fx.id, Math.round(state.time)), startClient: { x: clientX, y: clientY }, ...common };
     controls.enabled = false;
     return;
   }
-  const gname = beginSelectionTransform(() => enterScale(clientX));
+  const gname = beginSelectionTransform(() => enterScale(clientX, clientY, axisKey, faceKey, opts));
   if (gname === undefined) return;
   const origins = snapshotSelection(p => currentVisual(p).scale);
-  modal = { type: 'scale', groupName: gname, origins, startScale: groupScaleAt(gname, Math.round(state.time)), startClient: { x: clientX } };
+  modal = { type: 'scale', groupName: gname, origins, startScale: groupScaleAt(gname, Math.round(state.time)), startClient: { x: clientX, y: clientY }, ...common };
   controls.enabled = false;
 }
 
@@ -701,7 +722,11 @@ export function enterPointRotate(clientX, clientY, axisKey) {
   return true;
 }
 
-export function enterPointScale(clientX) {
+/**
+ * 进入控制点缩放模态。`axisKey`/`faceKey`/`opts` 与 `enterObjectScale` 同义。
+ * 轴约束作用在**世界**空间（gizmo 的轴是世界轴），写回时再变换到局部（见 updatePointScale）。
+ */
+export function enterPointScale(clientX, clientY, axisKey, faceKey, opts = {}) {
   const ctx = pointEditContext();
   if (!ctx) return false;
   pushUndo();
@@ -713,9 +738,18 @@ export function enterPointScale(clientX) {
     cw[2] += worldPts.positions[i * 3 + 2];
   }
   cw = cw.map(v => v / ctx.idx.length);
+  const handle = !!opts.handle;
+  const axes = faceKey ? (GIZMO_SCALE_PLANE_AXES[faceKey] || []) : (axisKey ? [axisKey] : []);
+  const probe = (handle && axes.length) ? scaleProbe(cw, axes, gizmoGroup.scale.x || 1) : null;
+  let startProbe = 0;
+  if (probe) {
+    startProbe = probeValue(probe, clientX, clientY);
+    if (Math.abs(startProbe) < MIN_SCALE_PROBE_PX) startProbe = (startProbe < 0 ? -1 : 1) * MIN_SCALE_PROBE_PX;
+  }
   modal = {
     type: 'pt-scale', objId: ctx.obj.id, startPins: ctx.obj.pins, idx: ctx.idx, pts: ctx.pts,
-    centroidLocal: ctx.centroid, centroid: cw, factor: 1, startClient: { x: clientX },
+    centroidLocal: ctx.centroid, centroid: cw, factor: 1, startClient: { x: clientX, y: clientY },
+    axisKey: axisKey || null, face: faceKey || null, axes, handle, probe, startProbe,
   };
   controls.enabled = false;
   afterModalStart();
@@ -774,7 +808,7 @@ export function updatePointRotate(clientX, clientY) {
   }));
 }
 
-export function updatePointScale(clientX) {
+export function updatePointScale(clientX, clientY) {
   const m = modal;
   if (!m || m.type !== 'pt-scale') return;
   const obj = getObject(m.objId);
@@ -782,6 +816,11 @@ export function updatePointScale(clientX) {
   let factor;
   if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
     factor = Number(m.__typed);
+  } else if (m.handle && m.probe) {
+    factor = probeValue(m.probe, clientX, clientY) / m.startProbe;
+    if (!Number.isFinite(factor) || factor <= 0) factor = 0.01;
+    factor = Math.max(0.01, factor);
+    factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
   } else {
     factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
     factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
@@ -789,6 +828,23 @@ export function updatePointScale(clientX) {
   m.factor = factor;
   pushModalHud('scale', factor, m);
   const c = m.centroidLocal;
+  if (m.axes && m.axes.length) {
+    // 轴约束：缩放做在**世界**空间（gizmo 的轴是世界轴），钉子表存局部坐标，所以
+    // 局部点 → 世界 → 按轴缩放 → 局部。直接在局部空间按轴缩放的话，
+    // 物体转过之后「沿 X 缩」会缩到物体的斜向上去。
+    const M = objectWorldMatrix(obj);
+    const Inv = M.clone().invert();
+    const k = scaleAxesFrom(m, factor);
+    const cW = new THREE.Vector3(m.centroid[0], m.centroid[1], m.centroid[2]);
+    writePointPins(obj, m.idx.map((i, j) => {
+      const w = new THREE.Vector3(m.pts[j][0], m.pts[j][1], m.pts[j][2]).applyMatrix4(M);
+      const d = w.sub(cW);
+      const scaled = new THREE.Vector3(cW.x + d.x * k[0], cW.y + d.y * k[1], cW.z + d.z * k[2]);
+      const loc = scaled.applyMatrix4(Inv);
+      return [i, [loc.x, loc.y, loc.z]];
+    }));
+    return;
+  }
   writePointPins(obj, m.idx.map((i, j) => [i, [
     c[0] + (m.pts[j][0] - c[0]) * factor,
     c[1] + (m.pts[j][1] - c[1]) * factor,
@@ -1003,14 +1059,72 @@ export function enterObjectRotate(clientX, clientY, axisKey) {
   return true;
 }
 
-export function enterObjectScale(clientX) {
+// 面手柄 → 它同时缩放的那两个轴（与 Blender 的缩放面手柄一致；表在 gizmo-layout.js）
+export const GIZMO_SCALE_PLANE_AXES = SCALE_PLANE_AXES;
+// 探测方向的最短长度：光标几乎压在枢轴上时 s0→0，倍数会炸成天文数字
+const MIN_SCALE_PROBE_PX = 14;
+
+/**
+ * 缩放拖拽的「探测方向」：枢轴在屏幕上的位置 + 沿轴（或轴对的对角）方向的单位向量。
+ * 拖动时把光标位置投影到这个方向上，倍数 = 当前投影 / 按下时投影。
+ *
+ * 为什么不用「鼠标横向位移 × 0.01」：那样缩小只能靠往回拖，与「拖动的是哪根轴」无关；
+ * Blender 的手感是**光标沿该轴离枢轴多远，物体就放大多少倍**——往外拖变大、往内拖变小，
+ * 与从哪个方向靠近枢轴无关。轴手柄/面手柄都走同一套，只是方向向量不同。
+ */
+function scaleProbe(centroid, axes, gizmoScale) {
+  const o = projectToScreen(centroid[0], centroid[1], centroid[2]);
+  let dx = 0, dy = 0, dz = 0;
+  if (axes.length === 0) return { ox: o.x, oy: o.y, ux: 0, uy: 0, radial: true };
+  for (const ax of axes) {
+    const v = AXIS_VECTORS[ax];
+    dx += v[0] * 0.6 * gizmoScale; dy += v[1] * 0.6 * gizmoScale; dz += v[2] * 0.6 * gizmoScale;
+  }
+  const tip = projectToScreen(centroid[0] + dx, centroid[1] + dy, centroid[2] + dz);
+  let ux = tip.x - o.x, uy = tip.y - o.y;
+  const len = Math.hypot(ux, uy);
+  if (len < 1e-6) return { ox: o.x, oy: o.y, ux: 0, uy: 0, radial: false, flat: true };
+  return { ox: o.x, oy: o.y, ux: ux / len, uy: uy / len, radial: false };
+}
+
+/** 光标在探测方向上的带符号像素投影（radial 探测时退化为到枢轴的距离） */
+function probeValue(probe, clientX, clientY) {
+  if (!probe) return 0;
+  const rect = renderer.domElement.getBoundingClientRect();
+  const px = clientX - rect.left, py = clientY - rect.top;
+  if (probe.radial) return Math.hypot(px - probe.ox, py - probe.oy);
+  return (px - probe.ox) * probe.ux + (py - probe.oy) * probe.uy;
+}
+
+/**
+ * 进入物体缩放模态。
+ * @param {number} clientX
+ * @param {number} clientY
+ * @param {string|null} axisKey 轴手柄拖拽时的轴
+ * @param {string|null} faceKey 面手柄拖拽时的面（同时缩该面内的两个轴）
+ * @param {{handle?:boolean}} [opts] `handle` = 从 gizmo 手柄发起（按探测方向算倍数）；
+ *        不带则为键盘 `S`（沿用「鼠标横向位移 × 0.01」，与模态 HUD 的既有手感一致）。
+ */
+export function enterObjectScale(clientX, clientY, axisKey, faceKey, opts = {}) {
   const obj = objectTransformTarget();
   if (!obj) return false;
   pushUndo();
+  // 枢轴取 gizmo 实际所在位置（与用户看到的把手一致），不是物体原点
+  const centroid = [gizmoGroup.position.x, gizmoGroup.position.y, gizmoGroup.position.z];
+  const handle = !!opts.handle;
+  const axes = faceKey ? (GIZMO_SCALE_PLANE_AXES[faceKey] || []) : (axisKey ? [axisKey] : []);
+  const probe = (handle && axes.length) ? scaleProbe(centroid, axes, gizmoGroup.scale.x || 1) : null;
   modal = {
-    type: 'obj-scale', objId: obj.id, centroid: obj.transform.pos.slice(),
-    startScl: obj.transform.scl.slice(), startClient: { x: clientX },
+    type: 'obj-scale', objId: obj.id, centroid,
+    startScl: obj.transform.scl.slice(), startClient: { x: clientX, y: clientY },
+    axisKey: axisKey || null, face: faceKey || null, axes, handle, probe,
   };
+  if (probe) {
+    let s0 = probeValue(probe, clientX, clientY);
+    // 按下点太靠近枢轴：用一个最小基准，避免第一帧倍数爆炸
+    if (Math.abs(s0) < MIN_SCALE_PROBE_PX) s0 = (s0 < 0 ? -1 : 1) * MIN_SCALE_PROBE_PX;
+    modal.startProbe = s0;
+  }
   controls.enabled = false;
   afterModalStart();
   return true;
@@ -1058,21 +1172,28 @@ export function updateObjectRotate(clientX, clientY) {
   writeObjectTransform(m.objId, { rot: applyWorldRotation(m.startRot, m.axis, spec.value * DEG2RAD) });
 }
 
-export function updateObjectScale(clientX) {
+export function updateObjectScale(clientX, clientY) {
   const m = modal;
   if (!m || m.type !== 'obj-scale') return;
   if (!getObject(m.objId)) return;
   let factor;
   if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
     factor = Number(m.__typed);
+  } else if (m.handle && m.probe) {
+    // gizmo 手柄拖拽：倍数 = 光标在探测方向上的投影 / 按下时的投影
+    factor = probeValue(m.probe, clientX, clientY) / m.startProbe;
+    if (!Number.isFinite(factor) || factor <= 0) factor = 0.01;
+    factor = Math.max(0.01, factor);
+    factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
   } else {
     factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
     factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
   }
   pushModalHud('scale', factor, m);
-  // 轴约束：只缩该轴（其余保持起始值），与 Blender 的 S + X 一致
+  // 轴约束：只缩被约束的那些轴（面手柄是两个轴），其余保持起始值。
+  // `axes` 为空 = 等比缩放（键盘 S 不按轴键时就是这一支）。
   const scl = m.startScl.map((v, i) => {
-    if (m.axisKey && AXIS_INDEX[m.axisKey] !== i) return v;
+    if (m.axes && m.axes.length) return m.axes.some(ax => AXIS_INDEX[ax] === i) ? Math.max(0.001, v * factor) : v;
     return Math.max(0.001, v * factor);
   });
   writeObjectTransform(m.objId, { scl });
@@ -1512,30 +1633,46 @@ export function updateGrab(clientX, clientY) {
   }
 }
 
-export function updateScale(clientX) {
+/** 各轴的缩放倍数：`axes` 为空 = 等比；否则只缩被约束的轴（面手柄是两个轴） */
+function scaleAxesFrom(m, factor) {
+  const out = [1, 1, 1];
+  for (let i = 0; i < 3; i++) {
+    if (m.axes && m.axes.length && !m.axes.some(ax => AXIS_INDEX[ax] === i)) continue;
+    out[i] = factor;
+  }
+  return out;
+}
+
+export function updateScale(clientX, clientY) {
   const m = modal;
   if (!m || (m.type !== 'scale' && m.type !== 'fx-scale')) return;
   let factor;
   if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
     factor = Number(m.__typed);
+  } else if (m.handle && m.probe) {
+    factor = probeValue(m.probe, clientX, clientY) / m.startProbe;
+    if (!Number.isFinite(factor) || factor <= 0) factor = 0.01;
+    factor = Math.max(0.01, factor);
+    factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
   } else {
     factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
     // 吸附作用在**倍数**上：HUD 显示的倍数就是写进去的倍数
     factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
   }
   pushModalHud('scale', factor, m);
+  const k = scaleAxesFrom(m, factor);
   if (m.type === 'fx-scale') {
-    const s = Math.max(0.02, m.startScale * factor);
-    editScaleVector('f:' + m.fxId, [s, s, s]);
+    const s = m.startScale;
+    editScaleVector('f:' + m.fxId, [Math.max(0.02, s * k[0]), Math.max(0.02, s * k[1]), Math.max(0.02, s * k[2])]);
     return;
   }
   if (m.groupName) {
     const base = m.startScale || [1, 1, 1];
-    const ns = base.map(v => Math.max(0.02, v * factor));
+    const ns = base.map((v, i) => Math.max(0.02, v * k[i]));
     editScaleVector(m.groupName, ns);
     return;
   }
-  editParticles([...m.origins].map(([id, orig]) => [id, [orig[0] * factor, orig[1] * factor, orig[2] * factor]]), 'scl');
+  editParticles([...m.origins].map(([id, orig]) => [id, [orig[0] * k[0], orig[1] * k[1], orig[2] * k[2]]]), 'scl');
 }
 
 export function updateRotate(clientX, clientY) {
@@ -1788,7 +1925,7 @@ export function raycastGizmoMeshes(clientX, clientY, meshes) {
   return raycaster.intersectObjects(meshes, false);
 }
 
-const GIZMO_AXIS_HIT_PX = 10; // 移动箭头命中宽度（屏幕像素）
+const GIZMO_AXIS_HIT_PX = AXIS_HIT_PX; // 移动箭头命中宽度（屏幕像素，与 gizmo 几何同源）
 
 export function hitGizmoAxis(clientX, clientY) {
   if (!gizmoGroup.visible) return null;
@@ -1797,17 +1934,46 @@ export function hitGizmoAxis(clientX, clientY) {
   const rect = renderer.domElement.getBoundingClientRect();
   const px = clientX - rect.left, py = clientY - rect.top;
   const scale = gizmoGroup.scale.x || 1;
+  // 箭头长度随工具变化（变换工具下锥头悬空在 1.22 处），命中段必须跟着走，
+  // 否则「看到的箭头」和「点得到的区域」会错位。
+  const hitLen = ARROW_HIT_LEN[state.tool] || 1.06;
   let bestAxis = null, bestDist = Infinity;
   for (const [axis, v] of Object.entries(AXIS_VECTORS)) {
     // 世界坐标系（局部坐标系已移除）：直接用世界轴向量做命中检测。
-    // 箭头长度与场景构建一致（柱身 0.9 + 锥头 0.16），并取屏幕距离最近的轴，
-    // 避免斜视时多轴投影重叠、先遍历到的轴抢到命中。
+    // 取屏幕距离最近的轴，避免斜视时多轴投影重叠、先遍历到的轴抢到命中。
     const s = projectToScreen(c[0], c[1], c[2]);
-    const e = projectToScreen(c[0] + v[0] * 1.06 * scale, c[1] + v[1] * 1.06 * scale, c[2] + v[2] * 1.06 * scale);
+    const e = projectToScreen(c[0] + v[0] * hitLen * scale, c[1] + v[1] * hitLen * scale, c[2] + v[2] * hitLen * scale);
     const d = distToSegment(px, py, s.x, s.y, e.x, e.y);
     if (d < bestDist) { bestDist = d; bestAxis = axis; }
   }
   return bestDist <= GIZMO_AXIS_HIT_PX ? bestAxis : null;
+}
+
+// 命中缩放的轴手柄（小方块）。用射线求交而不是屏幕距离：方块有明确的体积，
+// 而且它与移动箭头的锥头在屏幕上是两处，靠距离判定会互相抢。
+export function hitGizmoScaleAxis(clientX, clientY) {
+  if (!gizmoGroup.visible) return null;
+  const targets = Object.values(gizmoScaleHandles).filter(h => h.group.visible).map(h => h.cube);
+  if (targets.length === 0) return null;
+  const hits = raycastGizmoMeshes(clientX, clientY, targets);
+  return hits.length ? hits[0].object.parent.name : null;
+}
+
+// 命中「面手柄」：**两套面块一起判**（移动的面移动器 + 缩放的面手柄），因为「变换」工具下
+// 两者同时显示。射线求交天然按距离排序，靠内的缩放手柄会先被命中——正是想要的行为。
+// 返回 `{ mode:'scale'|'move', face:'XY'|'XZ'|'YZ' }`。
+export function hitGizmoFaceAny(clientX, clientY) {
+  if (!gizmoGroup.visible) return null;
+  const scaleTargets = Object.values(gizmoScalePlanes).filter(p => p.visible);
+  const moveTargets = Object.values(gizmoFaces).filter(f => f.visible);
+  const targets = [...scaleTargets, ...moveTargets];
+  if (targets.length === 0) return null;
+  const hits = raycastGizmoMeshes(clientX, clientY, targets);
+  if (!hits.length) return null;
+  const obj = hits[0].object;
+  return obj.userData.scalePlane
+    ? { mode: 'scale', face: obj.userData.face }
+    : { mode: 'move', face: obj.userData.face };
 }
 
 // 鼠标到轴环的最小距离 + 命中的轴（null 表示未命中）。
@@ -1820,7 +1986,7 @@ export function ringHitInfo(clientX, clientY) {
   raycaster.setFromCamera(pointer, camera);
   const c = gizmoGroup.position;
   const scale = gizmoGroup.scale.x || 1;
-  const radius = 0.5 * scale;
+  const radius = RING_RADIUS * scale;
   const rotQ = gizmoRotateGroup.quaternion;
   const invQ = new THREE.Quaternion().copy(rotQ).invert();
   const viewDir = camera.getWorldDirection(new THREE.Vector3());
@@ -1872,7 +2038,7 @@ export function viewRingDistance(clientX, clientY) {
   const viewDir = camera.getWorldDirection(new THREE.Vector3());
   const toCam = new THREE.Vector3(c.x - camera.position.x, c.y - camera.position.y, c.z - camera.position.z);
   const depth = Math.max(0.5, toCam.dot(viewDir));
-  const r = 0.62 * scale * focalLengthPx() / depth;
+  const r = VIEW_RING_RADIUS * scale * focalLengthPx() / depth;
   return Math.abs(Math.hypot(px - center.x, py - center.y) - r);
 }
 
@@ -1885,21 +2051,35 @@ export const AXIS_COLORS = {
 };
 // 悬停时变亮，使用白色 30% 混合
 export function hoverColor(c) { return new THREE.Color(c).lerp(new THREE.Color(1, 1, 1), 0.3); }
-export function setGizmoHover(arrowAxis, ringAxis, faceKey, viewRingHover) {
+/**
+ * gizmo 悬停高亮。`ho` 是可选的缩放高亮规格：`{ axis, face }`。
+ * 分成两处状态是因为「变换」工具下移动箭头与缩放手柄同时存在，悬停它们要能分别高亮。
+ */
+export function setGizmoHover(arrowAxis, ringAxis, faceKey, viewRingHover, ho) {
   if (!gizmoGroup.visible) return;
+  const scaleAxis = ho && ho.axis ? ho.axis : null;
+  const scaleFace = ho && ho.face ? ho.face : null;
   for (const ax of ['X', 'Y', 'Z']) {
     const col = ringAxis === ax ? hoverColor(AXIS_RING_COLORS[ax]) : AXIS_RING_COLORS[ax];
     for (const seg of gizmoRingSegs[ax]) if (seg.visible) seg.material.color.set(col);
   }
   setMatColor(gizmoViewRing.material, viewRingHover ? paletteNum('accent') : paletteNum('text'));
   for (const [ax, a] of Object.entries(gizmoArrows)) {
-    const col = arrowAxis === ax ? hoverColor(AXIS_COLORS[ax]) : AXIS_COLORS[ax];
+    const col = (arrowAxis === ax || scaleAxis === ax) ? hoverColor(AXIS_COLORS[ax]) : AXIS_COLORS[ax];
     setMatColor(a.shaft.material, col);
     a.head.material.color.set(col);
+  }
+  for (const [ax, h] of Object.entries(gizmoScaleHandles)) {
+    setMatColor(h.cube.material, scaleAxis === ax ? hoverColor(AXIS_COLORS[ax]) : AXIS_COLORS[ax]);
   }
   for (const [name, f] of Object.entries(gizmoFaces)) {
     f.material.color.set(faceKey === name ? hoverColor(GIZMO_FACE_DEFS[name].color) : GIZMO_FACE_DEFS[name].color);
     f.material.opacity = faceKey === name ? 0.95 : 0.8;
+  }
+  for (const [name, p] of Object.entries(gizmoScalePlanes)) {
+    const col = GIZMO_SCALE_PLANE_DEFS[name].color;
+    p.material.color.set(scaleFace === name ? hoverColor(col) : col);
+    p.material.opacity = scaleFace === name ? 0.95 : 0.85;
   }
 }
 
@@ -1907,6 +2087,37 @@ export function setGizmoHover(arrowAxis, ringAxis, faceKey, viewRingHover) {
 export function setDragAxisHighlight() {
   // 操作轴提示线由 updateGizmoFrame 在中心显示
   resetWorldAxisState();
+}
+
+// —— 「添加」菜单里需要落到世界坐标的两种新建（摄像机 / 文字）——
+//
+// 它们以前是**两种视口工具**（点一下放一个）；现在改成「添加」菜单（Shift+A）里的条目，
+// 与 Blender 一致——摄像机/文字在 Blender 里也是「添加物体」，不是工具。
+// 落点取**视图平面的锚点**（= 轨道枢轴 controls.target）：没有 3D 光标可用，
+// 而枢轴一定是用户此刻正在看的地方，放上去必定可见（与绘制工具的落点习惯一致）。
+export function addCameraAtViewCenter() {
+  const pt = viewToWorld(0, 0);
+  pushUndo();
+  const cam = createCameraAt({ x: pt[0], y: pt[1], z: pt[2] }, nextCameraId(), nextCameraName());
+  state.cameras.push(cam);
+  refreshCameraTabs();
+  refreshTimelineTree();
+  return cam;
+}
+
+export function addTextAtViewCenter() {
+  const pt = viewToWorld(0, 0);
+  // 动态 import：text-tool 反过来静态引了本模块的 selectTextObject，静态互引会成环
+  void import('../ui/text-tool.js').then(({ openTextCreate }) => openTextCreate(pt)).catch(() => {});
+}
+
+/** 编辑模式下全选控制点（`A` 键与右键菜单共用同一条路径） */
+export function editSelectAll() {
+  const obj = modeTarget();
+  const ev = obj ? evalObject(obj) : null;
+  if (!ev || !ev.sample || !ev.sample.count) return 0;
+  selectPointRange(0, ev.sample.count - 1, ev.sample.count);
+  return ev.sample.count;
 }
 
 // 捕获阶段预判触屏手势：先于 OrbitControls 的 bubble 监听执行。
@@ -1952,8 +2163,8 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();
   }
   if (ev.button === 2) {
-    // 绘制拖动中右键 = 打断当前笔：阻止后续监听（相机平移/数量编辑框）继续处理这次按下
-    if (modal) { ev.stopImmediatePropagation(); cancelModal(); }
+    // 绘制拖动中右键 = 打断当前笔：阻止后续监听（相机平移等）继续处理这次按下
+    if (modal) { ev.stopImmediatePropagation(); rightCancelAt = performance.now(); cancelModal(); }
     renderer.domElement.style.cursor = 'grabbing';
     return;
   }
@@ -1982,43 +2193,73 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
     }
     // 拖 gizmo 起控制点变换（与物体模式同一套 gizmo 命中判定，只是作用对象不同）
     if (pointEditContext()) {
-      if (state.tool === 'move') {
+      const emMove = state.tool === 'move' || state.tool === 'transform';
+      const emRotate = state.tool === 'rotate' || state.tool === 'transform';
+      const emScale = state.tool === 'scale' || state.tool === 'transform';
+      // 面手柄一次判两套（移动的面移动器 + 缩放的面手柄，「变换」工具下两者都在）
+      const emFace = (emMove || emScale) ? hitGizmoFaceAny(ev.clientX, ev.clientY) : null;
+      // 顺序与物体模式一致：缩放手柄 → 移动箭头 → 旋转环
+      if (emScale) {
+        const sAxis = hitGizmoScaleAxis(ev.clientX, ev.clientY);
+        if (sAxis) { if (enterPointScale(ev.clientX, ev.clientY, sAxis, null, { handle: true })) return; }
+        else if (emFace && emFace.mode === 'scale') { if (enterPointScale(ev.clientX, ev.clientY, null, emFace.face, { handle: true })) return; }
+      }
+      if (emMove) {
         const axis = hitGizmoAxis(ev.clientX, ev.clientY);
-        const face = axis ? null : hitGizmoFace(ev.clientX, ev.clientY);
+        const face = axis ? null : (emFace && emFace.mode === 'move' ? emFace.face : null);
         if (axis || face) { if (enterPointGrab(ev.clientX, ev.clientY, axis)) return; }
-      } else if (state.tool === 'rotate') {
+      }
+      if (emRotate) {
         const ring = ringHitInfo(ev.clientX, ev.clientY);
         const viewDist = viewRingDistance(ev.clientX, ev.clientY);
-        if (viewDist < 15 && (!ring || viewDist <= ring.dist)) { if (enterPointRotate(ev.clientX, ev.clientY, null)) return; }
-        else if (ring && ring.dist < 15) { if (enterPointRotate(ev.clientX, ev.clientY, ring.axis)) return; }
+        if (viewDist < RING_HIT_PX && (!ring || viewDist <= ring.dist)) { if (enterPointRotate(ev.clientX, ev.clientY, null)) return; }
+        else if (ring && ring.dist < RING_HIT_PX) { if (enterPointRotate(ev.clientX, ev.clientY, ring.axis)) return; }
       }
     }
     handleEditModeClick(ev);
     return;
   }
 
-  if (['select', 'move', 'rotate'].includes(state.tool)) {
+  if (VIEW_TOOLS.includes(state.tool)) {
     const derived = selectionHasDerived() && !state.selectedFunction;
     // 有物体选中且没有更具体的旧模型选择时，本轮变换作用在**物体**上（§7.1 物体模式）
     const objTarget = objectTransformTarget();
+    const isMove = state.tool === 'move' || state.tool === 'transform';
+    const isRotate = state.tool === 'rotate' || state.tool === 'transform';
+    const isScale = state.tool === 'scale' || state.tool === 'transform';
     let handled = false;
-    // 移动控制器：仅在移动工具下命中轴箭头 / 面移动器
-    if (state.tool === 'move') {
+    // 面手柄一次判两套（移动的面移动器 + 缩放的面手柄），«变换» 工具下两者同时显示；
+    // 射线求交按距离排序，靠内的缩放手柄先被命中——正是想要的优先级。
+    const faceHit = (isMove || isScale) && !derived ? hitGizmoFaceAny(ev.clientX, ev.clientY) : null;
+
+    // ① 缩放手柄（小方块）优先：体积小、位置明确，被箭头抢走会很难点中
+    if (!handled && isScale) {
+      const sAxis = derived ? null : hitGizmoScaleAxis(ev.clientX, ev.clientY);
+      if (sAxis) {
+        if (objTarget) handled = enterObjectScale(ev.clientX, ev.clientY, sAxis, null, { handle: true });
+        else { enterScale(ev.clientX, ev.clientY, sAxis, null, { handle: true }); handled = true; }
+      } else if (faceHit && faceHit.mode === 'scale') {
+        if (objTarget) handled = enterObjectScale(ev.clientX, ev.clientY, null, faceHit.face, { handle: true });
+        else { enterScale(ev.clientX, ev.clientY, null, faceHit.face, { handle: true }); handled = true; }
+      }
+    }
+    // ② 移动控制器：轴箭头 / 面移动器
+    if (!handled && isMove) {
       const axis = derived ? null : hitGizmoAxis(ev.clientX, ev.clientY);
-      const face = (axis || derived) ? null : hitGizmoFace(ev.clientX, ev.clientY);
+      const face = (axis || derived) ? null : (faceHit && faceHit.mode === 'move' ? faceHit.face : null);
       if (axis || face) {
         if (objTarget) handled = enterObjectGrab(ev.clientX, ev.clientY, axis, face);
         else { enterGrab(ev.clientX, ev.clientY, axis, face); handled = true; }
       }
     }
-    // 旋转控制器：仅旋转工具下命中；白圈（外圈）与轴环（内圈）就近判定，避免互相误命中
-    if (!handled && state.tool === 'rotate') {
+    // ③ 旋转控制器：白圈（外圈）与轴环（内圈）就近判定，避免互相误命中
+    if (!handled && isRotate) {
       const viewDist = derived ? Infinity : viewRingDistance(ev.clientX, ev.clientY);
       const ring = derived ? null : ringHitInfo(ev.clientX, ev.clientY);
-      if (viewDist < 15 && (!ring || viewDist <= ring.dist)) {
+      if (viewDist < RING_HIT_PX && (!ring || viewDist <= ring.dist)) {
         if (objTarget) handled = enterObjectRotate(ev.clientX, ev.clientY, null);
         else { enterViewRotate(ev.clientX, ev.clientY); handled = true; }
-      } else if (ring && ring.dist < 15) {
+      } else if (ring && ring.dist < RING_HIT_PX) {
         if (objTarget) handled = enterObjectRotate(ev.clientX, ev.clientY, ring.axis);
         else { enterRotate(ev.clientX, ev.clientY, ring.axis); handled = true; }
       }
@@ -2053,31 +2294,12 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
         }
       }
     }
-    // 空白：框选（三种变换工具共用）
+    // 空白：框选（五种工具共用——Blender 里任何工具下拖空白都是框选）
     if (!handled) {
       boxSel = { x0: ev.clientX, y0: ev.clientY, x1: ev.clientX, y1: ev.clientY, shift: ev.shiftKey };
       renderer.domElement.setPointerCapture(ev.pointerId); // 左键在画布外松开也要能结束框选
       document.getElementById('box-overlay').style.display = 'block';
       updateBoxOverlay();
-    }
-    return;
-  }
-
-  if (state.tool === 'camera') {
-    const pt = planePointAt(ev.clientX, ev.clientY);
-    if (pt) {
-      pushUndo();
-      const cam = createCameraAt(pt, nextCameraId(), nextCameraName());
-      state.cameras.push(cam);
-      refreshCameraTabs();
-      refreshTimelineTree();
-    }
-    return;
-  }
-  if (state.tool === 'text') {
-    const pt = planePointAt(ev.clientX, ev.clientY);
-    if (pt) {
-      import('../ui/text-tool.js').then(({ openTextCreate }) => openTextCreate(pt));
     }
     return;
   }
@@ -2100,10 +2322,10 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
 
   if (modal) {
     if (modal.type === 'grab' || modal.type === 'fx-grab' || modal.type === 'camera-grab') updateGrab(ev.clientX, ev.clientY);    else if (modal.type === 'obj-grab') updateObjectGrab(ev.clientX, ev.clientY);
-    else if (modal.type === 'scale' || modal.type === 'fx-scale') updateScale(ev.clientX);
-    else if (modal.type === 'obj-scale') updateObjectScale(ev.clientX);
+    else if (modal.type === 'scale' || modal.type === 'fx-scale') updateScale(ev.clientX, ev.clientY);
+    else if (modal.type === 'obj-scale') updateObjectScale(ev.clientX, ev.clientY);
     else if (modal.type === 'pt-grab') updatePointGrab(ev.clientX, ev.clientY);
-    else if (modal.type === 'pt-scale') updatePointScale(ev.clientX);
+    else if (modal.type === 'pt-scale') updatePointScale(ev.clientX, ev.clientY);
     else if (modal.type === 'pt-rotate') updatePointRotate(ev.clientX, ev.clientY);
     else if (modal.type === 'rotate' || modal.type === 'group-rotate' || modal.type === 'fx-rotate' || modal.type === 'camera-rotate') updateRotate(ev.clientX, ev.clientY);
     else if (modal.type === 'obj-rotate') updateObjectRotate(ev.clientX, ev.clientY);
@@ -2113,22 +2335,32 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
   }
   if (boxSel) { boxSel.x1 = ev.clientX; boxSel.y1 = ev.clientY; updateBoxOverlay(); return; }
   if (!drag) {
-    // 悬停高亮：移动控制器（轴/面）与旋转控制器（环/视图环）；仅选中摄像机也算有目标
-    if ((state.tool === 'move' || state.tool === 'rotate') && (hasSelection() || !!getCamera(state.selectedCamera))) {
-      let ah = null, fh = null, rh = null, vh = false;
-      if (state.tool === 'move') {
+    // 悬停高亮：按当前工具点亮对应的把手。只有实际显示出来的那一件会被判，
+    // 所以「变换」工具下三件共存也不会互相点亮。
+    if (VIEW_TOOLS.includes(state.tool) && state.tool !== 'select' && (hasSelection() || !!getCamera(state.selectedCamera))) {
+      const hoverMove = state.tool === 'move' || state.tool === 'transform';
+      const hoverRotate = state.tool === 'rotate' || state.tool === 'transform';
+      const hoverScale = state.tool === 'scale' || state.tool === 'transform';
+      const faceHit = (hoverMove || hoverScale) ? hitGizmoFaceAny(ev.clientX, ev.clientY) : null;
+      let ah = null, fh = null, rh = null, vh = false, sh = null, sf = null;
+      if (hoverScale) {
+        sh = hitGizmoScaleAxis(ev.clientX, ev.clientY);
+        if (!sh && faceHit && faceHit.mode === 'scale') sf = faceHit.face;
+      }
+      if (!sh && !sf && hoverMove) {
         ah = hitGizmoAxis(ev.clientX, ev.clientY);
-        if (!ah) fh = hitGizmoFace(ev.clientX, ev.clientY);
-      } else {
+        if (!ah && faceHit && faceHit.mode === 'move') fh = faceHit.face;
+      }
+      if (!sh && !sf && !ah && !fh && hoverRotate) {
         // 白圈（外圈）与轴环（内圈）就近判定
         const viewDist = viewRingDistance(ev.clientX, ev.clientY);
         const ring = ringHitInfo(ev.clientX, ev.clientY);
-        if (viewDist < 15 && (!ring || viewDist <= ring.dist)) { vh = true; }
-        else if (ring && ring.dist < 15) { rh = ring.axis; }
+        if (viewDist < RING_HIT_PX && (!ring || viewDist <= ring.dist)) { vh = true; }
+        else if (ring && ring.dist < RING_HIT_PX) { rh = ring.axis; }
       }
-      setGizmoHover(ah, rh, fh, vh);
+      setGizmoHover(ah, rh, fh, vh, { axis: sh, face: sf });
     } else {
-      setGizmoHover(null, null, null, false);
+      setGizmoHover(null, null, null, false, null);
     }
     clearPreview();
     return;
@@ -2163,7 +2395,20 @@ renderer.domElement.addEventListener('pointerup', (ev) => {
   rebuildPoints();
 });
 
-renderer.domElement.addEventListener('contextmenu', (ev) => { ev.preventDefault(); if (modal) cancelModal(); });
+// 视口右键（§13.2）：**不再平移视角**（平移改用 Shift+中键，与 Blender 一致）。
+// 拖动中的右键仍是「打断当前操作」（Blender 的右键取消），此时不要再弹菜单——
+// 用时间戳挡掉紧随其后的 contextmenu 事件。
+let rightCancelAt = -1e9;
+renderer.domElement.addEventListener('contextmenu', (ev) => {
+  ev.preventDefault();
+  if (modal) { cancelModal(); return; }
+  if (performance.now() - rightCancelAt < 350) return;
+  // 「添加物体」等菜单挂在 UI 层：动态 import 打断 interaction ↔ object-actions 的循环
+  const x = ev.clientX, y = ev.clientY;
+  void import('../ui/object-actions.js')
+    .then(m => m.showViewportContextMenu(x, y))
+    .catch(() => {});
+});
 
 // 屏蔽浏览器右键菜单：空白处/按钮等不再弹出系统菜单；输入框与可编辑区保留复制/粘贴菜单。
 window.addEventListener('contextmenu', (ev) => {
@@ -2241,6 +2486,11 @@ window.addEventListener('keydown', (ev) => {
         pushModalHud('rotate', 0, modal); // 轴向标签与表盘立刻跟上
       } else if (kind === 'scale') {
         modal.axisKey = modal.axisKey === axisKey ? null : axisKey;
+        // `axes` 是真正决定「缩哪几个轴」的字段（面手柄有两个轴）；键盘换轴时同步过去，
+        // 否则从面手柄拖到一半再按 X，缩放行为还停在面手柄的两轴上。
+        modal.axes = modal.axisKey ? [modal.axisKey] : [];
+        modal.face = null;
+        modal.probe = null;
         pushModalHud('scale', 1, modal);
       } else if (kind === 'move') {
         modal.axis = modal.axis === axisKey ? null : axisKey;
@@ -2261,17 +2511,22 @@ window.addEventListener('keydown', (ev) => {
     if (k === 'escape') { clearPointSelection(); return; }
     if (k === 'a' && ev.altKey) { ev.preventDefault(); clearPointSelection(); return; }
     if (k === 'a' && !ev.ctrlKey) {
-      const obj = modeTarget();
-      const ev2 = obj ? evalObject(obj) : null;
-      if (ev2 && ev2.sample && ev2.sample.count) {
-        ev.preventDefault();
-        selectPointRange(0, ev2.sample.count - 1, ev2.sample.count);
-      }
+      const n = editSelectAll();
+      if (n > 0) ev.preventDefault();
       return;
     }
     if (k === 'g') { enterPointGrab(lastMouse.x, lastMouse.y, null); return; }
     if (k === 'r') { enterPointRotate(lastMouse.x, lastMouse.y, null); return; }
-    if (k === 's') { enterPointScale(lastMouse.x); return; }
+    if (k === 's') { enterPointScale(lastMouse.x, lastMouse.y, null, null); return; }
+    return;
+  }
+  // 「添加」菜单（Blender 的 Shift+A）。工具列表里不再有摄像机/文字两种工具，
+  // 所有「能新增的东西」都收在这个菜单里（§13.1.3）。
+  if (k === 'a' && ev.shiftKey && !ev.ctrlKey && !ev.altKey) {
+    ev.preventDefault();
+    void import('../ui/object-actions.js')
+      .then(m => m.showAddMenu(lastMouse.x, lastMouse.y))
+      .catch(() => {});
     return;
   }
   // Blender 式算子入口（§13.2 键位表）：G 移动 / R 旋转 / S 缩放。
@@ -2294,8 +2549,8 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
   if (k === 's') {
-    if (objectTransformTarget()) enterObjectScale(lastMouse.x);
-    else enterScale(lastMouse.x);
+    if (objectTransformTarget()) enterObjectScale(lastMouse.x, lastMouse.y, null, null);
+    else enterScale(lastMouse.x, lastMouse.y, null, null);
     afterModalStart();
     return;
   }
