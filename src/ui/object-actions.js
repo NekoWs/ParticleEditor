@@ -240,6 +240,12 @@ export function renameObjectUI(id, name) {
 export function afterObjectChange() {
   invalidateObject(null);
   invalidateObjectPreview();
+  // 描边的缓存键只含「物体 id + 求值指纹 + 层级变换」，**不含网格资产的内容**，
+  // 所以换资产/导入模型这类改动必须显式作废（与预览签名同一类问题）。
+  // **动态 import**：`scene/selection-outline.js` 会拉起 `scene.js`（建 WebGLRenderer），
+  // 静态引进来会让「纯逻辑」测试套件（points-object / timeline-object）当场挂掉
+  // （document.createElementNS is not a function）——object-eval 的 DOM-free 承诺就是这么破的。
+  import('../scene/selection-outline.js').then(m => m.invalidateSelectionOutline()).catch(() => {});
   rebuildPoints();
   refreshTimelineTree();
   // 模式收尾（§7.1）：编辑目标被删掉/取消选中就退回物体模式。

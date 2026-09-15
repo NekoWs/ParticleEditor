@@ -59,7 +59,14 @@ function applyTRS(out, p, pos, rotDeg, scl) {
   out[2] = z2 + pos[2];
 }
 
-// 沿祖先链把点从物体局部空间带到世界空间（父级先于子级）
+// 沿祖先链把点从物体局部空间带到世界空间。
+//
+// **顺序必须是「先子级、最后根」**：世界点 = M_根 · … · M_父 · M_子 · p。
+// `applyTRS` 是「把一个变换施加到点上」，所以要按 chain（由内到外）的**正序**依次施加。
+// 早先写的是倒序（先施加根、最后施加子级），那算出来是 M_子 · M_父 · M_根 ——
+// 父级一转，子级的**位置偏移**就仍在世界轴上叠加（父级朝向不影响子级位置），
+// 与设计文档 §4.2 写的「父物体 id（层级；**矩阵继承**）」不是一回事。
+// 症状很隐蔽：只平移父级时（无旋转）两种顺序结果相同，所以层级那条测试一直是通过的。
 function localToWorld(point, obj) {
   const out = [point[0], point[1], point[2]];
   const chain = [];
@@ -71,8 +78,8 @@ function localToWorld(point, obj) {
     seen.add(cur.id);
     cur = getObject(cur.parent);
   }
-  // 由内到外：先应用最近的祖先，最后应用根
-  for (let i = chain.length - 1; i >= 0; i--) {
+  // chain = [本物体, 父, 祖父…]：正序施加 = 先本物体、最后根（矩阵继承）
+  for (let i = 0; i < chain.length; i++) {
     const t = chain[i].transform;
     if (!t) continue;
     const tmp = [0, 0, 0];

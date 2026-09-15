@@ -35,6 +35,7 @@ import { showModalHud, updateModalHud, hideModalHud } from '../ui/modal-hud.js';
 import { showAngleDial, updateAngleDial, hideAngleDial, updateAngleDialFrame } from '../scene/angle-dial.js';
 import { baseFromGroundPoints, primitiveShapeKind, primitiveFromDrag, tidyBase } from '../core/create-primitive.js';
 import { getObject } from '../core/objects.js';
+import { objectWorldMatrix as worldMatrixOf } from '../scene/object-matrix.js';
 import { invalidateObjectPreview } from '../scene/render.js';
 
 export let drag = null;
@@ -499,31 +500,9 @@ function typedMoveDelta(m, value) {
 // 所以要先算出物体的世界矩阵、把世界位移反变换回局部（`worldDeltaToLocal`）。
 // 不做这一步时，一个被旋转/缩放过的物体上的拖动方向会完全不对（转 90° 后左右拖变成上下拖）。
 
-/** 物体（含全部祖先）的世界矩阵：由内到外依次左乘各自的 T·R·S */
-function objectWorldMatrix(obj) {
-  const chain = [];
-  let cur = obj;
-  const seen = new Set();
-  while (cur && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    chain.push(cur);
-    cur = cur.parent == null ? null : getObject(cur.parent);
-  }
-  const m = new THREE.Matrix4();
-  for (const o of chain) {
-    const t = o.transform;
-    if (!t) continue;
-    const local = new THREE.Matrix4().compose(
-      new THREE.Vector3(t.pos[0], t.pos[1], t.pos[2]),
-      // rot 是 extrinsic XYZ（先 X 再 Y 再 Z），等价 THREE 的 'ZYX'
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(
-        t.rot[0] * DEG2RAD, t.rot[1] * DEG2RAD, t.rot[2] * DEG2RAD, 'ZYX')),
-      new THREE.Vector3(t.scl[0], t.scl[1], t.scl[2]),
-    );
-    m.multiply(local);
-  }
-  return m;
-}
+/** 物体（含全部祖先）的世界矩阵。实现在 `scene/object-matrix.js`——
+ *  选中描边也要用同一份口径，留两份手写实现迟早分岔。 */
+const objectWorldMatrix = worldMatrixOf;
 
 /** 世界位移 → 物体局部位移（用矩阵求逆；只对方向有效，不含平移） */
 function worldDeltaToLocal(obj, worldDelta) {

@@ -43,6 +43,7 @@ import { newFile, openFile, saveFile, saveFileAs, exportAnimation, loadFile, con
 import { registerBuiltinTypes } from './core/object-types.js';
 import { setObjectStore } from './core/objects.js';
 import { rebuildObjectPreview } from './scene/render.js';
+import { updateSelectionOutline } from './scene/selection-outline.js';
 import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
 import { getCamera, DEFAULT_CAMERA_ID } from './core/constants.js';
@@ -664,6 +665,8 @@ export function animate(now) {
   selectedMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
   // 物体预览：签名没变时是空操作，物体改动/导入/撤销后才真正重建缓冲
   rebuildObjectPreview();
+  // 选中物体的橙色描边：键没变时只是一次字符串比较（§13.1.6）
+  updateSelectionOutline();
   // 摄像机可视化：每帧按当前 time 求姿态并更新线框（位置/朝向/视锥张角/高亮）
   updateCameraWidgets(state.time);
   renderer.render(scene, camera);
