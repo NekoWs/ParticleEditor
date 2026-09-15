@@ -12,7 +12,7 @@
 // 坐标以 1/QUANT 格为单位的整数写进脚本，运行时除以 QUANT（2 的幂，除法精确）。
 
 import { coerceParams } from './geometry-primitives.js';
-import { surfaceSampleTables, surfaceSamplerSource, VERT_QUANT } from './sample-program.js';
+import { surfaceSampleTables, surfaceSamplerSource, edgeSampleTables, edgeSamplerSource, VERT_QUANT } from './sample-program.js';
 
 export const PREFIX = 'qp_';
 export const QUANT = 64;              // 坐标量化精度：1/64 格 ≈ 1.6cm，最大误差半个步长
@@ -270,11 +270,18 @@ export function compileMeshObject(obj, geo, sample, opts = {}) {
 export function compileProceduralSample(obj, geo, opts = {}) {
   const density = Math.max(0.0001, Number(opts.density) || 8);
   const seed = (Number(opts.seed) | 0) || 0;
-  const jitter = opts.jitter == null ? 0.5 : opts.jitter;
+  const method = (obj.sampling && obj.sampling.method) || 'surface';
+  const wantEdge = method === 'edge';
+  // 棱采样默认不抖：棱线特效要的是干净的一条线（面板默认也是 0）
+  const jitter = opts.jitter == null ? (wantEdge ? 0 : 0.5) : opts.jitter;
   const maxParticles = opts.maxParticles == null ? MAX_PARTICLES : opts.maxParticles;
 
-  const T = surfaceSampleTables(geo, density);
-  const count = T.count;
+  // 表与循环体都来自 `sample-program.js`：那份模块同时持有 JS 版与程序版，
+  // 两边共用公式与常量，所以「预览 = 导出 = 游戏内」是结构上的事实（§19）。
+  const gen = wantEdge
+    ? edgeSamplerSource(edgeSampleTables(geo, density), { seed, jitter })
+    : surfaceSamplerSource(surfaceSampleTables(geo, density), { seed, jitter });
+  const count = gen.count;
   if (count === 0) return { ok: false, reason: '采样结果为空（物体没有任何点）' };
   if (count > maxParticles) {
     return {
@@ -284,8 +291,6 @@ export function compileProceduralSample(obj, geo, opts = {}) {
     };
   }
 
-  const gen = surfaceSamplerSource(T, { seed, jitter });
-
   const color = opts.color || [1, 1, 1, 1];
   const scale = opts.scale == null ? 1 : opts.scale;
   const glow = !!opts.glow;
@@ -294,8 +299,10 @@ export function compileProceduralSample(obj, geo, opts = {}) {
 
   const lines = [];
   lines.push('// 由编辑器编译生成：改物体参数后请重新导出，不要手改');
-  lines.push(`// ${obj.id} ${obj.name || ''}｜图元 ${obj.params.primitive}｜程序化表面采样 density=${density}｜${count} 点`);
-  lines.push(`// 顶点与三角形表的大小只与几何有关（与点数无关）；每个点由 hash 现算，不烘坐标`);
+  lines.push(`// ${obj.id} ${obj.name || ''}｜图元 ${obj.params.primitive}｜程序化${wantEdge ? '棱' : '表面'}采样 density=${density}｜${count} 点`);
+  lines.push(wantEdge
+    ? '// 棱表与顶点表的大小只与几何有关（与点数无关）；每个点由 hash 现算，不烘坐标'
+    : '// 顶点与三角形表的大小只与几何有关（与点数无关）；每个点由 hash 现算，不烘坐标');
   for (const cst of gen.consts) lines.push(cst);
   lines.push('');
   lines.push('func setup() {');
@@ -338,7 +345,7 @@ export function compileProceduralSample(obj, geo, opts = {}) {
       quantStep: 1 / VERT_QUANT,
       procedural: true,
       // 便于面板与测试断言「没烘坐标」：数据表里最多这些个数
-      tableNumbers: T.tri.length + T.cum.length + geo.positions.length,
+      tableNumbers: gen.tableNumbers,
     },
   };
 }

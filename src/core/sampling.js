@@ -9,7 +9,7 @@
 
 import { mulberry32 } from './fastmath.js';
 import { triangleArea, boundsOf } from './geometry-primitives.js';
-import { sampleSurfaceIndexed } from './sample-program.js';
+import { sampleSurfaceIndexed, sampleEdgesIndexed } from './sample-program.js';
 import { edgeTable } from './mesh-assets.js';
 
 // `edge`：沿网格的**棱**布点（正二十面体棱线那类效果）。它不是新几何，只是换个布点位置，
@@ -84,37 +84,13 @@ function sampleSurface(geo, density, seed, jitter) {
 }
 
 // —— 棱采样 ——
-// 按边长度加权分配点数，每条边上按 hash 取位置（与 surface 的「面积加权 + 重心抖动」同一套路，
-// 只是把「面积」换成「长度」）。抖动量 `jitter` 让点沿边的切线方向散开一点：
-// 0 = 严格落在棱上，1 = 完全随机（那种情况下棱线就糊了，所以面板默认给 0）。
+// **算法实现在 sample-program.js**（`sampleEdgesIndexed`）：那边同时持有「JS 版」与
+// 「生成程序版」，共用公式与常量，所以编辑器预览与游戏内必然一致（与 surface 同一条纪律）。
 //
-// 与 surface 一样走索引化 hash：播放端脚本语言算不出 mulberry32（没有位运算符，§19.1），
-// 要「预览 = 游戏内」就只能用 `hash(seed, i*8+lane)`。
+// 早先这里自己写了一份（用 mulberry32 流 + 按长度均匀），与生成程序**对不上**——
+// 而「预览 = 导出 = 游戏内」是不能破的不变式，所以改成共用同一套索引化 hash。
 function sampleEdges(geo, density, seed, jitter) {
-  const T = edgeTable(geo);
-  if (!T.a.length || !(T.total > 0)) return { positions: new Float32Array(0), count: 0, area: 0 };
-  const d = Math.max(0.0001, Number(density) || 8);
-  const count = Math.max(1, Math.min(MAX_SAMPLE_POINTS, Math.round(T.total * d)));
-  const positions = new Float32Array(count * 3);
-  const j = Math.min(1, Math.max(0, jitter));
-  const rnd = mulberry32((seed | 0) ^ 0x9e3779b9);
-  for (let i = 0; i < count; i++) {
-    // 目标长度 → 落在哪条边上（二分累加长度表）
-    const target = (i + 0.5) / count * T.total;
-    let lo = 0, hi = T.cum.length - 1;
-    while (lo + 1 < hi) {
-      const mid = (lo + hi) >> 1;
-      if (T.cum[mid] <= target) lo = mid; else hi = mid;
-    }
-    const a = T.a[lo], b = T.b[lo];
-    const span = T.cum[lo + 1] - T.cum[lo];
-    let t = span > 1e-9 ? (target - T.cum[lo]) / span : 0;
-    if (j > 0) t = Math.min(1, Math.max(0, t + (rnd() - 0.5) * j * 0.5));
-    positions[i * 3] = geo.positions[a * 3] + (geo.positions[b * 3] - geo.positions[a * 3]) * t;
-    positions[i * 3 + 1] = geo.positions[a * 3 + 1] + (geo.positions[b * 3 + 1] - geo.positions[a * 3 + 1]) * t;
-    positions[i * 3 + 2] = geo.positions[a * 3 + 2] + (geo.positions[b * 3 + 2] - geo.positions[a * 3 + 2]) * t;
-  }
-  return { positions, count, area: T.total, exact: true };
+  return sampleEdgesIndexed(geo, density, seed, jitter);
 }
 
 // 旧的 mulberry32 流式实现，保留作为**对照**（测试用它证明新旧分布等价）。

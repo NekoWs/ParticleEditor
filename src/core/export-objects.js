@@ -117,14 +117,14 @@ export function estimateObject(obj, opts = {}) {
     } : {}),
   };
 
-  // —— 没有图、几何是内置图元、且是表面采样：走**程序化**编译 ——
-  // 只把顶点/三角形/面积表写进程序，点在游戏内现算。这是 §19 的兑现点：
+  // —— 没有图、几何是内置图元或导入的网格、且是表面/棱采样：走**程序化**编译 ——
+  // 只把顶点/三角形/面积（或棱表/长度）表写进程序，点在游戏内现算。这是 §19 的兑现点：
   // 程序体积与点数无关（5 万点与 96 点一样大），而不是把坐标烘成数组。
   const s = obj.sampling || {};
   const canProcedural = !hasGraph(obj)
     && obj.type === 'mesh'
     && typeof desc.buildMesh !== 'function'
-    && (s.method == null || s.method === 'surface' || s.method === '')
+    && (s.method == null || s.method === 'surface' || s.method === 'edge' || s.method === '')
     && ev.geometry;
   if (canProcedural) {
     const pr = compileProceduralSample(obj, ev.geometry, {
