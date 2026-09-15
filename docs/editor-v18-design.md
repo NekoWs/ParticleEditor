@@ -1209,6 +1209,16 @@ Blender 的答案有三条，都照抄：
 - 可视化程序预算闸门（§17.3）对超预算的物体给出明确报错，而不是静默变卡。
 - `npm run build` / `npm test` 通过；`zz-ui-shots.mjs` 页面异常为 0。
 
+**Phase 0 验收的对应证据**（每条都要能指到「跑哪个命令、看哪一项」，不写「已完成」三个字了事）：
+
+| 验收项 | 证据 |
+| --- | --- |
+| 新建/删除/改名/分组/父子/变换/精确数值输入，且都可撤销 | `test/object-model.test.js`（模型与查询）、`test/object-duplicate.test.js`（复制/阵列）、`test/create-primitive.test.js`（图元与两相交互）、`test/point-pins.test.js`（控制点钉子）；走查项 **5–21**（真实路径：面板输入、结构树拖动分组、gizmo 变换、编辑模式改控制点）、走查项 **27**（Ctrl+Z 能撤销**面板里的**改动——两套撤销栈的排序） |
+| 图元搭的物体 → 存 v18 → 重开 → 导出 → 游戏内正确播放（播放端零改动） | `test/project-v18.test.js`（v18 读写往返）、`test/export-objects.test.js`（导出链路）、`test/examples-parity.test.js`（示例脚本在**同一份播放端运行时**下逐点比对）；走查项 **8/12/14** |
+| `.pdrawc` 与手写脚本同量级（单体素对象 < 2 KB） | `test/export-size.test.js`（体积硬指标） |
+| 预算闸门对超预算物体**明确报错**而非静默变卡 | `test/export-objects.test.js` 的「估算与预算闸门」（总量超预算时抛错并列出物体 + 阈值与编译器常量一致，面板与导出不会各说各话） |
+| `npm run build` / `npm test` / `zz-ui-shots.mjs` | 每轮收尾实测；截至第 36 轮：**950 测试 / 75 文件**、走查 **31/31**、构建通过、页面异常 **0** |
+
 ### Phase 1 — 发射器、行为、时序曲线
 
 1. 发射器：`continuous` / `burst` / `window` / `byCondition`，出生率与寿命的时序曲线。
