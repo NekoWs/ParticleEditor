@@ -479,38 +479,49 @@ function intArray(name, values, perLine = 24) {
 export function surfaceSamplerSource(T, opts = {}) {
   const seed = (opts.seed | 0) || 0;
   const jitter = Math.min(1, Math.max(0, Number(opts.jitter) || 0));
-  const L = SAMPLE_LANES;
   const last = Math.max(0, T.cum.length - 1);
   const q = VERT_QUANT;
+  // 表名前缀可替换：图的编译用 gp_*，这里用 st_*。**公式只有这一份**（见下）。
+  const pre = opts.prefix || 'st';
+  const idx = opts.idxExpr || 'i';
+  const N = (suffix) => pre + '_' + suffix;
+  // 调用方已经声明过的表不要再声明一遍（图的几何节点已发过 gp_p / gp_tri）
+  const skip = new Set(opts.skipConsts || []);
 
-  const consts = [
+  const consts = [];
+  if (!skip.has('p')) {
     // `|| 0` 把 -0 归一成 0：量化表里出现 -0 时，解码回来是 +0，
     // 往返自检会用 Object.is 报「expected +0 to be -0」（数值没错，但比较不等）
-    intArray('st_p', Array.from(T.verts, v => Math.round(v * q) || 0)),
-    intArray('st_tri', T.tri),
-    intArray('st_cum', T.cum.map(v => Number(v.toPrecision(8)))),
-  ];
+    consts.push(intArray(N('p'), Array.from(T.verts, v => Math.round(v * q) || 0)));
+  }
+  if (!skip.has('tri')) consts.push(intArray(N('tri'), T.tri));
+  if (!skip.has('cum')) consts.push(intArray(N('cum'), T.cum.map(v => Number(v.toPrecision(8)))));
 
   const body = [];
-  // 选三角形：先按 hash 取目标面积，再在累计表里找第一个 ≥ 它的下标。
-  // 线性扫描与编辑器侧的二分等价（cum 单调不减，答案唯一），且不需要位运算。
-  body.push(`let st_target = hash(${seed}, i * ${HASH_LANES} + ${L.tri}) * ${F(T.total)}`);
+  // 选三角形：按 hash 取目标面积，再在累计表里找第一个 ≥ 它的下标（线性扫描与
+  // 编辑器侧的二分等价：cum 单调不减，答案唯一）。
+  //
+  // **本函数是表面采样公式的唯一实现**：graph-compile 也调它，只是把表名前缀换成
+  // gp_、序号换成它自己的表达式（序号可能被镜像之类的节点折过）。
+  // 早先图那边自己抄了一份，改采样时一处改一处没改，「图求值 vs 编译结果逐点一致」全线挂掉。
+  body.push(`let st_target = hash(${seed}, ${idx} * ${HASH_LANES} + ${SAMPLE_LANES.tri}) * ${F(T.total)}`);
   body.push('let st_t = 0');
-  body.push(`while (st_t < ${last} && st_cum[st_t] < st_target) { st_t = st_t + 1 }`);
-  body.push(`let st_u = hash(${seed}, i * ${HASH_LANES} + ${L.u})`);
-  body.push(`let st_v = hash(${seed}, i * ${HASH_LANES} + ${L.v})`);
+  body.push(`while (st_t < ${last} && ${N('cum')}[st_t] < st_target) { st_t = st_t + 1 }`);
+  body.push(`let st_u = hash(${seed}, ${idx} * ${HASH_LANES} + ${SAMPLE_LANES.u})`);
+  body.push(`let st_v = hash(${seed}, ${idx} * ${HASH_LANES} + ${SAMPLE_LANES.v})`);
   body.push('if (st_u + st_v > 1) { st_u = 1 - st_u; st_v = 1 - st_v }');
-  // jitter 在「重心」与「均匀随机」之间插值：j=0 取重心（规则分布），j=1 取均匀随机
+  // jitter 在「重心」与「均匀随机」之间插值：j=0 取重心（规则分布）、j=1 取均匀随机
   body.push(`let st_cu = ${F((1 - jitter) / 3)} + st_u * ${F(jitter)}`);
   body.push(`let st_cv = ${F((1 - jitter) / 3)} + st_v * ${F(jitter)}`);
   body.push('let st_cw = 1 - st_cu - st_cv');
-  body.push('let st_i0 = st_tri[st_t * 3]');
-  body.push('let st_i1 = st_tri[st_t * 3 + 1]');
-  body.push('let st_i2 = st_tri[st_t * 3 + 2]');
+  body.push(`let st_i0 = ${N('tri')}[st_t * 3]`);
+  body.push(`let st_i1 = ${N('tri')}[st_t * 3 + 1]`);
+  body.push(`let st_i2 = ${N('tri')}[st_t * 3 + 2]`);
   // 三个轴各算一次插值（脚本语言不能对取回来的 vec 取索引，所以逐分量写）
-  body.push(`let st_x = (st_p[st_i0 * 3] * st_cw + st_p[st_i1 * 3] * st_cu + st_p[st_i2 * 3] * st_cv) / ${q}`);
-  body.push(`let st_y = (st_p[st_i0 * 3 + 1] * st_cw + st_p[st_i1 * 3 + 1] * st_cu + st_p[st_i2 * 3 + 1] * st_cv) / ${q}`);
-  body.push(`let st_z = (st_p[st_i0 * 3 + 2] * st_cw + st_p[st_i1 * 3 + 2] * st_cu + st_p[st_i2 * 3 + 2] * st_cv) / ${q}`);
+  const PA = N('p');
+  body.push(`let st_x = (${PA}[st_i0 * 3] * st_cw + ${PA}[st_i1 * 3] * st_cu + ${PA}[st_i2 * 3] * st_cv) / ${q}`);
+  body.push(`let st_y = (${PA}[st_i0 * 3 + 1] * st_cw + ${PA}[st_i1 * 3 + 1] * st_cu + ${PA}[st_i2 * 3 + 1] * st_cv) / ${q}`);
+  body.push(`let st_z = (${PA}[st_i0 * 3 + 2] * st_cw + ${PA}[st_i1 * 3 + 2] * st_cu + ${PA}[st_i2 * 3 + 2] * st_cv) / ${q}`);
 
   return { consts, body, count: T.count, tableNumbers: T.tri.length + T.cum.length + T.verts.length };
 }

@@ -21,7 +21,7 @@
 // 回退原因通过返回值报告给调用方，面板据此提示用户。
 
 import { getGraphNode } from './graph-nodes.js';
-import { surfaceSampleTables, VERT_QUANT, SAMPLE_LANES } from './sample-program.js';
+import { surfaceSampleTables, surfaceSamplerSource, VERT_QUANT } from './sample-program.js';
 import { coerceParams, buildPrimitiveGeometry } from './geometry-primitives.js';
 import { outputParams } from './graph-eval.js';
 import { HASH_LANES } from './rand.js';
@@ -235,27 +235,6 @@ function fresh(state, base) {
  * 与 `sample-program.js` 的 `sampleFromTables` 是同一套公式；
  * 差别只有入参：那里写死 `i`，这里用 `state.idx`（被镜像之类的节点折过）。
  */
-function sampleBody(state, T, seed, jitter) {
-  const q = state.q;
-  const out = [];
-  out.push(`let st_target = hash(${seed}, ${state.idx} * ${HASH_LANES} + ${SAMPLE_LANES.tri}) * ${F(T.total)}`);
-  out.push('let st_t = 0');
-  out.push(`while (st_t < ${Math.max(0, T.cum.length - 1)} && gp_cum[st_t] < st_target) { st_t = st_t + 1 }`);
-  out.push(`let st_u = hash(${seed}, ${state.idx} * ${HASH_LANES} + ${SAMPLE_LANES.u})`);
-  out.push(`let st_v = hash(${seed}, ${state.idx} * ${HASH_LANES} + ${SAMPLE_LANES.v})`);
-  out.push('if (st_u + st_v > 1) { st_u = 1 - st_u; st_v = 1 - st_v }');
-  out.push(`let st_cu = ${F((1 - jitter) / 3)} + st_u * ${F(jitter)}`);
-  out.push(`let st_cv = ${F((1 - jitter) / 3)} + st_v * ${F(jitter)}`);
-  out.push('let st_cw = 1 - st_cu - st_cv');
-  out.push('let st_i0 = gp_tri[st_t * 3]');
-  out.push('let st_i1 = gp_tri[st_t * 3 + 1]');
-  out.push('let st_i2 = gp_tri[st_t * 3 + 2]');
-  out.push(`let st_x = (gp_p[st_i0 * 3] * st_cw + gp_p[st_i1 * 3] * st_cu + gp_p[st_i2 * 3] * st_cv) / ${q}`);
-  out.push(`let st_y = (gp_p[st_i0 * 3 + 1] * st_cw + gp_p[st_i1 * 3 + 1] * st_cu + gp_p[st_i2 * 3 + 1] * st_cv) / ${q}`);
-  out.push(`let st_z = (gp_p[st_i0 * 3 + 2] * st_cw + gp_p[st_i1 * 3 + 2] * st_cu + gp_p[st_i2 * 3 + 2] * st_cv) / ${q}`);
-  return out;
-}
-
 /** 单节点编译：写常量、追加逐点语句、更新 state */
 function compileNode(node, state, consts, body) {
   const P = node.params || {};
@@ -276,8 +255,11 @@ function compileNode(node, state, consts, body) {
     const seed = (P.seed | 0) || state.seed;
     const T = surfaceSampleTables(state.geo, density);
     if (!T.count) return { ok: false, reason: `${node.id} 采样结果为空` };
-    consts.push(intArray('gp_cum', T.cum.map(v => Number(v.toPrecision(8)))));
-    body.push(...sampleBody(state, T, seed, jitter));
+    // 采样公式**只有一份**（sample-program.js）：这里只换表名前缀与序号表达式，
+    // 不再自己抄一遍（抄过的那次让「图求值 vs 编译结果逐点一致」全线挂掉）。
+    const gen = surfaceSamplerSource(T, { seed, jitter, prefix: 'gp', idxExpr: state.idx, skipConsts: ['p', 'tri'] });
+    for (const c of gen.consts) consts.push(c);
+    body.push(...gen.body);
     state.count = T.count;
     state.v = ['st_x', 'st_y', 'st_z'];
     return { ok: true };
