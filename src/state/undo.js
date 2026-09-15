@@ -6,7 +6,7 @@ import { rebuildPoints } from '../core/animation.js';
 import { refreshFunctionPanel, updateLoopIndicator } from '../ui/panels.js';
 import { refreshCameraTabs } from '../main.js';
 // 物体模型的序列化只有一处实现（objects.js），快照那侧直接复用，避免深拷贝逻辑漂移
-import { serializeObjects, loadObjects } from '../core/objects.js';
+import { serializeObjects, loadObjects, getObject } from '../core/objects.js';
 // 命令栈那套撤销（物体那条线）：两边靠全局序号排序，见下面的 undo()/redo()
 import {
   nextActionSeq, peekUndoSeq, peekRedoSeq, undo as cmdUndo, redo as cmdRedo,
@@ -96,7 +96,9 @@ export function restore(s) {
   // v18 物体模型：原地重建 store（不能替换 store 对象，objects.js 持有同一个引用）
   if (s.objects) loadObjects(s.objects);
   else { state.objects.objects.length = 0; state.objects.byId.clear(); }
-  state.selectedObject = s.selectedObject || null;
+  // 快照里的 selectedObject 可能已经不存在（撤销跨过「新建/删除物体」时就是这样）：
+  // 留着一个失效 id 会让后续操作（新建物体取父级、面板取目标）全部失败，所以这里校验一次。
+  state.selectedObject = (s.selectedObject && getObject(s.selectedObject)) ? s.selectedObject : null;
   document.getElementById('tl-loop').checked = state.loop;
   updateLoopIndicator();
   rebuildPoints();

@@ -66,9 +66,13 @@ function defaultSpawnPos() {
  */
 export function createObjectUI(type, opts = {}) {
   if (!getObjectType(type)) return null;
+  // 父级要**校验存在**：撤销/删除之后 state.selectedObject 可能还指着已经不存在的物体，
+  // 直接传下去会让 cmdCreateObject 以「父物体不存在」失败——表现出来就是「撤销之后创建不出物体了」。
+  const sel = state.selectedObject;
+  const parentFallback = (sel && getObject(sel)) ? sel : null;
   const created = applyCommand(cmdCreateObject(type, {
     params: opts.params,
-    parent: opts.parent !== undefined ? opts.parent : (state.selectedObject || null),
+    parent: opts.parent !== undefined ? opts.parent : parentFallback,
     pos: opts.pos || defaultSpawnPos(),
     name: opts.name,
   }));
