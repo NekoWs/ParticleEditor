@@ -64,7 +64,10 @@ export function evalEmitterPreview(obj, opts = {}) {
   // 点云物体（绘制/图片导入的过渡形态）自己就带着点，没有发射器可言
   if (obj.type === 'points') return null;
   const built = compileEmitter(
-    { ...obj.emitter, duration: 0 },
+    // duration 由调用方给就用它：效果块的真实长度会决定 bursts 的批数，
+    // 写死 0 会让「预览的批数」与「导出的批数」不一致（预览骗人）。物体那条线没有 duration 字段，
+    // 走 0 → compileEmitter 用它的默认 6000，行为不变。
+    { ...obj.emitter, duration: Number(obj.emitter.duration) > 0 ? Number(obj.emitter.duration) : 0 },
     Array.isArray(obj.behaviors) ? obj.behaviors : [],
   );
   if (!built || !built.ok || !built.source) {

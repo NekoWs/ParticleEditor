@@ -1,0 +1,78 @@
+// 效果列表上的动作（新建/插入模板/删除/选中）。
+//
+// 为什么单独一层：这些动作要能**脱离 DOM 单测**——「插入模板后列表里多了一条合法效果」
+// 「id 不重复」「参数越界被夹回」都属于数据层的事，面板只负责画与点。
+// 不在这里做撤销：旧的命令栈随物体线删除了，效果线的撤销要在阶段 3 与时间轴一起重做
+// （现在如实不做，而不是挂一个坏掉的 undo）。
+
+import { normalizeEffect, defaultEffect } from './effect-model.js';
+import { buildFromTemplate, findTemplate, templateDefaults } from './effect-templates.js';
+
+/** 在现有列表里挑一个没被占用的 id（fx1、fx2…） */
+export function nextEffectId(effects) {
+  const used = new Set((effects || []).map(e => e && e.id));
+  for (let i = 1; i < 10000; i++) {
+    const id = 'fx' + i;
+    if (!used.has(id)) return id;
+  }
+  return 'fx' + Date.now();
+}
+
+/**
+ * 按模板插入一条效果。
+ * @returns {{ok:true, effect:object, index:number} | {ok:false, error:string}}
+ */
+export function insertEffectFromTemplate(effects, templateId, opts = {}) {
+  const list = Array.isArray(effects) ? effects : null;
+  if (!list) return { ok: false, error: '效果列表不可用' };
+  const tpl = findTemplate(templateId);
+  if (!tpl) return { ok: false, error: '没有这个模板：' + templateId };
+  const built = buildFromTemplate(templateId, opts.params || {});
+  if (!built) return { ok: false, error: '模板构建失败：' + templateId };
+  const effect = normalizeEffect({ ...built, id: nextEffectId(list), name: opts.name || built.name });
+  list.push(effect);
+  return { ok: true, effect, index: list.length - 1 };
+}
+
+/** 插入一条空白效果（一个默认发射器层） */
+export function insertBlankEffect(effects, opts = {}) {
+  const list = Array.isArray(effects) ? effects : null;
+  if (!list) return { ok: false, error: '效果列表不可用' };
+  const effect = normalizeEffect({ ...defaultEffect(opts.name || '新效果'), id: nextEffectId(list) });
+  list.push(effect);
+  return { ok: true, effect, index: list.length - 1 };
+}
+
+/** 删除一条效果（按 id）。返回被删掉的那条，便于调用方提示/撤销。 */
+export function removeEffect(effects, id) {
+  const list = Array.isArray(effects) ? effects : null;
+  if (!list) return null;
+  const i = list.findIndex(e => e && e.id === id);
+  if (i < 0) return null;
+  return list.splice(i, 1)[0];
+}
+
+/** 模板参数的缺省值（面板首次渲染用；模板不存在时给空对象） */
+export function templateParamDefaults(templateId) {
+  const tpl = findTemplate(templateId);
+  return tpl ? templateDefaults(tpl) : {};
+}
+
+/**
+ * 选中一条效果（只动 state 上的两个字段，不碰 DOM）。
+ * `selectedEffectId` 为 null 表示「没选中」——预览会退回列表里的第一条。
+ */
+export function selectEffect(state, id) {
+  state.selectedEffectId = id || null;
+  return state.selectedEffectId;
+}
+
+/** 当前该预览哪条效果：优先选中的，其次列表第一条 */
+export function activeEffect(state) {
+  const list = (state && state.effects) || [];
+  if (state && state.selectedEffectId) {
+    const hit = list.find(e => e && e.id === state.selectedEffectId);
+    if (hit) return hit;
+  }
+  return list[0] || null;
+}

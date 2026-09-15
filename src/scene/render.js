@@ -583,6 +583,22 @@ export function setPreview(positions) {
 
 export function clearPreview() { setPointsGeometry(previewPoints, new Float32Array(0), new Float32Array(0), new Float32Array(0)); }
 
+// 效果预览：直接吃 Float32Array 缓冲区（positions 3/点、colors 4/点、sizes 3/点），
+// 与 `core/effect-preview.js` 的输出同形——省掉「数组套数组」那一层转换，
+// 预览点数上千时那一层转换本身就够慢的。colors/sizes 缺省时给中性值（白色、尺寸 1）。
+export function setPreviewBuffers(positions, colors, sizes) {
+  const n = Math.floor((positions ? positions.length : 0) / 3);
+  if (n <= 0) { clearPreview(); return; }
+  const pos = positions instanceof Float32Array && positions.length === n * 3 ? positions : new Float32Array(positions || []);
+  const col = (colors && colors.length >= n * 4) ? colors : new Float32Array(n * 4).fill(1);
+  const siz = (sizes && sizes.length >= n * 3) ? sizes : new Float32Array(n * 3).fill(1);
+  setPointsGeometry(previewPoints, pos, col, siz);
+  setPointUVAttributes(previewPoints.geometry, {
+    uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
+    uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),
+  });
+}
+
 // —— 摄像机可视化更新（每帧） ——
 // 同步 widget 增删：新建摄像机建 widget，删除的销毁 widget，所以新建/删除/导入/清空都不用
 // 各自显式重建，主循环每帧自动对齐；再按 cameraPoseAt(id, T) 写入姿态并随 fov 更新视锥张角。

@@ -220,8 +220,14 @@ object 系列 6 个中可独立删除的部分、`state/commands.js`、`core/exp
 - ✅ 层贴图 uv 进导出：uv 映射成容器的像素级字段（`texSize/uvStart/uvSize/uvStep/fps/maxFrame`，
   语义照 `constants.defaultUV`），贴图 PNG **纯计算编码**（`src/core/png.js`，无 canvas、确定性、
   可单测）并随文件内嵌；引用了没提供的贴图或记录坏掉 → `texture-missing` / `texture-invalid` 报错
-- ⬜ 还差：编辑器预览的加法混合与近景淡出、效果参数面板 + 模板一键插入（用上面的模式表渲染）、
-  时间轴效果块、三条真实路径走查项、以及播放端 additive 管线（§5.3 第 2 条，那一小步在播放端仓库里）
+- ✅ 效果预览接线：`src/core/effect-preview.js`（多层合成、50ms 量化、按「层数据+时刻」缓存）
+  接进视口（`render.js` 的 `setPreviewBuffers` + 主循环每帧刷新）；效果列表动作 `src/core/effect-actions.js`
+  （插入模板/空白、删除、选中回退）与开发桥 `__pe.effects` / `__pe.preview`。
+  **走查 K2 是端到端证据**：插入魔法阵模板 → 自动选中 → 播放头 900ms → 视口预览 96 个实例
+  （跑的就是导出的那段程序，所以这条也证明「预览与导出一致」）
+- ⬜ 还差：效果参数面板（用参数模式表渲染滑块 + 模板按钮 + 时间轴块）、三层结构的层管理 UI、
+  三条真实路径走查项里的「拖时间轴改起始/长度」与「导出单效果带贴图/混合字段」两条、以及播放端
+  additive 管线（§5.3 第 2 条，那一小步在播放端仓库里）
 
 **验收**（四项门禁 + 一条真实路径）：
 - `npx vitest run` / `npm run build` / `node test/zz-walkthrough.mjs` / `node test/zz-ui-shots.mjs` 全绿；

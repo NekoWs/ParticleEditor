@@ -5,7 +5,7 @@
 import { t, tf, applyI18nDom, setLanguage } from './core/i18n.js';
 import { setTheme, getTheme, applyThemeDom } from './core/theme.js';
 import { hasCoarsePointer } from './core/device.js';
-import { state, FUNCTION_PRESETS, updateTopbarTitle, clearObjectState } from './core/constants.js';
+import { state, FUNCTION_PRESETS, updateTopbarTitle, clearObjectState, setDirty } from './core/constants.js';
 import { setShiftHeld, setCtrlHeld } from './interaction/input-state.js';
 import { showAboutModal, hexToRgba, rgbaGradientCss, modalAlert } from './ui/ui.js';
 import { easeInOut } from './core/easing.js';
@@ -36,6 +36,9 @@ import { initModeBar, refreshModeBar } from './ui/mode-bar.js';
 import { initModalHud } from './ui/modal-hud.js';
 import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
 import { updateAngleDialFrame } from './scene/angle-dial.js';
+import { setPreviewBuffers, clearPreview } from './scene/render.js';
+import { previewEffectCached } from './core/effect-preview.js';
+import { insertEffectFromTemplate, activeEffect, selectEffect } from './core/effect-actions.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
 import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
@@ -49,6 +52,20 @@ export function applyTimeChange() {
   updateTimeUI();
   rebuildPoints(false);
   syncVarInputs();
+  refreshEffectPreview();
+}
+
+// —— 效果预览 ——
+// 把「当前效果在播放头时刻长什么样」接到视口：跑的是导出的同一段程序（core/effect-preview.js），
+// 所以预览与游戏里一致。没有效果时清空预览（不要留上一版残影）。
+// 缓存按「层数据 + 量化时刻」命中，所以每帧调用也不会重跑解释器。
+export function refreshEffectPreview() {
+  const fx = activeEffect(state);
+  if (!fx) { clearPreview(); return null; }
+  const r = previewEffectCached(fx, state.time);
+  if (r.count > 0) setPreviewBuffers(r.positions, r.colors, r.sizes);
+  else clearPreview();
+  return r;
 }
 
 export function updateTimeUI() {
@@ -634,6 +651,8 @@ export function animate(now) {
   // 仅动画贴图粒子需要每帧随墙钟推进 UV 帧：轻量更新（只改 sx/sy），
   // 避免对数十万粒子每帧完整 rebuildPoints 造成卡顿。
   updateAnimatedUV();
+  // 效果预览每帧刷新：内部按「层数据 + 量化时刻」命中缓存，播放头没跨过 50ms 就不会重跑解释器
+  refreshEffectPreview();
   // 标尺与图层区每帧重绘（播放头推进、粒子增删/拖拽都依赖；canvas 开销可忽略）
   drawTimeline();
   drawTimelineLayers();
@@ -710,7 +729,28 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
     import('./ui/prop-panel.js'),
     import('./state/undo.js'),
   ]).then(([modes, constants, sceneMod, inter, gizmo, pp, undoMod]) => {
-    window.__pe = { modes, state: constants.state, scene: sceneMod, inter, gizmo, pp, undo: undoMod };
+    window.__pe = {
+      modes, state: constants.state, scene: sceneMod, inter, gizmo, pp, undo: undoMod,
+      // 效果线（阶段 2）：走查与调试用同一套入口——插入模板后立刻能看到预览点
+      effects: {
+        insertTemplate: (id, opts) => {
+          const r = insertEffectFromTemplate(state.effects, id, opts || {});
+          if (r.ok) { selectEffect(state, r.effect.id); refreshEffectPreview(); setDirty(true); }
+          return r;
+        },
+        select: (id) => { selectEffect(state, id); return refreshEffectPreview(); },
+        active: () => activeEffect(state),
+        list: () => state.effects,
+      },
+      preview: {
+        refresh: () => refreshEffectPreview(),
+        count: () => {
+          const r = refreshEffectPreview();
+          return r ? r.count : 0;
+        },
+        errors: () => { const r = refreshEffectPreview(); return r ? r.errors : []; },
+      },
+    };
   }).catch((e) => { console.warn('[dev-bridge] 调试桥挂载失败', e); });
 }
 

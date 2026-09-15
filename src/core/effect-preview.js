@@ -1,0 +1,97 @@
+// 效果预览：把「导出后会是什么样」算出来给视口用。
+//
+// 与 `emitter-preview.js` 的分工：那边只管**一个发射器**，这边负责**一条效果的多层合成**——
+// 逐层用 `flatEmitterOf` 还原成编译用的扁平形状、跑同一个程序（`evalEmitterPreview`），
+// 再把各层的点合到一份缓冲区里。**不在这里重新实现排布或行为**：两份公式迟早会漂，
+// 漂了之后预览会一本正经地骗人（这条原则见 emitter-preview.js 的文件头）。
+//
+// 缓存：预览时刻按 50ms 量化（`quantizePreviewTime`），参数与时刻都没变就不重跑 VM——
+// 播放头每帧都在动，没这层缓存拖时间轴会卡。
+
+import { evalEmitterPreview, quantizePreviewTime } from './emitter-preview.js';
+import { flatEmitterOf } from './effect-export.js';
+
+// 每层预览点数上限（跑的是解释器，比烘焙路径慢得多）
+export const PREVIEW_LAYER_CAP = 4000;
+
+/**
+ * 一条效果在某个时刻的预览点。
+ * @param {object} effect 效果（effect-model 的形状）
+ * @param {{timeMs?:number, layerCap?:number}} [opts] timeMs 不给则用 0
+ * @returns {{positions:Float32Array, colors:Float32Array, sizes:Float32Array,
+ *            count:number, truncated:boolean, time:number, layers:number, errors:string[]}}
+ */
+export function previewEffect(effect, opts = {}) {
+  const time = quantizePreviewTime(opts.timeMs == null ? 0 : opts.timeMs);
+  const cap = Math.max(1, opts.layerCap == null ? PREVIEW_LAYER_CAP : opts.layerCap | 0);
+  const empty = {
+    positions: new Float32Array(0), colors: new Float32Array(0), sizes: new Float32Array(0),
+    count: 0, truncated: false, time, layers: 0, errors: [],
+  };
+  if (!effect || !Array.isArray(effect.layers)) return empty;
+
+  const chunks = [];
+  const errors = [];
+  let truncated = false;
+  let layers = 0;
+  for (const layer of effect.layers) {
+    if (!layer || layer.enabled === false) continue;
+    if (layer.kind === 'script') continue;   // 脚本层的预览要等阶段 4 接回（先如实跳过，不假装有）
+    // mesh 排布还没实现：**必须在预览里显式报错**，不能交给 compileEmitter——
+    // `coerceEmitter` 对不认识的排布会回退成 'grid'，那样预览会一本正经地画出一个网格，
+    // 而导出侧是明确报错的（两边不一致比没有预览更糟）。
+    if (layer.placement && layer.placement.type === 'mesh') {
+      errors.push((layer.name || '层') + '：mesh 排布暂不支持预览（导出也会报错）');
+      continue;
+    }
+    layers++;
+    // 层的发射参数 + 排布参数 → 编译链认的扁平形状；duration 用效果块的真实长度，
+    // 这样 bursts 模式的批数与导出**完全一致**（预览与游戏对不上是最难查的一类问题）。
+    const flat = flatEmitterOf(layer, effect);
+    const r = evalEmitterPreview({ emitter: flat, behaviors: layer.behaviors || [] }, { timeMs: time, maxParticles: cap });
+    if (!r) continue;
+    if (r.error) { errors.push((layer.name || '层') + '：' + r.error); continue; }
+    if (r.count > 0) chunks.push(r);
+    if (r.truncated) truncated = true;
+  }
+
+  const total = chunks.reduce((n, c) => n + c.count, 0);
+  const positions = new Float32Array(total * 3);
+  const colors = new Float32Array(total * 4);
+  const sizes = new Float32Array(total * 3);
+  let off = 0;
+  for (const c of chunks) {
+    positions.set(c.positions.subarray(0, c.count * 3), off * 3);
+    // 颜色/大小缺失时给中性值：预览不该因为某个层没给颜色就整片变黑
+    if (c.colors) colors.set(c.colors.subarray(0, c.count * 4), off * 4);
+    else colors.fill(1, off * 4, (off + c.count) * 4);
+    if (c.sizes) sizes.set(c.sizes.subarray(0, c.count * 3), off * 3);
+    else sizes.fill(1, off * 3, (off + c.count) * 3);
+    off += c.count;
+  }
+  return { positions, colors, sizes, count: total, truncated, time, layers, errors };
+}
+
+/** 预览缓存键：层数据 + 量化后的时刻（参数变了或播放头跨过 50ms 才重跑） */
+export function previewEffectKey(effect, timeMs) {
+  if (!effect) return 'none';
+  return JSON.stringify([effect.id, effect.start, effect.duration, effect.layers || [], quantizePreviewTime(timeMs)]);
+}
+
+let cacheKey = null;
+let cacheValue = null;
+
+/** 带缓存的预览（视口每帧调用它）。命中缓存时返回**同一个对象**，调用方可以直接比较引用。 */
+export function previewEffectCached(effect, timeMs) {
+  const key = previewEffectKey(effect, timeMs);
+  if (key === cacheKey && cacheValue) return cacheValue;
+  cacheKey = key;
+  cacheValue = previewEffect(effect, { timeMs });
+  return cacheValue;
+}
+
+/** 测速/调试用：清掉缓存（改了预览上限之类的全局量之后调用） */
+export function clearEffectPreviewCache() {
+  cacheKey = null;
+  cacheValue = null;
+}
