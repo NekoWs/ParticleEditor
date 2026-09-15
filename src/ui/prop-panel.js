@@ -855,8 +855,92 @@ function objectParamControl(body, obj, key, def) {
 }
 
 /**
+ * 物体外观（§4.2）：`obj.look` 的颜色 / 数值 / 开关三行。
+ * 全部走 `cmdSetObjectField`（一条命令、可撤销），与其它物体字段一致。
+ */
+function objectLookColorRow(body, obj) {
+  const row = el('div', 'prow');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t('obj.param.color');
+  head.appendChild(lab);
+  row.appendChild(head);
+  const c = (obj.look && Array.isArray(obj.look.color)) ? obj.look.color : [1, 1, 1, 1];
+  const inp = document.createElement('input');
+  inp.type = 'color';
+  inp.className = 'pp-color';
+  inp.value = rgbaToHex(c[0], c[1], c[2], c[3]);
+  inp.addEventListener('change', () => {
+    const rgba = hexToRgba(inp.value);
+    applyCommand(cmdSetObjectField(obj.id, {
+      look: { ...(obj.look || {}), color: [rgba[0], rgba[1], rgba[2], rgba[3]] },
+    }, { name: 'obj.look', coalesce: false }));
+    refreshAfterObjectEdit();
+    refreshPropPanel();
+  });
+  row.appendChild(inp);
+  body.appendChild(row);
+}
+
+function objectLookNumRow(body, obj, key, labelKey, def) {
+  const row = el('div', 'prow');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t(labelKey);
+  head.appendChild(lab);
+  row.appendChild(head);
+  const cur = obj.look && obj.look[key] != null ? obj.look[key] : def.def;
+  const inp = document.createElement('input');
+  inp.type = 'number';
+  inp.className = 'pp-num';
+  inp.min = String(def.min);
+  inp.max = String(def.max);
+  inp.step = String(def.step);
+  inp.value = String(cur);
+  const commit = () => {
+    let v = Number(inp.value);
+    if (!Number.isFinite(v)) v = def.def;
+    if (def.int) v = Math.round(v);
+    v = Math.min(def.max, Math.max(def.min, v));
+    applyCommand(cmdSetObjectField(obj.id, {
+      look: { ...(obj.look || {}), [key]: v },
+    }, { name: 'obj.look.' + key }));
+    refreshAfterObjectEdit();
+  };
+  inp.addEventListener('change', commit);
+  row.appendChild(inp);
+  body.appendChild(row);
+}
+
+function objectLookToggleRow(body, obj, key, labelKey) {
+  const row = el('div', 'prow');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t(labelKey);
+  head.appendChild(lab);
+  row.appendChild(head);
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.checked = !!(obj.look && obj.look[key]);
+  cb.addEventListener('change', () => {
+    applyCommand(cmdSetObjectField(obj.id, {
+      look: { ...(obj.look || {}), [key]: cb.checked },
+    }, { name: 'obj.look.' + key, coalesce: false }));
+    refreshAfterObjectEdit();
+  });
+  row.appendChild(cb);
+  body.appendChild(row);
+}
+
+/** 一行浅色说明（表驱动的提示都用它，别再各写一套样式） */
+function apiHintRow(body, textKey) {
+  const p = el('p', 'hint');
+  p.textContent = t(textKey);
+  body.appendChild(p);
+}
+
+/**
  * 形状分区里的「网格资产」两行：选择资产 + 导入/移除（§4.4）。
- *
  * 资产是**工程级**数据（多个物体可以共用同一个模型），所以导入放在这里而不是物体参数里：
  * 用户的心智是「先把这个模型导进工程，再让物体用它」。
  */
@@ -1069,6 +1153,18 @@ function buildObjectSection(body, obj) {
     objectParamControl(sampBody, obj, 'density', { def: 8, min: 0.5, max: 64, step: 0.5 });
     objectParamControl(sampBody, obj, 'jitter', { def: 0.5, min: 0, max: 1, step: 0.05 });
     objectParamControl(sampBody, obj, 'seed', { def: 0, min: -2147483648, max: 2147483647, step: 1, int: true });
+  }
+
+  // 外观（§4.2）：物体自己的粒子长什么样。视口与导出都用它——只在导出里生效的外观
+  // 等于让用户闭着眼调。建了图时图的输出节点优先级更高，面板里给一句说明。
+  if (canSample) {
+    const lookBody = section(body, 'look', 'obj.sec.look');
+    objectLookColorRow(lookBody, obj);
+    objectLookNumRow(lookBody, obj, 'scale', 'obj.param.scale', { def: 1, min: 0, max: 64, step: 0.05 });
+    objectLookNumRow(lookBody, obj, 'light', 'obj.param.light', { def: 0, min: 0, max: 15, step: 1, int: true });
+    objectLookToggleRow(lookBody, obj, 'glow', 'obj.param.glow');
+    objectLookNumRow(lookBody, obj, 'life', 'obj.param.life', { def: -1, min: -1, max: 600000, step: 100, int: true });
+    apiHintRow(lookBody, 'obj.lookGraphNote');
   }
 
   // 修改器栈（阶段 2）：单链图的 UI 视图。**与发射器互不影响**——

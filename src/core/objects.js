@@ -35,6 +35,17 @@ export function blankObject(id, type, params, name) {
     },
     params: params || {},
     sampling: { method: 'surface', density: 8, seed: 0, jitter: 0.5 },
+    // 外观：**物体自己**的粒子长什么样（颜色/大小/自发光/光照/寿命）。
+    // 为什么放在物体上而不是只留给图的输出节点：不建图就没法设颜色的话，
+    // 「导入一个模型、铺成青色棱线」这种最基本的诉求都表达不了（示例重做时撞上的）。
+    // 图存在时输出节点上的同名参数**覆盖**这里（图是核心，物体字段是默认值）。
+    look: {
+      color: [1, 1, 1, 1],
+      scale: 1,
+      glow: false,
+      light: 0,
+      life: -1,
+    },
     // emitter: null = 用采样铺点（几何源）；对象 = 改用「发射器 + 行为」生成（§4.2、Phase 1）。
     // behaviors 只在 emitter 模式下有意义。放在物体顶层而不是 params 里：
     // 它们是**结构**（谁来产生粒子），不是几何参数。
@@ -325,12 +336,17 @@ export function serializeObjects(nameSeq) {
         transform: deepCopy(o.transform),
         params: deepCopy(o.params),
         sampling: deepCopy(o.sampling),
+        look: deepCopy(o.look),
         emitter: deepCopy(o.emitter),
         behaviors: deepCopy(o.behaviors),
         graph: deepCopy(o.graph),
         instanceOf: o.instanceOf,
         overrides: deepCopy(o.overrides),
       };
+      // 只在有值时才写：网格引用与钉子表都是**可选**字段，写一堆 null 会让文件更长、
+      // 也让「这个物体到底有没有钉过点」看不出来。
+      if (o.meshAsset) row.meshAsset = o.meshAsset;
+      if (o.pins && o.pins.idx && o.pins.idx.length) row.pins = deepCopy(o.pins);
       if (o.name) row.name = o.name;
       else if (o.nameMeta) row.nameMeta = { ...o.nameMeta };
       return row;
@@ -370,6 +386,9 @@ export function loadObjects(payload) {
       obj.transform = { ...obj.transform, ...row.transform };
     }
     if (row.sampling) obj.sampling = { ...obj.sampling, ...row.sampling };
+    if (row.look) obj.look = { ...obj.look, ...row.look };
+    if (row.meshAsset) obj.meshAsset = row.meshAsset;
+    if (row.pins) obj.pins = row.pins;
     if (row.emitter) obj.emitter = row.emitter;
     if (Array.isArray(row.behaviors)) obj.behaviors = row.behaviors;
     if (row.graph) obj.graph = row.graph;

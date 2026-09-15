@@ -114,7 +114,11 @@ export function objectWorldPoints(obj, opts = {}) {
  * 长度为 undefined 的数组，three 在渲染循环里才炸（且报的是 byteLength 的错，很难查）。
  * 契约统一在这里，调用方不要再自己拼缓冲。
  *
- * @param {object} opts { maxPoints, color, edit }
+ * **逐点颜色与大小来自物体自己的 `look`**（§4.2）：预览画的就是导出会得到的东西，
+ * 所以物体级外观必须在视口里看得见——只在导出里生效的外观等于让用户闭着眼调。
+ *
+ * @param {object} opts { maxPoints, color, edit, timeMs }
+ *   `color` 是**没有外观信息的物体**的兜底色（相机/文字之类的旧模型）。
  *   `edit` 为 `{ targetId, selected:Set<number> }` 时进入编辑模式着色：
  *   目标物体的点画成控制点色、选中的点高亮、其余物体压暗（见 §7.1）。
  * @returns {{positions:Float32Array, colors:Float32Array, sizes:Float32Array,
@@ -132,6 +136,9 @@ export function collectObjectPreview(opts = {}) {
   // 一旦抽稀就全错（选中的点会亮在别的物体上）。
   const owner = [];
   const srcIdx = [];
+  // 逐点的外观（颜色 / 大小因子），同样要跟着抽稀一起抽
+  const lookCol = [];
+  const lookScl = [];
   const byObject = new Map();
 
   for (const obj of ordered) {
@@ -140,10 +147,15 @@ export function collectObjectPreview(opts = {}) {
     if (!own.count) continue;
     const src = own.positions;
     const start = all.length / 3;
+    const lk = obj.look || {};
+    const oc = Array.isArray(lk.color) && lk.color.length >= 3 ? lk.color : color;
+    const os = lk.scale == null ? 1 : Number(lk.scale) || 0;
     for (let i = 0; i < own.count; i++) {
       all.push(src[i * 3], src[i * 3 + 1], src[i * 3 + 2]);
       owner.push(obj.id);
       srcIdx.push(i);
+      lookCol.push(oc[0], oc[1], oc[2], oc.length > 3 ? oc[3] : 1);
+      lookScl.push(os);
     }
     byObject.set(obj.id, { start, count: own.count, truncated: own.truncated });
   }
@@ -151,12 +163,16 @@ export function collectObjectPreview(opts = {}) {
   let positions = Float32Array.from(all);
   let owners = owner;
   let srcs = srcIdx;
+  let cols = lookCol;
+  let scls = lookScl;
   let truncated = false;
   if (positions.length / 3 > maxPoints) {
     const n = positions.length / 3;
     const keep = new Float32Array(maxPoints * 3);
     const keepOwner = new Array(maxPoints);
     const keepSrc = new Array(maxPoints);
+    const keepCol = new Array(maxPoints * 4);
+    const keepScl = new Array(maxPoints);
     const step = n / maxPoints;
     for (let i = 0; i < maxPoints; i++) {
       const src = Math.min(n - 1, Math.floor(i * step));
@@ -165,15 +181,31 @@ export function collectObjectPreview(opts = {}) {
       keep[i * 3 + 2] = positions[src * 3 + 2];
       keepOwner[i] = owners[src];
       keepSrc[i] = srcs[src];
+      keepScl[i] = scls[src];
+      for (let c = 0; c < 4; c++) keepCol[i * 4 + c] = cols[src * 4 + c];
     }
     positions = keep;
     owners = keepOwner;
     srcs = keepSrc;
+    cols = keepCol;
+    scls = keepScl;
     truncated = true;
   }
 
   const count = positions.length / 3;
-  const buffers = buildPreviewBuffers(positions, color, 1);
+  // 逐点颜色/大小：物体外观（look）决定，没写的用兜底色
+  const buffers = {
+    positions,
+    colors: Float32Array.from(cols),
+    sizes: new Float32Array(count * 3),
+    count,
+  };
+  for (let i = 0; i < count; i++) {
+    const s = PARTICLE_SIZE_FACTOR * (scls[i] || 0);
+    buffers.sizes[i * 3] = s;
+    buffers.sizes[i * 3 + 1] = s;
+    buffers.sizes[i * 3 + 2] = 1;
+  }
   // 编辑模式着色：目标物体的点画成控制点色、选中的点高亮、其余物体压暗。
   // 逐点写色而不是给整个 InstancedMesh 换材质——否则「目标亮、其它暗」只能二选一。
   if (edit) {

@@ -125,8 +125,16 @@ export function estimateObject(obj, opts = {}) {
   // 图的输出节点上挂着「发射设置」（缩放/寿命/自发光/光照）：它们不是节点求值的一部分，
   // 要在这里交给编译器当默认值，否则用户在输出节点上调的寿命在游戏内等于没设。
   const outP = hasGraph(obj) ? outputParams(obj.graph) : { params: {}, found: false };
+  // 物体级外观（`obj.look`）是**默认值**：图存在时输出节点上的同名参数覆盖它。
+  // 不给默认值的话，「导入模型铺成青色棱线」这种诉求只能靠建图才能表达。
+  const look = obj.look || {};
   const emitOpts = {
     maxParticles: opts.maxParticles == null ? BUDGET.maxParticles : opts.maxParticles,
+    ...(Array.isArray(look.color) ? { color: look.color } : {}),
+    ...(look.scale != null ? { scale: look.scale } : {}),
+    ...(look.glow != null ? { glow: look.glow } : {}),
+    ...(look.light != null ? { light: look.light } : {}),
+    ...(look.life != null ? { life: look.life } : {}),
     ...(outP.found ? {
       scale: outP.params.scale,
       life: outP.params.life,

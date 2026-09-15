@@ -128,6 +128,8 @@ export const OBJECT_I18N_KEYS = [
   // 类型级参数
   'obj.param.primitive', 'obj.param.method', 'obj.param.density', 'obj.param.seed',
   'obj.param.jitter', 'obj.param.shellOnly', 'obj.param.meshAsset',
+  // 外观（物体级）
+  'obj.param.color', 'obj.param.scale', 'obj.param.light', 'obj.param.glow', 'obj.param.life',
   // 图元参数
   'obj.param.width', 'obj.param.height', 'obj.param.depth',
   'obj.param.radius', 'obj.param.tube',
