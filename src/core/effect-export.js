@@ -1,0 +1,151 @@
+// 效果 → .pdrawc 导出骨架。
+//
+// 设计出处：docs/effect-authoring-redesign.md §2（一个效果导出成若干函数对象，每层一个）、
+// §5.3（容器是纯二进制、没有未知字段容忍）、§6 硬规则 7（**绝不允许静默降级**）。
+//
+// 本阶段的边界（阶段 2 会扩到贴图与加法混合）：
+// - 发射器层：排布 + 发射参数 + 行为 + 曲线 → `core/emit-compile.js` 编译成播放端脚本。
+//   「效果块」的 start/duration 直接映射成函数对象的 st/duration（容器里每个函数对象自带这两个字段，
+//   所以层在时间轴上的时间**不需要新字段**，见 §5.3 第 5 条）。
+// - 脚本层：source 原样进容器（它本来就是 pdraw 脚本），空 source 直接报错。
+// - **表达不了的东西一律抛结构化错误**：加法混合（播放端还没有 additive 管线）、层的贴图 uv
+//   （容器 uv 字段要接 serializeUV）、mesh 排布（未实现）。宁可导出失败并说清原因，
+//   也不允许少导出一层还生成一个看起来正常的文件。
+
+import { compileEmitter } from './emit-compile.js';
+import { blockingIssues, validateProject } from './effect-model.js';
+import { buildPdrawc } from './pdrawc.js';
+
+// 导出失败：issues 里每条都带 path/code/level（与 effect-model 的校验问题同一套形状）
+export class EffectExportError extends Error {
+  constructor(issues, message) {
+    super(message || ('导出失败：' + issues.map(i => i.path + ' (' + i.code + ')').join('；')));
+    this.name = 'EffectExportError';
+    this.issues = issues;
+  }
+}
+
+const LAYER_LABEL = (layer, i) => 'layers[' + i + ']' + (layer && layer.name ? '（' + layer.name + '）' : '');
+
+// 层的发射器模型 → emit-compile 认的扁平形状。
+// 顺序有讲究，与 emitters.js 的 defaultEmitter 一致：先发射参数，再让排布参数覆盖（grid 的 cols/rows 等）。
+export function flatEmitterOf(layer, effect) {
+  const out = { placement: layer.placement.type, ...layer.emit };
+  for (const [k, v] of Object.entries(layer.placement.params || {})) out[k] = v;
+  // duration 决定 bursts 模式的批数（见 emit-compile 的注释），必须给效果块的长度
+  out.duration = effect.duration;
+  return out;
+}
+
+// 层的曲线：曲线挂在发射器/行为的**数值参数**上（§3），所以 target 写 'emit.<参数名>'
+export function applyCurves(flat, curves, path, issues) {
+  for (const c of curves || []) {
+    const m = /^emit\.([A-Za-z0-9_]+)$/.exec(c.target || '');
+    if (!m || flat[m[1]] === undefined) {
+      issues.push({ path: path + '.curves', code: 'curve-target-unknown', level: 'error', detail: c.target });
+      continue;
+    }
+    flat[m[1]] = c.curve;
+  }
+  return flat;
+}
+
+// 把一条效果编译成函数对象数组（每层一个）。
+// 返回 { functions, issues }；issues 非空时调用方必须报错，不许照常导出。
+export function compileEffectLayers(effect) {
+  const issues = [];
+  const functions = [];
+  const layers = Array.isArray(effect && effect.layers) ? effect.layers : [];
+  layers.forEach((layer, i) => {
+    const path = 'effects[' + effect.id + '].' + LAYER_LABEL(layer, i);
+    if (layer.enabled === false) return;   // 关掉的层不导出（这是明确的用户意图，不是静默降级）
+    const issuesBefore = issues.length;
+    if (layer.kind === 'script') {
+      const source = String(layer.source || '');
+      if (!source.trim()) {
+        issues.push({ path, code: 'script-source-empty', level: 'error' });
+        return;
+      }
+      // 脚本层自带完整脚本：原样进容器（解析由播放端做，编辑器侧不重写语义）
+      functions.push(functionObjectOf(effect, layer, i, source));
+      return;
+    }
+    // 发射器层：先拦「现在的容器表达不了」的字段
+    if (layer.blend && layer.blend !== 'normal') {
+      issues.push({ path: path + '.blend', code: 'blend-not-expressible', level: 'error', detail: layer.blend });
+    }
+    if (layer.uv && layer.uv.texture) {
+      issues.push({ path: path + '.uv.texture', code: 'uv-not-expressible', level: 'error', detail: layer.uv.texture });
+    }
+    if (layer.placement && layer.placement.type === 'mesh') {
+      issues.push({ path: path + '.placement.type', code: 'placement-mesh-unimplemented', level: 'error' });
+    }
+    const flat = applyCurves(flatEmitterOf(layer, effect), layer.curves, path, issues);
+    const behaviors = (layer.behaviors || []).filter(b => b && b.on !== false).map(b => ({ type: b.type, params: b.params }));
+    const r = compileEmitter(flat, behaviors);
+    if (!r || !r.ok) {
+      issues.push({ path, code: 'emit-compile-failed', level: 'error', detail: (r && r.reason) || '未知原因' });
+      return;
+    }
+    // 这一层有任何一个「表达不了」的问题，就整层不产出：导出入口会因为这个 issue 抛错，
+    // 但内部也不能留下一个半成品函数对象（否则「少导出一层还生成文件」正是硬规则 7 禁止的）。
+    if (issues.length > issuesBefore) return;
+    functions.push(functionObjectOf(effect, layer, i, r.source));
+  });
+  return { functions, issues };
+}
+
+// 函数对象字段与 io.js 的 serializeFunction 保持一致（测试里会用 parseFunction 反解校验）
+function functionObjectOf(effect, layer, i, source) {
+  return {
+    id: effect.id + ':' + i,
+    name: effect.name + ' · ' + (layer.name || ('层' + (i + 1))),
+    center: [0, 0, 0],
+    source,
+    seed: 0,
+    vars: {},
+    duration: effect.duration,
+    st: effect.start || 0,
+  };
+}
+
+// 导出用的最小 state：只要 buildPdrawc 读到的字段，粒子/轨道/组/相机全空
+// （效果的粒子是运行期由函数对象生成的，不烘焙进文件——与物体导出同一条路）。
+function exportStateOf(functions, key) {
+  return {
+    loop: false,
+    key,
+    functions,
+    particles: [],
+    tracks: [],
+    groups: {},
+    groupUV: {},
+    groupSpinSpace: {},
+    groupRotSpace: {},
+    textures: {},
+    texts: [],
+    audios: [],
+    cameras: [],
+  };
+}
+
+// 编译 + 把关 + 打包签名。issues 非空直接抛，不产出文件。
+export async function exportEffectAsPdrawc(effect, opts = {}) {
+  const project = { effects: [effect], timeline: { blocks: [] }, textures: [], meshes: [] };
+  return exportProjectAsPdrawc(project, opts);
+}
+
+export async function exportProjectAsPdrawc(project, opts = {}) {
+  const key = opts.key;
+  if (!key || !key.private) throw new Error('导出需要签名密钥（state.key）');
+  const issues = blockingIssues(validateProject(project));
+  const functions = [];
+  for (const effect of project.effects || []) {
+    // 空效果（没有层）不算错误：它就是一个什么都不生成的效果块
+    const r = compileEffectLayers(effect);
+    issues.push(...r.issues);
+    functions.push(...r.functions);
+  }
+  if (issues.length) throw new EffectExportError(issues);
+  return buildPdrawc(exportStateOf(functions, key), () => null);
+}
