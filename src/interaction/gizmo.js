@@ -425,26 +425,3 @@ export function viewToWorld(u, v) {
   ];
 }
 
-export const shapeCount = () => Math.max(2, state.drawCount || 30);
-
-export function computeShapePositions(mode, u0, v0, u1, v1) {
-  const out = [];
-  const su0 = shiftHeld ? snapValue(u0) : u0;
-  const sv0 = shiftHeld ? snapValue(v0) : v0;
-  const sU0 = su0, sV0 = sv0;
-  const sU1 = u1 + (su0 - u0), sV1 = v1 + (sv0 - v0);
-  const push = (u, v) => out.push(viewToWorld(u, v));
-  if (mode === 'line') {
-    const n = shapeCount();
-    for (let i = 0; i < n; i++) { const t = n === 1 ? 0.5 : i / (n - 1); push(sU0 + (sU1 - sU0) * t, sV0 + (sV1 - sV0) * t); }
-  } else if (mode === 'circle') {
-    const r = Math.hypot(sU1 - sU0, sV1 - sV0);
-    const n = shapeCount();
-    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; push(sU0 + Math.cos(a) * r, sV0 + Math.sin(a) * r); }
-  } else if (mode === 'rect') {
-    const n = Math.max(2, Math.round(Math.sqrt(shapeCount())));
-    const uMin = Math.min(sU0, sU1), uMax = Math.max(sU0, sU1), vMin = Math.min(sV0, sV1), vMax = Math.max(sV0, sV1);
-    for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) push(uMin + (uMax - uMin) * i / n, vMin + (vMax - vMin) * j / n);
-  }
-  return out;
-}

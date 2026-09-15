@@ -163,7 +163,6 @@ export const state = {
   selectedFunction: null,
   rotMode: 'spin',    // 旋转 gizmo 编辑目标：默认自转；按住 R 时临时改为公转(orbit)
   tool: 'select',
-  drawCount: 30,
   selected: new Set(),
   selectedGroup: null,
   expandedParticles: new Set(),

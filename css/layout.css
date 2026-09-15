@@ -225,6 +225,46 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 .tool.active { background: var(--panel-3); color: var(--accent); }
 .tool:disabled { opacity: 0.35; pointer-events: none; }
 
+/* ---- 工具组（§7.2）：一个按钮 + 长按展开的竖列表 ---- */
+.tool-menu { position: relative; display: flex; }
+/* fixed 定位：工具条有 overflow-y:hidden，absolute 的子元素会被裁掉 */
+.tool-list {
+  position: fixed;
+  left: 0; top: 0;
+  z-index: var(--z-drawer);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 132px;
+  padding: var(--sp-1);
+  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+}
+.tool-list[hidden] { display: none; }
+.tool-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  height: var(--row-h);
+  padding: 0 var(--sp-3);
+  background: none;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tool-item svg { width: 16px; height: 16px; flex: none; }
+/* 高亮 = 松手会选中的那一项（拖动手感全靠它） */
+.tool-item.hover { background: var(--accent-soft); color: var(--accent); }
+.tool-item.active { color: var(--accent); font-weight: var(--fw-strong); }
+
 /* ---- 场景 / 摄像机选项卡 ---- */
 /* 视口抬头：左边是操作模式（§7.1），右边是模式状态提示。
    模式条常驻显示——它是「我现在在改什么」的唯一指示，藏起来会让人不知道 Tab 去了哪。 */
@@ -904,31 +944,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 .uv-field .uv-suffix { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
 .uv-field .uv-suffix em { font-style: normal; color: var(--accent); }
 
-/* ============================ 浮标：绘制数量 / 预设选择 ============================ */
-
-.draw-count-editor {
-  position: fixed;
-  z-index: var(--z-drawer);
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-  padding: var(--sp-4) var(--sp-5);
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow);
-}
-.draw-count-editor .dce-label { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
-.draw-count-editor input[type="number"] {
-  width: 50px;
-  height: var(--h-input-sm);
-  padding: 0 var(--sp-4);
-  background: var(--panel-3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  color: var(--text);
-}
-.draw-count-editor input[type="range"] { width: 130px; accent-color: var(--accent); }
+/* ============================ 浮标：预设选择 ============================ */
 
 .pdraw-picker {
   position: fixed;

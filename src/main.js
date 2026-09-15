@@ -37,6 +37,7 @@ import { initPresetPanel, refreshPresetPanel } from './ui/preset-panel.js';
 import { initGuide, maybeAutoStartTour } from './ui/guide.js';
 import { initModeBar, refreshModeBar } from './ui/mode-bar.js';
 import { initModalHud } from './ui/modal-hud.js';
+import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
 import { updateAngleDialFrame } from './scene/angle-dial.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, loadFile, confirmDiscardChanges, ensureProjectKey } from './io/io.js';
 import { registerBuiltinTypes } from './core/object-types.js';
@@ -126,6 +127,17 @@ export function refreshFxPresetOptions() {
   refreshCustomSelect(sel);
 }
 
+// 切换当前工具：**唯一入口**（工具栏、结构树、快捷键、锁定摄像机时都走它）。
+// 早先这行代码有四处各写一遍「改 state.tool + 手动 toggle .active」，删掉平铺按钮后
+// 图标由 tool-list 统一刷新，散着写必然出现「图标和实际工具不一致」。
+export function selectTool(id) {
+  if (!toolDef(id)) return false;
+  state.tool = id;
+  refreshToolButton();
+  updateGizmo(); // 切换工具时立即刷新 gizmo 显示模式
+  return true;
+}
+
 // 重建视口上方摄像机选项卡：『默认』固定第一项 + 各摄像机 + 每项删除/重命名
 export function refreshCameraTabs() {
   const host = document.getElementById('camera-tabs');
@@ -135,12 +147,7 @@ export function refreshCameraTabs() {
   host.hidden = state.cameras.length === 0;
   const camActive = !!state.activeCamera && state.activeCamera !== DEFAULT_CAMERA_ID;
   document.querySelectorAll('.tool').forEach(b => { b.disabled = camActive; });
-  if (camActive && state.tool !== 'select') {
-    state.tool = 'select';
-    document.querySelectorAll('.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === 'select'));
-    updateGizmo();
-  }
-
+  if (camActive && state.tool !== 'select') selectTool('select');
   const mkTab = (id, label, isDefault) => {
     const el = document.createElement('button');
     el.className = 'cam-tab';
@@ -349,14 +356,9 @@ export function initUI() {
   document.getElementById('btn-delete-selected').addEventListener('click', () => { closeMenus(); deleteSelected(); });
   document.getElementById('btn-group').addEventListener('click', () => { closeMenus(); createGroup(); });
 
-  // 工具
-  document.getElementById('tools').addEventListener('click', (ev) => {
-    const btn = ev.target.closest('.tool');
-    if (!btn) return;
-    state.tool = btn.dataset.tool;
-    document.querySelectorAll('.tool').forEach(b => b.classList.toggle('active', b === btn));
-    updateGizmo(); // 切换工具时立即刷新 gizmo 显示模式
-  });
+  // 工具：**一个按钮 + 长按展开的列表**（§7.2）。选中动作统一走 selectTool，
+  // 面板/快捷键/结构树的任何工具切换都从这里过，避免「有的地方刷新了图标、有的地方没刷」。
+  initToolList({ getCurrentTool: () => state.tool, onPickTool: (id) => selectTool(id) });
 
   // 摄像机选项卡（视口上方）
   const camTabs = document.getElementById('camera-tabs');

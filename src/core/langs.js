@@ -34,11 +34,11 @@ export var LANGS = {
     'tab.texEditor': '贴图编辑器', 'tab.uv': 'UV', 'tab.timeline': '时间轴', 'tab.tree': '工程结构树',
     // —— 场景工具栏 ——
     'tool.select': '选择（框选）', 'tool.move': '移动', 'tool.rotate': '旋转',
+    'tool.switch': '工具',
     
     
     'spinSpace.world': 'W', 'spinSpace.local': 'L', 'spinSpace.hint': 'W：世界坐标系\nL：局部坐标系',
     'rotSpace.world': 'W', 'rotSpace.local': 'L', 'rotSpace.hint': 'W：世界坐标系\nL：局部坐标系',
-    'tool.pencil': '铅笔（点按放置）', 'tool.line': '直线', 'tool.circle': '圆', 'tool.rect': '矩形', 'tool.freehand': '手绘',
     // —— 属性面板 ——
     'props.glow': '发光', 'props.light': '光照等级',
     'props.life': '寿命(ms)', 'props.lifeHint': '-1 或留空 = 无限（活到动画结束）',
@@ -143,7 +143,6 @@ export var LANGS = {
     'tree.particleListCount': '粒子列表 ({0})', 'tree.deleteFx': '删除函数对象',
     'tree.editKf': '编辑关键帧 · {0} {1}', 'tree.editVarKf': '编辑变量关键帧 · {0}', 'tree.time': '时间', 'tree.value': '值',
     'tree.easingLabel': '缓动',
-    'draw.countLabel': '粒子数量',
     // —— 文件流程 ——
     'newProject.title': '新建项目', 'newProject.name': '项目名称', 'newProject.nameEmpty': '项目名不能为空',
     'welcome.title': '欢迎使用 ParticleDrawing', 'welcome.subtitle': '选择一个预设开始，或打开已有工程',
@@ -743,11 +742,11 @@ export var LANGS = {
     'tab.texEditor': 'Texture Editor', 'tab.uv': 'UV', 'tab.timeline': 'Timeline', 'tab.tree': 'Project Tree',
     // —— 场景工具栏 ——
     'tool.select': 'Select (Box)', 'tool.move': 'Move', 'tool.rotate': 'Rotate',
+    'tool.switch': 'Tool',
     
     
     'spinSpace.world': 'W', 'spinSpace.local': 'L', 'spinSpace.hint': 'W: World coordinate system\nL: Local coordinate system',
     'rotSpace.world': 'W', 'rotSpace.local': 'L', 'rotSpace.hint': 'W: World coordinate system\nL: Local coordinate system',
-    'tool.pencil': 'Pencil (Click to Place)', 'tool.line': 'Line', 'tool.circle': 'Circle', 'tool.rect': 'Rectangle', 'tool.freehand': 'Freehand',
     // —— 属性面板 ——
     'props.glow': 'Glow', 'props.light': 'Light Level',
     'props.life': 'Life (ms)', 'props.lifeHint': '-1 or empty = infinite (lives until animation ends)',
@@ -853,7 +852,6 @@ export var LANGS = {
     'tree.particleListCount': 'Particle List ({0})', 'tree.deleteFx': 'Delete Function Object',
     'tree.editKf': 'Edit Keyframe · {0} {1}', 'tree.editVarKf': 'Edit Variable Keyframe · {0}', 'tree.time': 'Time', 'tree.value': 'Value',
     'tree.easingLabel': 'Easing',
-    'draw.countLabel': 'Particle Count',
     // —— 文件流程 ——
     'newProject.title': 'New Project', 'newProject.name': 'Project Name', 'newProject.nameEmpty': 'Project name cannot be empty',
     'welcome.title': 'Welcome to ParticleDrawing', 'welcome.subtitle': 'Choose a preset to start, or open an existing project',

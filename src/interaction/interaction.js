@@ -8,7 +8,7 @@ import { state, getParticle, getFunction, getCamera, isDerivedParticle, RAD2DEG,
 import { shiftHeld } from './input-state.js';
 import { camera, renderer, controls, raycaster, pointer, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, AXIS_RING_COLORS, GIZMO_FACE_DEFS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, resetWorldAxisState, focalLengthPx, setMatColor } from '../scene/scene.js';
 import { currentVisual, componentValueAt, rebuildPoints, setPreview, clearPreview, rotVectorAt, spinVectorAt, orbitCenterAt, trackValueAt, findTrackByPr, groupScaleAt, spinMatrix, mat3VecArray, applyLocalSpinRotation, applyLocalSpinRotationVec, applyLocalOrbitRotation, applyLocalOrbitRotationVec, eulerNearPrevDeg, ownerSpinSpace, ownerRotSpace } from '../core/animation.js';
-import { screenToNdc, planePointAt, worldToUV, viewToWorld, computeShapePositions, snapGrid, snapValue, pickParticleAt, particleAt, projectToScreen, distToSegment, selectionCentroid, updateGizmo, updateGizmoFrame, pickPointInCloud } from './gizmo.js';
+import { screenToNdc, planePointAt, worldToUV, viewToWorld, snapValue, pickParticleAt, particleAt, projectToScreen, distToSegment, selectionCentroid, updateGizmo, updateGizmoFrame, pickPointInCloud } from './gizmo.js';
 import { ownerCurrentCentroid, deleteGroup, createGroup } from '../ui/tree.js';
 import { refreshFunctionPanel } from '../ui/panels.js';
 import { refreshTimelineTree, syncSelectionClasses } from '../ui/timeline-tree.js';
@@ -1495,7 +1495,7 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
   }
   if (ev.button === 2) {
     // 绘制拖动中右键 = 打断当前笔：阻止后续监听（相机平移/数量编辑框）继续处理这次按下
-    if (drag && isDrawTool()) { cancelDrawStroke(); ev.stopImmediatePropagation(); }
+    if (modal) { ev.stopImmediatePropagation(); cancelModal(); }
     renderer.domElement.style.cursor = 'grabbing';
     return;
   }
@@ -1575,17 +1575,6 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
     return;
   }
 
-  if (state.tool === 'pencil') {
-    const pt = planePointAt(ev.clientX, ev.clientY);
-    if (pt) {
-      pushUndo();
-      const [u, v] = worldToUV(pt);
-      const pos = viewToWorld(snapGrid(u), snapGrid(v));
-      addParticle({ pos });
-      rebuildPoints();
-    }
-    return;
-  }
   if (state.tool === 'camera') {
     const pt = planePointAt(ev.clientX, ev.clientY);
     if (pt) {
@@ -1603,20 +1592,6 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
       import('../ui/text-tool.js').then(({ openTextCreate }) => openTextCreate(pt));
     }
     return;
-  }
-  if (['line', 'circle', 'rect', 'freehand'].includes(state.tool)) {
-    const pt = planePointAt(ev.clientX, ev.clientY);
-    if (!pt) return;
-    const [u, v] = worldToUV(pt);
-    controls.enabled = false;
-    const su = shiftHeld ? snapValue(u) : u, sv = shiftHeld ? snapValue(v) : v;
-    drag = { mode: state.tool, start: { u, v }, last: { u: su, v: sv }, startIndex: state.particles.length, snapU: su - u, snapV: sv - v };
-    if (state.tool === 'freehand') {
-      pushUndo();
-      const pos = viewToWorld(su, sv);
-      addParticle({ pos });
-      rebuildPoints();
-    }
   }
 });
 
@@ -1657,42 +1632,8 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     } else {
       setGizmoHover(null, null, null, false);
     }
-    // 铅笔工具：按住 Shift 显示吸附预览落点
-    if (state.tool === 'pencil' && shiftHeld) {
-      const pt = planePointAt(ev.clientX, ev.clientY);
-      if (pt) {
-        const [u, v] = worldToUV(pt);
-        const pos = viewToWorld(snapValue(u), snapValue(v));
-        setPreview([pos]);
-      } else {
-        clearPreview();
-      }
-    } else {
-      clearPreview();
-    }
+    clearPreview();
     return;
-  }
-
-  if (drag.mode === 'freehand') {
-    const pt = planePointAt(ev.clientX, ev.clientY);
-    if (!pt) return;
-    const [u, v] = worldToUV(pt);
-    const du = u + drag.snapU, dv = v + drag.snapV;
-    const d = Math.hypot(du - drag.last.u, dv - drag.last.v);
-    if (d >= 0.25) {
-      const pos = viewToWorld(du, dv);
-      addParticle({ pos });
-      drag.last = { u: du, v: dv };
-      rebuildPoints();
-    }
-    return;
-  }
-
-  // 形状预览
-  const pt = planePointAt(ev.clientX, ev.clientY);
-  if (pt) {
-    const [u, v] = worldToUV(pt);
-    setPreview(computeShapePositions(drag.mode, drag.start.u, drag.start.v, u, v));
   }
 });
 
@@ -1708,31 +1649,13 @@ renderer.domElement.addEventListener('pointerup', (ev) => {
     return;
   }
   if (!drag) return;
-  if (['line', 'circle', 'rect'].includes(drag.mode)) {
-    const pt = planePointAt(ev.clientX, ev.clientY);
-    if (pt) {
-      const [u, v] = worldToUV(pt);
-      const positions = computeShapePositions(drag.mode, drag.start.u, drag.start.v, u, v);
-      pushUndo();
-      const startIndex = state.particles.length;
-      for (const pos of positions) addParticle({ pos });
-      const ids = state.particles.slice(startIndex).map(p => p.id);
-      autoGroup(ids);
-      // v18（D2a）：同一批粒子同时登记成一个点云物体，方便命名/变换/导出
-      void import('../ui/object-actions.js').then(m => m.registerPointCloud(ids));
-    }
-  } else if (drag.mode === 'freehand') {
-    const ids = state.particles.slice(drag.startIndex).map(p => p.id);
-    autoGroup(ids);
-    void import('../ui/object-actions.js').then(m => m.registerPointCloud(ids));
-  }
   drag = null;
   controls.enabled = true;
   clearPreview();
   rebuildPoints();
 });
 
-renderer.domElement.addEventListener('contextmenu', (ev) => { ev.preventDefault(); if (modal) cancelModal(); else if (drag && isDrawTool()) cancelDrawStroke(); });
+renderer.domElement.addEventListener('contextmenu', (ev) => { ev.preventDefault(); if (modal) cancelModal(); });
 
 // 屏蔽浏览器右键菜单：空白处/按钮等不再弹出系统菜单；输入框与可编辑区保留复制/粘贴菜单。
 window.addEventListener('contextmenu', (ev) => {
@@ -1794,8 +1717,6 @@ window.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey && k === 'c') { ev.preventDefault(); copySelected(); return; }
   if (ev.ctrlKey && k === 'v') { ev.preventDefault(); pasteClipboard(); return; }
   if (k === ' ') { ev.preventDefault(); togglePlay(); return; }
-  // Esc 打断当前绘制笔（与右键等效）
-  if (k === 'escape' && drag && isDrawTool()) { cancelDrawStroke(); return; }
   if (modal) {
     if (k === 'escape') cancelModal();
     else if (k === 'enter') confirmModal();
@@ -1953,104 +1874,4 @@ export function applyBoxSelection() {
   state.selectedCamera = null; // 框选其他对象即取消摄像机选中
   syncSelectionClasses();
   if (state.selectedFunction) refreshFunctionPanel(); // 选中函数对象时刷新其属性面板
-}
-
-// —— 绘制粒子数量交互：右键短按弹编辑框 + range，拖动时滚轮增减数量 ——
-
-export const DRAW_TOOLS = ['pencil', 'line', 'circle', 'rect', 'freehand'];
-export const DRAW_COUNT_MAX = 1000;
-
-export function isDrawTool() { return DRAW_TOOLS.includes(state.tool); }
-
-// 右键 / Esc 打断当前绘制笔：丢弃本次按下以来新增的粒子与预览，不产生撤销步。
-export function cancelDrawStroke() {
-  if (!drag || !isDrawTool()) return;
-  if (drag.mode === 'freehand') {
-    // 按下时 pushUndo 的快照：弹出并恢复，Ctrl+Z 回到更早的编辑
-    if (undoStack.length > 0) restore(undoStack.pop());
-  }
-  drag = null;
-  controls.enabled = true;
-  clearPreview();
-  rebuildPoints();
-}
-
-export let rightDownPos = null;
-export let drawCountEditor = null;
-export let drawCountDismiss = null; // document pointerdown 关闭监听器
-
-export function closeDrawCountEditor() {
-  if (drawCountDismiss) { document.removeEventListener('pointerdown', drawCountDismiss); drawCountDismiss = null; }
-  if (drawCountEditor) { drawCountEditor.remove(); drawCountEditor = null; }
-}
-
-// 右键短按：悬浮粒子数量编辑框 + range 编辑条
-export function showDrawCountEditor(cx, cy) {
-  closeDrawCountEditor();
-  const box = document.createElement('div');
-  box.className = 'draw-count-editor';
-  box.innerHTML = '<span class="dce-label">' + t('draw.countLabel') + '</span>';
-  const num = document.createElement('input');
-  num.type = 'number'; num.min = '2'; num.max = String(DRAW_COUNT_MAX); num.value = String(state.drawCount);
-  box.appendChild(num);
-  const range = document.createElement('input');
-  range.type = 'range'; range.min = '2'; range.max = String(DRAW_COUNT_MAX); range.value = String(state.drawCount);
-  box.appendChild(range);
-  num.addEventListener('input', () => { state.drawCount = clampCount(num.value); range.value = String(state.drawCount); });
-  num.addEventListener('change', () => { state.drawCount = clampCount(num.value); range.value = String(state.drawCount); });
-  range.addEventListener('input', () => { state.drawCount = clampCount(range.value); num.value = String(state.drawCount); });
-  // 框内点击不关闭
-  box.addEventListener('pointerdown', (e) => e.stopPropagation());
-  document.body.appendChild(box);
-  box.style.left = Math.min(cx, window.innerWidth - 260) + 'px';
-  box.style.top = Math.min(cy, window.innerHeight - 60) + 'px';
-  drawCountEditor = box;
-  setTimeout(() => num.focus(), 0);
-  // 点击外部关闭
-  drawCountDismiss = (e) => {
-    if (!box.contains(e.target)) closeDrawCountEditor();
-  };
-  // 延迟注册，免得这次右键的 pointerup 立刻触发关闭
-  setTimeout(() => document.addEventListener('pointerdown', drawCountDismiss), 0);
-}
-export function clampCount(v) { return Math.max(2, Math.min(DRAW_COUNT_MAX, Math.round(parseInt(v) || 30))); }
-
-renderer.domElement.addEventListener('pointerdown', (ev) => {
-  if (ev.button === 2) rightDownPos = { x: ev.clientX, y: ev.clientY };
-});
-window.addEventListener('pointerup', (ev) => {
-  if (ev.button === 2 && rightDownPos) {
-    const dx = ev.clientX - rightDownPos.x, dy = ev.clientY - rightDownPos.y;
-    rightDownPos = null;
-    if (Math.hypot(dx, dy) < 5 && isDrawTool()) showDrawCountEditor(ev.clientX, ev.clientY);
-  }
-});
-
-// 触屏替代右键：绘制工具下长按视口空白处弹出粒子数量编辑框。
-if (hasTouch()) {
-  addLongPress(renderer.domElement, (ev) => {
-    if (!modal && !drag && !boxSel && isDrawTool()) showDrawCountEditor(ev.clientX, ev.clientY);
-  }, { delay: 550, tolerance: 12 });
-}
-
-// 拖动绘制时滚轮：动态增减粒子数量（实时更新形状预览）
-renderer.domElement.addEventListener('wheel', (ev) => {
-  if (!isDrawTool() || (!drag && !boxSel)) return;
-  const d = ev.deltaY < 0 ? 1 : -1;
-  state.drawCount = clampCount(state.drawCount + d * (ev.shiftKey ? 10 : 1));
-  syncDrawCountEditorValues();
-  // 实时刷新当前形状预览
-  if (drag && ['line', 'circle', 'rect', 'freehand'].includes(drag.mode)) {
-    const pt = planePointAt(lastMouse.x, lastMouse.y);
-    if (pt) {
-      const [u, v] = worldToUV(pt);
-      setPreview(computeShapePositions(drag.mode, drag.start.u, drag.start.v, u, v));
-    }
-  }
-}, { passive: true });
-
-export function syncDrawCountEditorValues() {
-  if (!drawCountEditor) return;
-  const inputs = drawCountEditor.querySelectorAll('input');
-  if (inputs.length === 2) { inputs[0].value = state.drawCount; inputs[1].value = state.drawCount; }
 }

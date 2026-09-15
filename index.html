@@ -110,16 +110,13 @@
     <!-- 视口列：工具条 → 场景选项卡 → 视口 → 播放控制条 -->
     <section class="view-col" id="view-col">
       <div class="toolbar" id="tools">
-        <button class="tool active" data-tool="select" data-i18n-title="tool.select" title="选择（框选）"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.25" y="3.25" width="11.5" height="11.5" rx="1.5" stroke-dasharray="3 2"/></svg></button>
-        <button class="tool" data-tool="move" data-i18n-title="tool.move" title="移动"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v13M2.5 9h13"/><path d="M6.6 4.9L9 2.5l2.4 2.4M6.6 13.1L9 15.5l2.4-2.4M4.9 6.6L2.5 9l2.4 2.4M13.1 6.6L15.5 9l-2.4 2.4"/></svg></button>
-        <button class="tool" data-tool="rotate" data-i18n-title="tool.rotate" title="旋转"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 9a5.5 5.5 0 1 1-1.7-3.9"/><path d="M13.6 1.6v3.6H10"/></svg></button>
-        <button class="tool" data-tool="pencil" data-i18n-title="tool.pencil" title="铅笔（点按放置）"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3.25 14.75l.8-3.1 8.3-8.3 2.3 2.3-8.3 8.3-3.1.8z"/></svg></button>
-        <button class="tool" data-tool="line" data-i18n-title="tool.line" title="直线"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 14.5L14.5 3.5"/></svg></button>
-        <button class="tool" data-tool="circle" data-i18n-title="tool.circle" title="圆"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="6.25"/></svg></button>
-        <button class="tool" data-tool="rect" data-i18n-title="tool.rect" title="矩形"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.25" y="4.25" width="11.5" height="9.5" rx="1"/></svg></button>
-        <button class="tool" data-tool="freehand" data-i18n-title="tool.freehand" title="手绘"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 11.5c1.4-3.4 2.9-3.6 3.9.4s2.6 4 4 .4 2.9-3.4 5-.4"/></svg></button>
-        <button class="tool" data-tool="camera" data-i18n-title="tool.camera" title="新建摄像机"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.5 5.75h3l1-1.25h5l1 1.25h3a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-6.5a1 1 0 0 1 1-1z"/><circle cx="9" cy="9.6" r="2.5"/></svg></button>
-        <button class="tool" data-tool="text" data-i18n-title="tool.text" title="文字"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 4.5h11M9 4.5v9.5M6.75 14h4.5"/></svg></button>
+        <!-- 工具收成**一个**按钮（§7.2）：图标显示当前工具，长按展开整条工具列，
+             按住拖到目标工具上松手即选中（走查项 19）。按钮由 tool-list.js 在运行时装配，
+             所以新增工具只改注册表，不用动这里。 -->
+        <div class="tool-menu" id="tool-menu">
+          <button class="tool" id="btn-tool-current" data-i18n-title="tool.switch" title="工具（长按展开列表）"></button>
+          <div class="tool-list" id="tool-list" hidden></div>
+        </div>
         <button class="tool" id="btn-add-object" data-i18n-title="tool.addObject" title="添加物体"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M9 3.2l5 2.9v5.8L9 14.8 4 11.9V6.1z"/><path d="M9 3.2v11.6M4 6.1l5 2.9 5-2.9"/></svg></button>
       </div>
       <div class="viewport-head">
