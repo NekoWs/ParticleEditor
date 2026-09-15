@@ -7,6 +7,16 @@ import { EASING_NONE } from './easing-constants.js';
 
 export const PDRAWC_MAGIC = new Uint8Array([0x50, 0x44, 0x43, 0x31]); // "PDC1"
 export const PDRAWC_VERSION = 17;
+
+/**
+ * 能读的**最低**版本（§10.5.2 A3）。
+ *
+ * 为什么不是「只认 17」：本模组的初衷就是让特效资产跨模组/整合包共享，硬相等意味着对方
+ * 播放端只要版本不同就**整包读不了**——那等于把资产锁死在同一个版本上。
+ * 11 = 函数对象改成 spawn 模型（setup/tick/process）的那一版；更早的版本是另一套函数模型，
+ * 读它们要另一条解析路径，所以下限划在这里（版本演进见 docs/pdrawc-format.md 的版本段）。
+ */
+export const PDRAWC_MIN_VERSION = 11;
 export const PDRAWC_SIG_LEN = 64;
 export const PDRAWC_PUB_LEN = 32;
 
@@ -527,7 +537,14 @@ export async function decodePdrawc(bytes) {
   const r = new ByteReader(bytes);
   readMagic(r);
   const version = r.varint();
-  if (version !== PDRAWC_VERSION) throw new Error('pdrawc: unsupported version');
+  // A3：过高/过低都给**说得清**的错，而不是笼统的 unsupported。
+  if (version < PDRAWC_MIN_VERSION) {
+    throw new Error('pdrawc: 版本过旧（v' + version + '，至少需要 v' + PDRAWC_MIN_VERSION + '）');
+  }
+  // 比当前新的版本：**照读已知段、忽略尾部未知字节**（本格式的版本演进是往末尾追加段：
+  // v15 加 texts、v16 加 audios，见 docs/pdrawc-format.md）。比直接拒绝有用得多——
+  // 新编辑器导出的文件在旧播放端上至少能播它认识的那部分，而不是整包失败。
+  const newer = version > PDRAWC_VERSION;
   const pubKeyBytes = r.bytes(PDRAWC_PUB_LEN);
   const rest = bytes.subarray(r.pos);
   const bodyBytes = await inflateRaw(rest);
@@ -722,9 +739,11 @@ export async function decodePdrawc(bytes) {
     tracks.push({ pr, mode, ids, kf });
   }
 
-  if (br.remaining !== 0) throw new Error('pdrawc: trailing bytes in body');
+  // 更高版本会带我们不认识的**尾部追加段**——那不是数据损坏，是要容忍的东西（A3）；
+  // 同版本或更低版本还有剩余字节，才是真的解析错位。
+  if (br.remaining !== 0 && !newer) throw new Error('pdrawc: trailing bytes in body');
 
-  return { loop, textures, particles, groups, groupSpinLocal, groupRotLocal, groupUV, functions, cameras, texts, audios, tracks, pubKeyBytes };
+  return { version, newer, loop, textures, particles, groups, groupSpinLocal, groupRotLocal, groupUV, functions, cameras, texts, audios, tracks, pubKeyBytes };
 }
 
 /** 从完整 .pdrawc 提取公钥 base64（用于验签）。 */
