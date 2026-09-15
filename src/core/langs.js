@@ -343,6 +343,15 @@ export var LANGS = {
     'lib.nothingToExport': '资产库是空的：先选中物体导出，或先导入别人的库',
     'lib.tagEmitter': '发射器', 'lib.tagGraph': '图', 'lib.tagMesh': '{0} 顶点网格',
     // —— 复制与阵列（§4.3 实例化的前置）——
+    // —— 实例（§4.3）——
+    'obj.makeInstance': '新建实例（跟着定义走）',
+    'obj.unlinkInstance': '断开链接（转为独立副本）',
+    'obj.unlinkInstanceHint': '把这个实例变成独立物体：之后改它不会影响定义，定义改了它也不跟',
+    'obj.instance': '实例',
+    'obj.sec.instance': '实例',
+    'obj.instanceOf': '定义：{0}',
+    'obj.instanceMissing': '定义已丢失（这个实例现在是空的）',
+    'obj.instanceNote': '实例的形状/采样/外观/图都跟着定义走；要单独调参，先断开链接。',
     'obj.duplicate': '复制物体', 'obj.array': '阵列',
     'obj.arrayItem': '沿 {0} 轴摆 {1} 个',
     'obj.emitterPreviewNote': '上面的点数与视口预览都来自发射器铺出来的点（跑的就是导出的那段程序，'
@@ -398,6 +407,8 @@ export var LANGS = {
     'hud.rotate': '旋转 {0}°', 'hud.rotateAxis': '绕 {0} 轴旋转 {1}°',
     'hud.scale': '缩放 {0}', 'hud.scaleAxis': '沿 {0} 轴缩放 {1}×',
     'hud.size': '尺寸 {0}',
+    'hud.createBase': '拖动确定底面大小（Esc 取消）',
+    'hud.createHeight': '上下移动定高度，点一下确认（Esc 取消）',
     'hud.unitDeg': '°', 'hud.unitWorld': ' 格', 'hud.unitTimes': '×',
     'hud.hintAxis': 'X/Y/Z 约束轴',
     'hud.hintSnap': 'Ctrl 吸附',
@@ -1099,6 +1110,15 @@ export var LANGS = {
     'lib.nothingToExport': 'The asset library is empty: pack an object first, or import a library',
     'lib.tagEmitter': 'emitter', 'lib.tagGraph': 'graph', 'lib.tagMesh': '{0}-vertex mesh',
     // —— Duplicate & array ——
+    // —— Instances (§4.3) ——
+    'obj.makeInstance': 'New instance (linked to the definition)',
+    'obj.unlinkInstance': 'Unlink (make independent)',
+    'obj.unlinkInstanceHint': 'Turn this instance into an independent object: editing it no longer affects the definition, and it no longer follows it',
+    'obj.instance': 'instance',
+    'obj.sec.instance': 'Instance',
+    'obj.instanceOf': 'Definition: {0}',
+    'obj.instanceMissing': 'Definition is missing (this instance is empty now)',
+    'obj.instanceNote': 'An instance inherits shape/sampling/look/graph from its definition. Unlink it to tweak parameters here.',
     'obj.duplicate': 'Duplicate', 'obj.array': 'Array',
     'obj.arrayItem': 'Array {1} along {0}',
     'obj.emitterPreviewNote': 'The count above and the viewport both come from the emitter (it runs the same program '
@@ -1136,6 +1156,8 @@ export var LANGS = {
     'hud.rotate': 'Rotate {0}°', 'hud.rotateAxis': 'Rotate {1}° around {0}',
     'hud.scale': 'Scale {0}', 'hud.scaleAxis': 'Scale {1}× along {0}',
     'hud.size': 'Size {0}',
+    'hud.createBase': 'Drag to set the base (Esc cancels)',
+    'hud.createHeight': 'Move up/down to set the height, click to confirm (Esc cancels)',
     'hud.unitDeg': '°', 'hud.unitWorld': ' u', 'hud.unitTimes': '×',
     'hud.hintAxis': 'X/Y/Z constrain',
     'hud.hintSnap': 'Ctrl snap',

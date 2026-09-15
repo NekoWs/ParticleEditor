@@ -9,8 +9,14 @@ import { t, tf } from '../core/i18n.js';
 import { state } from '../core/constants.js';
 import { listObjectTypes, getObjectType } from '../core/object-registry.js';
 import { PRIMITIVES } from '../core/geometry-primitives.js';
-import { objectsInHierarchyOrder, objectDisplayName, getObject, createObject, serializeObjects } from '../core/objects.js';
-import { applyCommand, cmdCreateObject, cmdRemoveObject, cmdRenameObject, cmdSetParent, beginTransaction, endTransaction, abortTransaction } from '../state/commands.js';
+import {
+  objectsInHierarchyOrder, objectDisplayName, getObject, createObject, serializeObjects,
+  isInstance, instanceDefinition,
+} from '../core/objects.js';
+import {
+  applyCommand, cmdCreateObject, cmdRemoveObject, cmdRenameObject, cmdSetParent, cmdSetObjectField,
+  beginTransaction, endTransaction, abortTransaction,
+} from '../state/commands.js';
 import { serializeMeshAssets, findMeshAsset, addSerializedMeshAsset } from '../core/mesh-registry.js';
 import {
   makeLibraryItem, checkRequirements, libraryIndex, compareVersions,
@@ -290,13 +296,70 @@ export function startPrimitiveCreateUI(primitive) {
 export function showObjectMenu(x, y, id) {
   const obj = getObject(id);
   if (!obj) return;
-  showContextMenu(x, y, [
+  const items = [
     { label: t('common.rename'), action: () => startRenameObject(id) },
     { label: t('objectTree.setParent'), action: () => showParentMenu(x, y, id) },
     { label: t('obj.duplicate'), action: () => duplicateObjectUI(id) },
     { label: t('obj.array'), action: () => showArrayMenu(x, y, id) },
-    { label: t('common.delete'), action: () => deleteObjectUI(id, null) },
-  ]);
+  ];
+  // 实例相关（§4.3）：定义物体能「建实例」，实例能「断开链接」转成独立副本
+  if (isInstance(obj)) {
+    items.push({ label: t('obj.unlinkInstance'), action: () => unlinkInstanceUI(id) });
+  } else {
+    items.push({ label: t('obj.makeInstance'), action: () => createInstanceUI(id) });
+  }
+  items.push({ label: t('common.delete'), action: () => deleteObjectUI(id, null) });
+  showContextMenu(x, y, items);
+}
+
+/**
+ * 由定义物体建一个**实例**（§4.3）：形状/采样/外观/图都跟着定义走，只有位置与名字是自己的。
+ * 改定义 → 所有实例一起变；这是「阵列/克隆」与「一份资产多处使用」的基础。
+ */
+export function createInstanceUI(defId) {
+  const def = getObject(defId);
+  if (!def || isInstance(def)) return null;
+  const created = applyCommand(cmdCreateObject(def.type, {
+    params: {},
+    parent: def.parent !== undefined ? def.parent : null,
+    pos: defaultSpawnPos(),
+    name: (def.name || objectDisplayName(def)) + ' ' + t('obj.instance'),
+  }));
+  if (!created) return null;
+  const live = getObject(created.id);
+  if (live) live.instanceOf = def.id;
+  state.selectedObject = created.id;
+  afterObjectChange();
+  return created;
+}
+
+/**
+ * 断开链接：把实例转成独立副本（把定义的数据拷进自己，清掉 instanceOf）。
+ * 之后它的改动不再影响任何人、定义改了它也不跟。
+ */
+export function unlinkInstanceUI(id) {
+  const obj = getObject(id);
+  if (!obj || !isInstance(obj)) return { ok: false, reason: 'not-an-instance' };
+  const def = instanceDefinition(obj);
+  beginTransaction('obj.unlink');
+  try {
+    if (def) {
+      const patch = {};
+      for (const f of ['params', 'sampling', 'look', 'graph', 'behaviors', 'emitter', 'meshAsset', 'pins']) {
+        const v = def[f];
+        if (v !== undefined && v !== null) patch[f] = JSON.parse(JSON.stringify(v));
+      }
+      applyCommand(cmdSetObjectField(id, patch, { name: 'obj.unlink', coalesce: false }));
+    }
+    applyCommand(cmdSetObjectField(id, { instanceOf: null, overrides: {} }, { name: 'obj.unlink', coalesce: false }));
+  } catch (e) {
+    abortTransaction();
+    return { ok: false, reason: e && e.message ? e.message : String(e) };
+  }
+  endTransaction();
+  invalidateObject(id);
+  afterObjectChange();
+  return { ok: true };
 }
 
 // 阵列：份数 × 位移。给几个常用方向与份数，避免为了「摆一排」去写数值框。

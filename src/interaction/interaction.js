@@ -355,6 +355,8 @@ export function pushModalHud(kind, value, m) {
     typed: mm.__typed == null ? null : mm.__typed,
     mods: { ctrl: snapHeld(), shift: shiftHeld },
     axis: modalAxisLabel(mm),
+    // 引导句：`m.__hint` 有值时读数位置显示「该做什么」（进场那一刻还没有数值可报）
+    hint: mm.__hint || null,
   });
   updateModalHud(pivotClientPoint(mm.centroid), spec);
   // 旋转的盘在**场景里**（旋转轴所在的那个平面），不在屏幕上：
@@ -724,8 +726,13 @@ export function enterPrimitiveCreate(objId, primitive) {
   modal = {
     type: 'primitive-create', objId, primitive,
     phase: 'base', anchor: null, base: null, height: 1, startY: 0,
+    // 进场先给一句「该做什么」：没有提示时用户看到物体已经在那儿了，
+    // 就会以为「点了菜单就直接建好了」——两相交互等于白做（用户报过这个）。
+    __hint: 'hud.createBase',
   };
   afterModalStart();
+  // 提示要**立刻**出现（afterModalStart 之后 HUD 才可用），不等到第一次按下
+  pushModalHud('size', 0, modal);
   return true;
 }
 
@@ -746,6 +753,7 @@ export function updatePrimitiveCreate(clientX, clientY) {
   if (!m || m.type !== 'primitive-create') return;
   if (!getObject(m.objId)) return;
   if (m.phase === 'base') {
+    delete m.__hint;   // 开始拖了就不再显示引导句，改显示真实尺寸
     const p = groundPointAt(clientX, clientY);
     if (!p) return;
     if (!m.anchor) m.anchor = p;
@@ -780,6 +788,7 @@ export function advancePrimitiveCreate(clientX, clientY) {
   const base = tidyBase(m.base || baseFromGroundPoints(null, null), 1);
   m.base = base;
   m.phase = 'height';
+  m.__hint = 'hud.createHeight';   // 换相时再提示一次「上下移动定高度」
   m.startY = clientY;
   m.heightAtRelease = primitiveShapeKind(m.primitive) === 'radial' ? base.radius : Math.max(0.2, base.radius);
   m.height = m.heightAtRelease;

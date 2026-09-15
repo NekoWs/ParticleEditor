@@ -8,12 +8,35 @@
 import { objectsInHierarchyOrder, getObject } from './objects.js';
 import { evalObject } from './object-eval.js';
 
-// 与 constants.js 的 PARTICLE_SIZE_FACTOR 同值。刻意不 import：constants.js 会连带拉起
-// Three.js 与 i18n，而这个模块要能在 Node 下裸测。改那里时必须同步这一行。
+// 与 constants.js 的 PARTICLE_SIZE_FACTOR 同值（**只作为上限**）。刻意不 import：
+// constants.js 会连带拉起 Three.js 与 i18n，而这个模块要能在 Node 下裸测。改那里时同步这一行。
 const PARTICLE_SIZE_FACTOR = 0.2;
 
 // 预览点上限：视口预览是给人看的，不需要全量。超了按步长抽稀（与采样阶段同一策略）。
 export const MAX_PREVIEW_POINTS = 20000;
+
+/**
+ * 预览里每个点该画多大（世界单位，方片的整宽）。
+ *
+ * **不能只用固定值**：采样密度是「每单位长度/面积几个点」，密度 8 的间距只有 0.125，
+ * 而固定 0.2 的方片会互相重叠 2.5 倍。10×10×10 的立方体有 38400 个点，
+ * 叠出来的就是一团白斑（而不是立方体）——用户报的「完全不像立方体」就是这个。
+ *
+ * 所以取「采样间距」与固定上限里更小的那个：点铺满表面但不糊，
+ * `look.scale` 仍然是用户可调的整体倍数（调大才故意糊）。发射器物体没有间距概念
+ * （点由发射器铺），继续用固定值。
+ */
+export function previewPointSize(obj) {
+  const look = (obj && obj.look) || {};
+  const scl = look.scale == null ? 1 : Math.abs(Number(look.scale)) || 0;
+  const sampling = (obj && obj.sampling) || {};
+  const density = Number(sampling.density);
+  let base = PARTICLE_SIZE_FACTOR;
+  if (Number.isFinite(density) && density > 0) {
+    base = Math.min(base, 1 / density);
+  }
+  return base * scl;
+}
 
 const DEG2RAD = Math.PI / 180;
 
@@ -149,7 +172,8 @@ export function collectObjectPreview(opts = {}) {
     const start = all.length / 3;
     const lk = obj.look || {};
     const oc = Array.isArray(lk.color) && lk.color.length >= 3 ? lk.color : color;
-    const os = lk.scale == null ? 1 : Number(lk.scale) || 0;
+    // 大小按**采样间距**算（见 previewPointSize 的注释）：固定 0.2 会把密集表面糊成白斑
+    const os = previewPointSize(obj);
     for (let i = 0; i < own.count; i++) {
       all.push(src[i * 3], src[i * 3 + 1], src[i * 3 + 2]);
       owner.push(obj.id);
@@ -201,7 +225,9 @@ export function collectObjectPreview(opts = {}) {
     count,
   };
   for (let i = 0; i < count; i++) {
-    const s = PARTICLE_SIZE_FACTOR * (scls[i] || 0);
+    // `scls[i]` 已经是最终方片整宽（`previewPointSize` 里算好了上限与用户倍数），
+    // 这里**不要再乘一次** PARTICLE_SIZE_FACTOR——早先乘了两次，点是应有大小的 1/5。
+    const s = scls[i] || 0;
     buffers.sizes[i * 3] = s;
     buffers.sizes[i * 3 + 1] = s;
     buffers.sizes[i * 3 + 2] = 1;

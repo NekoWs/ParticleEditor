@@ -201,6 +201,22 @@ export function hudSpec(kind, p = {}) {
   else ({ value, snapped } = snapDistance(raw, mods));   // move 与 size 共用距离吸附
 
   const valueText = typed != null ? typed : formatValue(kind, value, snapped);
+  // 进场时的**引导句**：还没有数值可报（例如「选好图元、等第一次拖动」）时，
+  // 显示一句「该做什么」而不是「尺寸 0.00」。用户看不到提示就会以为「点了就直接建好了」。
+  if (p.hint) {
+    return {
+      kind,
+      axis,
+      snapped: false,
+      typing: false,
+      value,
+      valueText: '',
+      hintKey: p.hint,
+      unitKey: null,
+      textKey: p.hint,
+      textArgs: [],
+    };
+  }
   return {
     kind,
     axis,

@@ -324,6 +324,60 @@ export function duplicateObject(id, opts = {}) {
   return copy;
 }
 
+/**
+ * 实例解析（§4.3）：把「定义物体 + 实例覆盖」合并成一份**可求值的视图**。
+ *
+ * 为什么需要它：实例自己只带位置/名字/可见性这些**每实例**的东西，形状/采样/外观/图
+ * 都在定义上。求值、导出、面板显示都要先合并再读——否则实例会以「空参数」被求值
+ * （面板显示默认值、导出出一个盒子）。
+ *
+ * 合并规则：
+ *   - 对象型字段（params/look/graph/sampling）**逐键覆盖**，这样覆盖一个半径不会把
+ *     定义里其它参数一起抹掉；
+ *   - 数组/标量型字段（behaviors/emitter/meshAsset/pins）**整体替换**（数组没法逐键合并）；
+ *   - id/name/transform/parent/visible/locked 用实例自己的（这些天然是每实例的）。
+ *
+ * 定义被删掉时返回原样（面板会显示「定义已丢失」），不抛异常——半个场景不该因为
+ * 一个定义没了就打不开。
+ */
+export function resolveInstance(obj) {
+  if (!obj || !obj.instanceOf) return obj;
+  const def = getObject(obj.instanceOf);
+  if (!def) return obj;
+  const ov = obj.overrides || {};
+  const merged = { ...def, ...obj, instanceOf: obj.instanceOf, defId: def.id, defName: def.name || '' };
+  const OBJ_FIELDS = ['params', 'look', 'sampling', 'graph'];
+  const WHOLE_FIELDS = ['behaviors', 'emitter', 'meshAsset', 'pins'];
+  for (const f of OBJ_FIELDS) {
+    const a = def[f];
+    const b = ov[f];
+    if (a == null && b == null) { delete merged[f]; continue; }
+    if (a && typeof a === 'object' && !Array.isArray(a)) merged[f] = { ...a, ...(b || {}) };
+    else merged[f] = b !== undefined ? b : a;
+  }
+  for (const f of WHOLE_FIELDS) {
+    // 注意不能靠 `{...def, ...obj}` 的覆盖顺序：实例自己的 `behaviors`/`emitter` 有默认值
+    // （`[]` / `null`），会**盖掉定义上的值**，于是实例丢了行为、丢了发射器。
+    // 这几类字段的语义就是「定义上的，除非 overrides 里明确覆盖」。
+    merged[f] = ov[f] !== undefined ? ov[f] : def[f];
+  }
+  // `overrides` 保留**实例自己的那份**（不要从定义上合并）：
+  // 求值层（`evalObject`）与导出层（`estimateObject`）都会各自调一次本函数，
+  // 而调用方也可能先把解析结果再传进来——不幂等的话第二次解析会把覆盖吃掉，
+  // 于是「实例预览 195 点、导出一算 779 点」这种最难查的分岔就出现了。
+  merged.overrides = ov;
+  return merged;
+}
+
+/** 这个物体是不是实例（用于面板/菜单判断） */
+export function isInstance(obj) { return !!(obj && obj.instanceOf); }
+
+/** 实例的定义物体（丢失时返回 null） */
+export function instanceDefinition(obj) {
+  if (!isInstance(obj)) return null;
+  return getObject(obj.instanceOf);
+}
+
 // 序列化：按层级顺序输出纯数据。
 //
 // **必须深拷贝**：撤销快照直接用它；返回引用的话「快照后再改物体」会把快照一起改掉，

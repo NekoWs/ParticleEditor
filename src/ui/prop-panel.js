@@ -21,12 +21,12 @@ import { coercePins } from '../core/point-pins.js';
 import { listMeshAssets, findMeshAsset, removeMeshAsset, importObjAsset } from '../core/mesh-registry.js';
 import { assetSummary } from '../core/mesh-assets.js';
 import { compareVersions, itemStats } from '../core/asset-library.js';
-import { insertLibraryItemUI } from './object-actions.js';
+import { insertLibraryItemUI, unlinkInstanceUI } from './object-actions.js';
 import { PRIMITIVE_PARAMS, PRIMITIVES } from '../core/geometry-primitives.js';
 import { SAMPLE_METHODS } from '../core/sampling.js';
 import { objectStats, invalidateObject } from '../core/object-eval.js';
 import { invalidateObjectPreview } from '../scene/render.js';
-import { getObject, objectDisplayName, listObjects } from '../core/objects.js';
+import { getObject, objectDisplayName, listObjects, instanceDefinition } from '../core/objects.js';
 import { applyCommand, reversible, cmdSetParams, cmdSetTransform, cmdRenameObject, cmdSetObjectField } from '../state/commands.js';
 import { PLACEMENTS, PLACEMENT_PARAMS, EMITTER_PARAMS, BEHAVIORS, defaultEmitter, defaultBehavior } from '../core/emitters.js';
 import { estimateObject } from '../core/export-objects.js';
@@ -1112,7 +1112,79 @@ function objectSelectRow(body, obj, key, labelKey, options, labelPrefix) {  cons
   body.appendChild(row);
 }
 
-function buildObjectSection(body, obj) {
+/**
+ * 实例面板：只读摘要 + 断开链接（§4.3）。
+ * 名字仍然可改（名字是**每实例**的），其余字段一律继承自定义。
+ */
+function buildInstanceSection(body, obj) {
+  const def = instanceDefinition(obj);
+  const idBlock = el('div', 'pp-id');
+  const idName = el('div', 'pp-id-name');
+  idName.textContent = objectDisplayName(obj, (k, n) => tf(k, n));
+  idBlock.appendChild(idName);
+  const typeTag = el('div', 'pp-id-type');
+  typeTag.textContent = t(typeLabelKey(obj.type)) + ' · ' + t('obj.instance');
+  idBlock.appendChild(typeTag);
+  body.appendChild(idBlock);
+
+  const nameRow = el('div', 'prow');
+  const nameHead = el('div', 'prow-head');
+  const nameLab = el('span', 'prow-label');
+  nameLab.textContent = t('propPanel.name');
+  nameHead.appendChild(nameLab);
+  nameRow.appendChild(nameHead);
+  const nameInp = el('input', 'pp-text');
+  nameInp.type = 'text';
+  nameInp.maxLength = 64;
+  nameInp.value = obj.name || '';
+  nameInp.addEventListener('change', () => {
+    if ((obj.name || '') === nameInp.value) return;
+    applyCommand(cmdRenameObject(obj.id, nameInp.value));
+    refreshAfterObjectEdit();
+  });
+  nameRow.appendChild(nameInp);
+  body.appendChild(nameRow);
+
+  const defBody = section(body, 'instance', 'obj.sec.instance', { open: true });
+  const row = el('div', 'prow');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = def
+    ? tf('obj.instanceOf', def.name || objectDisplayName(def, (k, n) => tf(k, n)))
+    : t('obj.instanceMissing');
+  head.appendChild(lab);
+  row.appendChild(head);
+  const unlink = el('button', 'pp-mini');
+  unlink.type = 'button';
+  unlink.textContent = '⛓';
+  unlink.title = t('obj.unlinkInstanceHint');
+  unlink.addEventListener('click', () => {
+    const r = unlinkInstanceUI(obj.id);
+    if (!r.ok) void modalAlert(t('obj.unlinkInstance'), r.reason || '');
+    refreshPropPanel();
+  });
+  row.appendChild(unlink);
+  defBody.appendChild(row);
+
+  // 只读摘要：点数与采样方式（用户至少要知道「它现在是什么规模」）
+  const est = objectStats(def || obj);
+  const info = el('p', 'hint');
+  info.textContent = est && est.kind === 'ok'
+    ? tf('obj.count', est.particles) + ' · ' + t('obj.sample.' + (est.method || 'surface'))
+    : t('obj.instanceMissing');
+  defBody.appendChild(info);
+  const note = el('p', 'hint');
+  note.textContent = t('obj.instanceNote');
+  defBody.appendChild(note);
+}
+
+function buildObjectSection(body, objRaw) {
+  // 实例（§4.3）：形状/采样/外观/图都在定义上，实例自己的字段是空的。
+  // 所以**不给可编辑行**——给了也没用（写进去的字段会被解析时覆盖掉，
+  // 「改了没反应」正是这份文档反复要消灭的那类缺陷）。
+  // 这里只给：我是谁、我跟着谁、我现在多大，以及「断开链接」这条出口。
+  if (objRaw.instanceOf) { buildInstanceSection(body, objRaw); return; }
+  const obj = objRaw;
   const desc = getObjectType(obj.type);
 
   // 名字 = 面板顶部的「ID 块」（Blender 的 ID 数据块就在最上面），不是可折叠分区：

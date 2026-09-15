@@ -7,7 +7,7 @@
 // 本模块同时承担预算闸门（§17.3）：静态估算粒子数与指令数，超限就在导出前报错，
 // 而不是等到游戏里掉帧。
 
-import { listObjects } from './objects.js';
+import { listObjects, resolveInstance } from './objects.js';
 import { getObjectType } from './object-registry.js';
 import { evalObject, hasGraph } from './object-eval.js';
 import { applyObjectTransform } from './geometry-primitives.js';
@@ -36,6 +36,9 @@ export function hasEmitter(obj) {
  * @returns {{ok:boolean, reason?:string, particles:number, instructions:number, chars:number}}
  */
 export function estimateObject(obj, opts = {}) {
+  // 实例先解析成「定义 + 覆盖」的合并视图（§4.3）：导出与预览必须看到同一份参数，
+  // 否则实例在游戏里会以空参数被编译（出个盒子），而编辑器里显示的是定义的样子。
+  obj = resolveInstance(obj);
   const desc = getObjectType(obj.type);
   if (!desc) return { ok: false, reason: `未注册的类型 ${obj.type}`, particles: 0, instructions: 0, chars: 0 };
 

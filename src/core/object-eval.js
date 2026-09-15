@@ -7,6 +7,7 @@
 // 不含渲染、不含 DOM：可以在 Node 下裸测。
 
 import { getObjectType } from './object-registry.js';
+import { resolveInstance } from './objects.js';
 import { buildPrimitiveGeometry } from './geometry-primitives.js';
 import { sampleGeometry, insideTestFor, MAX_SAMPLE_POINTS } from './sampling.js';
 import { getParticle } from './constants.js';
@@ -60,6 +61,9 @@ export function hasGraph(obj) {
  */
 export function evalObject(obj, opts = {}) {
   if (!obj) return null;
+  // 实例先解析成「定义 + 覆盖」的合并视图（§4.3）：不解析的话实例会以空参数被求值
+  // （面板显示默认值、导出出一个盒子），而用户在定义上看到的是另一套。
+  obj = resolveInstance(obj);
   const desc = getObjectType(obj.type);
   if (!desc) return null;
 

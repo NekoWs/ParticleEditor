@@ -77,7 +77,8 @@ export function updateModalHud(screen, spec) {
   }
   if (mainEl) mainEl.textContent = tf(spec.textKey, ...(spec.textArgs || []));
   if (valueEl) {
-    valueEl.textContent = spec.valueText + t(spec.unitKey);
+    // 值为空（引导句那种「还没有数值」的状态）时不显示单位——`'' + null` 会渲染出 "null"
+    valueEl.textContent = spec.valueText ? spec.valueText + t(spec.unitKey) : '';
     valueEl.classList.toggle('snapped', !!spec.snapped);
   }
   root.classList.toggle('snapped', !!spec.snapped);
