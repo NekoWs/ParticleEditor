@@ -10,6 +10,7 @@
 import { listObjects } from './objects.js';
 import { getObjectType } from './object-registry.js';
 import { evalObject, hasGraph } from './object-eval.js';
+import { applyObjectTransform } from './geometry-primitives.js';
 import { outputParams } from './graph-eval.js';
 import { compileMeshObject, compileProceduralSample, MAX_PARTICLES, MAX_INSTRUCTIONS } from './compile.js';
 import { compileGraphToProgram } from './graph-compile.js';
@@ -104,6 +105,23 @@ export function estimateObject(obj, opts = {}) {
   if (!ev.sample || ev.sample.count === 0) {
     return { ok: false, reason: '采样结果为空', particles: 0, instructions: 0, chars: 0 };
   }
+  // 物体的**旋转与缩放**在求值结果里是局部量，而导出只把 `transform.pos` 写成 `center`。
+  // 不烘进顶点表的话，「转过 90° 的物体」在编辑器里躺着、在游戏里立着——预览与游戏内分岔。
+  // 平移不在这里做：它由 `center` 承担。
+  const geo = applyObjectTransform(ev.geometry, obj.transform);
+  // 烘焙那条路读的是 `ev.sample.positions`（局部坐标），所以采样点也要套同一个变换——
+  // 只变换几何不动采样，就会出现「程序里的表转了、坐标没转」这种更难查的分岔。
+  const baked = applyObjectTransform(
+    {
+      positions: ev.sample.positions,
+      // 图物体可能只有点、没有网格几何（`ev.geometry` 为 null），索引表给空的即可
+      indices: ev.geometry ? ev.geometry.indices : new Uint32Array(0),
+      vertexCount: ev.sample.count,
+      triangleCount: 0,
+    },
+    obj.transform,
+  );
+  const sample = { ...ev.sample, positions: baked.positions };
   // 图的输出节点上挂着「发射设置」（缩放/寿命/自发光/光照）：它们不是节点求值的一部分，
   // 要在这里交给编译器当默认值，否则用户在输出节点上调的寿命在游戏内等于没设。
   const outP = hasGraph(obj) ? outputParams(obj.graph) : { params: {}, found: false };
@@ -125,9 +143,9 @@ export function estimateObject(obj, opts = {}) {
     && obj.type === 'mesh'
     && typeof desc.buildMesh !== 'function'
     && (s.method == null || s.method === 'surface' || s.method === 'edge' || s.method === '')
-    && ev.geometry;
+    && geo;
   if (canProcedural) {
-    const pr = compileProceduralSample(obj, ev.geometry, {
+    const pr = compileProceduralSample(obj, geo, {
       density: s.density, seed: s.seed, jitter: s.jitter, ...emitOpts,
     });
     if (pr.ok) {
@@ -146,7 +164,7 @@ export function estimateObject(obj, opts = {}) {
     return { ok: false, reason: pr.reason, particles: pr.stats ? pr.stats.particles : 0, instructions: 0, chars: 0 };
   }
 
-  const r = compileMeshObject(obj, ev.geometry, ev.sample, emitOpts);
+  const r = compileMeshObject(obj, geo, sample, emitOpts);
   if (!r.ok) return { ok: false, reason: r.reason, particles: ev.sample.count, instructions: 0, chars: 0 };
   return {
     ok: true,

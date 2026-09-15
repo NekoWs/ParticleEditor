@@ -111,6 +111,58 @@ function geometry(positions, indices) {
 }
 
 /**
+ * 把物体的**旋转与缩放**烘进顶点表（平移不动——平移由函数对象的 `center` 承担）。
+ *
+ * 为什么需要它：视口预览会套物体的 transform，而导出只把 `transform.pos` 写成 `center`，
+ * 旋转/缩放从来没进过生成程序。于是「转过 90° 的物体在编辑器里是躺着的、在游戏里是立着的」——
+ * 预览与游戏内分岔，正是这份文档一直在消灭的那类问题。
+ *
+ * 口径与预览侧（`object-preview.localToWorld`）**必须一致**：
+ * 先按分量缩放，再按 extrinsic XYZ 旋转（先 X、再 Y、再 Z，等价 THREE 的 `Euler('ZYX')`），
+ * 最后才是平移。这里只做前两步，调用方自己加平移。
+ *
+ * @param {{positions:Float32Array, indices:Uint32Array, vertexCount:number, triangleCount:number}} geo
+ * @param {{rot:number[], scl:number[]}} transform rot 是**角度**（与物体字段同单位）
+ * @returns {object} 新的几何（不改入参）
+ */
+export function applyObjectTransform(geo, transform) {
+  if (!geo || !transform) return geo;
+  const rot = Array.isArray(transform.rot) ? transform.rot : [0, 0, 0];
+  const scl = Array.isArray(transform.scl) ? transform.scl : [1, 1, 1];
+  const identity = rot.every(v => !v) && scl.every(v => v === 1);
+  if (identity) return geo;
+  const d = Math.PI / 180;
+  const rx = rot[0] * d, ry = rot[1] * d, rz = rot[2] * d;
+  const cx = Math.cos(rx), sx = Math.sin(rx);
+  const cy = Math.cos(ry), sy = Math.sin(ry);
+  const cz = Math.cos(rz), sz = Math.sin(rz);
+  // R = Rz·Ry·Rx（extrinsic XYZ）
+  const m00 = cz * cy;
+  const m01 = cz * sy * sx - sz * cx;
+  const m02 = cz * sy * cx + sz * sx;
+  const m10 = sz * cy;
+  const m11 = sz * sy * sx + cz * cx;
+  const m12 = sz * sy * cx - cz * sx;
+  const m20 = -sy;
+  const m21 = cy * sx;
+  const m22 = cy * cx;
+  const src = geo.positions;
+  const out = new Float32Array(src.length);
+  for (let i = 0; i < src.length; i += 3) {
+    const x = src[i] * scl[0], y = src[i + 1] * scl[1], z = src[i + 2] * scl[2];
+    out[i] = m00 * x + m01 * y + m02 * z;
+    out[i + 1] = m10 * x + m11 * y + m12 * z;
+    out[i + 2] = m20 * x + m21 * y + m22 * z;
+  }
+  return {
+    positions: out,
+    indices: geo.indices,
+    vertexCount: geo.vertexCount,
+    triangleCount: geo.triangleCount,
+  };
+}
+
+/**
  * 生成图元几何。
  * @param {string} primitive PRIMITIVES 之一
  * @param {object} rawParams 会被 coerceParams 规整
