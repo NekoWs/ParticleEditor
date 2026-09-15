@@ -152,6 +152,8 @@ export function updateModalHud(screen, spec) {
     }
   }
   root.classList.toggle('snapped', !!spec.snapped);
+  // 直接输入数字时给个明显的「现在是键盘输入」信号（Blender 是读数旁一个光标）
+  root.classList.toggle('typing', !!spec.typing);
 }
 
 /** 结束模态操作，收起 HUD。 */

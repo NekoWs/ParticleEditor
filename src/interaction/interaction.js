@@ -344,13 +344,91 @@ function pivotClientPoint(centroid) {
  * 否则 HUD 会「说 4 却挪了 3.7」，比不显示更糟。
  */
 export function pushModalHud(kind, value, m) {
+  const mm = m || modal || {};
   const spec = hudSpec(kind, {
     value,
+    // 键盘输入的值是精确值，不吸附（吸附只作用于鼠标拖动）
+    typed: mm.__typed == null ? null : mm.__typed,
     mods: { ctrl: snapHeld(), shift: shiftHeld },
-    axis: modalAxisLabel(m || modal || {}),
+    axis: modalAxisLabel(mm),
   });
-  updateModalHud(pivotClientPoint((m || modal || {}).centroid), spec);
+  updateModalHud(pivotClientPoint(mm.centroid), spec);
   return spec;
+}
+
+/** 归一化三分量；长度过小时返回 null（没有可用方向） */
+function norm3(v) {
+  const len = Math.hypot(v[0], v[1], v[2]);
+  if (!(len > 1e-6)) return null;
+  return [v[0] / len, v[1] / len, v[2] / len];
+}
+
+/**
+ * 模态中直接输入数值（Blender 的 `R` `4` `5` `回车`）。
+ *
+ * 语义：
+ *   - 第一个数字键进入输入态；此后**鼠标不再改变数值**（否则手一抖就把刚输的数冲掉）；
+ *   - 移动类没有轴约束时，输入数字会自动约束到 X 轴（Blender 也自动挑一个轴，
+ *     因为「移动 3」必须有方向）；方向在进入输入态时从当前拖动方向取，取不到就退到约束轴；
+ *   - `Backspace` 删字符，删空回到鼠标控制；`回车` 应用并结束；`Esc` 取消整次操作。
+ */
+export function handleModalNumericKey(ev) {
+  const m = modal;
+  if (!m) return;
+  const kind = hudKindOf(m.type);
+  if (!kind) return;
+  const k = ev.key;
+  ev.preventDefault();
+  if (k === 'Backspace') {
+    if (m.__typed == null) return;
+    const s = String(m.__typed).slice(0, -1);
+    if (s === '' || s === '-') { m.__typed = null; m.__dir = null; }
+    else m.__typed = s;
+    applyTypedModalValue();
+    return;
+  }
+  if (m.__typed == null) {
+    m.__dir = (m.__lastDelta && norm3(m.__lastDelta)) || (m.axis ? AXIS_VECTORS[m.axis] : [1, 0, 0]);
+    // 移动必须有方向：没约束轴时自动约束到 X（并同步 HUD 的轴向标签）
+    if (kind === 'move' && !m.axis) { m.axis = 'X'; m.axisKey = 'X'; }
+    m.__typed = '';
+  }
+  const ch = k === ',' ? '.' : k;
+  const next = String(m.__typed) + ch;
+  if (next !== '-' && !Number.isFinite(Number(next))) return; // 拒绝第二个小数点等
+  m.__typed = next;
+  applyTypedModalValue();
+}
+
+/** 把当前输入态的值写进数据（走对应的 update*，它们会读 `m.__typed`） */
+export function applyTypedModalValue() {
+  const m = modal;
+  if (!m) return;
+  const kind = hudKindOf(m.type);
+  if (m.__typed == null || !Number.isFinite(Number(m.__typed))) {
+    // 输入态被清掉（只输了一个负号/空串）：只刷新 HUD，不动数据
+    pushModalHud(kind, 0, m);
+    return;
+  }
+  if (kind === 'move') {
+    if (m.type === 'obj-grab') updateObjectGrab(lastMouse.x, lastMouse.y);
+    else updateGrab(lastMouse.x, lastMouse.y);
+  } else if (kind === 'scale') {
+    if (m.type === 'obj-scale') updateObjectScale(lastMouse.x);
+    else updateScale(lastMouse.x);
+  } else if (m.type === 'obj-rotate') {
+    updateObjectRotate(lastMouse.x, lastMouse.y);
+  } else if (m.type === 'view-rotate' || m.type === 'group-view-rotate' || m.type === 'fx-view-rotate' || m.type === 'camera-view-rotate') {
+    updateViewRotate(lastMouse.x, lastMouse.y);
+  } else {
+    updateRotate(lastMouse.x, lastMouse.y);
+  }
+}
+
+/** 输入态下移动类要用的位移：方向取自进入输入态时的拖动方向 */
+function typedMoveDelta(m, value) {
+  const dir = m.__dir || (m.axis ? AXIS_VECTORS[m.axis] : [1, 0, 0]);
+  return [dir[0] * value, dir[1] * value, dir[2] * value];
 }
 
 /** 模态开始：立刻显示 HUD（按下去还没动时也要看得见盘和读数） */
@@ -474,16 +552,25 @@ export function updateObjectGrab(clientX, clientY) {
   const m = modal;
   if (!m || m.type !== 'obj-grab') return;
   if (!getObject(m.objId)) return;
-  const delta = grabDelta(clientX, clientY, m);
-  if (!delta) return;
-  const axisVec = m.axis ? AXIS_VECTORS[m.axis] : null;
-  const shown = axisVec
-    ? delta[0] * axisVec[0] + delta[1] * axisVec[1] + delta[2] * axisVec[2]
-    : Math.hypot(delta[0], delta[1], delta[2]);
-  const spec = pushModalHud('move', shown, m);
-  const k = spec.snapped && shown !== 0 ? spec.value / shown : 1;
+  let d, shown;
+  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
+    shown = Number(m.__typed);
+    d = typedMoveDelta(m, shown);
+  } else {
+    const delta = grabDelta(clientX, clientY, m);
+    if (!delta) return;
+    m.__lastDelta = delta;
+    const axisVec = m.axis ? AXIS_VECTORS[m.axis] : null;
+    shown = axisVec
+      ? delta[0] * axisVec[0] + delta[1] * axisVec[1] + delta[2] * axisVec[2]
+      : Math.hypot(delta[0], delta[1], delta[2]);
+    const spec0 = pushModalHud('move', shown, m);
+    const k = spec0.snapped && shown !== 0 ? spec0.value / shown : 1;
+    d = [delta[0] * k, delta[1] * k, delta[2] * k];
+  }
+  pushModalHud('move', shown, m);
   writeObjectTransform(m.objId, {
-    pos: [m.startPos[0] + delta[0] * k, m.startPos[1] + delta[1] * k, m.startPos[2] + delta[2] * k],
+    pos: [m.startPos[0] + d[0], m.startPos[1] + d[1], m.startPos[2] + d[2]],
   });
 }
 
@@ -491,9 +578,14 @@ export function updateObjectRotate(clientX, clientY) {
   const m = modal;
   if (!m || m.type !== 'obj-rotate') return;
   if (!getObject(m.objId)) return;
-  const p1 = rayOnAxisPlane(clientX, clientY, m.axis, m.centroid);
-  if (!p1) return;
-  const rawDeg = (angleInBasis(p1, m.centroid, m.u, m.v) - m.startAngle) * RAD2DEG;
+  let rawDeg;
+  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
+    rawDeg = Number(m.__typed);
+  } else {
+    const p1 = rayOnAxisPlane(clientX, clientY, m.axis, m.centroid);
+    if (!p1) return;
+    rawDeg = (angleInBasis(p1, m.centroid, m.u, m.v) - m.startAngle) * RAD2DEG;
+  }
   const spec = pushModalHud('rotate', rawDeg, m);
   writeObjectTransform(m.objId, { rot: applyWorldRotation(m.startRot, m.axis, spec.value * DEG2RAD) });
 }
@@ -502,8 +594,13 @@ export function updateObjectScale(clientX) {
   const m = modal;
   if (!m || m.type !== 'obj-scale') return;
   if (!getObject(m.objId)) return;
-  let factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
-  factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
+  let factor;
+  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
+    factor = Number(m.__typed);
+  } else {
+    factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
+    factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
+  }
   pushModalHud('scale', factor, m);
   // 轴约束：只缩该轴（其余保持起始值），与 Blender 的 S + X 一致
   const scl = m.startScl.map((v, i) => {
@@ -778,14 +875,21 @@ export function enterViewRotate(clientX, clientY) {
 export function updateViewRotate(clientX, clientY) {
   const m = modal;
   if (!m) return;
-  // Blender trackball：增量累加角度，处理 atan2 的 ±π 跳变，支持连续多圈旋转
-  const cur = screenAngleAt(clientX, clientY, m.centroid);
-  let delta = cur - m.lastAngle;
-  if (delta > Math.PI) delta -= Math.PI * 2;
-  else if (delta < -Math.PI) delta += Math.PI * 2;
-  m.lastAngle = cur;
-  m.angle += delta;
-  const rawDeg = -m.angle * RAD2DEG; // 绕「对象→相机」轴，负角度使对象与拖拽方向一致（顺时针拖 → 顺时针转）
+  let rawDeg;
+  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
+    // 键盘输入：直接用输入值，且**不动** m.angle/m.lastAngle——
+    // 动了的话删空回到鼠标控制时会从一个漂移过的角度继续累加
+    rawDeg = Number(m.__typed);
+  } else {
+    // Blender trackball：增量累加角度，处理 atan2 的 ±π 跳变，支持连续多圈旋转
+    const cur = screenAngleAt(clientX, clientY, m.centroid);
+    let delta = cur - m.lastAngle;
+    if (delta > Math.PI) delta -= Math.PI * 2;
+    else if (delta < -Math.PI) delta += Math.PI * 2;
+    m.lastAngle = cur;
+    m.angle += delta;
+    rawDeg = -m.angle * RAD2DEG; // 绕「对象→相机」轴，负角度使对象与拖拽方向一致（顺时针拖 → 顺时针转）
+  }
   // Ctrl → 整数度；HUD 显示的度数就是实际写入的度数
   const spec = pushModalHud('rotate', rawDeg, m);
   const angle = spec.value * DEG2RAD;
@@ -890,17 +994,26 @@ export function updateGrab(clientX, clientY) {
   const m = modal;
   if (!m || (m.type !== 'grab' && m.type !== 'fx-grab' && m.type !== 'camera-grab')) return;
   const fxMode = m.type === 'fx-grab';
-  const delta = grabDelta(clientX, clientY, m);
-  if (!delta) return;
-  // 吸附发生在**位移**上（不是每个粒子的绝对坐标）：这样 HUD 上的读数就是真正写进去的数，
-  // 而且多选时所有点位移一致（Blender 的 Ctrl 拖动也是这个语义）。
-  const axisVec = m.axis ? AXIS_VECTORS[m.axis] : null;
-  const shown = axisVec
-    ? delta[0] * axisVec[0] + delta[1] * axisVec[1] + delta[2] * axisVec[2]
-    : Math.hypot(delta[0], delta[1], delta[2]);
-  const spec = pushModalHud('move', shown, m);
-  const k = spec.snapped && shown !== 0 ? spec.value / shown : 1;
-  const d = [delta[0] * k, delta[1] * k, delta[2] * k];
+  const typed = m.__typed != null && Number.isFinite(Number(m.__typed));
+  let d;
+  if (typed) {
+    // 键盘输入：鼠标不再影响数值，方向取自进入输入态时的拖动方向
+    d = typedMoveDelta(m, Number(m.__typed));
+  } else {
+    const delta = grabDelta(clientX, clientY, m);
+    if (!delta) return;
+    m.__lastDelta = delta;
+    // 吸附发生在**位移**上（不是每个粒子的绝对坐标）：这样 HUD 上的读数就是真正写进去的数，
+    // 而且多选时所有点位移一致（Blender 的 Ctrl 拖动也是这个语义）。
+    const axisVec = m.axis ? AXIS_VECTORS[m.axis] : null;
+    const shown = axisVec
+      ? delta[0] * axisVec[0] + delta[1] * axisVec[1] + delta[2] * axisVec[2]
+      : Math.hypot(delta[0], delta[1], delta[2]);
+    const spec = pushModalHud('move', shown, m);
+    const k = spec.snapped && shown !== 0 ? spec.value / shown : 1;
+    d = [delta[0] * k, delta[1] * k, delta[2] * k];
+  }
+  if (typed) pushModalHud('move', Number(m.__typed), m);
   if (m.type === 'camera-grab') {
     const t = Math.round(state.time);
     ['x', 'y', 'z'].forEach((comp, i) => {
@@ -932,9 +1045,14 @@ export function updateGrab(clientX, clientY) {
 export function updateScale(clientX) {
   const m = modal;
   if (!m || (m.type !== 'scale' && m.type !== 'fx-scale')) return;
-  let factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
-  // 吸附作用在**倍数**上：HUD 显示的倍数就是写进去的倍数
-  factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
+  let factor;
+  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
+    factor = Number(m.__typed);
+  } else {
+    factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
+    // 吸附作用在**倍数**上：HUD 显示的倍数就是写进去的倍数
+    factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
+  }
   pushModalHud('scale', factor, m);
   if (m.type === 'fx-scale') {
     const s = Math.max(0.02, m.startScale * factor);
@@ -953,9 +1071,14 @@ export function updateScale(clientX) {
 export function updateRotate(clientX, clientY) {
   const m = modal;
   if (!m || (m.type !== 'rotate' && m.type !== 'group-rotate' && m.type !== 'fx-rotate' && m.type !== 'camera-rotate')) return;
-  const p1 = rayOnAxisPlane(clientX, clientY, m.axis, m.centroid);
-  if (!p1) return;
-  const rawDeg = (angleInBasis(p1, m.centroid, m.u, m.v) - m.startAngle) * RAD2DEG;
+  let rawDeg;
+  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
+    rawDeg = Number(m.__typed);
+  } else {
+    const p1 = rayOnAxisPlane(clientX, clientY, m.axis, m.centroid);
+    if (!p1) return;
+    rawDeg = (angleInBasis(p1, m.centroid, m.u, m.v) - m.startAngle) * RAD2DEG;
+  }
   // Ctrl → 整数度（用户要求的语义）；HUD 与写入共用这一个值
   const spec = pushModalHud('rotate', rawDeg, m);
   const angle = spec.value * DEG2RAD;
@@ -1664,12 +1787,16 @@ window.addEventListener('keydown', (ev) => {
   if (modal) {
     if (k === 'escape') cancelModal();
     else if (k === 'enter') confirmModal();
+    else if (k === 'backspace') handleModalNumericKey(ev);
+    else if (/^[0-9]$/.test(ev.key) || ev.key === '-' || ev.key === '.' || ev.key === ',') handleModalNumericKey(ev);
     else if (k === 'x' || k === 'y' || k === 'z') {
       // 轴向约束：Blender 里再按一次同一个轴就解除（自由变换）
       const axisKey = k.toUpperCase();
       const kind = hudKindOf(modal.type);
       if (kind === 'rotate' && !modal.view) {
         setRotateAxisKey(modal, axisKey);
+        // 输入态下轴向决定位移方向，换轴要同步方向，否则「沿 Y 移动 3」会沿旧轴走
+        if (modal.__typed != null) modal.__dir = AXIS_VECTORS[axisKey];
         pushModalHud('rotate', 0, modal); // 轴向标签与表盘立刻跟上
       } else if (kind === 'scale') {
         modal.axisKey = modal.axisKey === axisKey ? null : axisKey;
@@ -1678,6 +1805,7 @@ window.addEventListener('keydown', (ev) => {
         modal.axis = modal.axis === axisKey ? null : axisKey;
         if (modal.axis) modal.face = null; // 切换为单轴约束时放弃面移动
         modal.axisKey = modal.axis;
+        if (modal.__typed != null) modal.__dir = modal.axis ? AXIS_VECTORS[modal.axis] : modal.__dir;
         setDragAxisHighlight();
         pushModalHud('move', 0, modal);
       }

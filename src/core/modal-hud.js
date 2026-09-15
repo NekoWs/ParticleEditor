@@ -177,18 +177,27 @@ export function formatValue(kind, value, snapped) {
 export function hudSpec(kind, p = {}) {
   const mods = p.mods || {};
   const axis = p.axis || null;
-  const raw = Number(p.value) || 0;
   const radius = p.radius == null ? DIAL_RADIUS : p.radius;
+  // 模态中直接输入数字时（Blender 的 `R` `4` `5` `回车`），读数**原样显示输入的字符**：
+  // 用户敲了 "4." 就应该看到 "4."，不能先替他格式化成 "4.0"（那会让人怀疑少敲了一位）。
+  // 输入的值也不吸附——键盘输入本身就是精确值。
+  const typed = p.typed == null ? null : String(p.typed);
+  const raw = Number(p.value) || 0; // 缺失/非法值一律当 0，读数里绝不能出现 NaN
   let value, snapped;
-  if (kind === 'rotate') ({ value, snapped } = snapAngle(raw, mods));
+  if (typed != null) {
+    value = Number(typed);
+    if (!Number.isFinite(value)) value = 0;
+    snapped = false;
+  } else if (kind === 'rotate') ({ value, snapped } = snapAngle(raw, mods));
   else if (kind === 'scale') ({ value, snapped } = snapScale(raw, mods));
   else ({ value, snapped } = snapDistance(raw, mods));
 
-  const valueText = formatValue(kind, value, snapped);
+  const valueText = typed != null ? typed : formatValue(kind, value, snapped);
   const spec = {
     kind,
     axis,
     snapped,
+    typing: typed != null,
     value,
     valueText,
     unitKey: kind === 'rotate' ? 'hud.unitDeg' : (kind === 'scale' ? 'hud.unitTimes' : 'hud.unitWorld'),

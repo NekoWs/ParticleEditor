@@ -333,6 +333,9 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 .modal-hud.snapped .mh-value { border-color: var(--orange); color: var(--orange); }
 .modal-hud.snapped .mh-needle,
 .modal-hud.snapped .mh-arc { stroke: var(--orange); }
+/* 键盘输入中：读数带光标感（Blender 也是「读数字符串 + 光标」） */
+.modal-hud.typing .mh-value { border-color: var(--accent); color: var(--accent); }
+.modal-hud.typing .mh-value::after { content: '_'; opacity: 0.85; }
 
 .cam-tabs {
   flex: none;
