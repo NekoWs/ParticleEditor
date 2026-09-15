@@ -133,6 +133,8 @@ export function estimateObject(obj, opts = {}) {
   const look = obj.look || {};
   const emitOpts = {
     maxParticles: opts.maxParticles == null ? BUDGET.maxParticles : opts.maxParticles,
+    // 多摆放合并（§4.3）：调用方给出这一组物体的中心，程序只生成一份
+    ...(Array.isArray(opts.placements) && opts.placements.length > 1 ? { placements: opts.placements } : {}),
     ...(Array.isArray(look.color) ? { color: look.color } : {}),
     ...(look.scale != null ? { scale: look.scale } : {}),
     ...(look.glow != null ? { glow: look.glow } : {}),
@@ -201,13 +203,41 @@ export function buildObjectFunctions(opts = {}) {
   const errors = [];
   let totalParticles = 0;
 
-  for (const obj of listObjects()) {
-    const est = estimateObject(obj, opts);
+  const allObjs = listObjects();
+  for (let i = 0; i < allObjs.length; ) {
+    const obj = allObjs[i];
+    // 连续的同形物体（程序正文逐字节相同，只有中心不同）合成一份程序 + 多个摆放。
+    // 判据用「去掉前两行注释后的正文」：那两行带物体名/点数，是唯一允许的差异。
+    // 只对**程序化**物体做：烘焙路径的表里带绝对坐标，合并没有意义也不安全。
+    const norm = (src) => String(src).split('\n').filter(l => !l.startsWith('//')).join('\n');
+    let est = estimateObject(obj, opts);
+    let groupEnd = i + 1;
+    if (!est.skipped && est.ok) {
+      const body = norm(est.source);
+      while (groupEnd < allObjs.length) {
+        const nxt = allObjs[groupEnd];
+        const nEst = estimateObject(nxt, opts);
+        if (!nEst.ok || nEst.skipped || !nEst.procedural || !est.procedural) break;
+        if (norm(nEst.source) !== body) break;
+        groupEnd++;
+      }
+      if (groupEnd - i > 1) {
+        const centers = [];
+        for (let g = i; g < groupEnd; g++) {
+          const tr = allObjs[g].transform;
+          centers.push(tr ? tr.pos.slice(0, 3) : [0, 0, 0]);
+        }
+        const merged = estimateObject(obj, { ...opts, placements: centers });
+        if (merged.ok) est = merged;
+        else groupEnd = i + 1;   // 合并失败就退回逐个（不留半接入）
+      }
+    }
     if (!est.ok) {
       errors.push(`${obj.id} ${obj.name || ''}: ${est.reason}`);
+      i = groupEnd;
       continue;
     }
-    if (est.skipped) continue;
+    if (est.skipped) { i = groupEnd; continue; }
     totalParticles += est.particles;
     if (totalParticles > (opts.maxParticles == null ? BUDGET.maxParticles : opts.maxParticles)) {
       errors.push(`粒子总数 ${totalParticles} 超过上限 ${BUDGET.maxParticles}；请降低采样密度或减少物体`);
@@ -230,6 +260,7 @@ export function buildObjectFunctions(opts = {}) {
       // 只是导出通道；标一下来源便于以后做「编译产物」提示。
       _fromObject: obj.id,
     });
+    i = groupEnd;
   }
   return { functions, totalParticles, errors };
 }

@@ -582,9 +582,14 @@ export function surfaceSamplerSource(T, opts = {}) {
   body.push(`let st_i2 = ${N('tri')}[st_t * 3 + 2]`);
   // 三个轴各算一次插值（脚本语言不能对取回来的 vec 取索引，所以逐分量写）
   const PA = N('p');
-  body.push(`let st_x = (${PA}[st_i0 * 3] * st_cw + ${PA}[st_i1 * 3] * st_u + ${PA}[st_i2 * 3] * st_v) / ${q}`);
-  body.push(`let st_y = (${PA}[st_i0 * 3 + 1] * st_cw + ${PA}[st_i1 * 3 + 1] * st_u + ${PA}[st_i2 * 3 + 1] * st_v) / ${q}`);
-  body.push(`let st_z = (${PA}[st_i0 * 3 + 2] * st_cw + ${PA}[st_i1 * 3 + 2] * st_u + ${PA}[st_i2 * 3 + 2] * st_v) / ${q}`);
+  // `addX/addY/addZ`：多摆放合并时加上「本次摆放的中心」（见 compile.js 的 placements）。
+  // 不给就是空串，位置行与原来逐字节相同。
+  const ax = opts.addX ? ` + ${opts.addX}` : '';
+  const ay = opts.addY ? ` + ${opts.addY}` : '';
+  const az = opts.addZ ? ` + ${opts.addZ}` : '';
+  body.push(`let st_x = (${PA}[st_i0 * 3] * st_cw + ${PA}[st_i1 * 3] * st_u + ${PA}[st_i2 * 3] * st_v) / ${q}${ax}`);
+  body.push(`let st_y = (${PA}[st_i0 * 3 + 1] * st_cw + ${PA}[st_i1 * 3 + 1] * st_u + ${PA}[st_i2 * 3 + 1] * st_v) / ${q}${ay}`);
+  body.push(`let st_z = (${PA}[st_i0 * 3 + 2] * st_cw + ${PA}[st_i1 * 3 + 2] * st_u + ${PA}[st_i2 * 3 + 2] * st_v) / ${q}${az}`);
 
   return {
     consts,

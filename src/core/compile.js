@@ -300,8 +300,28 @@ export function compileProceduralSample(obj, geo, opts = {}) {
   if (wantVoxel) gen = voxelSamplerSource(voxelSampleTables(geo, density), { seed, insideExpr, shellOnly });
   else if (wantVertex) gen = vertexSamplerSource(vertexSampleTables(geo));
   else if (wantEdge) gen = edgeSamplerSource(edgeSampleTables(geo, density), { seed, jitter });
-  else gen = surfaceSamplerSource(surfaceSampleTables(geo, density), { seed, jitter });
-  const count = gen.count;
+  else {
+    // 多摆放合并（§4.3「一份程序多份摆放」）：同一份点云摆 N 次，程序只有一份。
+    // 顺序必须是「摆放优先」——与今天逐物体拼接程序的顺序一致，否则
+    // 「预览 = 导出逐点一致」的断言会挂（预览是按物体顺序求值的）。
+    const places = Array.isArray(opts.placements) && opts.placements.length > 1 ? opts.placements : null;
+    const src = places
+      ? surfaceSamplerSource(surfaceSampleTables(geo, density), {
+        seed, jitter, idxExpr: 'ii',
+        addX: 'st_cx[st_pl]', addY: 'st_cy[st_pl]', addZ: 'st_cz[st_pl]',
+      })
+      : surfaceSamplerSource(surfaceSampleTables(geo, density), { seed, jitter });
+    if (places) {
+      // 中心表：三步都写进常量（与 st_p 同一套字面量规则）
+      const col = (k) => places.map(pl => numLit(pl[k])).join(',');
+      src.consts.push('const st_cx = [' + col(0) + ']');
+      src.consts.push('const st_cy = [' + col(1) + ']');
+      src.consts.push('const st_cz = [' + col(2) + ']');
+    }
+    gen = src;
+    gen.placements = places ? places.length : 1;
+  }
+  const count = gen.count * (gen.placements || 1);
   if (count === 0) return { ok: false, reason: '采样结果为空（物体没有任何点）' };
   if (count > maxParticles) {
     return {
@@ -322,13 +342,21 @@ export function compileProceduralSample(obj, geo, opts = {}) {
   const METHOD_LABEL = { edge: '棱', vertex: '顶点', voxel: '体素', surface: '表面' };
   const lines = [];
   lines.push('// 由编辑器编译生成：改物体参数后请重新导出，不要手改');
-  lines.push(`// ${obj.id} ${obj.name || ''}｜图元 ${obj.params.primitive}｜程序化${METHOD_LABEL[method] || '表面'}采样 density=${density}｜${head}`);
+  lines.push(`// ${obj.id} ${obj.name || ''}｜图元 ${obj.params.primitive}｜程序化${METHOD_LABEL[method] || '表面'}采样 density=${density}｜${head}${gen.placements > 1 ? `｜合并 ${gen.placements} 份摆放` : ''}`);
   lines.push('// 数据表的大小只与几何有关（与点数无关）；每个点由 hash 现算，不烘坐标');
   for (const cst of gen.consts) lines.push(cst);
   lines.push('');
   lines.push('func setup() {');
   lines.push(wantVoxel ? '  let st_k = 0' : '  let i = 0');
+  if (gen.placements > 1) {
+    // 摆放优先：i 走满一遍才换下一个中心（点序与逐物体拼接一致）
+    lines.push(`  let st_per = ${gen.count}`);
+  }
   lines.push(`  while (${wantVoxel ? 'st_k' : 'i'} < ${count}) {`);
+  if (gen.placements > 1) {
+    lines.push('    let st_pl = floor(i / st_per)');
+    lines.push('    let ii = i - st_pl * st_per');
+  }
   // 体素的结构与其它三种**不同**：先算候选格点的坐标（`gen.body`），
   // 判内外通过后才 spawn。顺序写反的话条件里引用 `st_x` 会报
   // 「unknown variable 'st_x'」（测试抓到的）。
