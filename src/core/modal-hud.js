@@ -155,11 +155,13 @@ export function dialNeedle(deg, radius, inner = 0.14) {
 // —— 读数规格 ——
 // 返回结构化结果（i18n 键 + 参数），由 UI 层翻译——和 `modes.js` 的拒绝原因同一套做法。
 
-/** 数值的小数位：吸附时给整数（读数要稳定），自由拖动时给 1–3 位 */
+/** 数值的小数位：吸附时给整数（读数要稳定），自由拖动时给足精度 */
 function digitsFor(kind, snapped) {
   if (kind === 'rotate') return snapped ? 0 : 1;
   if (kind === 'scale') return snapped ? 2 : 3;
-  return snapped ? 0 : 3;
+  // 尺寸：两位小数就够——读数不该比屏幕上能看出的差别还细
+  if (kind === 'size') return snapped ? 1 : 2;
+  return snapped ? 0 : 3;   // move
 }
 
 export function formatValue(kind, value, snapped) {
@@ -196,7 +198,7 @@ export function hudSpec(kind, p = {}) {
     snapped = false;
   } else if (kind === 'rotate') ({ value, snapped } = snapAngle(raw, mods));
   else if (kind === 'scale') ({ value, snapped } = snapScale(raw, mods));
-  else ({ value, snapped } = snapDistance(raw, mods));
+  else ({ value, snapped } = snapDistance(raw, mods));   // move 与 size 共用距离吸附
 
   const valueText = typed != null ? typed : formatValue(kind, value, snapped);
   return {
@@ -207,7 +209,7 @@ export function hudSpec(kind, p = {}) {
     value,
     valueText,
     unitKey: kind === 'rotate' ? 'hud.unitDeg' : (kind === 'scale' ? 'hud.unitTimes' : 'hud.unitWorld'),
-    textKey: axis ? 'hud.' + kind + 'Axis' : 'hud.' + kind,
+    textKey: kind === 'size' ? 'hud.size' : (axis ? 'hud.' + kind + 'Axis' : 'hud.' + kind),
     textArgs: axis ? [axis, valueText] : [valueText],
   };
 }

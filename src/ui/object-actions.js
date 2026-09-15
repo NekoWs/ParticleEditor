@@ -17,6 +17,7 @@ import { invalidateObjectPreview } from '../scene/render.js';
 import { showContextMenu } from './tree.js';
 import { refreshTimelineTree } from './timeline-tree.js';
 import { getEditTargetId, onSelectionChanged, onObjectRemoved } from '../core/modes.js';
+import { primitiveShapeKind } from '../core/create-primitive.js';
 
 // 类型显示名。类型 id 是文件里的稳定标识，显示名走 i18n。
 export function objectTypeLabel(typeId) {
@@ -142,11 +143,13 @@ export function showAddObjectMenu(x, y) {
   const items = [];
   for (const desc of types) {
     if (desc.id === 'mesh') {
-      // 几何体按图元展开成子菜单项，选哪个就直接建哪个形状
+      // 几何体按图元展开成子菜单项：选中后先建一个默认尺寸的物体，
+      // 再进入**交互式新建**（拖动定底面 → 拉高 → 确认，§7.3）；
+      // 不拖直接按 Esc 就留在默认尺寸上，不会出现「点了菜单什么都没发生」。
       for (const prim of PRIMITIVES) {
         items.push({
           label: t('obj.primitive.' + prim),
-          action: () => createObjectUI('mesh', { params: { primitive: prim } }),
+          action: () => startPrimitiveCreateUI(prim),
         });
       }
       continue;
@@ -154,6 +157,21 @@ export function showAddObjectMenu(x, y) {
     items.push({ label: t(desc.label), action: () => createObjectUI(desc.id) });
   }
   showContextMenu(x, y, items);
+}
+
+/**
+ * 新建图元并进入交互式定尺寸（§7.3）。
+ * 曲线没有底面/高度语义（`primitiveShapeKind === 'none'`），直接建默认物体。
+ */
+export function startPrimitiveCreateUI(primitive) {
+  const created = createObjectUI('mesh', { params: { primitive } });
+  if (!created) return null;
+  if (primitiveShapeKind(primitive) === 'none') return created;
+  // 动态 import 打断「object-actions ↔ interaction」的循环（interaction 已经静态引了本模块）
+  void import('../interaction/interaction.js')
+    .then(m => m.enterPrimitiveCreate(created.id, primitive))
+    .catch(() => { /* 交互层不可用时保持默认尺寸的物体 */ });
+  return created;
 }
 
 // 结构树里物体行的右键菜单

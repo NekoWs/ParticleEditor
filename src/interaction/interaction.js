@@ -29,6 +29,7 @@ import { snapHeld } from './input-state.js';
 import { hudSpec, snapScale } from '../core/modal-hud.js';
 import { showModalHud, updateModalHud, hideModalHud } from '../ui/modal-hud.js';
 import { showAngleDial, updateAngleDial, hideAngleDial, updateAngleDialFrame } from '../scene/angle-dial.js';
+import { baseFromGroundPoints, primitiveShapeKind, primitiveFromDrag, tidyBase } from '../core/create-primitive.js';
 import { getObject } from '../core/objects.js';
 import { invalidateObject } from '../core/object-eval.js';
 import { invalidateObjectPreview } from '../scene/render.js';
@@ -309,6 +310,7 @@ export const AXIS_INDEX = { X: 0, Y: 1, Z: 2 };
 /** 模态类型 → HUD 类型。四类模态的命名都以 move/scale/rotate 收尾，按名判即可 */
 export function hudKindOf(type) {
   if (!type) return null;
+  if (type === 'primitive-create') return 'size';   // 交互式新建：读数是尺寸
   if (type.includes('rotate')) return 'rotate';
   if (type.includes('scale')) return 'scale';
   if (type.includes('grab')) return 'move';
@@ -420,6 +422,21 @@ export function applyTypedModalValue() {
     pushModalHud(kind, 0, m);
     return;
   }
+  // 交互式新建：输入的数字作用于**当前这一相**（底面 → 宽/半径；高度相 → 高度）
+  if (kind === 'size') {
+    const v = Number(m.__typed);
+    if (m.phase === 'base') {
+      const half = v / 2;
+      m.base = tidyBase({ cx: 0, cz: 0, width: v, depth: v, radius: half }, 1);
+      m.base = { ...m.base, width: v, depth: v, radius: half };
+      writePrimitive(m, m.base, m.height);
+    } else {
+      m.height = Math.max(0.02, v);
+      writePrimitive(m, m.base, m.height);
+    }
+    pushModalHud('size', v, m);
+    return;
+  }
   if (kind === 'move') {
     if (m.type === 'obj-grab') updateObjectGrab(lastMouse.x, lastMouse.y);
     else updateGrab(lastMouse.x, lastMouse.y);
@@ -439,6 +456,102 @@ export function applyTypedModalValue() {
 function typedMoveDelta(m, value) {
   const dir = m.__dir || (m.axis ? AXIS_VECTORS[m.axis] : [1, 0, 0]);
   return [dir[0] * value, dir[1] * value, dir[2] * value];
+}
+
+// —— 交互式新建图元（§7.3：拖动定底面 → 拉高 → 确认） ——
+//
+// 物体在选菜单时就建好了（默认尺寸），所以整个交互过程**不需要专门的预览管线**——
+// 改 params/pos 就是改预览本身（属性面板与视口都走同一份求值）。好处是所见即所得，
+// 代价是每帧写一次命令，所以用 `coalesce` 合并成一步撤销。
+
+// 地面平面求交：y = 0（本编辑器 Y-up）。返回世界坐标或 null。
+export function groundPointAt(clientX, clientY) {
+  screenToNdc(clientX, clientY);
+  raycaster.setFromCamera(pointer, camera);
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const hit = new THREE.Vector3();
+  return raycaster.ray.intersectPlane(plane, hit) ? [hit.x, 0, hit.z] : null;
+}
+
+/** 视口竖直方向「1 像素 = 多少世界单位」——拉高时把屏幕位移换算成高度 */
+function worldPerPixel() {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const dist = Math.max(0.1, camera.position.distanceTo(controls.target));
+  return 2 * dist * Math.tan(DEG2RAD * camera.fov / 2) / Math.max(1, rect.height);
+}
+
+/**
+ * 进入交互式新建：`phase` 从 `'base'` 开始。
+ * @param {string} objId 已经建好的物体（默认尺寸）
+ * @param {string} primitive
+ */
+export function enterPrimitiveCreate(objId, primitive) {
+  const obj = getObject(objId);
+  if (!obj) return false;
+  pushUndo();               // 一次操作 = 一步撤销（含「新建」与「拖出来的尺寸」）
+  modal = {
+    type: 'primitive-create', objId, primitive,
+    phase: 'base', anchor: null, base: null, height: 1, startY: 0,
+  };
+  afterModalStart();
+  return true;
+}
+
+function writePrimitive(m, base, height) {
+  const obj = getObject(m.objId);
+  if (!obj) return;
+  const r = primitiveFromDrag(m.primitive, base, height);
+  // 只覆盖这一次拖出来的那几个尺寸键与位置：分段数等保持物体自己的值
+  obj.params = { ...obj.params, ...r.params };
+  if (obj.transform) obj.transform.pos = r.pos.slice();
+  invalidateObject(m.objId);
+  invalidateObjectPreview();
+  rebuildPoints();
+}
+
+export function updatePrimitiveCreate(clientX, clientY) {
+  const m = modal;
+  if (!m || m.type !== 'primitive-create') return;
+  if (!getObject(m.objId)) return;
+  if (m.phase === 'base') {
+    const p = groundPointAt(clientX, clientY);
+    if (!p) return;
+    if (!m.anchor) m.anchor = p;
+    const raw = baseFromGroundPoints(m.anchor, p);
+    m.base = raw;
+    const shown = primitiveShapeKind(m.primitive) === 'box' ? raw.width : raw.radius;
+    const spec = pushModalHud('size', shown, m);
+    // Ctrl 吸附：把「相对锚点的那一段」按倍数缩到吸附值，读数与实际一致
+    const k = spec.snapped && shown !== 0 ? spec.value / shown : 1;
+    const snapped = baseFromGroundPoints(m.anchor, [
+      m.anchor[0] + (p[0] - m.anchor[0]) * k, 0,
+      m.anchor[2] + (p[2] - m.anchor[2]) * k,
+    ]);
+    // 输入态下数值由 applyTypedModalValue 负责，这里不要用鼠标覆盖掉
+    if (m.__typed == null) writePrimitive(m, snapped, m.height);
+    return;
+  }
+  // 高度相：用屏幕竖直位移换算高度（向上拖动 = 变高）
+  const dy = m.startY - clientY;
+  const raw = (m.heightAtRelease || 1) + dy * worldPerPixel();
+  const spec = pushModalHud('size', raw, m);
+  if (m.__typed == null) {
+    m.height = Math.max(0.02, spec.value);
+    writePrimitive(m, m.base, m.height);
+  }
+}
+
+/** 从「底面」相切到「高度」相（松手时调用） */
+export function advancePrimitiveCreate(clientX, clientY) {
+  const m = modal;
+  if (!m || m.type !== 'primitive-create' || m.phase !== 'base') return;
+  const base = tidyBase(m.base || baseFromGroundPoints(null, null), 1);
+  m.base = base;
+  m.phase = 'height';
+  m.startY = clientY;
+  m.heightAtRelease = primitiveShapeKind(m.primitive) === 'radial' ? base.radius : Math.max(0.2, base.radius);
+  m.height = m.heightAtRelease;
+  pushModalHud('size', m.height, m);
 }
 
 /** 模态开始：立刻显示 HUD（按下去还没动时也要看得见盘和读数） */
@@ -1501,6 +1614,12 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
   }
   if (ev.button === 1) { renderer.domElement.style.cursor = 'grabbing'; return; }
   if (ev.button !== 0) return;
+  // 交互式新建：第一相**按下即定锚点**（不是确认），第二相按下 = 确认（§7.3）
+  if (modal && modal.type === 'primitive-create') {
+    if (modal.phase === 'base') { modal.anchor = null; updatePrimitiveCreate(ev.clientX, ev.clientY); }
+    else confirmModal();
+    return;
+  }
   if (modal) { confirmModal(); return; }
   // 锁定摄像机时不做点选/框选/工具操作
   if (cameraViewLocked()) return;
@@ -1610,6 +1729,7 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     else if (modal.type === 'obj-scale') updateObjectScale(ev.clientX);
     else if (modal.type === 'rotate' || modal.type === 'group-rotate' || modal.type === 'fx-rotate' || modal.type === 'camera-rotate') updateRotate(ev.clientX, ev.clientY);
     else if (modal.type === 'obj-rotate') updateObjectRotate(ev.clientX, ev.clientY);
+    else if (modal.type === 'primitive-create') updatePrimitiveCreate(ev.clientX, ev.clientY);
     else if (modal.type === 'view-rotate' || modal.type === 'group-view-rotate' || modal.type === 'fx-view-rotate' || modal.type === 'camera-view-rotate') updateViewRotate(ev.clientX, ev.clientY);
     return;
   }
@@ -1639,6 +1759,11 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
 
 renderer.domElement.addEventListener('pointerup', (ev) => {
   if (ev.button !== 0) return;
+  // 交互式新建第一相：松手 = 底面定稿，切到「拉高」相（**不结束**整个操作）
+  if (modal && modal.type === 'primitive-create' && modal.phase === 'base') {
+    advancePrimitiveCreate(ev.clientX, ev.clientY);
+    return;
+  }
   if (modal) { confirmModal(); return; }
   if (boxSel) {
     boxSel.x1 = ev.clientX; boxSel.y1 = ev.clientY;
