@@ -9,6 +9,7 @@
 
 import { mulberry32 } from './fastmath.js';
 import { triangleArea, boundsOf } from './geometry-primitives.js';
+import { sampleSurfaceIndexed } from './sample-program.js';
 
 export const SAMPLE_METHODS = ['surface', 'voxel', 'vertex'];
 
@@ -67,7 +68,20 @@ export function sampleGeometry(geo, opts = {}) {
 // —— 表面均匀采样 ——
 // 按三角形面积加权分配点数（否则细分密集的区域会过密），
 // 每点用面积校正的重心坐标抖动：先在三角形内均匀取点，再朝重心收缩 jitter 比例。
+//
+// **算法实现在 sample-program.js**（`sampleSurfaceIndexed`）：那边同时持有
+// 「JS 版」与「生成程序版」，两者共用公式与常量，所以编辑器预览与游戏内必然一致。
+//
+// 为什么不用这里原本的 mulberry32 流：播放端脚本语言没有位运算符，算不出
+// mulberry32 那类乘法+移位混合的 PRNG，只能按序号取 `hash(seed, i*8+lane)`。
+// 两边要一致，编辑器侧就必须改用同一套索引化 hash（见设计文档 §19.1）。
 function sampleSurface(geo, density, seed, jitter) {
+  return sampleSurfaceIndexed(geo, density, seed, jitter);
+}
+
+// 旧的 mulberry32 流式实现，保留作为**对照**（测试用它证明新旧分布等价）。
+// 保留而不是删掉：换算法时最怕「悄悄换成另一种分布」，有对照才说得清差异在哪。
+export function _sampleSurfaceStream(geo, density, seed, jitter) {
   const { positions, indices } = geo;
   const triCount = indices.length / 3;
   if (triCount === 0) return { positions: new Float32Array(0), count: 0, area: 0 };

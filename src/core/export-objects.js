@@ -11,7 +11,7 @@ import { listObjects } from './objects.js';
 import { getObjectType } from './object-registry.js';
 import { evalObject, hasGraph } from './object-eval.js';
 import { outputParams } from './graph-eval.js';
-import { compileMeshObject, MAX_PARTICLES, MAX_INSTRUCTIONS } from './compile.js';
+import { compileMeshObject, compileProceduralSample, MAX_PARTICLES, MAX_INSTRUCTIONS } from './compile.js';
 import { compileEmitter } from './emit-compile.js';
 import { coerceEmitter, emitterCount } from './emitters.js';
 
@@ -74,7 +74,7 @@ export function estimateObject(obj, opts = {}) {
   // 图的输出节点上挂着「发射设置」（缩放/寿命/自发光/光照）：它们不是节点求值的一部分，
   // 要在这里交给编译器当默认值，否则用户在输出节点上调的寿命在游戏内等于没设。
   const outP = hasGraph(obj) ? outputParams(obj.graph) : { params: {}, found: false };
-  const r = compileMeshObject(obj, ev.geometry, ev.sample, {
+  const emitOpts = {
     maxParticles: opts.maxParticles == null ? BUDGET.maxParticles : opts.maxParticles,
     ...(outP.found ? {
       scale: outP.params.scale,
@@ -82,7 +82,38 @@ export function estimateObject(obj, opts = {}) {
       glow: outP.params.glow,
       light: outP.params.light,
     } : {}),
-  });
+  };
+
+  // —— 没有图、几何是内置图元、且是表面采样：走**程序化**编译 ——
+  // 只把顶点/三角形/面积表写进程序，点在游戏内现算。这是 §19 的兑现点：
+  // 程序体积与点数无关（5 万点与 96 点一样大），而不是把坐标烘成数组。
+  const s = obj.sampling || {};
+  const canProcedural = !hasGraph(obj)
+    && obj.type === 'mesh'
+    && typeof desc.buildMesh !== 'function'
+    && (s.method == null || s.method === 'surface' || s.method === '')
+    && ev.geometry;
+  if (canProcedural) {
+    const pr = compileProceduralSample(obj, ev.geometry, {
+      density: s.density, seed: s.seed, jitter: s.jitter, ...emitOpts,
+    });
+    if (pr.ok) {
+      return {
+        ok: true,
+        particles: pr.stats.particles,
+        instructions: pr.stats.instructions,
+        chars: pr.stats.chars,
+        quantError: pr.stats.quantError,
+        procedural: true,
+        source: pr.source,
+      };
+    }
+    // 程序化这条路走不通（例如超上限）时**不要**悄悄退回烘焙：
+    // 那会让「面板说能导、导出却变成另一种东西」。直接把原因报上去。
+    return { ok: false, reason: pr.reason, particles: pr.stats ? pr.stats.particles : 0, instructions: 0, chars: 0 };
+  }
+
+  const r = compileMeshObject(obj, ev.geometry, ev.sample, emitOpts);
   if (!r.ok) return { ok: false, reason: r.reason, particles: ev.sample.count, instructions: 0, chars: 0 };
   return {
     ok: true,

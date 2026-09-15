@@ -12,6 +12,7 @@
 // 坐标以 1/QUANT 格为单位的整数写进脚本，运行时除以 QUANT（2 的幂，除法精确）。
 
 import { coerceParams } from './geometry-primitives.js';
+import { surfaceSampleTables, surfaceSamplerSource, VERT_QUANT } from './sample-program.js';
 
 export const PREFIX = 'qp_';
 export const QUANT = 64;              // 坐标量化精度：1/64 格 ≈ 1.6cm，最大误差半个步长
@@ -244,6 +245,100 @@ export function compileMeshObject(obj, geo, sample, opts = {}) {
       instructions: Math.round(instructions),
       quantError: q.quantError,
       quantStep: 1 / QUANT,
+    },
+  };
+}
+
+// —— 程序化采样编译（§19：不烘坐标，让游戏内现算） ——
+
+/**
+ * 把「图元 + 表面采样」编译成**程序化**的生成程序。
+ *
+ * 与 `compileMeshObject`（烘焙逐点坐标）的分工：
+ *   - 这里只把**顶点表 / 三角形表 / 面积累计表**写进程序，三者的大小只与几何有关、
+ *     **与点数无关**；每个点由 `hash(seed, i*8+lane)` 现算出重心坐标再插值。
+ *   - 因此 5 万点的物件的程序体积与 96 点的一样大——这是 D3「不烘焙」的兑现点。
+ *
+ * 与烘焙版的等价性由 `test/sample-program.test.js` 保证：把生成的程序丢进真实脚本运行时
+ * 跑，与编辑器侧的采样逐点比对（误差上限 = 顶点量化步长的一半）。
+ *
+ * @param {object} obj 物体
+ * @param {object} geo 几何（buildPrimitiveGeometry 的产物）
+ * @param {object} opts { density, seed, jitter, maxParticles, ...发射设置 }
+ * @returns {{ok:boolean, source?:string, reason?:string, stats?:object}}
+ */
+export function compileProceduralSample(obj, geo, opts = {}) {
+  const density = Math.max(0.0001, Number(opts.density) || 8);
+  const seed = (Number(opts.seed) | 0) || 0;
+  const jitter = opts.jitter == null ? 0.5 : opts.jitter;
+  const maxParticles = opts.maxParticles == null ? MAX_PARTICLES : opts.maxParticles;
+
+  const T = surfaceSampleTables(geo, density);
+  const count = T.count;
+  if (count === 0) return { ok: false, reason: '采样结果为空（物体没有任何点）' };
+  if (count > maxParticles) {
+    return {
+      ok: false,
+      reason: `粒子数 ${count} 超过上限 ${maxParticles}；请降低采样密度或减小尺寸`,
+      stats: { particles: count, procedural: true },
+    };
+  }
+
+  const gen = surfaceSamplerSource(T, { seed, jitter });
+
+  const color = opts.color || [1, 1, 1, 1];
+  const scale = opts.scale == null ? 1 : opts.scale;
+  const glow = !!opts.glow;
+  const light = Math.max(0, Math.min(15, Math.round(opts.light || 0)));
+  const life = opts.life == null ? -1 : Math.round(opts.life);
+
+  const lines = [];
+  lines.push('// 由编辑器编译生成：改物体参数后请重新导出，不要手改');
+  lines.push(`// ${obj.id} ${obj.name || ''}｜图元 ${obj.params.primitive}｜程序化表面采样 density=${density}｜${count} 点`);
+  lines.push(`// 顶点与三角形表的大小只与几何有关（与点数无关）；每个点由 hash 现算，不烘坐标`);
+  for (const cst of gen.consts) lines.push(cst);
+  lines.push('');
+  lines.push('func setup() {');
+  lines.push('  let i = 0');
+  lines.push(`  while (i < ${count}) {`);
+  lines.push('    let p = this.spawn({');
+  lines.push(`      color: [${numLit(color[0])}, ${numLit(color[1])}, ${numLit(color[2])}, ${numLit(color[3])}],`);
+  lines.push(`      scale: ${numLit(scale)},`);
+  lines.push(`      glow: ${glow ? 'true' : 'false'},`);
+  lines.push(`      light: ${light},`);
+  lines.push(`      life: ${life}`);
+  lines.push('    })');
+  for (const b of gen.body) lines.push('    ' + b);
+  lines.push('    p.position = [st_x, st_y, st_z]');
+  lines.push('    i = i + 1');
+  lines.push('  }');
+  lines.push('}');
+
+  const body = lines.join('\n');
+  // 指令数口径见 export-objects.js 的注释：setup 是**一次性**开销，与 process 的
+  // 「每帧 × 粒子数」不是一回事，所以两条路各报各的。
+  // 每点约 45 条：选三角形（hash + 线性扫累计表）+ 两个重心分量 + 三次插值。
+  const instructions = count * 45;
+  if (instructions > MAX_INSTRUCTIONS) {
+    return {
+      ok: false,
+      reason: `估算指令数 ${Math.round(instructions)} 超过上限 ${MAX_INSTRUCTIONS}（每点约 45 条，上限约 ${Math.floor(MAX_INSTRUCTIONS / 45)} 点）；请降低采样密度`,
+      stats: { particles: count, instructions: Math.round(instructions), procedural: true },
+    };
+  }
+
+  return {
+    ok: true,
+    source: body,
+    stats: {
+      particles: count,
+      chars: body.length,
+      instructions: Math.round(instructions),
+      quantError: 0.5 / VERT_QUANT,
+      quantStep: 1 / VERT_QUANT,
+      procedural: true,
+      // 便于面板与测试断言「没烘坐标」：数据表里最多这些个数
+      tableNumbers: T.tri.length + T.cum.length + geo.positions.length,
     },
   };
 }
