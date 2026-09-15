@@ -1,7 +1,7 @@
 // 导出 / 导入 / 文件：.pdraw/.json 序列化与解析、贴图 base64、File System Access 保存/打开、
 // 新建与导出流程。
 
-import { t } from '../core/i18n.js';
+import { t, tf } from '../core/i18n.js';
 import { hasCoarsePointer, isNarrowLayout } from '../core/device.js';
 import { state, setDirty, DEFAULT_EASING, UV_MODES, PROP_LABELS, splitCompPr, nextId, clearObjectState, MAX_PROJECT_NAME_LEN } from '../core/constants.js';
 import { pushUndo, cloneVars } from '../state/undo.js';
@@ -20,6 +20,8 @@ import { serializeMeshAssets, loadMeshAssets } from '../core/mesh-registry.js';
 import { LIB_VERSION, parseLibrary, serializeLibrary, mergeLibrary, checkRequirements, libraryIndex } from '../core/asset-library.js';
 import { buildObjectFunctions } from '../core/export-objects.js';
 import { resetModes } from '../core/modes.js';
+import { PROJECT_VERSION, normalizeEffect, defaultTimeline } from '../core/effect-model.js';
+import { checkProjectVersion, parseProjectDoc } from '../core/project-format.js';
 import * as tauriBridge from './tauri-bridge.js';
 
 export const r3 = x => Math.round(x * 1000) / 1000;
@@ -360,7 +362,11 @@ export function exportProject() {
   for (const [name, space] of Object.entries(state.groupSpinSpace || {})) if (space === 'local') gss[name] = 1;
   const grs = {};
   for (const [name, space] of Object.entries(state.groupRotSpace || {})) if (space === 'local') grs[name] = 1;
-  const result = { v: 18, loop: state.loop, g, p, t, f, tex, guv };
+  const result = { v: PROJECT_VERSION, loop: state.loop, g, p, t, f, tex, guv };
+  // 效果模型（v19）：一个工程 = 若干效果，一个效果 = 若干层；效果在时间轴上的位置就是 start/duration。
+  // 空数组也要写：让 v19 的工程结构显式存在，读的时候不用靠「有没有这个键」猜格式。
+  result.effects = (state.effects || []).map((fx, i) => normalizeEffect(fx, i));
+  result.timeline = state.timeline || defaultTimeline();
   if (Object.keys(gss).length > 0) result.gss = gss;
   if (Object.keys(grs).length > 0) result.grs = grs;
   // 默认摄像机不持久化，只存用户新建的摄像机
@@ -471,6 +477,16 @@ export function parseParticlesTracks(obj) {
 }
 
 export async function importProject(obj) {
+  // 版本闸门：旧工程直接拒绝，不做迁移（§1 共识 11）。
+  // 放在 pushUndo 之前——被拒绝的文件不允许在 undo 栈里留下任何痕迹。
+  const parsed = parseProjectDoc(obj);
+  if (!parsed.ok) {
+    const err = new Error(parsed.reason);
+    err.code = parsed.code;
+    err.version = parsed.version;
+    err.required = parsed.required;
+    throw err;
+  }
   pushUndo();
   parseParticlesTracks(obj);
   await applyProjectKey(obj);
@@ -491,6 +507,10 @@ export async function importProject(obj) {
   // 模式是编辑器 UI 状态，不写进 .pdraw（§7.1）：打开/新建工程一律回到物体模式。
   // 放在这里而不是靠「反正没选中就进不了编辑模式」——选中会在导入后被别处恢复。
   resetModes();
+  // 效果模型（v19）：effects 是主线数据（已由 parseProjectDoc 归一化过）。
+  // 旧工程不会走到这里——版本闸门已经在函数开头拒绝了。
+  state.effects = parsed.project.effects;
+  state.timeline = parsed.project.timeline;
   if (skipped.length) {
     console.warn('导入时跳过了未注册的物体类型：' + skipped.join(', '));
   }
@@ -602,16 +622,24 @@ export function importLibraryFile(text) {
 export async function loadFile(file) {
   const text = await file.text();
   const obj = JSON.parse(text);
-  if (file.name.toLowerCase().endsWith('.pdraw') || obj.f || obj.v >= 2) {
-    if (obj.v !== 18) {
-      await modalAlert(t('filePicker.oldVersionTitle'), t('filePicker.oldVersionMsg'));
-      return;
-    }
-    await importProject(obj);
-  } else {
+  const isProject = file.name.toLowerCase().endsWith('.pdraw') || obj.f || obj.v >= 2;
+  if (!isProject) {
+    // 不是工程文件（既没有 .pdraw 后缀也没有工程特征字段）：沿用笼统提示
     await modalAlert(t('filePicker.oldVersionTitle'), t('filePicker.oldVersionMsg'));
     return;
   }
+  const gate = checkProjectVersion(obj);
+  if (!gate.ok) {
+    // 版本号如实显示：用户需要看到「文件是 18，这版编辑器要 19」，而不是笼统的「版本过旧」。
+    const tooNew = gate.code === 'version-too-new';
+    await modalAlert(
+      t(tooNew ? 'filePicker.versionTooNewTitle' : 'filePicker.oldVersionTitle'),
+      tf(tooNew ? 'filePicker.versionTooNewMsg' : 'filePicker.versionTooOldMsg',
+        gate.version == null ? '?' : gate.version, PROJECT_VERSION),
+    );
+    return;
+  }
+  await importProject(obj);
   state.name = file.name.replace(/\.(json|pdraw)$/i, '').slice(0, MAX_PROJECT_NAME_LEN);
   setDirty(state.dirty); // 刷新标题（导入后无修改，标题不带未保存标记）
 }

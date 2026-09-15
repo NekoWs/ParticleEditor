@@ -159,7 +159,7 @@ export var LANGS = {
     'confirm.unsavedTitle': '未保存的更改', 'confirm.unsavedMsg': '当前工程有未保存的修改。',
     'confirm.discard': '不保存', 'confirm.saveAnd': '保存并',
     'filePicker.project': 'ParticleDrawing 工程', 'filePicker.projectFile': '工程文件',
-    'filePicker.oldVersionTitle': '工程版本过旧', 'filePicker.oldVersionMsg': '当前版本不支持旧版工程，请新建工程。',
+    'filePicker.oldVersionTitle': '工程版本过旧', 'filePicker.oldVersionMsg': '当前版本不支持旧版工程，请新建工程。', 'filePicker.versionTooOldMsg': '这份工程的版本是 v{0}，本版编辑器要求 v{1}。旧工程不再支持打开（不做迁移）：请用旧版编辑器导出所需内容后新建工程。', 'filePicker.versionTooNewTitle': '工程版本过新', 'filePicker.versionTooNewMsg': '这份工程的版本是 v{0}，本版编辑器只支持到 v{1}。请升级编辑器后再打开。',
     'filePicker.playback': 'ParticleDrawing 播放文件',
     
     'import.image': '导入图片', 'import.gif': '导入动图',
@@ -942,7 +942,7 @@ export var LANGS = {
     'confirm.unsavedTitle': 'Unsaved Changes', 'confirm.unsavedMsg': 'The current project has unsaved changes.',
     'confirm.discard': "Don't Save", 'confirm.saveAnd': 'Save & ',
     'filePicker.project': 'ParticleDrawing Project', 'filePicker.projectFile': 'Project File',
-    'filePicker.oldVersionTitle': 'Project Version Too Old', 'filePicker.oldVersionMsg': 'This version does not support old projects. Please create a new project.',
+    'filePicker.oldVersionTitle': 'Project Version Too Old', 'filePicker.oldVersionMsg': 'This version does not support old projects. Please create a new project.', 'filePicker.versionTooOldMsg': 'This project is v{0}, but this editor requires v{1}. Old projects can no longer be opened (no migration): export what you need with the old editor, then create a new project.', 'filePicker.versionTooNewTitle': 'Project Version Too New', 'filePicker.versionTooNewMsg': 'This project is v{0}, but this editor only supports up to v{1}. Please update the editor.',
     'filePicker.playback': 'ParticleDrawing Playback File',
     
     'import.image': 'Import Image', 'import.gif': 'Import GIF',
