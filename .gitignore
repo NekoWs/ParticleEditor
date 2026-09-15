@@ -3,6 +3,7 @@
 /dist/
 build-err.txt
 AGENT.md
+HANDOFF.md
 TODO.md
 PROMPT.md
 .env
