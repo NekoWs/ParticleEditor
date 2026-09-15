@@ -15,7 +15,9 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build --bundles nsis,msi",
     "tauri:android:dev": "tauri android dev",
-    "tauri:android:build": "tauri android build --apk --aab"
+    "tauri:android:build": "tauri android build --apk --aab",
+    "cross-repo:fixture": "node scripts/cross-repo.mjs fixture",
+    "cross-repo:player": "node scripts/cross-repo.mjs player"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.3",
