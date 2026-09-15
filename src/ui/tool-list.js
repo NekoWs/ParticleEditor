@@ -17,6 +17,7 @@
 // 工具会一直留着（Blender 也是「用一次不自动换回」），Esc / 右键 / 点别的工具都取消它。
 
 import { t } from '../core/i18n.js';
+import { isEditableMode, onModeChanged } from '../core/modes.js';
 
 // 工具注册表：id → { labelKey, icon, onPick? }
 //
@@ -82,6 +83,11 @@ function svg(inner) {
 export function refreshToolButton() {
   if (!host) return;
   const cur = getCurrent();
+  // 编辑模式下不许「添加物体」：新建的物体在编辑模式里没有明确的父级/目标，点了会出乱子
+  const editing = isEditableMode();
+  const addBtn = document.getElementById('btn-add-object');
+  if (addBtn) { addBtn.disabled = editing; addBtn.title = editing ? t('tool.addDisabledInEdit') : t('tool.addObject'); }
+  if (createBtn) createBtn.disabled = editing;
   for (const b of host.querySelectorAll('.tool[data-tool]')) {
     const def = toolDef(b.dataset.tool);
     b.classList.toggle('active', b.dataset.tool === cur && cur !== 'select');
@@ -150,15 +156,20 @@ export function initToolList(opts = {}) {
   host.addEventListener('click', (ev) => {
     const btn = ev.target.closest('.tool');
     if (!btn || !host.contains(btn)) return;
+    // 「待建图元」按钮：点它 = 取消
     if (btn.dataset.tool === '__create') {
       if (typeof onCancelCreate === 'function') onCancelCreate();
       return;
     }
     const id = btn.dataset.tool;
-    if (!id || id === getCurrent()) return;
+    if (!id) return;
+    // 点的是**当前工具**也要通知一次：待建图元（创建工具）正亮着时，点「框选」必须能把它取消掉，
+    // 否则工具栏上会同时亮两个（用户报的），而且创建的意图一直挂着。
+    if (id === getCurrent()) { if (typeof onCancelCreate === 'function') onCancelCreate(); refreshToolButton(); return; }
     if (typeof onChange === 'function') onChange(id);
     refreshToolButton();
   });
 
   refreshToolButton();
+  onModeChanged(() => refreshToolButton());
 }

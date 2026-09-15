@@ -1493,6 +1493,9 @@ function previewCreate(m, base, height, phase) {
 /** 新建结束时收尾：还原物体可见性 + 收起线框（确认 / 取消 / 切模式都要走） */
 function endPrimitiveCreate(m) {
   if (!m || m.type !== 'primitive-create') return;
+  // 创建工具**用一次就结束**：不结束的话每次点视口都会再建一个物体，
+  // 「点选/取消选中」全都失效，工具栏上还会同时亮着创建工具与视图工具（用户报的）。
+  cancelPrimitiveTool();
   hideCreatePreview();
   const obj = getObject(m.objId);
   if (!obj) return;
@@ -1568,6 +1571,8 @@ export function updatePrimitiveCreate(clientX, clientY) {
 /** 选中一个图元作为「待建工具」（添加菜单的两条路径都调它）。返回是否接受 */
 export function beginPrimitiveTool(primitive) {
   if (!PRIMITIVES.includes(primitive)) return false;
+  // 编辑模式下不接：新建的物体在编辑模式里没有明确落点（用户要求「新增物体工具在编辑模式要禁用」）
+  if (isEditableMode()) return false;
   state.createPrimitive = primitive;
   setCreateTool(primitive);
   refreshModeBar();
@@ -1614,10 +1619,7 @@ export function advancePrimitiveCreate(clientX, clientY) {
   if (!moved) {
     const base = tidyBase(baseFromGroundPoints(m.anchor, m.anchor), 1);
     writePrimitive(m, base, 1);
-    // 这一相什么都没拖：进模态时推的那份快照是多余的（它记的就是刚建好的物体），
-    // 留着会让用户的第一次 Ctrl+Z「什么都没发生」，第二次才把物体撤掉。丢掉它，
-    // 于是「点一下建出来的物体」一次撤销就整个没了（命令栈里那条「新建物体」）。
-    popUndo();
+    // 快照统一在 confirmModal 里丢（见那里的注释）：一次 Ctrl+Z 就把整个新物体撤掉
     confirmModal();
     return;
   }
@@ -2235,6 +2237,9 @@ export function confirmModal() {
   // 一次都没调过参数的算子模态：进模态时推的快照与当前状态一模一样，留着会让
   // 第一次 Ctrl+Z「什么都没发生」（与「点一下建图元」那条路同源的坑）。
   if (m && (m.type === 'mesh-op' || m.type === 'mesh-loopcut' || m.type === 'mesh-knife') && !m.applied) popUndo();
+  // 新建图元：进模态时推的那份快照是多余的（记的就是刚建好的物体），留着会让第一次 Ctrl+Z
+  // 只是「变小/回到默认尺寸」、第二次才把物体撤掉（用户报的）。丢掉它 → 一次撤销整个没了。
+  if (m && m.type === 'primitive-create') popUndo();
   endPrimitiveCreate(m);   // 新建模态：还原物体可见性 + 收起线框
   if (m && m.type === 'mesh-knife') setKnifePreview([]);   // 切完把预览线收掉
   modal = null;
