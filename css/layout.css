@@ -1168,3 +1168,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 .about-value { color: var(--text); font-weight: var(--fw-strong); }
 .about-link { color: var(--accent); text-decoration: none; word-break: break-all; }
 .about-link:hover { text-decoration: underline; }
+
+/* 资产库签名无效：标签变红。只在错误态用色，正常/未签名沿用既有标签色——
+   面板里到处是彩色会让人分不清哪些是需要处理的信息。 */
+#prop-panel .pp-sig-bad { color: var(--danger, #e5544b); }

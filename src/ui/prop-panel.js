@@ -1920,6 +1920,49 @@ function buildAssetLibrarySection(panel) {
   const body = section(panel, 'asset-lib', 'lib.title', { open: items.length > 0 });
   const head = el('p', 'hint');
   head.textContent = tf('lib.summary', items.length);
+
+  // 签名状态（§9.3 B2）：库是人分享的，「谁做的、有没有被改过」要一眼看见。
+  // 校验是异步的（WebCrypto），所以先把行搭出来、验完再填字。
+  {
+    const sigRow = el('div', 'prow pp-lib-sig');
+    const sigHead = el('div', 'prow-head');
+    const sigLab = el('span', 'prow-label');
+    sigLab.textContent = t('lib.sigNone');
+    sigHead.appendChild(sigLab);
+    sigRow.appendChild(sigHead);
+    const signBtn = el('button', 'pp-mini');
+    signBtn.type = 'button';
+    signBtn.textContent = t('lib.sign');
+    if (!state.key || !state.key.private || !state.key.public) {
+      signBtn.disabled = true;
+      signBtn.title = t('lib.signNoKey');
+    } else {
+      signBtn.title = t('lib.signHint');
+    }
+    signBtn.addEventListener('click', async () => {
+      const cur = state.assetLib || { items: [] };
+      try {
+        const libMod = await import('../core/library-sign.js');
+        state.assetLib = await libMod.signLibrary(cur, state.key, { by: cur.author || '' });
+        refreshPropPanel();
+      } catch (e) {
+        const ui = await import('./ui.js');
+        ui.modalAlert(e && e.message ? e.message : String(e));
+      }
+    });
+    sigRow.appendChild(signBtn);
+    body.appendChild(sigRow);
+    void (async () => {
+      try {
+        const libMod = await import('../core/library-sign.js');
+        const res = await libMod.verifyLibrary(lib);
+        sigLab.textContent = res.state === 'valid'
+          ? tf('lib.sigValid', res.by || '?')
+          : (res.state === 'invalid' ? t('lib.sigInvalid') : t('lib.sigNone'));
+        sigLab.classList.toggle('pp-sig-bad', res.state === 'invalid');
+      } catch { /* 环境不支持 WebCrypto 时保持「未签名」 */ }
+    })();
+  }
   body.appendChild(head);
   if (!items.length) {
     const empty = el('p', 'hint');
