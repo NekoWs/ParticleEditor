@@ -9,7 +9,6 @@ import { state, getFunction } from '../core/constants.js';
 import { modalAlert, rgbToHex, hexToRgb } from './ui.js';
 import { pushUndo } from '../state/undo.js';
 import { rebuildFunctionObject } from '../core/generators.js';
-import { openBlockDrawer } from './blocks-ui.js';
 import { createScriptEditor } from './script-editor.js';
 import { fitCanvasDpr } from './canvas-fit.js';
 // 动态属性面板（菱形启用轨道 / 按选中对象渲染）由 prop-panel.js 提供。
@@ -254,12 +253,6 @@ export function buildFunctionPanel(fx) {
   codeToggle.className = 'mini fx-code-toggle';
   codeToggle.textContent = t('fx.codeBlock') + ' ▸';
   codeHead.appendChild(codeToggle);
-  const puzzleBtn = document.createElement('button');
-  puzzleBtn.className = 'mini';
-  puzzleBtn.textContent = t('fx.puzzle');
-  puzzleBtn.title = t('fx.puzzleHint');
-  puzzleBtn.onclick = () => openBlockDrawer(fx);
-  codeHead.appendChild(puzzleBtn);
   codeWrap.appendChild(codeHead);
 
   const codeBody = document.createElement('div');

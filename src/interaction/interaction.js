@@ -23,7 +23,7 @@ import { nextCameraId, nextCameraName } from '../core/constants.js';
 import { paletteNum } from '../core/palette.js';
 import { createCameraAt, camOrientationQuaternion, cameraPoseAt } from '../core/cameras.js';
 import { buildTextObject } from '../core/text-objects.js';
-import { requestToggleEditMode, refreshModeBar } from '../ui/mode-bar.js';
+import { refreshModeBar } from '../ui/mode-bar.js';
 import { setCreateTool } from '../ui/tool-list.js';
 import { PRIMITIVES } from '../core/geometry-primitives.js';
 import { onModeChanged, getMode, isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget, selectedPointList, selectPointRange, getElementMode, setElementMode, selectElement, selectElements, deselectElements, clearElementSelection, selectedVertList, selectedEdgeList, selectedFaceList, selectedElementCount } from '../core/modes.js';
@@ -44,7 +44,7 @@ import { showAngleDial, updateAngleDial, hideAngleDial, updateAngleDialFrame } f
 import { baseFromGroundPoints, primitiveShapeKind, primitiveFromDrag, tidyBase, MIN_SIZE, growsByHeight, secondPhaseStart } from '../core/create-primitive.js';
 // 交互式新建的线框预览（拖动期间物体的点云是隐藏的，屏幕上只有这几根线）
 import { showCreatePreview, hideCreatePreview } from '../scene/create-preview.js';
-import { getObject, listObjects } from '../core/objects.js';
+import { getObject } from '../core/objects.js';
 import { objectWorldMatrix as worldMatrixOf } from '../scene/object-matrix.js';
 import { invalidateObjectPreview } from '../scene/render.js';
 
@@ -2823,7 +2823,7 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
   }
   if (ev.button === 2) {
     // 绘制拖动中右键 = 打断当前笔：阻止后续监听（相机平移等）继续处理这次按下
-    if (modal) { ev.stopImmediatePropagation(); rightCancelAt = performance.now(); cancelModal(); }
+    if (modal) { ev.stopImmediatePropagation(); cancelModal(); }
     renderer.domElement.style.cursor = 'grabbing';
     return;
   }
@@ -3068,23 +3068,6 @@ renderer.domElement.addEventListener('pointerup', (ev) => {
   rebuildPoints();
 });
 
-// 视口右键（§13.2）：**不再平移视角**（平移改用 Shift+中键，与 Blender 一致）。
-// 拖动中的右键仍是「打断当前操作」（Blender 的右键取消），此时不要再弹菜单——
-// 用时间戳挡掉紧随其后的 contextmenu 事件。
-let rightCancelAt = -1e9;
-renderer.domElement.addEventListener('contextmenu', (ev) => {
-  ev.preventDefault();
-  if (modal) { cancelModal(); return; }
-  // 待建图元时右键 = 取消这个工具（Blender 的「右键取消当前工具」），不弹菜单
-  if (cancelPrimitiveTool()) return;
-  if (performance.now() - rightCancelAt < 350) return;
-  // 「添加物体」等菜单挂在 UI 层：动态 import 打断 interaction ↔ object-actions 的循环
-  const x = ev.clientX, y = ev.clientY;
-  void import('../ui/object-actions.js')
-    .then(m => m.showViewportContextMenu(x, y))
-    .catch(() => {});
-});
-
 // 屏蔽浏览器右键菜单：空白处/按钮等不再弹出系统菜单；输入框与可编辑区保留复制/粘贴菜单。
 window.addEventListener('contextmenu', (ev) => {
   const el = ev.target;
@@ -3122,13 +3105,6 @@ window.addEventListener('keydown', (ev) => {
   }
   // 非输入框内 Alt+Left 会触发浏览器后退，屏蔽；输入框内保留按词移动光标。
   if (ev.altKey && ev.key === 'ArrowLeft') { ev.preventDefault(); return; }
-  // Tab：物体模式 ↔ 编辑模式（§7.1）。这是模式系统的唯一快捷键，
-  // 且必须早于「锁摄像机屏蔽」——锁定摄像机只是视角被驱动，模式本身照样能切。
-  if (ev.key === 'Tab' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
-    ev.preventDefault(); // 否则焦点会跳到下一个控件上
-    requestToggleEditMode();
-    return;
-  }
   // 锁定摄像机时保留文件/播放/撤回等全局快捷键，屏蔽编辑类快捷键
   if (cameraViewLocked()) {
     if (ev.ctrlKey && (k === 'g' || k === 'a' || k === 'd' || k === 'c' || k === 'v')) { ev.preventDefault(); return; }
@@ -3212,15 +3188,6 @@ window.addEventListener('keydown', (ev) => {
     if (k === 'g') { enterPointGrab(lastMouse.x, lastMouse.y, null); return; }
     if (k === 'r') { enterPointRotate(lastMouse.x, lastMouse.y, null); return; }
     if (k === 's') { enterPointScale(lastMouse.x, lastMouse.y, null, null); return; }
-    return;
-  }
-  // 「添加」菜单（Blender 的 Shift+A）。工具列表里不再有摄像机/文字两种工具，
-  // 所有「能新增的东西」都收在这个菜单里（§13.1.3）。
-  if (k === 'a' && ev.shiftKey && !ev.ctrlKey && !ev.altKey) {
-    ev.preventDefault();
-    void import('../ui/object-actions.js')
-      .then(m => m.showAddMenu(lastMouse.x, lastMouse.y))
-      .catch(() => {});
     return;
   }
   // Blender 式算子入口（§13.2 键位表）：G 移动 / R 旋转 / S 缩放。
@@ -3325,33 +3292,6 @@ export function applyBoxSelection() {
   const x0 = Math.min(boxSel.x0, boxSel.x1) - rect.left, y0 = Math.min(boxSel.y0, boxSel.y1) - rect.top;
   const x1 = Math.max(boxSel.x0, boxSel.x1) - rect.left, y1 = Math.max(boxSel.y0, boxSel.y1) - rect.top;
 
-  // v18 物体模型：框选也要能选中**物体**。早先这里只遍历 state.particles 与文字粒子，
-  // 用物体搭出来的场景里拖框「什么都选不中」（用户报的「框选工具无法选中」）。
-  // 判据：物体世界点云里落在框内的采样点最多者被选中；点云抽样，几万个点也不卡。
-  if (!isEditableMode()) {
-    let bestId = null, bestHits = 0;
-    for (const obj of listObjects()) {
-      if (!obj || obj.visible === false || obj.locked) continue;
-      const pts = objectWorldPoints(obj, { timeMs: state.time });
-      if (!pts || !pts.count) continue;
-      const step = Math.max(1, Math.floor(pts.count / 400));
-      let hits = 0;
-      for (let i = 0; i < pts.count; i += step) {
-        const s = projectToScreen(pts.positions[i * 3], pts.positions[i * 3 + 1], pts.positions[i * 3 + 2]);
-        if (s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1) hits++;
-      }
-      if (hits > bestHits) { bestHits = hits; bestId = obj.id; }
-    }
-    if (bestId) {
-      state.selectedObject = bestId;
-      state.selected.clear();
-      state.selectedGroup = null; state.selectedFunction = null;
-      state.selectedCamera = null; state.selectedText = null; state.selectedAudio = null;
-      rebuildPoints();
-      syncSelectionClasses();
-      return;
-    }
-  }
   const sel = new Set();
   const derivedFx = new Set();
   const textHits = new Map(); // 文字对象 id → 框内成员数

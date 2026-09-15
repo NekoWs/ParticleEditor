@@ -17,21 +17,20 @@ const LS_CUSTOM_LEGACY = 'pdraw-workspace-custom';
 
 // 面板注册表：图标栏、停靠归属、工作区存档的合法性都以它为准。
 // 引导停用时把 guide 摘掉，旧存档里的 guide 会被 normalize() 自动过滤，不会留下点不开的图标。
-const PANELS = ['tree', 'props', 'fx', 'texEditor', 'uv', 'preset', 'timeline', 'guide']
+const PANELS = ['props', 'fx', 'texEditor', 'uv', 'preset', 'timeline', 'guide']
   .filter((id) => id !== 'guide' || GUIDE_ENABLED);
 const SECTIONS = ['left', 'right', 'bottom'];
 const PANE_EL_ID = {
-  tree: 'pane-tree', props: 'pane-props', fx: 'pane-fx', texEditor: 'pane-tex-editor',
+  props: 'pane-props', fx: 'pane-fx', texEditor: 'pane-tex-editor',
   uv: 'pane-uv', preset: 'pane-preset', timeline: 'pane-timeline', guide: 'pane-guide',
 };
 const FLOAT_SIZES = {
-  tree: { w: 300, h: 520 }, props: { w: 340, h: 480 }, fx: { w: 340, h: 480 },
+  props: { w: 340, h: 480 }, fx: { w: 340, h: 480 },
   texEditor: { w: 560, h: 460 }, uv: { w: 380, h: 460 }, preset: { w: 360, h: 520 },
   timeline: { w: 780, h: 420 }, guide: { w: 620, h: 520 },
 };
 
 const ICONS = {
-  tree: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.25 4.25h3M3.25 9h3M3.25 13.75h3"/><rect x="10.75" y="2.75" width="4" height="3" rx="0.8"/><rect x="10.75" y="7.5" width="4" height="3" rx="0.8"/><rect x="10.75" y="12.25" width="4" height="3" rx="0.8"/></svg>',
   props: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.75 5.5h12.5M2.75 12.5h12.5"/><circle cx="6.5" cy="5.5" r="1.75"/><circle cx="11.5" cy="12.5" r="1.75"/></svg>',
   fx: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 15c0-6 .5-9 2-9s2 3.5 3.5 3.5S11.5 6 13.5 6"/><path d="M11.25 3.25h4.5"/></svg>',
   texEditor: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.75" y="3.75" width="12.5" height="10.5" rx="1.25"/><circle cx="6.5" cy="7.5" r="1.1"/><path d="M3.25 12.25l3.5-3 3 2.5 2.25-2 3 3"/></svg>',
@@ -50,22 +49,22 @@ const ACT_ICONS = {
 
 const EMPTY_MAX = { left: -1, right: -1, bottom: -1 };
 
-// 右栏图标默认顺序（左栏/底部已放 tree 与 timeline）
+// 右栏图标默认顺序（左栏放时间轴，底部坞也是它）
 const RIGHT_STRIP = ['props', 'fx', 'texEditor', 'uv', 'preset', 'guide'].filter((id) => PANELS.includes(id));
 
 function defaultState() {
   return {
     v: 3,
     strips: {
-      left: { top: ['tree'], bottom: ['timeline'] },
+      left: { top: [], bottom: ['timeline'] },
       right: { top: RIGHT_STRIP.slice(), bottom: [] },
     },
     dock: {
-      tree: 'left', props: 'right', fx: 'right', texEditor: 'right', uv: 'right',
+      props: 'right', fx: 'right', texEditor: 'right', uv: 'right',
       preset: 'right', timeline: 'bottom', guide: 'right',
     },
     open: {
-      left: [{ tabs: ['tree'], active: 'tree' }],
+      left: [],
       right: [{ tabs: ['props'], active: 'props' }],
       bottom: [{ tabs: ['timeline'], active: 'timeline' }],
     },
@@ -672,7 +671,6 @@ function refreshPanelHook(id) {
   else if (id === 'uv') import('./texture-editor.js').then((m) => { m.refreshUVPanel(); m.renderTexCanvas(); }).catch(() => {});
   else if (id === 'preset') import('./preset-panel.js').then((m) => m.refreshPresetPanel()).catch(() => {});
   else if (id === 'timeline') import('./timeline-layers.js').then((m) => m.drawTimelineLayers()).catch(() => {});
-  else if (id === 'tree') import('./object-tree.js').then((m) => m.refreshObjectTree()).catch(() => {});
   else if (id === 'guide') import('./guide.js').then((m) => m.refreshGuidePanel()).catch(() => {});
 }
 

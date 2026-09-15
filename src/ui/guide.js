@@ -41,32 +41,20 @@ export function resetGuideProgress() {
 function injectHelpMenu() {
   const menubar = document.querySelector('.menubar');
   if (!menubar || document.getElementById('menu-help')) return;
+  // 引导停用时帮助菜单里没有任何可见项（示例工程入口已摘掉），整条菜单不出现。
+  if (!GUIDE_ENABLED) return;
   const menu = document.createElement('div');
   menu.className = 'menu';
   menu.innerHTML = `
     <button class="menu-btn" data-menu="help" data-i18n="menu.help">帮助</button>
     <div class="dropdown" id="menu-help">
-      <button class="dd-item guide-only" id="help-tour"><span data-i18n="guide.menuTour">开始引导</span></button>
-      <button class="dd-item guide-only" id="help-panel"><span data-i18n="guide.menuPanel">打开教程</span></button>
-      <div class="dd-sep guide-only"></div>
-      <button class="dd-item" id="help-example"><span data-i18n="guide.menuExample">打开示例工程…</span></button>
-      <div class="dd-sep guide-only"></div>
-      <button class="dd-item guide-only" id="help-reset"><span data-i18n="guide.menuReset">重置引导进度</span></button>
+      <button class="dd-item" id="help-tour"><span data-i18n="guide.menuTour">开始引导</span></button>
+      <button class="dd-item" id="help-panel"><span data-i18n="guide.menuPanel">打开教程</span></button>
+      <div class="dd-sep"></div>
+      <button class="dd-item" id="help-reset"><span data-i18n="guide.menuReset">重置引导进度</span></button>
     </div>`;
   menubar.appendChild(menu);
   applyI18nDom(menu);
-
-  document.getElementById('help-example').addEventListener('click', () => {
-    closeAllMenus();
-    import('./examples.js').then((m) => m.openExampleWindow()).catch(() => {});
-  });
-
-  // 引导停用：菜单项留在代码里（恢复只需改 core/features.js），界面上先藏起来，
-  // 帮助菜单只保留与引导无关的「打开示例工程」。
-  if (!GUIDE_ENABLED) {
-    menu.querySelectorAll('.guide-only').forEach((n) => { n.hidden = true; });
-    return;
-  }
 
   document.getElementById('help-tour').addEventListener('click', () => { closeAllMenus(); startTour(); });
   document.getElementById('help-panel').addEventListener('click', () => { closeAllMenus(); openGuidePanel(); });

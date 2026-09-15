@@ -22,14 +22,12 @@ import { getObjectType } from './object-registry.js';
 import { t, tf } from './i18n.js';
 
 // 模式清单。`editable` 表示这个模式下「左键点中的是物体内部的控制点」而不是物体本身。
-// 绘制/姿态模式是后置的（§7.1 表里标了「后置」），先把位置留出来。
-// 用户要求：**只保留物体模式与编辑模式**（雕刻/绘制/姿态三个方向不做，下拉里也不出现）。
-// 雕刻/绘制/姿态三个方向的**实现代码也已一并删除**（core/sculpt.js、笔刷分区、笔刷状态）。
-export const MODES = ['object', 'edit'];
+// 物体模型与编辑模式已从界面摘除（效果线重做中），所以现在只剩物体模式这一项：
+// 编辑模式的实现（烘盘 / 控制点 / 网格元素）留在原地不删，等效果线接回来再决定怎么用。
+export const MODES = ['object'];
 
 export const MODE_META = {
   object: { editable: false, label: 'mode.object' },
-  edit: { editable: true, label: 'mode.edit' },
 };
 
 // 当前模式。**不进 state 的序列化字段**——它只是界面状态（见文件头的硬规则 2）。

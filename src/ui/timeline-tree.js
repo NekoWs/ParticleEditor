@@ -25,11 +25,8 @@ import { modalAlert, modalConfirm } from './ui.js';
 import { rebuildPoints } from '../core/animation.js';
 import { refreshFunctionPanel, refreshPropPanel, commitFunctionRebuild } from './panels.js';
 import { camTrackId, unlockCamera } from '../core/cameras.js';
-import { objectsInHierarchyOrder, objectTrackId, objectDisplayName } from '../core/objects.js';
-import { objectTypeLabel } from './object-actions.js';
 import { refreshCameraTabs } from '../main.js';
 import { updateGizmo } from '../interaction/gizmo.js';
-import { onSelectionChanged } from '../core/modes.js';
 import { getRowH } from './row-scale.js';
 
 // 行高由 ui/row-scale.js 统一管理（Ctrl+滚轮缩放；桌面默认 28，触屏默认 32），
@@ -167,12 +164,6 @@ function structureSignature() {
   for (const a of state.audios) {
     parts.push('A:' + a.id + ':' + hashStr(a.name || '', 0));
   }
-  // v18 物体：id/类型/名/父级 + 被启用的变换轨道（名字与启用集变了都要重建）
-  for (const obj of objectsInHierarchyOrder()) {
-    const okey = objectTrackId(obj.id);
-    parts.push('O:' + obj.id + ':' + obj.type + ':' + hashStr(obj.name || '', 0) + ':' + (obj.parent || '-')
-      + ':' + enabledPropsOf(okey).join(','));
-  }
   // 下拉时间轴启用集参与结构签名（菱形开关/面板操作后重建）
   const enKeys = Object.keys(state.tlEnabled).sort();
   let enH = enKeys.length;
@@ -284,16 +275,6 @@ export function tlTreeFlatRows() {
     rows.push({ key: 'a:' + a.id, kind: 'audio', a, expanded: false, depth: 0 });
   }
 
-  // v18 物体：顶层行按层级列出（与结构树同一份顺序），展开显示被菱形启用的变换轨道
-  for (const obj of objectsInHierarchyOrder()) {
-    const okey = objectTrackId(obj.id);
-    const oexpanded = tlTreeState.expanded.has(okey);
-    rows.push({ key: okey, kind: 'object', obj, expanded: oexpanded, depth: obj.parent == null ? 0 : 1 });
-    if (oexpanded) {
-      for (const prop of enabledPropsOf(okey)) pushPropRows(rows, okey, prop, obj.parent == null ? 1 : 2, false);
-    }
-  }
-
   return rows;
 }
 
@@ -394,24 +375,6 @@ function renderFlatRow(row) {
       div.appendChild(label);
       const count = el('span', 'tt-count');
       count.textContent = tf('audioObj.rowInfo', ((row.a.durMs || 0) / 1000).toFixed(1), row.a.bpm || 0);
-      div.appendChild(count);
-      break;
-    }
-    case 'object': {
-      div.dataset.selkind = 'object';
-      div.dataset.objid = row.obj.id;
-      if (state.selectedObject === row.obj.id) div.classList.add('selected');
-      div.appendChild(makeArrow(row.key, expanded));
-      const icon = el('span', 'tt-object-icon');
-      icon.textContent = '◈';
-      div.appendChild(icon);
-      const label = el('span', 'tt-label');
-      const name = objectDisplayName(row.obj, (k, n) => tf(k, n));
-      label.textContent = name;
-      label.title = name;
-      div.appendChild(label);
-      const count = el('span', 'tt-count');
-      count.textContent = objectTypeLabel(row.obj.type);
       div.appendChild(count);
       break;
     }
@@ -856,26 +819,6 @@ function onTreeClick(ev) {
     tlTreeAnchor = { kind: 'audio', id: audid };
     syncSelectionClasses();
     rebuildPoints();
-  }
-  if (selkind === 'object') {
-    const objid = rowEl.dataset.objid;
-    if (!objid) return;
-    // 与结构树一致：点物体行只选中并展开属性，切换父级/删除走右键菜单
-    state.selected.clear();
-    state.selectedGroup = null;
-    state.selectedFunction = null;
-    state.selectedCamera = null;
-    state.selectedText = null;
-    state.selectedAudio = null;
-    state.selectedObject = objid;
-    // 编辑模式下换物体 = 先退出再锁定到新物体（§7.1）
-    onSelectionChanged();
-    tlTreeAnchor = { kind: 'object', id: objid };
-    tlTreeState.expanded.add(objectTrackId(objid));
-    refreshTimelineTree(true);
-    refreshPropPanel();
-    syncSelectionClasses();
-    updateGizmo();
   }
 }
 

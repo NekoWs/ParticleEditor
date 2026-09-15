@@ -21,15 +21,12 @@ import { createFunctionObject } from './core/generators.js';
 import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel, refreshPropPanel } from './ui/panels.js';
 import { drawTimelineLayers, tlInitLayerEvents } from './ui/timeline-layers.js';
 import { initTimelineTree, refreshTimelineTree, syncVarInputs, tlTreeState } from './ui/timeline-tree.js';
-import { initObjectTree, refreshObjectTree } from './ui/object-tree.js';
 import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive } from './ui/texture-editor.js';
-import { applyWorkspaceState } from './ui/blocks-ui.js';
 import { initTooltip } from './ui/tooltip.js';
 import { initMobileUI } from './ui/mobile.js';
 import { initRowScale } from './ui/row-scale.js';
 import { initImportMenu } from './ui/import-image.js';
 import { initAudioImportMenu } from './ui/audio-tool.js';
-import { initAddObjectMenu } from './ui/object-actions.js';
 import { showWelcome } from './ui/welcome.js';
 import { initWorkspace } from './ui/workspace.js';
 import { initTitleBar } from './ui/titlebar.js';
@@ -180,8 +177,6 @@ export function refreshCameraTabs() {
     el.classList.toggle('active', active === c.id);
     host.appendChild(el);
   }
-  // 摄像机增删/改名都会走到这里，顺带让工程结构树跟上（签名没变时是空操作）
-  import('./ui/object-tree.js').then((m) => { if (m.refreshObjectTree) m.refreshObjectTree(); }).catch(() => {});
 }
 
 function handleCameraTabClick(ev) {
@@ -254,7 +249,6 @@ export function initUI() {
   initRowScale();
   initImportMenu();
   initAudioImportMenu();
-  initAddObjectMenu();
   initGuide();
   syncPlayButton();
   const tlEase = document.getElementById('tl-easing');
@@ -319,7 +313,6 @@ export function initUI() {
     refreshFxPresetOptions();
     refreshFunctionPanel();
     refreshTimelineTree();
-    refreshObjectTree(true);
     drawTimelineLayers();
     refreshCameraTabs();
     refreshPresetPanel();
@@ -348,7 +341,7 @@ export function initUI() {
     tlEase.innerHTML = easingCurveSVG(state.defaultEasing);
     updateThemeChecks();
   });
-  document.getElementById('btn-new').addEventListener('click', async () => { closeMenus(); await newFile(); refreshCameraTabs(); refreshTimelineTree(); refreshObjectTree(true); });
+  document.getElementById('btn-new').addEventListener('click', async () => { closeMenus(); await newFile(); refreshCameraTabs(); refreshTimelineTree(); });
   document.getElementById('btn-open').addEventListener('click', () => { closeMenus(); void openFile(); });
   document.getElementById('btn-save').addEventListener('click', () => { closeMenus(); void saveFile(); });
   document.getElementById('btn-saveas').addEventListener('click', () => { closeMenus(); void saveFileAs(); });
@@ -384,8 +377,8 @@ export function initUI() {
     });
   });
   document.getElementById('btn-clear').addEventListener('click', () => { closeMenus(); clearAll(); });
-  document.getElementById('btn-undo').addEventListener('click', () => { closeMenus(); undo(); refreshPresetPanel(); refreshObjectTree(true); });
-  document.getElementById('btn-redo').addEventListener('click', () => { closeMenus(); redo(); refreshPresetPanel(); refreshObjectTree(true); });
+  document.getElementById('btn-undo').addEventListener('click', () => { closeMenus(); undo(); refreshPresetPanel(); });
+  document.getElementById('btn-redo').addEventListener('click', () => { closeMenus(); redo(); refreshPresetPanel(); });
   document.getElementById('btn-selall').addEventListener('click', () => { closeMenus(); selectAll(); });
   document.getElementById('btn-delete-selected').addEventListener('click', () => { closeMenus(); deleteSelected(); });
   document.getElementById('btn-group').addEventListener('click', () => { closeMenus(); createGroup(); });
@@ -413,11 +406,8 @@ export function initUI() {
     camTabs.scrollLeft += dx;
   }, { passive: false });
   refreshCameraTabs();
-  // 操作模式条（§7.1）：视口抬头显示当前模式，Tab 切换。
+  // 操作模式条（§7.1）：视口抬头显示当前模式。
   initModeBar();
-  // 网格算子要用「当前视线方向」当切割平面的法线。它只有 interaction.js 那边有 camera，
-  // 所以由那边注入（避免 object-actions 为了一个方向去静态引 scene.js）。
-  void import('./interaction/interaction.js').then(m => m.wireMeshOpViews && m.wireMeshOpViews()).catch(() => {});
   // 模态操作 HUD（§13.1.1）：角度盘 + 读数，节点在第一次拖拽时按需建
   initModalHud();
 
@@ -444,7 +434,6 @@ export function initUI() {
   document.getElementById('tl-loop').addEventListener('change', (ev) => { state.loop = ev.target.checked; updateLoopIndicator(); });
   tlInitLayerEvents();
   initTimelineTree();
-  initObjectTree();
 
   // 文件导入
   document.getElementById('file-import').addEventListener('change', (ev) => {
@@ -509,8 +498,6 @@ export function initUI() {
   updateTimeUI();
   rebuildPoints();
   refreshTimelineTree();
-  // 恢复工作区状态（粒子列表宽）
-  applyWorkspaceState();
   // 栏宽恢复会改变视口尺寸：立即重设 renderer，避免首帧场景缺块
   resize();
   initTextureEditor();

@@ -112,11 +112,7 @@ function particleSelIds() {
 }
 
 function propPanelTarget() {
-  // 物体是 v18 的主线，优先于旧的粒子/组选择
-  if (state.selectedObject) {
-    const obj = getObject(state.selectedObject);
-    if (obj) return { kind: 'object', key: trackPrefixFor('object') + obj.id, obj };
-  }
+  // 物体模型（v18 那条线）已从界面摘除：面板不再把物体当目标渲染。
   if (state.selectedFunction) return { kind: 'fx', key: 'f:' + state.selectedFunction };
   if (state.selectedText) return { kind: 'text', key: 't:' + state.selectedText };
   const g = selectedGroupName();
@@ -356,16 +352,6 @@ export const PP_TABS = [
     id: 'object',
     labelKey: 'pp.tab.object',
     icon: '<path d="M9 3.2l5 2.9v5.8L9 14.8 4 11.9V6.1z"/><path d="M9 3.2v11.6M4 6.1l5 2.9 5-2.9"/>',
-  },
-  {
-    id: 'modifiers',
-    labelKey: 'pp.tab.modifiers',
-    icon: '<path d="M11.2 3.4a3.2 3.2 0 0 0-4 4L3.6 11a1.4 1.4 0 0 0 0 2l1.4 1.4a1.4 1.4 0 0 0 2 0l3.6-3.6a3.2 3.2 0 0 0 4-4l-1.8 1.8-2-2z"/>',
-  },
-  {
-    id: 'emitter',
-    labelKey: 'pp.tab.emitter',
-    icon: '<path d="M9 2.6l1.5 4.1 4.1 1.5-4.1 1.5L9 13.8 7.5 9.7 3.4 8.2l4.1-1.5z"/><path d="M14.2 12.2l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z"/>',
   },
   {
     id: 'library',
@@ -2146,8 +2132,7 @@ function buildAssetLibrarySection(panel) {
  */
 function ppTabsForTarget(o) {
   if (!o) return ['library'];                       // 没选中物体时只有工程级资产库
-  if (o.kind === 'object' && !o.obj.instanceOf) return ['object', 'modifiers', 'emitter'];
-  return ['object'];                                // 粒子/组/文字/函数对象/摄像机/实例
+  return ['object'];                                // 粒子/组/文字/函数对象/摄像机
 }
 
 /** 右缘的分类标签条（Blender 的图标标签页，位置按用户要求放到右侧） */
@@ -2204,8 +2189,7 @@ function rebuildPropPanel(panel) {
   }
   panel.dataset.kind = o.kind;
   panel.dataset.key = o.key;
-  if (o.kind === 'object') buildObjectSection(panel, o.obj);
-  else if (o.kind === 'particle') buildParticleSection(panel, o);
+  if (o.kind === 'particle') buildParticleSection(panel, o);
   else if (o.kind === 'text') {
     const tx = getTextObject(o.key.slice(2));
     if (tx) {
