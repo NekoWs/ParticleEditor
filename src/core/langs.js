@@ -322,8 +322,8 @@ export var LANGS = {
     'obj.sample.surface': '表面', 'obj.sample.voxel': '体积填充', 'obj.sample.vertex': '顶点',
     'obj.sec.shape': '形状', 'obj.sec.sampling': '采样', 'obj.sec.transform': '变换',
     'obj.sec.look': '外观',
-    'obj.emitterPreviewNote': '发射器只用于导出（游戏里按它铺点）；视口预览画的仍是上面的几何采样点，'
-      + '所以「点数/形状对不上」是正常的。所见即所得的发射器预览待接（§19）。',
+    'obj.emitterPreviewNote': '上面的点数与视口预览都来自发射器铺出来的点（跑的就是导出的那段程序，'
+      + '所以与游戏内一致）。预览时刻取一个代表性时刻，暂不随时间轴播放头变化（§19.2）。',
     'obj.param.primitive': '图元',
     'obj.primitive.box': '立方体', 'obj.primitive.plane': '平面', 'obj.primitive.uvSphere': '球体',
     'obj.primitive.icoSphere': '多面体球', 'obj.primitive.cylinder': '圆柱', 'obj.primitive.cone': '圆锥',
@@ -1052,8 +1052,8 @@ export var LANGS = {
     // —— Emitter & behaviors (Phase 1) ——
     'obj.sec.emitter': 'Emitter', 'obj.sec.behaviors': 'Behaviors',
     'obj.sec.look': 'Appearance',
-    'obj.emitterPreviewNote': 'The emitter only affects the export (it lays out points in-game); the viewport still '
-      + 'previews the geometry sampling above, so the counts/shapes legitimately differ. WYSIWYG emitter preview is pending (§19).',
+    'obj.emitterPreviewNote': 'The count above and the viewport both come from the emitter (it runs the same program '
+      + 'as the export, so it matches in-game). The preview uses one representative time and does not follow the playhead yet (§19.2).',
     'obj.param.useEmitter': 'Generate with emitter', 'obj.param.placement': 'Placement',
     'obj.place.grid': 'Grid', 'obj.place.line': 'Line', 'obj.place.ring': 'Ring',
     'obj.place.disc': 'Disc', 'obj.place.sphere': 'Sphere', 'obj.place.cube': 'Cube',

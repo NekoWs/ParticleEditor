@@ -12,6 +12,7 @@ import { sampleGeometry, insideTestFor, MAX_SAMPLE_POINTS } from './sampling.js'
 import { getParticle } from './constants.js';
 import { evalGraph, _clearGraphCache } from './graph-eval.js';
 import { coercePins, hasPins, applyPinsToPositions } from './point-pins.js';
+import { evalEmitterPreview } from './emitter-preview.js';
 
 // 每个物体的求值结果：{ geometry, sample, meshError, truncated }
 const cache = new Map();
@@ -19,6 +20,7 @@ const cache = new Map();
 // 参数指纹：参数一变就重算。JSON 序列化对纯数据参数足够稳，且键序由对象插入序保证。
 // 图也要进指纹：阶段 2 起物体可以由节点图产出点云，「图改了但面板显示旧点数」是最难查的错。
 // 手动钉住的点同理——它是求值的最后一步覆盖，不进指纹就会出现「挪了点但预览没动」。
+// 发射器与行为也要进：它们决定「发射器预览」那一版的点云（§19.2）。
 export function paramFingerprint(obj) {
   const s = obj.sampling || {};
   const pins = coercePins(obj.pins);
@@ -26,6 +28,8 @@ export function paramFingerprint(obj) {
     obj.type, obj.params, s.method, s.density, s.seed, s.jitter, s.shellOnly === true,
     obj.graph && obj.graph.nodes && obj.graph.nodes.length ? obj.graph : null,
     pins.idx.length ? pins : null,
+    obj.emitter || null,
+    obj.emitter ? (obj.behaviors || []) : null,
   ]);
 }
 
@@ -75,6 +79,30 @@ export function evalObject(obj, opts = {}) {
   const key = obj.id + '@' + paramFingerprint(obj);
   const hit = cache.get(obj.id);
   if (hit && hit.key === key) return hit.value;
+
+  // —— 发射器优先：物体配了发射器就是「游戏里会铺出来的那一堆点」，预览必须跟着它 ——
+  // （§19.2：跑导出的同一段程序拿产物当预览，不在 JS 里再实现一遍排布与行为）
+  if (obj.emitter) {
+    const em = evalEmitterPreview(obj, { timeMs: opts.timeMs == null ? 0 : opts.timeMs, maxParticles: opts.limit });
+    if (em && !em.error && em.count > 0) {
+      const value = {
+        geometry: null,
+        sample: {
+          positions: hasPins(obj.pins) ? applyPinsToPositions(em.positions, obj.pins) : em.positions,
+          count: em.count,
+          method: 'emitter',
+          exact: true,
+          truncated: !!em.truncated,
+          attrs: null,
+          sel: undefined,
+        },
+        meshError: null, truncated: !!em.truncated, exact: true,
+      };
+      cache.set(obj.id, { key, value });
+      return value;
+    }
+    // 编译或运行失败：退回几何采样（并让面板能说明原因），绝不留一片空白
+  }
 
   // —— 节点图优先：图是核心（D5），老路「图元 + 采样」只是没有图时的退化形态 ——
   if (hasGraph(obj)) {

@@ -1,0 +1,158 @@
+// 一次性预览运行时：跑一段生成程序、把 spawn 出来的粒子收下来，**不碰 state、不碰 DOM**。
+//
+// 从 `generators.js` 里抽出来，是为了让「发射器预览」（§19.2）能用它而**不把 UI 依赖
+// 拖进纯数据层**：`object-eval.js` 承诺「不含渲染、不含 DOM，可在 Node 下裸测」，
+// 一旦它 import 了 `generators.js`（后者静态引入 `ui/ui.js`、`ui/panels.js`），
+// 那份承诺就作废了——实测就是几个纯逻辑测试套件整片挂掉（`document.createElementNS is not a function`）。
+//
+// 与 `generators.js` 的 `validateFunctionScript()` 是同一套形状（一次性运行时 + 本地数组接 spawn），
+// 共用这里的 `applySpawnConfig`，所以两边的 spawn 语义不会漂。
+
+import {
+  parseProgram, createObjectState, runSetup, runTick, runProcessFrame, runTopLevel,
+} from './script-lang.js';
+
+// this.spawn(config) 的可选配置字段与校验。config 是脚本层对象值 { t:'obj', fields }。
+const SPAWN_CONFIG_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv']);
+
+function cfgNum(v, field) {
+  if (typeof v !== 'number') throw new Error(`spawn config '${field}' requires a num`);
+  return v;
+}
+function cfgVec(v, field, len) {
+  if (v && (v.t === 'vec2' || v.t === 'vec3' || v.t === 'vec4')) {
+    const c = v.t === 'vec2' ? [v.x, v.y] : v.t === 'vec3' ? [v.x, v.y, v.z] : [v.x, v.y, v.z, v.w];
+    if (c.length !== len) throw new Error(`spawn config '${field}' requires a vec${len}`);
+    return c;
+  }
+  if (Array.isArray(v)) {
+    if (v.length !== len) throw new Error(`spawn config '${field}' requires an array of ${len} numbers`);
+    return v.map((x, i) => {
+      if (typeof x !== 'number') throw new Error(`spawn config '${field}[${i}]' requires a num`);
+      return x;
+    });
+  }
+  throw new Error(`spawn config '${field}' requires a vec${len} or array of ${len} numbers`);
+}
+function cfgColor(v) {
+  if (v && v.t === 'color') return [v.r, v.g, v.b, v.a];
+  if (v && v.t === 'vec4') return [v.x, v.y, v.z, v.w];
+  if (v && v.t === 'vec3') return [v.x, v.y, v.z];
+  if (Array.isArray(v) && (v.length === 3 || v.length === 4)) {
+    return v.map((x, i) => {
+      if (typeof x !== 'number') throw new Error(`spawn config 'color[${i}]' requires a num`);
+      return x;
+    });
+  }
+  throw new Error("spawn config 'color' requires a color, vec3, vec4 or [r,g,b(,a)]");
+}
+
+/**
+ * 把一个脚本层 spawn 配置写进运行时粒子记录（字段名与脚本侧的别名在这里收口）。
+ *
+ * @param {object} w 运行时粒子记录
+ * @param {object} config 脚本层对象值 `{t:'obj', fields}`
+ * @param {{allowCustom?:boolean}} [opts] `allowCustom` 时未知字段写进 `w.cf`（自定义字段）。
+ *   手写脚本那条路（`generators.js`）**不开**它——「拼错的配置字段」是用户最需要的一句报错；
+ *   而生成的发射器程序本来就带自定义字段（`dx/dy/dz/ix`，见 emit-compile），必须放行。
+ */
+export function applySpawnConfig(w, config, opts = {}) {
+  if (config == null || config.t !== 'obj') {
+    throw new Error('this.spawn(config) requires an object');
+  }
+  for (const [key, v] of config.fields) {
+    if (!SPAWN_CONFIG_FIELDS.has(key)) {
+      if (opts.allowCustom) {
+        if (!w.cf) w.cf = Object.create(null);
+        w.cf[key] = v;
+        continue;
+      }
+      throw new Error(`unknown spawn config field '${key}'`);
+    }
+    switch (key) {
+      case 'position': {
+        const c = cfgVec(v, 'position', 3);
+        w.pos[0] = c[0]; w.pos[1] = c[1]; w.pos[2] = c[2];
+        break;
+      }
+      case 'velocity': {
+        const c = cfgVec(v, 'velocity', 3);
+        w.vel[0] = c[0]; w.vel[1] = c[1]; w.vel[2] = c[2];
+        break;
+      }
+      case 'color': {
+        const c = cfgColor(v);
+        w.color[0] = c[0]; w.color[1] = c[1]; w.color[2] = c[2];
+        w.color[3] = c.length > 3 ? c[3] : 1;
+        break;
+      }
+      case 'scale': w.scale = cfgNum(v, 'scale'); break;
+      case 'glow': w.glow = !!v; break;
+      case 'light': w.light = cfgNum(v, 'light'); break;
+      case 'life': w.life = cfgNum(v, 'life'); break;
+      case 'uv': {
+        const c = cfgVec(v, 'uv', 2);
+        if (!w.cf) w.cf = Object.create(null);
+        w.cf.uv = c;
+        break;
+      }
+      default: break;
+    }
+  }
+  return w;
+}
+
+/** 运行时粒子记录的初始形状（generators 与预览共用，避免两边字段名不一致） */
+export function newPreviewParticle(index) {
+  return {
+    pos: [0, 0, 0], color: [1, 1, 1, 1], vel: [0, 0, 0],
+    scale: 1, glow: false, light: 0, life: -1,
+    rotation: [0, 0, 0], billboard: true, spinSpace: 'local',
+    index, cf: Object.create(null), alive: true, _spawnMs: 0,
+    kill() { this.alive = false; },
+  };
+}
+
+/**
+ * 跑一段生成程序并把它铺出来的粒子收下来（**不碰 state**）。
+ *
+ * 时间推进：`timeMs` 之前按 `stepMs` 一步跑 `tick` + `process`（两者都要喂 `delta`）。
+ * 不推进的话 `bursts`/`spawn` 的席位还「睡在批心」，预览会看到一团挤在中心的点。
+ *
+ * @param {string} source 生成程序源码
+ * @param {{seed?:number, timeMs?:number, maxParticles?:number, stepMs?:number}} [opts]
+ * @returns {{particles:Array, truncated:boolean}}
+ */
+export function runProgramPreview(source, opts = {}) {
+  const src = String(source || '').trim();
+  if (!src) return { particles: [], truncated: false };
+  const program = parseProgram(src);
+  const objState = createObjectState(opts.seed | 0);
+  const cap = Math.max(1, opts.maxParticles == null ? 20000 : opts.maxParticles | 0);
+  const stepMs = Math.max(1, opts.stepMs == null ? 50 : opts.stepMs | 0);
+  const particles = [];
+  let truncated = false;
+  const spawn = (config) => {
+    const w = newPreviewParticle(particles.length);
+    // 生成的发射器程序带自定义字段（dx/dy/dz/ix），预览这条路要放行
+    if (config != null) applySpawnConfig(w, config, { allowCustom: true });
+    // 超上限就丢掉（并记下被截断）：预览是给人看的，不值得为它把内存吃光
+    if (particles.length >= cap) { truncated = true; return w; }
+    particles.push(w);
+    return w;
+  };
+  const env = {
+    t: 0, st: 0, dt: 0, delta: 0, duration: 0, maxMs: 0, vars: {},
+    particles, spawn, get: () => null, print: () => {},
+  };
+  runTopLevel(program, objState, env);
+  runSetup(program, objState, env);
+  const target = Math.max(0, opts.timeMs == null ? 0 : Number(opts.timeMs) || 0);
+  for (let t = stepMs; t <= target; t += stepMs) {
+    env.t = t;
+    env.delta = stepMs;
+    if (program.tick) runTick(program, objState, env);
+    if (program.process) runProcessFrame(program, objState, env);
+  }
+  return { particles, truncated };
+}
