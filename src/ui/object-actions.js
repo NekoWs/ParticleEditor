@@ -10,7 +10,7 @@ import { state } from '../core/constants.js';
 import { listObjectTypes, getObjectType } from '../core/object-registry.js';
 import { PRIMITIVES } from '../core/geometry-primitives.js';
 import { objectsInHierarchyOrder, objectDisplayName, getObject, createObject, serializeObjects } from '../core/objects.js';
-import { applyCommand, cmdCreateObject, cmdRemoveObject, cmdRenameObject, cmdSetParent } from '../state/commands.js';
+import { applyCommand, cmdCreateObject, cmdRemoveObject, cmdRenameObject, cmdSetParent, beginTransaction, endTransaction, abortTransaction } from '../state/commands.js';
 import { serializeMeshAssets, findMeshAsset, addSerializedMeshAsset } from '../core/mesh-registry.js';
 import {
   makeLibraryItem, checkRequirements, libraryIndex, compareVersions,
@@ -22,6 +22,7 @@ import { showContextMenu } from './tree.js';
 import { refreshTimelineTree } from './timeline-tree.js';
 import { getEditTargetId, onSelectionChanged, onObjectRemoved } from '../core/modes.js';
 import { primitiveShapeKind } from '../core/create-primitive.js';
+import { copyObjectSubtree } from '../core/object-copy.js';
 
 // 类型显示名。类型 id 是文件里的稳定标识，显示名走 i18n。
 export function objectTypeLabel(typeId) {
@@ -154,6 +155,19 @@ export function findLibraryItem(lib, id, version) {
   return items.slice().sort((a, b) => compareVersions(b.version, a.version))[0];
 }
 
+/**
+ * 复制/阵列的 UI 包装：数据搬运在 `core/object-copy.js`（纯逻辑，可在 Node 下裸测），
+ * 这里只负责「选中所建的第一个」与刷新面板/结构树/预览。
+ */
+export function duplicateObjectUI(id, opts = {}) {
+  const r = copyObjectSubtree(id, opts);
+  if (!r.ok) return r;
+  if (r.created && r.created.length) state.selectedObject = r.created[0].id;
+  for (const o of r.created || []) invalidateObject(o.id);
+  afterObjectChange();
+  return r;
+}
+
 export function deleteObjectUI(id, confirmFn) {  const obj = getObject(id);
   if (!obj) return;
   const doomed = [id, ...descendantsOf(id)];
@@ -279,8 +293,25 @@ export function showObjectMenu(x, y, id) {
   showContextMenu(x, y, [
     { label: t('common.rename'), action: () => startRenameObject(id) },
     { label: t('objectTree.setParent'), action: () => showParentMenu(x, y, id) },
+    { label: t('obj.duplicate'), action: () => duplicateObjectUI(id) },
+    { label: t('obj.array'), action: () => showArrayMenu(x, y, id) },
     { label: t('common.delete'), action: () => deleteObjectUI(id, null) },
   ]);
+}
+
+// 阵列：份数 × 位移。给几个常用方向与份数，避免为了「摆一排」去写数值框。
+function showArrayMenu(x, y, id) {
+  const items = [];
+  const axes = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] };
+  for (const [name, dir] of Object.entries(axes)) {
+    for (const n of [3, 5, 10]) {
+      items.push({
+        label: tf('obj.arrayItem', name, n),
+        action: () => duplicateObjectUI(id, { count: n, offset: dir.map(v => v * 2) }),
+      });
+    }
+  }
+  showContextMenu(x, y, items);
 }
 
 function startRenameObject(id) {

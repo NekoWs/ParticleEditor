@@ -314,6 +314,11 @@ export function duplicateObject(id, opts = {}) {
   copy.emitter = deepCopy(src.emitter);
   copy.behaviors = deepCopy(src.behaviors);
   copy.graph = deepCopy(src.graph);
+  // look / meshAsset / pins 也要带上：漏了它们，「复制一个物体」会悄悄丢外观、
+  // 丢网格引用、丢手改过的控制点——而那三样都是用户在面板里精心调过的。
+  copy.look = deepCopy(src.look);
+  if (src.meshAsset) copy.meshAsset = src.meshAsset;
+  if (src.pins && src.pins.idx && src.pins.idx.length) copy.pins = deepCopy(src.pins);
   copy.instanceOf = src.instanceOf;
   copy.overrides = deepCopy(src.overrides) || {};
   return copy;

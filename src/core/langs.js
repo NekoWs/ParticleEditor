@@ -341,7 +341,11 @@ export var LANGS = {
     'lib.importFailed': '导入失败', 'lib.importDeps': '有 {0} 条依赖不满足：{1}',
     'lib.exported': '已导出 {0} 条资产',
     'lib.nothingToExport': '资产库是空的：先选中物体导出，或先导入别人的库',
-    'lib.tagEmitter': '发射器', 'lib.tagGraph': '图', 'lib.tagMesh': '{0} 顶点网格',    'obj.emitterPreviewNote': '上面的点数与视口预览都来自发射器铺出来的点（跑的就是导出的那段程序，'
+    'lib.tagEmitter': '发射器', 'lib.tagGraph': '图', 'lib.tagMesh': '{0} 顶点网格',
+    // —— 复制与阵列（§4.3 实例化的前置）——
+    'obj.duplicate': '复制物体', 'obj.array': '阵列',
+    'obj.arrayItem': '沿 {0} 轴摆 {1} 个',
+    'obj.emitterPreviewNote': '上面的点数与视口预览都来自发射器铺出来的点（跑的就是导出的那段程序，'
       + '所以与游戏内一致）。预览跟着时间轴播放头走：拖时间轴就能看到效果演进。',
     'obj.param.primitive': '图元',
     'obj.primitive.box': '立方体', 'obj.primitive.plane': '平面', 'obj.primitive.uvSphere': '球体',
@@ -1093,7 +1097,11 @@ export var LANGS = {
     'lib.importFailed': 'Import failed', 'lib.importDeps': '{0} item(s) have unsatisfied dependencies: {1}',
     'lib.exported': 'Exported {0} asset(s)',
     'lib.nothingToExport': 'The asset library is empty: pack an object first, or import a library',
-    'lib.tagEmitter': 'emitter', 'lib.tagGraph': 'graph', 'lib.tagMesh': '{0}-vertex mesh',    'obj.emitterPreviewNote': 'The count above and the viewport both come from the emitter (it runs the same program '
+    'lib.tagEmitter': 'emitter', 'lib.tagGraph': 'graph', 'lib.tagMesh': '{0}-vertex mesh',
+    // —— Duplicate & array ——
+    'obj.duplicate': 'Duplicate', 'obj.array': 'Array',
+    'obj.arrayItem': 'Array {1} along {0}',
+    'obj.emitterPreviewNote': 'The count above and the viewport both come from the emitter (it runs the same program '
       + 'as the export, so it matches in-game). The preview follows the timeline playhead: scrub it to watch the effect evolve.',
     'obj.param.useEmitter': 'Generate with emitter', 'obj.param.placement': 'Placement',
     'obj.place.grid': 'Grid', 'obj.place.line': 'Line', 'obj.place.ring': 'Ring',

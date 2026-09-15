@@ -19,6 +19,19 @@ const MAX_COALESCE_MS = 600;
 export const undoStack = [];
 export const redoStack = [];
 
+// —— 与快照栈的排序（§12 迁移期） ——
+//
+// 两套栈并存，但用户只有一个 Ctrl+Z。所以每条记录都带一个**全局递增的序号**，
+// 撤销时谁新就先撤谁、重做时谁旧就先重做（重做的顺序必须与撤销相反）。
+// 没有这个序号时，UI 只会去弹快照栈——命令栈里的改动（面板里改形状/外观/采样…）
+// 实际上一次都撤不掉，而用户看到的是「撤销弹了别的东西」。
+let actionSeq = 0;
+export function nextActionSeq() { return ++actionSeq; }
+export function currentActionSeq() { return actionSeq; }
+export function peekUndoSeq() { return undoStack.length ? undoStack[undoStack.length - 1].seq : -1; }
+export function peekRedoSeq() { return redoStack.length ? redoStack[redoStack.length - 1].seq : -1; }
+export function stackDepth() { return { undo: undoStack.length, redo: redoStack.length }; }
+
 // 命令执行后通知订阅者（面板/渲染层）。撤销与重做也要通知。
 const listeners = new Set();
 export function onCommand(fn) { listeners.add(fn); return () => listeners.delete(fn); }
@@ -61,13 +74,17 @@ export function runCommand(cmd, opts = {}) {
       // 让上一条命令吸收本次变化：反演时仍是一步
       const merged = cmd.coalesceWith(prev);
       if (merged) {
+        // 合并后的记录沿用 prev 的序号（它代表的还是同一个用户动作）
+        if (merged.seq == null) merged.seq = prev.seq;
         undoStack[undoStack.length - 1] = merged;
         lastCmd = merged;
       } else {
+        cmd.seq = nextActionSeq();
         undoStack.push(cmd);
         lastCmd = cmd;
       }
     } else {
+      cmd.seq = nextActionSeq();
       undoStack.push(cmd);
       lastCmd = cmd;
     }
@@ -85,6 +102,7 @@ export function breakCoalesce() { lastCmd = null; lastAt = 0; }
 export function undo() {
   const cmd = undoStack.pop();
   if (!cmd) return false;
+  if (cmd.seq == null) cmd.seq = nextActionSeq();
   replaying = true;
   try {
     cmd.undo();
@@ -148,6 +166,7 @@ export function endTransaction() {
       for (let i = tx.entries.length - 1; i >= 0; i--) tx.entries[i].undo();
     },
   };
+  group.seq = nextActionSeq();
   undoStack.push(group);
   if (undoStack.length > MAX_DEPTH) undoStack.shift();
   redoStack.length = 0;
