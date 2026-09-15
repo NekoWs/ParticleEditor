@@ -23,15 +23,16 @@ import { paletteNum } from '../core/palette.js';
 import { createCameraAt, camOrientationQuaternion, cameraPoseAt } from '../core/cameras.js';
 import { buildTextObject } from '../core/text-objects.js';
 import { requestToggleEditMode } from '../ui/mode-bar.js';
-import { isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget } from '../core/modes.js';
+import { isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget, selectedPointList, selectPointRange } from '../core/modes.js';
 import { objectWorldPoints } from '../core/object-preview.js';
+import { setPins } from '../core/point-pins.js';
+import { evalObject, invalidateObject } from '../core/object-eval.js';
 import { snapHeld } from './input-state.js';
 import { hudSpec, snapScale } from '../core/modal-hud.js';
 import { showModalHud, updateModalHud, hideModalHud } from '../ui/modal-hud.js';
 import { showAngleDial, updateAngleDial, hideAngleDial, updateAngleDialFrame } from '../scene/angle-dial.js';
 import { baseFromGroundPoints, primitiveShapeKind, primitiveFromDrag, tidyBase } from '../core/create-primitive.js';
 import { getObject } from '../core/objects.js';
-import { invalidateObject } from '../core/object-eval.js';
 import { invalidateObjectPreview } from '../scene/render.js';
 
 export let drag = null;
@@ -439,12 +440,16 @@ export function applyTypedModalValue() {
   }
   if (kind === 'move') {
     if (m.type === 'obj-grab') updateObjectGrab(lastMouse.x, lastMouse.y);
+    else if (m.type === 'pt-grab') updatePointGrab(lastMouse.x, lastMouse.y);
     else updateGrab(lastMouse.x, lastMouse.y);
   } else if (kind === 'scale') {
     if (m.type === 'obj-scale') updateObjectScale(lastMouse.x);
+    else if (m.type === 'pt-scale') updatePointScale(lastMouse.x);
     else updateScale(lastMouse.x);
   } else if (m.type === 'obj-rotate') {
     updateObjectRotate(lastMouse.x, lastMouse.y);
+  } else if (m.type === 'pt-rotate') {
+    updatePointRotate(lastMouse.x, lastMouse.y);
   } else if (m.type === 'view-rotate' || m.type === 'group-view-rotate' || m.type === 'fx-view-rotate' || m.type === 'camera-view-rotate') {
     updateViewRotate(lastMouse.x, lastMouse.y);
   } else {
@@ -456,6 +461,233 @@ export function applyTypedModalValue() {
 function typedMoveDelta(m, value) {
   const dir = m.__dir || (m.axis ? AXIS_VECTORS[m.axis] : [1, 0, 0]);
   return [dir[0] * value, dir[1] * value, dir[2] * value];
+}
+
+// —— 编辑模式：控制点的 G/R/S（§7.1） ——
+//
+// 粒子是求值产物，没有可以就地改的坐标数组，所以「挪一个控制点」必须写进物体的
+// **稀疏钉子表**（`core/point-pins.js`：只存被改过的序号）。这一层负责把鼠标动作
+// 翻成「每个被选中的点应该在哪」，然后写 `obj.pins`。
+//
+// 两个空间要分清：
+//   - 鼠标给出的位移是**世界空间**的（视图平面）；
+//   - 钉子表存的是**物体局部空间**的坐标（与求值产物同一坐标系）。
+// 所以要先算出物体的世界矩阵、把世界位移反变换回局部（`worldDeltaToLocal`）。
+// 不做这一步时，一个被旋转/缩放过的物体上的拖动方向会完全不对（转 90° 后左右拖变成上下拖）。
+
+/** 物体（含全部祖先）的世界矩阵：由内到外依次左乘各自的 T·R·S */
+function objectWorldMatrix(obj) {
+  const chain = [];
+  let cur = obj;
+  const seen = new Set();
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    chain.push(cur);
+    cur = cur.parent == null ? null : getObject(cur.parent);
+  }
+  const m = new THREE.Matrix4();
+  for (const o of chain) {
+    const t = o.transform;
+    if (!t) continue;
+    const local = new THREE.Matrix4().compose(
+      new THREE.Vector3(t.pos[0], t.pos[1], t.pos[2]),
+      // rot 是 extrinsic XYZ（先 X 再 Y 再 Z），等价 THREE 的 'ZYX'
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(
+        t.rot[0] * DEG2RAD, t.rot[1] * DEG2RAD, t.rot[2] * DEG2RAD, 'ZYX')),
+      new THREE.Vector3(t.scl[0], t.scl[1], t.scl[2]),
+    );
+    m.multiply(local);
+  }
+  return m;
+}
+
+/** 世界位移 → 物体局部位移（用矩阵求逆；只对方向有效，不含平移） */
+function worldDeltaToLocal(obj, worldDelta) {
+  const inv = objectWorldMatrix(obj).invert();
+  const zero = new THREE.Vector3(0, 0, 0).applyMatrix4(inv);
+  const d = new THREE.Vector3(worldDelta[0], worldDelta[1], worldDelta[2]).applyMatrix4(inv);
+  return d.sub(zero);
+}
+
+/** 世界方向 → 物体局部方向（旋转轴用） */
+function worldDirToLocal(obj, worldDir) {
+  const inv = objectWorldMatrix(obj).invert();
+  const m3 = new THREE.Matrix3().setFromMatrix4(inv);
+  return new THREE.Vector3(worldDir[0], worldDir[1], worldDir[2]).applyMatrix3(m3).normalize();
+}
+
+/** 编辑目标 + 选中的控制点（局部坐标）。返回 null 表示「现在不能改」 */
+function pointEditContext() {
+  const obj = modeTarget();
+  if (!obj) return null;
+  const ids = selectedPointList();
+  if (!ids.length) return null;
+  const ev = evalObject(obj);
+  if (!ev || !ev.sample || !ev.sample.count) return null;
+  const src = ev.sample.positions;
+  const count = ev.sample.count;
+  // 只保留落在点数范围内的（改采样密度后旧选择可能越界）
+  const idx = ids.filter(i => i >= 0 && i < count);
+  if (!idx.length) return null;
+  const pts = idx.map(i => [src[i * 3], src[i * 3 + 1], src[i * 3 + 2]]);
+  const centroid = [0, 0, 0];
+  for (const p of pts) { centroid[0] += p[0]; centroid[1] += p[1]; centroid[2] += p[2]; }
+  centroid[0] /= pts.length; centroid[1] /= pts.length; centroid[2] /= pts.length;
+  return { obj, idx, pts, centroid, count };
+}
+
+/** 把一批新位置写进钉子表（只写被改过的序号） */
+function writePointPins(obj, entries) {
+  obj.pins = setPins(obj.pins, entries);
+  invalidateObject(obj.id);
+  invalidateObjectPreview();
+  rebuildPoints();
+}
+
+export function enterPointGrab(clientX, clientY, axisKey) {
+  const ctx = pointEditContext();
+  if (!ctx) return false;
+  pushUndo();
+  const worldPts = objectWorldPoints(ctx.obj);
+  const centroidWorld = objectWorldPoints(ctx.obj);
+  // 枢轴用选中点的**世界**重心：视图平面与拖动基准都按它算
+  let cw = [0, 0, 0];
+  for (const i of ctx.idx) {
+    cw[0] += worldPts.positions[i * 3];
+    cw[1] += worldPts.positions[i * 3 + 1];
+    cw[2] += worldPts.positions[i * 3 + 2];
+  }
+  cw = cw.map(v => v / ctx.idx.length);
+  void centroidWorld;
+  modal = {
+    type: 'pt-grab', objId: ctx.obj.id, startPins: ctx.obj.pins, idx: ctx.idx, pts: ctx.pts,
+    centroidLocal: ctx.centroid, centroid: cw,
+    axis: axisKey || null, axisKey: axisKey || null, axisWorld: axisKey ? AXIS_VECTORS[axisKey] : null,
+    startPoint: null,
+  };
+  controls.enabled = false;
+  afterModalStart();
+  return true;
+}
+
+export function enterPointRotate(clientX, clientY, axisKey) {
+  const ctx = pointEditContext();
+  if (!ctx) return false;
+  pushUndo();
+  const worldPts = objectWorldPoints(ctx.obj);
+  let cw = [0, 0, 0];
+  for (const i of ctx.idx) {
+    cw[0] += worldPts.positions[i * 3];
+    cw[1] += worldPts.positions[i * 3 + 1];
+    cw[2] += worldPts.positions[i * 3 + 2];
+  }
+  cw = cw.map(v => v / ctx.idx.length);
+  // 不给轴就绕视线轴（与物体旋转一致）
+  const axisWorld = axisKey ? AXIS_VECTORS[axisKey] : viewAxisOf(cw);
+  modal = {
+    type: 'pt-rotate', objId: ctx.obj.id, startPins: ctx.obj.pins, idx: ctx.idx, pts: ctx.pts,
+    centroidLocal: ctx.centroid, centroid: cw,
+    axis: axisWorld, axisKey: axisKey || null,
+    angle: 0, lastAngle: screenAngleAt(clientX, clientY, cw),
+  };
+  controls.enabled = false;
+  afterModalStart();
+  return true;
+}
+
+export function enterPointScale(clientX) {
+  const ctx = pointEditContext();
+  if (!ctx) return false;
+  pushUndo();
+  const worldPts = objectWorldPoints(ctx.obj);
+  let cw = [0, 0, 0];
+  for (const i of ctx.idx) {
+    cw[0] += worldPts.positions[i * 3];
+    cw[1] += worldPts.positions[i * 3 + 1];
+    cw[2] += worldPts.positions[i * 3 + 2];
+  }
+  cw = cw.map(v => v / ctx.idx.length);
+  modal = {
+    type: 'pt-scale', objId: ctx.obj.id, startPins: ctx.obj.pins, idx: ctx.idx, pts: ctx.pts,
+    centroidLocal: ctx.centroid, centroid: cw, factor: 1, startClient: { x: clientX },
+  };
+  controls.enabled = false;
+  afterModalStart();
+  return true;
+}
+
+export function updatePointGrab(clientX, clientY) {
+  const m = modal;
+  if (!m || m.type !== 'pt-grab') return;
+  const obj = getObject(m.objId);
+  if (!obj) return;
+  const p = rayOnViewPlane(clientX, clientY, m.centroid);
+  if (!p) return;
+  if (!m.startPoint) { m.startPoint = { x: p.x, y: p.y, z: p.z }; return; }
+  let world = [p.x - m.startPoint.x, p.y - m.startPoint.y, p.z - m.startPoint.z];
+  if (m.axisWorld) {
+    const a = m.axisWorld;
+    const d = world[0] * a[0] + world[1] * a[1] + world[2] * a[2];
+    world = [a[0] * d, a[1] * d, a[2] * d];
+  }
+  const shown = m.axisWorld
+    ? world[0] * m.axisWorld[0] + world[1] * m.axisWorld[1] + world[2] * m.axisWorld[2]
+    : Math.hypot(world[0], world[1], world[2]);
+  const spec = pushModalHud('move', shown, m);
+  const k = spec.snapped && shown !== 0 ? spec.value / shown : 1;
+  const local = worldDeltaToLocal(obj, [world[0] * k, world[1] * k, world[2] * k]);
+  writePointPins(obj, m.idx.map((i, j) => [i, [
+    m.pts[j][0] + local.x, m.pts[j][1] + local.y, m.pts[j][2] + local.z,
+  ]]));
+}
+
+export function updatePointRotate(clientX, clientY) {
+  const m = modal;
+  if (!m || m.type !== 'pt-rotate') return;
+  const obj = getObject(m.objId);
+  if (!obj) return;
+  let rawDeg;
+  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
+    rawDeg = Number(m.__typed);
+  } else {
+    const cur = screenAngleAt(clientX, clientY, m.centroid);
+    let delta = cur - m.lastAngle;
+    if (delta > Math.PI) delta -= Math.PI * 2;
+    else if (delta < -Math.PI) delta += Math.PI * 2;
+    m.lastAngle = cur;
+    m.angle += delta;
+    rawDeg = -m.angle * RAD2DEG;   // 与物体旋转同一个方向约定（顺时针拖 → 顺时针转）
+  }
+  const spec = pushModalHud('rotate', rawDeg, m);
+  const axisLocal = worldDirToLocal(obj, m.axis);
+  const q = new THREE.Quaternion().setFromAxisAngle(axisLocal, spec.value * DEG2RAD);
+  const c = new THREE.Vector3(m.centroidLocal[0], m.centroidLocal[1], m.centroidLocal[2]);
+  writePointPins(obj, m.idx.map((i, j) => {
+    const v = new THREE.Vector3(m.pts[j][0], m.pts[j][1], m.pts[j][2]).sub(c).applyQuaternion(q).add(c);
+    return [i, [v.x, v.y, v.z]];
+  }));
+}
+
+export function updatePointScale(clientX) {
+  const m = modal;
+  if (!m || m.type !== 'pt-scale') return;
+  const obj = getObject(m.objId);
+  if (!obj) return;
+  let factor;
+  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
+    factor = Number(m.__typed);
+  } else {
+    factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
+    factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
+  }
+  m.factor = factor;
+  pushModalHud('scale', factor, m);
+  const c = m.centroidLocal;
+  writePointPins(obj, m.idx.map((i, j) => [i, [
+    c[0] + (m.pts[j][0] - c[0]) * factor,
+    c[1] + (m.pts[j][1] - c[1]) * factor,
+    c[2] + (m.pts[j][2] - c[2]) * factor,
+  ]]));
 }
 
 // —— 交互式新建图元（§7.3：拖动定底面 → 拉高 → 确认） ——
@@ -1626,7 +1858,23 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
 
   // 编辑类模式：左键点中的是**物体内部的控制点**，不是物体/粒子（§7.1）。
   // 必须早于工具分支——否则「移动」工具会把这次点击解释成拖动整个物体。
-  if (isEditableMode()) { handleEditModeClick(ev); return; }
+  if (isEditableMode()) {
+    // 拖 gizmo 起控制点变换（与物体模式同一套 gizmo 命中判定，只是作用对象不同）
+    if (pointEditContext()) {
+      if (state.tool === 'move') {
+        const axis = hitGizmoAxis(ev.clientX, ev.clientY);
+        const face = axis ? null : hitGizmoFace(ev.clientX, ev.clientY);
+        if (axis || face) { if (enterPointGrab(ev.clientX, ev.clientY, axis)) return; }
+      } else if (state.tool === 'rotate') {
+        const ring = ringHitInfo(ev.clientX, ev.clientY);
+        const viewDist = viewRingDistance(ev.clientX, ev.clientY);
+        if (viewDist < 15 && (!ring || viewDist <= ring.dist)) { if (enterPointRotate(ev.clientX, ev.clientY, null)) return; }
+        else if (ring && ring.dist < 15) { if (enterPointRotate(ev.clientX, ev.clientY, ring.axis)) return; }
+      }
+    }
+    handleEditModeClick(ev);
+    return;
+  }
 
   if (['select', 'move', 'rotate'].includes(state.tool)) {
     const derived = selectionHasDerived() && !state.selectedFunction;
@@ -1727,6 +1975,9 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     else if (modal.type === 'obj-grab') updateObjectGrab(ev.clientX, ev.clientY);
     else if (modal.type === 'scale' || modal.type === 'fx-scale') updateScale(ev.clientX);
     else if (modal.type === 'obj-scale') updateObjectScale(ev.clientX);
+    else if (modal.type === 'pt-grab') updatePointGrab(ev.clientX, ev.clientY);
+    else if (modal.type === 'pt-scale') updatePointScale(ev.clientX);
+    else if (modal.type === 'pt-rotate') updatePointRotate(ev.clientX, ev.clientY);
     else if (modal.type === 'rotate' || modal.type === 'group-rotate' || modal.type === 'fx-rotate' || modal.type === 'camera-rotate') updateRotate(ev.clientX, ev.clientY);
     else if (modal.type === 'obj-rotate') updateObjectRotate(ev.clientX, ev.clientY);
     else if (modal.type === 'primitive-create') updatePrimitiveCreate(ev.clientX, ev.clientY);
@@ -1870,12 +2121,25 @@ window.addEventListener('keydown', (ev) => {
     }
     return;
   }
-  // 编辑类模式下屏蔽**物体级**快捷键（G/R/S、Delete、框选…）。
-  // 模式的意义就是「同一个 S 改的是控制点而不是物体」；控制点变换还没落地（§19），
-  // 所以这里明确什么都不做，而不是让 S 悄悄把整个物体缩了。
+  // 编辑类模式下的快捷键（§7.1）：
+  //   `G`/`R`/`S` 改**控制点**（物体级快捷键在这里被屏蔽——同一个 S 不该把整个物体缩了）；
+  //   `A` 全选控制点、`Alt+A` 全不选；`Esc` 清空点选择。
   // 文件/播放/撤销类快捷键在本行之前已处理，编辑模式下照旧可用。
   if (isEditableMode()) {
     if (k === 'escape') { clearPointSelection(); return; }
+    if (k === 'a' && ev.altKey) { ev.preventDefault(); clearPointSelection(); return; }
+    if (k === 'a' && !ev.ctrlKey) {
+      const obj = modeTarget();
+      const ev2 = obj ? evalObject(obj) : null;
+      if (ev2 && ev2.sample && ev2.sample.count) {
+        ev.preventDefault();
+        selectPointRange(0, ev2.sample.count - 1, ev2.sample.count);
+      }
+      return;
+    }
+    if (k === 'g') { enterPointGrab(lastMouse.x, lastMouse.y, null); return; }
+    if (k === 'r') { enterPointRotate(lastMouse.x, lastMouse.y, null); return; }
+    if (k === 's') { enterPointScale(lastMouse.x); return; }
     return;
   }
   // Blender 式算子入口（§13.2 键位表）：G 移动 / R 旋转 / S 缩放。

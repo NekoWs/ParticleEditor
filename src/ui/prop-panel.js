@@ -17,6 +17,7 @@ import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '..
 import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../core/text-objects.js';
 import { getObjectType, trackPrefixFor } from '../core/object-registry.js';
 import { typeLabelKey } from '../core/object-types.js';
+import { coercePins } from '../core/point-pins.js';
 import { PRIMITIVE_PARAMS, PRIMITIVES } from '../core/geometry-primitives.js';
 import { SAMPLE_METHODS } from '../core/sampling.js';
 import { objectStats, invalidateObject } from '../core/object-eval.js';
@@ -1002,6 +1003,29 @@ function buildObjectSection(body, obj) {
     if (!st.exact) info.textContent += ' · ' + t('obj.voxelApprox');
   }
   if (info.textContent) idBlock.appendChild(info);
+
+  // 手动改过的控制点（编辑模式 G/R/S 的产物）：把它们摆出来，并且给一个一键清除。
+  // 不显示的话，用户会疑惑「形状怎么和我设的参数不一样」——钉子表是隐形的数据。
+  const pinned = coercePins(obj.pins).idx.length;
+  if (pinned > 0) {
+    const pinRow = el('div', 'prow');
+    const pinHead = el('div', 'prow-head');
+    const pinLab = el('span', 'prow-label');
+    pinLab.textContent = tf('obj.pinsCount', pinned);
+    pinHead.appendChild(pinLab);
+    pinRow.appendChild(pinHead);
+    const clearBtn = el('button', 'pp-mini');
+    clearBtn.type = 'button';
+    clearBtn.textContent = '✕';
+    clearBtn.title = t('obj.pinsClearHint');
+    clearBtn.addEventListener('click', () => {
+      applyCommand(cmdSetObjectField(obj.id, { pins: null }, { name: 'pins.clear', coalesce: false }));
+      refreshAfterObjectEdit();
+      refreshPropPanel();
+    });
+    pinRow.appendChild(clearBtn);
+    body.appendChild(pinRow);
+  }
 }
 
 // —— 发射器 + 行为（Phase 1）——

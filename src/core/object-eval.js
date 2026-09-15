@@ -157,6 +157,13 @@ export function evalObject(obj, opts = {}) {
     truncated = out.truncated;
   }
 
+  // 手动钉住的点是**所有产点路径的最后一步**覆盖（§7.1）：图、发射器、几何采样三条路
+  // 都要套上它。早先只在图与发射器两条路上接了，于是纯图元物体的控制点「改了不动」——
+  // 钉子表里明明有 198 条记录，求值结果却一条都没用上（走查项 21 抓到的）。
+  if (sample && hasPins(obj.pins)) {
+    sample = { ...sample, positions: applyPinsToPositions(sample.positions, obj.pins) };
+  }
+
   const value = {
     geometry,
     sample,

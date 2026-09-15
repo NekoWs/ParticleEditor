@@ -13,6 +13,8 @@ import { paletteNum } from '../core/palette.js';
 import { ownerCurrentCentroid } from '../ui/tree.js';
 import { cameraPoseAt, camOrientationQuaternion } from '../core/cameras.js';
 import { getObject } from '../core/objects.js';
+import { isEditableMode, modeTarget, selectedPointList, selectedPointCount } from '../core/modes.js';
+import { objectWorldPoints } from '../core/object-preview.js';
 export function snapValue(v) {
   return Math.round(v / SNAP_STEP) * SNAP_STEP;
 }
@@ -130,6 +132,20 @@ export function updateGizmo() {
         // 派生粒子选中：gizmo 显示在所属函数对象中心
         const fxId = derivedFxIdFromSelection();
         if (fxId) c = fxCurrentPos(fxId, state.time);
+      } else if (isEditableMode() && selectedPointCount() > 0) {
+        // 编辑模式：gizmo 落在**选中控制点的重心**上（Blender 的中位点）。
+        // 落在物体原点上会让箭头离正在改的点很远，拖起来没有手感。
+        const obj = modeTarget();
+        if (obj) {
+          const cloud = objectWorldPoints(obj);
+          let n = 0, sx = 0, sy = 0, sz = 0;
+          for (const i of selectedPointList()) {
+            if (i < 0 || i >= cloud.count) continue;
+            sx += cloud.positions[i * 3]; sy += cloud.positions[i * 3 + 1]; sz += cloud.positions[i * 3 + 2];
+            n++;
+          }
+          if (n > 0) c = [sx / n, sy / n, sz / n];
+        }
       } else if (!state.selected.size && state.selectedObject) {
         // v18 物体选中（且没有粒子选择）：gizmo 落在物体原点上。
         // 不这么做的话，用图元搭出来的场景里 gizmo 会藏起来——而物体模式下
