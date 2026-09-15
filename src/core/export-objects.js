@@ -12,6 +12,7 @@ import { getObjectType } from './object-registry.js';
 import { evalObject, hasGraph } from './object-eval.js';
 import { outputParams } from './graph-eval.js';
 import { compileMeshObject, compileProceduralSample, MAX_PARTICLES, MAX_INSTRUCTIONS } from './compile.js';
+import { compileGraphToProgram } from './graph-compile.js';
 import { compileEmitter } from './emit-compile.js';
 import { coerceEmitter, emitterCount } from './emitters.js';
 
@@ -65,6 +66,38 @@ export function estimateObject(obj, opts = {}) {
     // 非几何物体（脚本/文字/音频句柄）不产生生成程序
     return { ok: true, particles: 0, instructions: 0, chars: 0, skipped: true };
   }
+  // —— 有图：先试**程序化**编译（§19）；图里有暂时只能烘焙的节点时才退回烘焙 ——
+  //
+  // 为什么先试程序化：图的形状链（图元 → 采样 → 位移类修改器）完全算得出来，
+  // 程序体积与点数无关。烘焙是「程序表达不了」时的退路，不是默认路径。
+  // 判据与原因由 canCompileGraph 给出（见 graph-compile.js 的 UNSUPPORTED）。
+  if (hasGraph(obj)) {
+    const gp = compileGraphToProgram(obj.graph, {
+      maxParticles: opts.maxParticles == null ? BUDGET.maxParticles : opts.maxParticles,
+      seed: obj.sampling && obj.sampling.seed,
+    });
+    if (gp.ok) {
+      return {
+        ok: true,
+        particles: gp.count,
+        instructions: gp.count * 45,
+        chars: gp.stats.chars,
+        quantError: 0.5 / 64,
+        procedural: true,
+        fromGraph: true,
+        source: gp.source,
+      };
+    }
+    // 程序化不成：只有当原因是「图里有不支持的节点」时才退回烘焙。
+    // 其它原因（超上限、采样为空）必须直接报错——悄悄换一种产物最难查。
+    const graphBakeable = Array.isArray(gp.baked) && gp.baked.length > 0;
+    if (!graphBakeable) {
+      return { ok: false, reason: gp.reason, particles: 0, instructions: 0, chars: 0 };
+    }
+    // 记下退而求其次的原因，供面板提示
+    opts = { ...opts, _graphBakeReason: gp.reason };
+  }
+
   const ev = evalObject(obj, opts);
   if (!ev) return { ok: false, reason: '没有几何', particles: 0, instructions: 0, chars: 0 };
   if (ev.meshError) return { ok: false, reason: ev.meshError, particles: 0, instructions: 0, chars: 0 };
