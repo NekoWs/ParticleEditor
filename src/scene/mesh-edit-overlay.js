@@ -29,7 +29,7 @@ import {
   getMode, isEditableMode, modeTarget, selectionVersionOf, getElementMode,
   isVertSelected, isEdgeSelected, isFaceSelected,
 } from '../core/modes.js';
-import { paletteNum, onPaletteChange } from '../core/palette.js';
+import { paletteNum, paletteHex, onPaletteChange } from '../core/palette.js';
 import { scene, setMatColor } from './scene.js';
 import { objectWorldMatrix, hierarchyTransformKey } from './object-matrix.js';
 import { meshRevision } from '../core/mesh.js';
@@ -43,11 +43,15 @@ meshEditGroup.visible = false;
 scene.add(meshEditGroup);
 
 // 未选中 / 选中两组。选中色用主题里的橙色（与「选中物体描边」同一个语义色）。
-const vertMat = new THREE.PointsMaterial({ size: 7, sizeAttenuation: false, color: paletteNum('text'), depthTest: false, transparent: true, opacity: 0.9 });
-const vertSelMat = new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, color: paletteNum('orange'), depthTest: false });
-const edgeMat = new THREE.LineBasicMaterial({ color: paletteNum('muted'), depthTest: false, transparent: true, opacity: 0.85 });
-const edgeSelMat = new THREE.LineBasicMaterial({ color: paletteNum('orange'), depthTest: false });
-const faceSelMat = new THREE.MeshBasicMaterial({ color: paletteNum('orange'), transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide });
+const vertMat = new THREE.PointsMaterial({ size: 6, sizeAttenuation: false, color: paletteNum('text'), depthTest: true, transparent: true, opacity: 0.55 });
+// 未选中的边：Blender 进编辑模式看到的是**被表面挡住**的细线框（背面的线不画），
+// 所以这里开 depthTest 并压低不透明度——早先是 depthTest:false + 0.85，前后重叠看着很乱。
+const edgeMat = new THREE.LineBasicMaterial({ color: paletteNum('muted'), depthTest: true, transparent: true, opacity: 0.5 });
+const vertSelMat = new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, color: paletteNum('orange'), depthTest: false, vertexColors: true });
+const edgeSelMat = new THREE.LineBasicMaterial({ color: paletteNum('orange'), depthTest: false, vertexColors: true });
+// 选中的面：**比原来淡**（0.32 → 0.2）+ 顶点色渐变（中心亮、边缘柔），
+// 用户原话是「选中面后把那个面也高亮，并且不要这么深」。
+const faceSelMat = new THREE.MeshBasicMaterial({ color: paletteNum('orange'), transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide, vertexColors: true });
 
 export const meshEditVerts = new THREE.Points(new THREE.BufferGeometry(), vertMat);
 export const meshEditVertsSel = new THREE.Points(new THREE.BufferGeometry(), vertSelMat);
@@ -131,11 +135,52 @@ export function meshEditWorldTriangles(obj) {
   return { positions: world, indices: tri, faceOfTri, faceCount: m.faces.length };
 }
 
+function setColors(geo, arr) {
+  const a = (arr instanceof Float32Array) ? arr : new Float32Array(arr || []);
+  geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+}
+
 function setPositions(geo, arr) {
   geo.setAttribute('position', new THREE.BufferAttribute(arr instanceof Float32Array ? arr : new Float32Array(arr), 3));
 }
 
 let lastKey = null;
+
+
+// —— 选中高亮的橙色渐变 ——
+//
+// 用户要求「选中后沿着选中的部分进行渐变橙色」。做法是以**选中元素的重心**为中心做径向渐变：
+// 靠近重心 = 亮橙（palette 的 orange），往外 = 往主题前景色（text）混，越远越柔。
+// 顶点/边/面共用同一套（同一组选中元素的重心），所以三种元素看起来是一个整体在发光。
+// 颜色全部从调色板取（不写字面色值），主题切换后渐变也跟着换。
+function mixColor(a, b, t) {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+function hexToRgb(hex) {
+  const s = String(hex).replace('#', '');
+  const v = s.length === 3 ? s.split('').map(c => c + c).join('') : s;
+  return [parseInt(v.slice(0, 2), 16) / 255, parseInt(v.slice(2, 4), 16) / 255, parseInt(v.slice(4, 6), 16) / 255];
+}
+/** 选中元素的重心（世界），没有选中就返回 null */
+function selectionCentroid(world, m, mode) {
+  let sx = 0, sy = 0, sz = 0, cnt = 0;
+  const add = (vi) => { sx += world[vi * 3]; sy += world[vi * 3 + 1]; sz += world[vi * 3 + 2]; cnt++; };
+  if (mode === 'face') {
+    for (let fi = 0; fi < m.faces.length; fi++) if (isFaceSelected(fi)) for (const v of m.faces[fi]) add(v);
+  } else if (mode === 'edge') {
+    for (const e of meshEdges(m)) if (isEdgeSelected(e.key)) { add(e.a); add(e.b); }
+  } else {
+    for (let i = 0; i < m.positions.length / 3; i++) if (isVertSelected(i)) add(i);
+  }
+  return cnt ? [sx / cnt, sy / cnt, sz / cnt] : null;
+}
+/** 渐变色：t=1（在重心上）→ 纯橙；t=0（最远）→ 橙混主题前景色（柔） */
+function gradientRgb(t) {
+  const hot = hexToRgb(paletteHex('orange'));
+  const soft = hexToRgb(paletteHex('text'));
+  const k = Math.max(0, Math.min(1, t));
+  return mixColor(soft, hot, 0.35 + 0.65 * k);
+}
 
 /** 纯测试用：把缓存与可见性复位 */
 export function _resetMeshEditOverlay() { lastKey = null; meshEditGroup.visible = false; setKnifePreview([]); }
@@ -158,6 +203,30 @@ export function updateMeshEditOverlay(force = false) {
   const m = editableMeshOfObject(obj);
   const world = meshEditWorldPositions(obj);
   const mode = getElementMode();
+  // 选中部分的（世界）重心：橙色渐变以它为中心（见上面的 gradientRgb 注释）
+  const centroid = selectionCentroid(world, m, mode);
+  const maxDist = (() => {
+    if (!centroid) return 1;
+    let mx = 1e-6;
+    for (let i = 0; i < world.length; i += 3) {
+      const d = Math.hypot(world[i] - centroid[0], world[i + 1] - centroid[1], world[i + 2] - centroid[2]);
+      if (d > mx) mx = d;
+    }
+    return mx;
+  })();
+  /** 一组世界坐标点 → 每个点一个渐变色的扁平数组（与位置一一对应） */
+  const selColors = (arr, _c, bias = 0) => {
+    const out = new Float32Array((arr.length / 3) * 3);
+    for (let i = 0; i < arr.length; i += 3) {
+      const d = centroid
+        ? Math.hypot(arr[i] - centroid[0], arr[i + 1] - centroid[1], arr[i + 2] - centroid[2])
+        : 0;
+      const t = (1 - d / maxDist) + bias;
+      const c = gradientRgb(t);
+      out[i] = c[0]; out[i + 1] = c[1]; out[i + 2] = c[2];
+    }
+    return out;
+  };
 
   // 顶点
   const n = m.positions.length / 3;
@@ -168,6 +237,7 @@ export function updateMeshEditOverlay(force = false) {
   }
   setPositions(meshEditVerts.geometry, unsel);
   setPositions(meshEditVertsSel.geometry, sel);
+  setColors(meshEditVertsSel.geometry, selColors(sel, centroid));
   vertSelMat.size = 9;
 
   // 边
@@ -181,6 +251,7 @@ export function updateMeshEditOverlay(force = false) {
   }
   setPositions(meshEditEdges.geometry, eUn);
   setPositions(meshEditEdgesSel.geometry, eSel);
+  setColors(meshEditEdgesSel.geometry, selColors(eSel, centroid));
 
   // 选中的面
   const fpos = [];
@@ -193,6 +264,7 @@ export function updateMeshEditOverlay(force = false) {
     }
   });
   setPositions(meshEditFacesSel.geometry, fpos);
+  setColors(meshEditFacesSel.geometry, selColors(fpos, centroid, 0.55));
   meshEditFacesSel.visible = fpos.length > 0;
 
   // 顶点/边在「面模式」下仍然画出来（用户要看得见拓扑），只是不参与选择高亮
