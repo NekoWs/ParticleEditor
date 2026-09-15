@@ -4,11 +4,14 @@
 // 算子是纯计算。合在一起会让那个查询接口顺带把采样、几何构建全拉进依赖里。
 //
 // 跨端约束（docs/editor-v18-design.md §6.2）：这里任何一处 `Math.random()` 都会让
-// 「预览」与「游戏内」分岔。随机一律走 indexHash / mulberry32（与脚本运行时同算法）。
+// 「预览」与「游戏内」分岔。随机一律走 `rand.js` —— 它的 hash 与脚本运行时（= 播放端）
+// 逐位一致（test/rand.test.js 拿真实 VM 对过账）。注意播放端**没有位运算符**，
+// 所以算不出 mulberry32 那类 PRNG；「统一到 hash」是唯一可行的双端一致方案。
 
 import { PRIMITIVES, coerceParams, buildPrimitiveGeometry } from './geometry-primitives.js';
 import { sampleGeometry, SAMPLE_METHODS } from './sampling.js';
 import { registerGraphNode, registerBehaviorNodes } from './graph-nodes.js';
+import { randAtS } from './rand.js';
 
 
 // —— 点云数据结构（跨节点契约） ——
@@ -57,18 +60,6 @@ function attrBuffer(cloud, name, comps, fill) {
 /** 标量属性：没有就建、并把默认值填满 */
 function scalarAttr(cloud, name, defValue) {
   return attrBuffer(cloud, name, 1, defValue);
-}
-
-/**
- * 逐点确定性哈希 → [0,1)。与 emit-compile 的 `hash(seed, salt)` 同族：
- * 同一个 (seed, i, salt) 在编辑器侧与生成程序里得到同一个值。
- */
-function indexHash(seed, i, salt) {
-  let h = (Math.imul(seed | 0, 0x9e3779b1) ^ Math.imul(i | 0, 0x85ebca6b) ^ Math.imul(salt | 0, 0xc2b2ae35)) | 0;
-  h ^= h >>> 16; h = Math.imul(h, 0x7feb352d);
-  h ^= h >>> 15; h = Math.imul(h, 0x846ca68b);
-  h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
 }
 
 // 三维值噪声：格点哈希 + smoothstep 三线性插值。
@@ -277,9 +268,9 @@ export function registerBuiltinGraphNodes() {
     const pos = new Float32Array(c.positions.length);
     for (let i = 0; i < c.count; i++) {
       // 每个点沿自己的随机方向抖开——注意是**逐点独立**的，不是整团一起漂
-      const dx = indexHash(p.seed, i, 1) * 2 - 1;
-      const dy = indexHash(p.seed, i, 2) * 2 - 1;
-      const dz = indexHash(p.seed, i, 3) * 2 - 1;
+      const dx = randAtS(p.seed, i, 1);
+      const dy = randAtS(p.seed, i, 2);
+      const dz = randAtS(p.seed, i, 3);
       pos[i * 3] = px(c, i) + dx * p.amount;
       pos[i * 3 + 1] = py(c, i) + dy * p.amount;
       pos[i * 3 + 2] = pz(c, i) + dz * p.amount;

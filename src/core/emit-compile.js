@@ -11,6 +11,7 @@
 
 import { coerceEmitter, emitterCount, coerceBehavior, AXIS_INDEX } from './emitters.js';
 import { isCurve, compileCurve } from './curves.js';
+import { HASH_LANE_COUNT } from './rand.js';
 
 const F = (v) => {
   if (!Number.isFinite(v)) return '0';
@@ -30,8 +31,12 @@ const F = (v) => {
 //
 // 每个用途占一条 lane，互不相关。步长取 8（lane 数）：早先用 3 会让不同 lane 的
 // salt 撞在一起（i·3+3 与 (i+1)·3+0 相等），相邻粒子的「随机」其实相关。
+//
+// 步长**与 `rand.js` 同源**：编辑器侧按 `hashSalt(i, lane) = i*HASH_LANES + lane` 算随机，
+// 这里写进程序的也是同一个式子。两处各写一份的话，改了一边就会悄悄分岔——
+// 不报错，只是预览与游戏内的效果不一样。
 const LANE = { r: 1, theta: 2, phi: 3, jx: 4, jy: 5, jz: 6, life: 7, scale: 8 };
-const HASH_LANES = 8;
+const HASH_LANES = HASH_LANE_COUNT;
 
 // 逐粒子随机 [0,1)：`hash(seed, i*8+lane)`
 function hashAt(seed, lane, idxExpr = 'i') {
