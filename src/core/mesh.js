@@ -447,13 +447,9 @@ export function insetFaces(mesh, faceIdx, opts = {}) {
  *      那条边在两侧面里变成了两条不同的边，这个三角形正好把它们缝上；
  *   3. v 的盖面：把绕 v 一圈的斜接点按环形顺序连成多边形。立方体的一个角是三角形。
  *
- * ## 为什么只有顶点倒角、没有边倒角
- *
- * 「把一条边切成斜面」除了上述两种补面，还要把**没有被选中的邻边**延伸到斜面上去
- * （Blender 里那条边的两个端面会变成五边形），也就是要在邻面上做「割角」——
- * 第 62 轮试了三个版本都会沿该边裂开，而裂开的网格**不报错**、只是采样出来的点云与
- * 导出到游戏里的形状都歪掉（这类缺陷不能靠肉眼验收）。所以这里只发布**能自证封闭**的那一半：
- * 顶点倒角。边倒角（沿边的一条斜面）留在 §7.1.3 的待办里，理由与失败样例都写在那里。
+ * 与 `bevelEdges`（边倒角）的关系：两者是不同的形状，别互相替代——
+ * 这里**只动选中顶点的角**（远端顶点不动，所以远端是三角形）；
+ * `bevelEdges` 会连远端的角一起切（远端也是四边形）。哪个更合适取决于用户选的是点还是边。
  *
  * @param {number[]} verts 选中的顶点下标
  * @param {{amount:number}} opts
@@ -535,6 +531,248 @@ export function bevelVertices(mesh, verts, opts = {}) {
 
   return { mesh: compactMesh(m), newFaces };
 }
+
+/**
+ * 倒角（**边倒角 / 斜切一条边**，Blender 的 Bevel Edges）：把选中的每条边换成一个斜面。
+ *
+ * ## 构造（逐条边算「角点列表」，所以远端与邻面都能正确缝合）
+ *
+ * 设选中边 e = (a,b)，两侧面为 f1、f2：
+ *
+ * 1. **边内移**：把 e 在 f1 内向面内平移 `amount` → a1、b1；在 f2 内同理 → a2、b2。
+ * 2. **角点列表**：每个受影响的 (面, 顶点) 得到**一个列表**（不是单个点），
+ *    按该面在顶点处的两条邻边分情况：
+ *      - 两条邻边都是选中边 → 一个**斜接点**（内角平分线，`faceCornerInsetDir`）；
+ *      - 只有一条是选中边   → 一个**偏移点**（该边在此面的面内法线方向内移 `amount`）；
+ *      - 都不是            → **两个点**：沿环往两侧走，各自找到最近的一条选中边，
+ *                            取它在该面上的偏移点。这两个点之间就是被切掉的角。
+ *    第三种情形正是「只斜切一条边」的关键：**端面在这里变成五边形**（Blender 同此）。
+ * 3. **面环重建**：把每个面里的 v 换成它的角点列表（列表长度 = 该顶点在该面里贡献的顶点数）。
+ * 4. **斜面**：每条选中边一个四边形（两侧面各自的偏移点相连）。
+ * 5. **缝合三角形**：对每个「非选中边 (v,q)」，比较两侧面**贴着这条边**的角点；
+ *    不同就补一个三角形 (c1, q, c2)。倒角一整圈边（顶点处两条边被选中）时这一步是必需的，
+ *    否则会沿那条没被选中的边裂开。
+ * 6. **盖面**：当一个顶点的所有相邻面都至少有一条选中边时才需要（环/全集倒角），
+ *    把绕该点一圈的角点按环形顺序连起来（立方体全部 12 条边 → 8 个角各一个三角形）。
+ *
+ * ## 实现上最容易错的两处（都踩过）
+ *
+ * - **拓扑查询必须用「重建前」的面表**：第 3 步之后 `m.faces` 里已经没有原顶点了，
+ *   再拿它做 `faceIndexOfVertex` / 找邻边 / 排面环都会静默失败（返回 -1 → 该步骤什么都不做）。
+ *   所以下面所有拓扑查询走 `om`（`faces` 是原表、`positions` 是当前的）。
+ * - **角点列表要两遍算**：中间面的两个点来自「最近的有选中边的面」，一遍算时那个面可能还没算到。
+ *
+ * @param {string[]} edgeKeys 选中的边（`edgeKey(a,b)` 的格式）
+ * @param {{amount:number}} opts
+ * @returns {{mesh, newFaces, skipped:number}} `skipped` 是被跳过的边数（非流形/边界边）
+ */
+export function bevelEdges(mesh, edgeKeys, opts = {}) {
+  const m = cloneMesh(mesh);
+  const amount = Number(opts.amount) || 0;
+  const keys = [...new Set(edgeKeys)];
+  if (!keys.length || amount <= 0) return { mesh: m, newFaces: [], skipped: 0 };
+
+  const ef = edgeFaceMap(m);
+  const vf = vertexFaceMap(m);
+  const selEdges = keys.filter(k => (ef.get(k) || []).length === 2);
+  const skipped = keys.length - selEdges.length;
+  if (!selEdges.length) return { mesh: m, newFaces: [], skipped };
+  const selSet = new Set(selEdges);
+
+  // 重建前拓扑的只读视图（positions 用 getter 跟着 m 走：pushVertex 会换掉数组）
+  const origFaces = m.faces.map(f => f.slice());
+  const om = { get positions() { return m.positions; }, faces: origFaces };
+
+  const touched = new Map();                 // v -> Set(edgeKey)
+  for (const k of selEdges) {
+    for (const v of parseEdgeKey(k)) {
+      if (!touched.has(v)) touched.set(v, new Set());
+      touched.get(v).add(k);
+    }
+  }
+
+  // 顶点 v 处，面 fi 的两条邻边键（沿环的前一条 / 后一条）
+  const prevEdgeIn = (fi, v) => {
+    const f = om.faces[fi];
+    const i = f.indexOf(v);
+    return i < 0 ? null : edgeKey(v, f[(i - 1 + f.length) % f.length]);
+  };
+  const nextEdgeIn = (fi, v) => {
+    const f = om.faces[fi];
+    const i = f.indexOf(v);
+    return i < 0 ? null : edgeKey(v, f[(i + 1) % f.length]);
+  };
+
+  // ① 角点列表：`${fi}:${v}` -> [顶点下标...]
+  const corners = new Map();
+  const listOf = (fi, v) => corners.get(fi + ':' + v) || null;
+  for (const [v, vEdges] of touched) {
+    const faces = vf.get(v) || [];
+    const fan = cyclicFaceFan(om, v, faces);
+    const hasSeam = (fi) => selSet.has(prevEdgeIn(fi, v)) || selSet.has(nextEdgeIn(fi, v));
+    // 沿 fan 的一个方向找最近的「有选中边」的面，取它在顶点处的角点
+    const walkSide = (fi, step) => {
+      const idx = fan.indexOf(fi);
+      if (idx < 0) return null;
+      for (let g = 1; g <= fan.length; g++) {
+        // 环绕索引必须对负数取模（早先写成 `+ fan.length * (g + 1)`，step = -1 时位置是错的）
+        const fk = fan[((idx + step * g) % fan.length + fan.length) % fan.length];
+        if (fk === fi) break;
+        if (hasSeam(fk)) {
+          const list = listOf(fk, v);
+          return list && list.length ? list[0] : null;
+        }
+      }
+      return null;
+    };
+    const p = vertexAt(om, v);
+    // **两遍**：第一遍算「自己就有选中边」的面，第二遍算中间面（它要读前者的角点）。
+    for (const fi of faces) {
+      const ePrev = prevEdgeIn(fi, v);
+      const eNext = nextEdgeIn(fi, v);
+      if (ePrev == null || eNext == null) continue;
+      const sPrev = selSet.has(ePrev), sNext = selSet.has(eNext);
+      if (!sPrev && !sNext) continue;
+      const dir = (sPrev && sNext)
+        ? faceCornerInsetDir(om, om.faces[fi], v)
+        : inPlaneInwardNormal(om, om.faces[fi], sPrev ? ePrev : eNext);
+      if (!dir) continue;
+      corners.set(fi + ':' + v, [pushVertex(m, add3(p, mul3(dir, amount)))]);
+    }
+    for (const fi of faces) {
+      if (listOf(fi, v)) continue;
+      const ePrev = prevEdgeIn(fi, v);
+      const eNext = nextEdgeIn(fi, v);
+      if (ePrev == null || eNext == null) continue;
+      if (selSet.has(ePrev) || selSet.has(eNext)) continue;
+      const a = walkSide(fi, -1), b = walkSide(fi, +1);
+      if (a == null || b == null) continue;
+      corners.set(fi + ':' + v, [a, b]);
+    }
+  }
+
+  const newFaces = [];
+  // ② 面环重建：把每个面里的 v 换成它的角点列表（保持顺序）
+  m.faces = m.faces.map((f, fi) => {
+    const out = [];
+    for (const v of f) {
+      const list = listOf(fi, v);
+      if (list) out.push(...list);
+      else out.push(v);
+    }
+    return out;
+  });
+
+  // ③ 斜面
+  for (const k of selEdges) {
+    const [a, b] = parseEdgeKey(k);
+    const [f1, f2] = ef.get(k);
+    const l1a = listOf(f1, a), l1b = listOf(f1, b), l2a = listOf(f2, a), l2b = listOf(f2, b);
+    if (!l1a || !l1b || !l2a || !l2b) continue;
+    const quad = dedupeRing([l1a[0], l1b[0], l2b[0], l2a[0]]);
+    if (quad.length < 3) continue;
+    newFaces.push(m.faces.length);
+    m.faces.push(orientFace(om, quad, avgNormal(om, [f1, f2])));
+  }
+
+  // ④ 缝合三角形：非选中边 (v,q) 两侧「贴着这条边」的角点不同就补一个三角形。
+  //    每条非选中边只处理一次（按边去重）；两侧角点相同说明它们本来就共用那条边。
+  const adjacentCorner = (fi, v, e) => {
+    const list = listOf(fi, v);
+    if (!list || !list.length) return null;
+    if (list.length === 1) return list[0];
+    if (prevEdgeIn(fi, v) === e) return list[0];
+    if (nextEdgeIn(fi, v) === e) return list[1];
+    return null;
+  };
+  for (const [v] of touched) {
+    const faces = vf.get(v) || [];
+    const done = new Set();
+    for (const fi of faces) {
+      for (const e of [prevEdgeIn(fi, v), nextEdgeIn(fi, v)]) {
+        if (e == null || selSet.has(e) || done.has(e)) continue;
+        done.add(e);
+        const z = parseEdgeKey(e).find(x => x !== v);
+        const pair = ef.get(e) || [];
+        if (pair.length !== 2) continue;
+        const [fA, fB] = pair;
+        const c1 = adjacentCorner(fA, v, e);
+        const c2 = adjacentCorner(fB, v, e);
+        if (c1 == null || c2 == null || c1 === c2) continue;
+        const tri = dedupeRing([c1, z, c2]);
+        if (tri.length < 3) continue;
+        newFaces.push(m.faces.length);
+        m.faces.push(orientFace(om, tri, avgNormal(om, [fA, fB])));
+      }
+    }
+  }
+
+  // ⑤ 盖面：顶点的所有相邻面都至少有一条选中边时才需要
+  for (const [v] of touched) {
+    const faces = vf.get(v) || [];
+    if (!faces.length) continue;
+    const allSeam = faces.every(fi => selSet.has(prevEdgeIn(fi, v)) || selSet.has(nextEdgeIn(fi, v)));
+    if (!allSeam) continue;
+    const fan = cyclicFaceFan(om, v, faces);
+    const loop = dedupeRing(fan.flatMap(fi => listOf(fi, v) || []));
+    if (loop.length < 3) continue;
+    const oriented = orientFace(om, loop, avgNormal(om, fan));
+    if (oriented.length < 3) continue;
+    newFaces.push(m.faces.length);
+    m.faces.push(oriented);
+  }
+
+  // 收尾焊接：边环/顶点处的两个角点可能落在**同一个位置**（一个角上两条选中边各自的偏移
+  // 点在侧面重合），不焊接就会留下重合顶点——采样出来会重复、边表也会多算。
+  // Blender 的倒角内部也做这一步（merge by distance）。
+  return { mesh: weldByDistance(compactMesh(m), WELD_EPS).mesh, newFaces, skipped };
+}
+/**
+ * 顶点周围面的**环形**顺序：`fan[i+1]` 是 `fan[i]` 跨过它「后一条邻边」的那个面。
+ * 与 `orderFaceFan` 的区别：那个只保证「连成一圈」，这里保证**方向一致**——
+ * 倒角要按「前一条/后一条边」分情况，方向错了整块会拧。
+ */
+function cyclicFaceFan(m, v, faces) {
+  if (faces.length === 0) return [];
+  if (faces.length === 1) return [faces[0]];
+  const ef = edgeFaceMap(m);
+  const nextFace = (fi) => {
+    const f = m.faces[fi];
+    const i = faceIndexOfVertex(f, v);
+    if (i < 0) return null;
+    const nb = f[(i + 1) % f.length];
+    const list = ef.get(edgeKey(v, nb)) || [];
+    const other = list.find(x => x !== fi);
+    return other === undefined ? null : other;
+  };
+  const out = [faces[0]];
+  const seen = new Set(out);
+  for (let guard = 0; guard < faces.length; guard++) {
+    const nf = nextFace(out[out.length - 1]);
+    if (nf == null || seen.has(nf)) break;
+    out.push(nf);
+    seen.add(nf);
+  }
+  return out.length === faces.length ? out : orderFaceFan(m, v, faces);
+}
+
+/** 边的**面内**法线（在面 f 里、垂直于该边、指向面内部） */
+function inPlaneInwardNormal(m, f, k) {
+  const [a, b] = parseEdgeKey(k);
+  const pa = vertexAt(m, a), pb = vertexAt(m, b);
+  const dir = norm3(sub3(pb, pa));
+  const fn = faceNormal(m, f);
+  let nrm = cross3(fn, dir);
+  const len = Math.hypot(nrm[0], nrm[1], nrm[2]);
+  if (len < 1e-9) return null;
+  nrm = mul3(nrm, 1 / len);
+  // 指向面内部：与「边中点 → 面心」同向
+  const mid = [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2];
+  const c = faceCenter(m, f);
+  if (dot3(nrm, sub3(c, mid)) < 0) nrm = mul3(nrm, -1);
+  return nrm;
+}
+
 /** 若干面的平均法线（用来判断新面该用哪个绕序） */
 function avgNormal(m, faceIdxList) {
   const acc = [0, 0, 0];
