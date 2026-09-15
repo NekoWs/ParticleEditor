@@ -246,15 +246,18 @@ export function collectObjectPreview(opts = {}) {
   // （用户反复报的）。用户的要求是「不要改成橙色，就按原样压暗」，所以改成原色 × 半透明。
   if (edit) {
     const c = buffers.colors;
-    const dim = [color[0], color[1], color[2], color[3] * 0.2];
-    const ctl = [color[0], color[1], color[2], color[3] * 0.5];
-    const sel = [1, 1, 1, 1];
     const selected = edit.selected;
     for (let i = 0; i < count; i++) {
-      const col = owners[i] === edit.targetId
-        ? (selected && selected.has(srcs[i]) ? sel : ctl)
-        : dim;
-      c[i * 4] = col[0]; c[i * 4 + 1] = col[1]; c[i * 4 + 2] = col[2]; c[i * 4 + 3] = col[3];
+      const isTarget = owners[i] === edit.targetId;
+      if (isTarget && selected && selected.has(srcs[i])) {
+        // 真正被选中的控制点：白色高亮（那是「选中」信号，不是整块换色）
+        c[i * 4] = 1; c[i * 4 + 1] = 1; c[i * 4 + 2] = 1; c[i * 4 + 3] = 1;
+        continue;
+      }
+      // **只压 alpha，RGB 一律保持这个点原本的颜色**（用户要求「不要改成橙色，就按原样压暗」）。
+      // 早先这里用 `color`（收集器的默认色）整体覆盖，于是物体自己的颜色被换掉——
+      // 用户看到的就是「一进编辑模式整块粒子变了颜色」（先橙、后蓝，都是这个原因）。
+      c[i * 4 + 3] = c[i * 4 + 3] * (isTarget ? 0.5 : 0.2);
     }
   }
   return {

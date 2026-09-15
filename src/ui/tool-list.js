@@ -90,7 +90,8 @@ export function refreshToolButton() {
   if (createBtn) createBtn.disabled = editing;
   for (const b of host.querySelectorAll('.tool[data-tool]')) {
     const def = toolDef(b.dataset.tool);
-    b.classList.toggle('active', b.dataset.tool === cur && cur !== 'select');
+    // 「框选」也要能亮（用户报的「框选工具无法在工具栏里选中」就是这里把 select 排除掉了）
+    b.classList.toggle('active', b.dataset.tool === cur);
     if (def) {
       const name = t(def.labelKey);
       b.title = name;

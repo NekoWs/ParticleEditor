@@ -23,14 +23,13 @@ import { t, tf } from './i18n.js';
 
 // 模式清单。`editable` 表示这个模式下「左键点中的是物体内部的控制点」而不是物体本身。
 // 绘制/姿态模式是后置的（§7.1 表里标了「后置」），先把位置留出来。
-export const MODES = ['object', 'edit', 'sculpt', 'paint', 'pose'];
+// 用户要求：**只保留物体模式与编辑模式**（雕刻/绘制/姿态三个方向不做，下拉里也不出现）。
+// core/sculpt.js 与笔刷那套代码保留可用，但已经没有入口了。
+export const MODES = ['object', 'edit'];
 
 export const MODE_META = {
   object: { editable: false, label: 'mode.object' },
   edit: { editable: true, label: 'mode.edit' },
-  sculpt: { editable: true, label: 'mode.sculpt' },
-  paint: { editable: true, label: 'mode.paint' },
-  pose: { editable: false, label: 'mode.pose' },
 };
 
 // 当前模式。**不进 state 的序列化字段**——它只是界面状态（见文件头的硬规则 2）。

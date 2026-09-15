@@ -424,8 +424,7 @@ export var LANGS = {
     'obj.emitMode.all': '一次性铺满', 'obj.emitMode.bursts': '分批爆发', 'obj.emitMode.spawn': '持续补粒',
     'obj.emitMode.hash': '随机散布', 'obj.emitMode.spiral': '螺旋盘绕',
     // —— 操作模式（§7.1）——
-    'mode.object': '物体模式', 'mode.edit': '编辑模式', 'mode.sculpt': '雕刻模式',
-    'mode.paint': '绘制模式', 'mode.pose': '姿态模式',
+    'mode.object': '物体模式', 'mode.edit': '编辑模式',
     'mode.label': '模式', 'mode.toggleHint': 'Tab 切换物体/编辑模式',
     'mode.needSelection': '先选中一个物体再按 Tab',
     'mode.unknown': '未知模式：{0}',
@@ -1209,8 +1208,7 @@ export var LANGS = {
     'obj.emitMode.all': 'All at once', 'obj.emitMode.bursts': 'Bursts', 'obj.emitMode.spawn': 'Continuous',
     'obj.emitMode.hash': 'Scattered', 'obj.emitMode.spiral': 'Spiral',
     // —— Operation modes (§7.1) ——
-    'mode.object': 'Object Mode', 'mode.edit': 'Edit Mode', 'mode.sculpt': 'Sculpt Mode',
-    'mode.paint': 'Paint Mode', 'mode.pose': 'Pose Mode',
+    'mode.object': 'Object Mode', 'mode.edit': 'Edit Mode',
     'mode.label': 'Mode', 'mode.toggleHint': 'Tab toggles object/edit mode',
     'mode.needSelection': 'Select an object before pressing Tab',
     'mode.unknown': 'Unknown mode: {0}',
