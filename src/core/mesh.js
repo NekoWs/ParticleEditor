@@ -351,10 +351,41 @@ export function isConvexFace(m, f) {
  *        （沿轴挤出就是 `[d,0,0]`，自由挤出由调用方按视角算出来）。
  * @returns {{mesh:object, newFaces:number[], newVerts:number[]}}
  */
+/**
+ * 一组面的平均法线（逐面归一化后相加再归一化）。
+ *
+ * 逐面归一化是刻意的：不归一化的话，面积大的面会把方向拽过去——用户选了两块相邻面挤出时，
+ * 想要的通常是「整体朝哪边」而不是「哪块大听哪块」。退化（长度≈0，例如两个朝向相反的面）
+ * 时退回 +Y，绝不返回 NaN。
+ */
+function averageFaceNormal(m, faceIdx) {
+  let n = [0, 0, 0];
+  for (const fi of faceIdx) {
+    const f = m.faces[fi];
+    if (!f || f.length < 3) continue;
+    const fn = faceNormal(m, f);
+    n = [n[0] + fn[0], n[1] + fn[1], n[2] + fn[2]];
+  }
+  const len = Math.hypot(n[0], n[1], n[2]);
+  if (!(len > 1e-9)) return [0, 1, 0];
+  return [n[0] / len, n[1] / len, n[2] / len];
+}
+
+/**
+ * 区域挤出：把选中面整体抬起 `delta`，沿**区域边界**补侧壁（内部边不补，与 Blender 一致）。
+ *
+ * `opts.delta` 既接受**向量** `[dx,dy,dz]`，也接受**标量**（沿选中面的平均法线走这么多）——
+ * 标量这条是给「算子参数模态」用的（用户拖出来的就是一个数），
+ * 早先只认数组，传标量时会静默算出 NaN（`delta[0]` 是 undefined，顶点全变 NaN）。
+ */
 export function extrudeFaces(mesh, faceIdx, opts = {}) {
   const m = cloneMesh(mesh);
-  const delta = opts.delta || [0, 0, 0];
+  const raw = opts.delta == null ? [0, 0, 0] : opts.delta;
   const sel = [...new Set(faceIdx)].filter(i => i >= 0 && i < m.faces.length);
+  // 标量 delta = 沿选中面的平均法线走这么多（给算子参数模态用，见上面的注释）
+  const delta = (typeof raw === 'number' || typeof raw === 'string')
+    ? averageFaceNormal(m, sel).map(v => v * Number(raw))
+    : raw;
   if (!sel.length) return { mesh: m, newFaces: [], newVerts: [] };
 
   // 边界边：只被「一个选中面」用到的边（区域挤出时内部边不生成侧壁，这是挤出选区与

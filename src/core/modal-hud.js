@@ -161,6 +161,8 @@ function digitsFor(kind, snapped) {
   if (kind === 'scale') return snapped ? 2 : 3;
   // 尺寸：两位小数就够——读数不该比屏幕上能看出的差别还细
   if (kind === 'size') return snapped ? 1 : 2;
+  // 比例（环切位置这种 0..1 的量）：显示成整数百分比，不要小数
+  if (kind === 'ratio') return 0;
   return snapped ? 0 : 3;   // move
 }
 
@@ -217,6 +219,15 @@ export function hudSpec(kind, p = {}) {
       textArgs: [],
     };
   }
+  // 算子（挤出/内插面/倒角/环切…）要报的是**自己的名字**，不是「移动/缩放」：
+  // 所以允许调用方覆盖标签与单位（`textKey`/`textArgs`/`unitKey`），默认仍按 kind 推。
+  const unitKey = p.unitKey !== undefined && p.unitKey !== null
+    ? p.unitKey
+    : (kind === 'rotate' ? 'hud.unitDeg'
+      : kind === 'scale' ? 'hud.unitTimes'
+        : kind === 'ratio' ? 'hud.unitPercent' : 'hud.unitWorld');
+  const textKey = p.textKey || (kind === 'size' ? 'hud.size' : (axis ? 'hud.' + kind + 'Axis' : 'hud.' + kind));
+  const textArgs = p.textArgs || (axis ? [axis, valueText] : [valueText]);
   return {
     kind,
     axis,
@@ -224,8 +235,8 @@ export function hudSpec(kind, p = {}) {
     typing: typed != null,
     value,
     valueText,
-    unitKey: kind === 'rotate' ? 'hud.unitDeg' : (kind === 'scale' ? 'hud.unitTimes' : 'hud.unitWorld'),
-    textKey: kind === 'size' ? 'hud.size' : (axis ? 'hud.' + kind + 'Axis' : 'hud.' + kind),
-    textArgs: axis ? [axis, valueText] : [valueText],
+    unitKey,
+    textKey,
+    textArgs,
   };
 }

@@ -454,8 +454,14 @@ function editModeContextItems() {
 }
 
 /**
- * 跑一个网格算子（菜单入口）。每个算子都：读网格 → 应用 → **一步可撤销地写回** →
- * 把新生成的面/点选中（Blender 的算子也是这个行为）。
+ * 跑一个网格算子（菜单入口）。
+ *
+ * **带参数的算子（挤出/内插面/倒角/环切）进「就地调参」模态**（§7.1.3.5）：菜单点下去之后
+ * 鼠标左右移动改量、直接输数字给精确值、回车确认、Esc 取消——Blender 就是这个手感。
+ * 早先是「按默认量直接应用」，用户没法控制量级（只能做完再撤销重来）。
+ *
+ * 其余算子（细分/合并/溶解/翻转/删除）没有参数，仍然一步做完 —— 它们都：读网格 → 应用 →
+ * **一步可撤销地写回** → 把新生成的面/点选中（Blender 的算子也是这个行为）。
  */
 function runMeshOp(obj, op) {
   const mesh = editableMeshOfObject(obj);
@@ -464,16 +470,20 @@ function runMeshOp(obj, op) {
   const faces = selectedFaceList();
   const edges = selectedEdgeList();
   const verts = selectedVertList();
+  // 参数算子：交给交互层开模态（动态 import 打断 object-actions ↔ interaction 的静态环）
+  if (op === 'extrude' || op === 'inset' || op === 'bevel' || op === 'loopCut') {
+    const needSel = (op === 'extrude' || op === 'inset') ? faces.length : (op === 'loopCut' ? edges.length === 1 : (edges.length || verts.length));
+    if (!needSel) return;
+    const fn = op === 'loopCut' ? 'enterMeshLoopCut' : 'enterMeshOp';
+    void import('../interaction/interaction.js')
+      .then(m => m[fn](op === 'loopCut' ? {} : op))
+      .catch(() => { /* 交互层不可用时什么都不做（不留下半截状态） */ });
+    return;
+  }
   let res = null;
   let selectWhat = null;
   try {
-    if (op === 'extrude') { res = extrudeFaces(mesh, faces, { delta: extrudeDelta(obj, mesh, faces) }); selectWhat = { mode: 'face', ids: res.newFaces }; }
-    else if (op === 'inset') { res = insetFaces(mesh, faces, { amount: insetAmount(obj, mesh, faces) }); selectWhat = { mode: 'face', ids: res.newFaces }; }
-    else if (op === 'bevel') {
-      if (mode === 'vertex') res = bevelVertices(mesh, verts, { amount: bevelAmount(obj, mesh) });
-      else { res = bevelEdges(mesh, edges, { amount: bevelAmount(obj, mesh) }); }
-    } else if (op === 'loopCut') { res = loopCut(mesh, edges[0], 0.5); }
-    else if (op === 'knife') { res = knifeByViewPlane(obj, mesh); }
+    if (op === 'knife') { res = knifeByViewPlane(obj, mesh); }
     else if (op === 'subdivide') { res = subdivideFaces(mesh, faces); selectWhat = { mode: 'face', ids: res.newFaces }; }
     else if (op === 'merge') { res = mergeVertices(mesh, verts); }
     else if (op === 'dissolve') { res = dissolveEdges(mesh, edges); }
@@ -489,7 +499,7 @@ function runMeshOp(obj, op) {
   afterObjectChange();
 }
 
-/** 挤出的默认位移：沿**选中面的平均法线**外移「边长的 1/4」——不弹参数框，直接给一个看得见的量 */
+/** 挤出的默认位移：沿**选中面的平均法线**外移「边长的 1/4」——模态起点的量级提示 */
 function extrudeDelta(obj, mesh, faces) {
   const n = faces.length ? faceNormal(mesh, mesh.faces[faces[0]]) : [0, 1, 0];
   const scale = meshScaleHint(mesh);

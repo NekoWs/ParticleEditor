@@ -26,11 +26,11 @@ import { buildTextObject } from '../core/text-objects.js';
 import { requestToggleEditMode, refreshModeBar } from '../ui/mode-bar.js';
 import { setCreateTool } from '../ui/tool-list.js';
 import { PRIMITIVES } from '../core/geometry-primitives.js';
-import { getMode, isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget, selectedPointList, selectPointRange, getElementMode, setElementMode, selectElement, selectElements, deselectElements, clearElementSelection, selectedVertList, selectedEdgeList, selectedFaceList, selectedElementCount } from '../core/modes.js';
+import { onModeChanged, getMode, isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget, selectedPointList, selectPointRange, getElementMode, setElementMode, selectElement, selectElements, deselectElements, clearElementSelection, selectedVertList, selectedEdgeList, selectedFaceList, selectedElementCount } from '../core/modes.js';
 import { editableMeshOfObject, setEditableMeshDirect, ensureEditableMesh } from '../core/edit-mesh-ops.js';
 import { moveVertsByWorldDelta, scaleVerts, rotateVerts } from '../core/mesh-edit-math.js';
 import { elementsInRect, isClickBox, normalizeRect } from '../core/mesh-edit-select.js';
-import { meshEdges } from '../core/mesh.js';
+import { meshEdges, cloneMesh, extrudeFaces, insetFaces, bevelEdges, bevelVertices, loopCut } from '../core/mesh.js';
 import { meshEditTarget, meshEditWorldPositions } from '../scene/mesh-edit-overlay.js';
 import { objectWorldPoints } from '../core/object-preview.js';
 import { setPins } from '../core/point-pins.js';
@@ -342,6 +342,9 @@ export const AXIS_INDEX = { X: 0, Y: 1, Z: 2 };
 export function hudKindOf(type) {
   if (!type) return null;
   if (type === 'primitive-create') return 'size';   // 交互式新建：读数是尺寸
+  // 算子参数模态：挤出的读数是世界位移（'move'），环切是 0..1 的比例（'ratio'，显示成百分比）
+  if (type === 'mesh-op') return 'move';
+  if (type === 'mesh-loopcut') return 'ratio';
   if (type.includes('rotate')) return 'rotate';
   if (type.includes('scale')) return 'scale';
   if (type.includes('grab')) return 'move';
@@ -387,6 +390,10 @@ export function pushModalHud(kind, value, m) {
     axis: modalAxisLabel(mm),
     // 引导句：`m.__hint` 有值时读数位置显示「该做什么」（进场那一刻还没有数值可报）
     hint: mm.__hint || null,
+    // 算子模态（挤出/内插面/倒角/环切）用它报自己的名字与单位，见 hudSpec 的注释
+    textKey: mm.__hudTextKey || null,
+    textArgs: mm.__hudTextArgs || null,
+    unitKey: mm.__hudUnitKey,
   });
   updateModalHud(pivotClientPoint(mm.centroid), spec);
   // 旋转的盘在**场景里**（旋转轴所在的那个平面），不在屏幕上：
@@ -453,6 +460,13 @@ export function applyTypedModalValue() {
   if (m.__typed == null || !Number.isFinite(Number(m.__typed))) {
     // 输入态被清掉（只输了一个负号/空串）：只刷新 HUD，不动数据
     pushModalHud(kind, 0, m);
+    return;
+  }
+  // 算子参数模态：数字就是参数本身（挤出/内插/倒角 = 世界位移；环切 = 百分比）
+  if (m.type === 'mesh-op') { m.param = Number(m.__typed); applyMeshOpModal(); return; }
+  if (m.type === 'mesh-loopcut') {
+    m.t = Math.min(0.98, Math.max(0.02, Number(m.__typed) / 100));
+    applyMeshLoopCutModal();
     return;
   }
   // 交互式新建：输入的数字作用于**当前这一相**（底面 → 宽/半径；高度相 → 高度）
@@ -1103,6 +1117,207 @@ export function updateMeshRotate(clientX, clientY) {
   writeMeshVerts(m.objId, m.mesh, m.idx, next);
   rebuildPoints();
 }
+
+// —— 编辑模式的算子参数模态（§7.1.3.5：挤出/内插面/倒角/环切滑移）——
+//
+// Blender 的算子是「执行后就地调参」：按下去之后鼠标一动就改量、直接输数字给精确值、
+// 回车确认、Esc 取消。这里与模态变换同构：进模态时 `pushUndo()` 一次，并记下**算子执行前**
+// 的网格（`base`），之后每改一次参数都从 `base` 重算一遍——算子都是纯函数，重算很便宜，
+// 而且不会出现「在结果上再叠一次」的累积误差（拖回来能精确回到原状）。
+//
+// 鼠标映射用**屏幕横向位移 × 每像素世界单位**（`worldPerPixel()`，与拉高相共用）：
+// 往右拖 = 变大/挤出，往左拖 = 变小（挤出可以为负 = 往里挤；内插/倒角钳到 0 以上）。
+
+/** 算子清单：HUD 文案、单位、**默认量**（相对网格尺度的倍数）、是否允许负值、需要什么选择 */
+const MESH_OPS = {
+  extrude: { label: 'hud.opExtrude', unit: 'hud.unitWorld', defaultMul: 1, signed: true, needs: 'face' },
+  inset: { label: 'hud.opInset', unit: 'hud.unitWorld', defaultMul: 0.25, signed: false, needs: 'face' },
+  bevel: { label: 'hud.opBevel', unit: 'hud.unitWorld', defaultMul: 0.2, signed: false, needs: 'edgeOrVert' },
+};
+
+/** 网格尺度提示：包围盒最长边的 1/4（与 object-actions 的默认量级同源） */
+function meshScaleHintOf(mesh) {
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    const x = mesh.positions[i], y = mesh.positions[i + 1], z = mesh.positions[i + 2];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  return (Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 1) * 0.25;
+}
+
+/**
+ * 进入算子参数模态。菜单/工具列表点算子时走它。
+ *
+ * **进场就按默认量算一遍**（Blender 的算子也是「先执行、再就地调参」）：菜单点下去立刻能看到
+ * 结果，然后鼠标左右移动调量、输数字给精确值、回车确认、Esc 取消。
+ * 早先是「按默认量直接应用、没有调参」，用户只能做完再撤销重来。
+ *
+ * @param {'extrude'|'inset'|'bevel'} op
+ * @param {{clientX?:number, clientY?:number}} [opts] 起点（默认取最后一次鼠标位置）
+ * @returns {boolean} 是否真的进了模态（选择不满足要求时 false，调用方给提示）
+ */
+export function enterMeshOp(op, opts = {}) {
+  const def = MESH_OPS[op];
+  if (!def) return false;
+  const obj = meshEditTarget();
+  if (!obj) return false;
+  const mesh = editableMeshOfObject(obj);
+  if (!mesh) return false;
+  const mode = getElementMode();
+  const faces = selectedFaceList();
+  const edges = selectedEdgeList();
+  const verts = selectedVertList();
+  if (def.needs === 'face' && !faces.length) return false;
+  if (def.needs === 'edgeOrVert' && !edges.length && !verts.length) return false;
+  pushUndo();
+  const scale = meshScaleHintOf(mesh);
+  const baseParam = def.defaultMul * scale;      // 默认量：网格尺度的固定倍数（大小物体都不失衡）
+  modal = {
+    type: 'mesh-op', op, objId: obj.id, mode,
+    base: cloneMesh(mesh),
+    faces: faces.slice(), edges: edges.slice(), verts: verts.slice(),
+    param: baseParam, baseParam,
+    scale,
+    startClient: { x: opts.clientX != null ? opts.clientX : lastMouse.x, y: opts.clientY != null ? opts.clientY : lastMouse.y },
+    __hudTextKey: def.label,
+    __hudUnitKey: def.unit,
+    __hint: 'hud.opHint',
+    lastIds: null,
+    applied: false,
+  };
+  controls.enabled = false;
+  afterModalStart();                 // 先亮 HUD（引导句）
+  applyMeshOpModal({ keepHint: true });  // 再按默认量真的算一遍，屏幕上立刻有东西
+  return true;
+}
+
+/**
+ * 从 `base` 按当前参数重算一次算子结果并直接写进物体（拖动期间不推命令，见 setEditableMeshDirect）。
+ * @param {{keepHint?:boolean}} [opts] `keepHint` 时保留进场引导句（进场那一次用）
+ */
+function applyMeshOpModal(opts = {}) {
+  const m = modal;
+  if (!m || m.type !== 'mesh-op') return;
+  if (!opts.keepHint) delete m.__hint;   // 开始调参了就不再显示引导句，改显示真实读数
+  const def = MESH_OPS[m.op];
+  const p = def.signed ? m.param : Math.max(0, m.param);
+  let res = null;
+  if (m.op === 'extrude') res = extrudeFaces(m.base, m.faces, { delta: p });
+  else if (m.op === 'inset') res = insetFaces(m.base, m.faces, { amount: p });
+  else if (m.op === 'bevel') {
+    res = m.verts.length ? bevelVertices(m.base, m.verts, { amount: p }) : bevelEdges(m.base, m.edges, { amount: p });
+  }
+  if (!res || !res.mesh) return;
+  // 确认后要自动选中的新元素（Blender 也是算完就选中刚做出来的那圈面/边）
+  m.lastIds = m.op === 'bevel' ? null : (res.newFaces || null);
+  m.lastMode = m.op === 'bevel' ? null : 'face';
+  m.applied = true;
+  setEditableMeshDirect(m.objId, res.mesh);
+  m.__hudTextArgs = null;
+  pushModalHud('move', p, m);
+  rebuildPoints();
+}
+
+/**
+ * 算子模态的鼠标更新：**横向位移叠加在默认量上**（Blender 的手感：进场先给一个默认值，
+ * 鼠标一动就在它上面加减，所以「拖回起点」= 回到默认量，而不是归零）。
+ *
+ * 挤出按**带符号**的位移（往左拖 = 往里挤，方向是选中面的平均法线）；
+ * 内插面 / 倒角按**距离**（往哪边拖都是变大）——它们的量没有负值，用带符号位移会出现
+ * 「往左拖没反应」（实测：起点取自菜单/面板那边时位移本来就是负的）。
+ */
+export function updateMeshOp(clientX) {
+  const m = modal;
+  if (!m || m.type !== 'mesh-op') return;
+  const def = MESH_OPS[m.op];
+  delete m.__hint;
+  const dx = (clientX - m.startClient.x) * worldPerPixel();
+  m.param = m.baseParam + (def.signed ? dx : Math.abs(dx));
+  applyMeshOpModal();
+}
+
+/**
+ * 环切滑移（Blender 的 `Ctrl+R` 之后那一步）：进入时固定 `t = 0.5`，之后鼠标左右移动
+ * 让切线沿**边环**滑动，回车确认。同样从 `base` 重算，所以左右拖回来能精确回到 0.5。
+ */
+export function enterMeshLoopCut(opts = {}) {
+  const obj = meshEditTarget();
+  if (!obj) return false;
+  const mesh = editableMeshOfObject(obj);
+  if (!mesh) return false;
+  const edges = selectedEdgeList();
+  if (edges.length !== 1) return false;         // 环切要从**一条**边起步（Blender 也是先选一条边）
+  pushUndo();
+  modal = {
+    type: 'mesh-loopcut', objId: obj.id,
+    base: cloneMesh(mesh),
+    edgeKey: edges[0],
+    t: 0.5,
+    startClient: { x: opts.clientX != null ? opts.clientX : lastMouse.x, y: opts.clientY != null ? opts.clientY : lastMouse.y },
+    __hudTextKey: 'hud.opLoopCut',
+    __hudUnitKey: 'hud.unitPercent',
+    __hint: 'hud.opHint',
+    lastEdges: null,
+    applied: false,
+  };
+  controls.enabled = false;
+  afterModalStart();
+  applyMeshLoopCutModal({ keepHint: true });   // 进场就切在 50%，然后拖动滑移
+  return true;
+}
+
+function applyMeshLoopCutModal(opts = {}) {
+  const m = modal;
+  if (!m || m.type !== 'mesh-loopcut') return;
+  if (!opts.keepHint) delete m.__hint;
+  const res = loopCut(m.base, m.edgeKey, m.t);
+  if (!res || !res.mesh) return;
+  m.lastEdges = res.newEdges || null;
+  m.applied = true;
+  setEditableMeshDirect(m.objId, res.mesh);
+  pushModalHud('ratio', m.t * 100, m);
+  rebuildPoints();
+}
+
+export function updateMeshLoopCut(clientX) {
+  const m = modal;
+  if (!m || m.type !== 'mesh-loopcut') return;
+  delete m.__hint;
+  // 300px 走完 0..1：手感上「一格像素一点点」，又不用拖很远
+  m.t = Math.min(0.98, Math.max(0.02, 0.5 + (clientX - m.startClient.x) / 300));
+  applyMeshLoopCutModal();
+}
+
+/**
+ * 收掉当前模态但**不回退几何**——模式切换时用。
+ *
+ * 为什么需要它：`Tab` / 模式下拉 / 换目标都会切模式，而模态是**属于那个模式**的。
+ * 不处理的话模态会一直挂着，下一次点视口会被当成「确认」，把上一个模式的算子落到新模式里
+ * （走查 §13.5-37 → §13.5-39 抓到的：倒角模态漏到了下一项的框选上）。
+ * 与 Esc 的区别是**不回退**：用户是主动切走的，屏幕上已经看到的几何就该留下。
+ */
+function dropModal() {
+  const m = modal;
+  if (!m) return;
+  if ((m.type === 'mesh-op' || m.type === 'mesh-loopcut') && !m.applied) popUndo();
+  modal = null;
+  controls.enabled = true;
+  resetWorldAxisState();
+  hideModalHud();
+  hideAngleDial();
+  updateGizmoFrame();
+  setGizmoHover(null, null, null, false);
+}
+
+// 模式一变就把还开着的编辑模态收掉（见 dropModal）。`modeSyncGuard` 挡住
+// confirmModal 自己触发的通知（它内部会 setElementMode/selectElements 去选中新面）。
+let modeSyncGuard = false;
+onModeChanged(() => {
+  if (modeSyncGuard || !modal) return;
+  if (/^(mesh|pt)-/.test(modal.type)) dropModal();
+});
 
 // —— 交互式新建图元（§7.3：拖动定底面 → 拉高 → 确认） ——
 //
@@ -1840,6 +2055,7 @@ export function updateViewRotate(clientX, clientY) {
 
 export function cancelModal() {
   if (!modal) return;
+  modeSyncGuard = true;   // restore() 会改选中 → 可能发模式通知，别把自己收掉
   modal = null;
   controls.enabled = true;
   resetWorldAxisState();
@@ -1848,10 +2064,26 @@ export function cancelModal() {
   if (undoStack.length > 0) restore(undoStack.pop());
   updateGizmoFrame(); // 恢复圆环/视图环显示
   setGizmoHover(null, null, null, false); // 恢复拖拽高亮为基色
+  modeSyncGuard = false;
 }
 
 export function confirmModal() {
+  const m = modal;
+  modeSyncGuard = true;   // 下面会 setElementMode/selectElements（会发模式通知），别把自己收掉
+  // 算子模态确认后：把刚生成的面/边选中（Blender 的算子也是这个行为），
+  // 这样「挤出 → 立刻再挤出」不用重新点一次。
+  if (m && m.type === 'mesh-op' && m.lastIds && m.lastIds.length) {
+    setElementMode(m.lastMode || 'face');
+    selectElements(m.lastIds);
+  } else if (m && m.type === 'mesh-loopcut' && m.lastEdges && m.lastEdges.length) {
+    setElementMode('edge');
+    selectElements(m.lastEdges);
+  }
+  // 一次都没调过参数的算子模态：进模态时推的快照与当前状态一模一样，留着会让
+  // 第一次 Ctrl+Z「什么都没发生」（与「点一下建图元」那条路同源的坑）。
+  if (m && (m.type === 'mesh-op' || m.type === 'mesh-loopcut') && !m.applied) popUndo();
   modal = null;
+  modeSyncGuard = false;
   controls.enabled = true;
   resetWorldAxisState();
   hideModalHud();
@@ -2695,6 +2927,8 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     else if (modal.type === 'mesh-grab') updateMeshGrab(ev.clientX, ev.clientY);
     else if (modal.type === 'mesh-scale') updateMeshScale(ev.clientX, ev.clientY);
     else if (modal.type === 'mesh-rotate') updateMeshRotate(ev.clientX, ev.clientY);
+    else if (modal.type === 'mesh-op') updateMeshOp(ev.clientX, ev.clientY);
+    else if (modal.type === 'mesh-loopcut') updateMeshLoopCut(ev.clientX, ev.clientY);
     else if (modal.type === 'pt-rotate') updatePointRotate(ev.clientX, ev.clientY);
     else if (modal.type === 'rotate' || modal.type === 'group-rotate' || modal.type === 'fx-rotate' || modal.type === 'camera-rotate') updateRotate(ev.clientX, ev.clientY);
     else if (modal.type === 'obj-rotate') updateObjectRotate(ev.clientX, ev.clientY);
