@@ -85,12 +85,15 @@ export function buildPreviewBuffers(points, color, scale) {
  * 「第 k 个渲染点」不再等于「物体里第 k 个点」；而编辑模式的点选必须落在
  * 物体真实的点序上（否则 `selectPoint(i)` 选中的是另一个点）。所以点选走这里。
  *
+ * `timeMs`：发射器预览的时刻（§19.2）。**点选必须与画出来的是同一时刻的点**，
+ * 否则用户点的是屏幕上那个点、选中的却是另一时刻它在的位置。
+ *
  * @returns {{positions:Float32Array, count:number, truncated:boolean}}
  */
-export function objectWorldPoints(obj) {
+export function objectWorldPoints(obj, opts = {}) {
   const empty = { positions: new Float32Array(0), count: 0, truncated: false };
   if (!obj || obj.visible === false) return empty;
-  const ev = evalObject(obj);
+  const ev = evalObject(obj, opts.timeMs == null ? undefined : { timeMs: opts.timeMs });
   if (!ev || !ev.sample || !ev.sample.count) return empty;
   const src = ev.sample.positions;
   const out = new Float32Array(ev.sample.count * 3);
@@ -121,6 +124,7 @@ export function collectObjectPreview(opts = {}) {
   const maxPoints = opts.maxPoints == null ? MAX_PREVIEW_POINTS : opts.maxPoints;
   const color = opts.color || [0.55, 0.78, 1, 0.85];
   const edit = opts.edit || null;
+  const timeMs = opts.timeMs;
   const ordered = objectsInHierarchyOrder();
   const all = [];
   // 逐点记「属于哪个物体」与「是物体里的第几个点」。抽稀时和位置一起抽，
@@ -132,7 +136,7 @@ export function collectObjectPreview(opts = {}) {
 
   for (const obj of ordered) {
     if (obj.visible === false) continue;
-    const own = objectWorldPoints(obj);
+    const own = objectWorldPoints(obj, { timeMs });
     if (!own.count) continue;
     const src = own.positions;
     const start = all.length / 3;

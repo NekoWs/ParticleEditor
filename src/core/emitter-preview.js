@@ -26,6 +26,16 @@ import { runProgramPreview } from './preview-runtime.js';
 
 // 预览点数上限：比 MAX_SAMPLE_POINTS 小一档，因为这条路径要跑 VM，慢得多
 export const MAX_EMITTER_PREVIEW = 8000;
+// 跟着播放头动时的上限：播放头每动一格就重跑一次 VM，点数必须再收一档，否则拖时间轴会卡
+export const MAX_EMITTER_PREVIEW_MOVING = 2000;
+// 预览时刻的量化步长：与时间轴的 tick 粒度一致（50ms），避免「每帧都是新时刻」把缓存冲垮
+export const PREVIEW_TIME_STEP_MS = 50;
+
+/** 把预览时刻量化到 50ms（缓存键与重跑判据都用它） */
+export function quantizePreviewTime(ms) {
+  const v = Math.max(0, Number(ms) || 0);
+  return Math.round(v / PREVIEW_TIME_STEP_MS) * PREVIEW_TIME_STEP_MS;
+}
 
 /**
  * 不给时刻时用哪个时刻预览。
@@ -63,15 +73,19 @@ export function evalEmitterPreview(obj, opts = {}) {
       colors: null, sizes: null, method: 'emitter', error: built && built.reason ? built.reason : '发射器编译失败',
     };
   }
+  // 时刻给了就按它（跟着播放头走），没给就用代表性时刻
+  const moving = opts.timeMs != null;
+  const wantTime = moving ? quantizePreviewTime(opts.timeMs) : defaultPreviewTime(obj.emitter);
+  const hardCap = moving ? MAX_EMITTER_PREVIEW_MOVING : MAX_EMITTER_PREVIEW;
   const cap = Math.max(1, Math.min(
-    opts.maxParticles == null ? MAX_EMITTER_PREVIEW : opts.maxParticles | 0,
-    MAX_EMITTER_PREVIEW,
+    opts.maxParticles == null ? hardCap : opts.maxParticles | 0,
+    hardCap,
   ));
   let out;
   try {
     out = runProgramPreview(built.source, {
       seed: obj.emitter.seed | 0,
-      timeMs: opts.timeMs == null ? defaultPreviewTime(obj.emitter) : Math.max(0, Number(opts.timeMs) || 0),
+      timeMs: wantTime,
       maxParticles: cap,
     });
   } catch (e) {

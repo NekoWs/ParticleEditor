@@ -548,8 +548,8 @@ export function enterPointGrab(clientX, clientY, axisKey) {
   const ctx = pointEditContext();
   if (!ctx) return false;
   pushUndo();
-  const worldPts = objectWorldPoints(ctx.obj);
-  const centroidWorld = objectWorldPoints(ctx.obj);
+  const worldPts = objectWorldPoints(ctx.obj, { timeMs: state.time });
+  const centroidWorld = objectWorldPoints(ctx.obj, { timeMs: state.time });
   // 枢轴用选中点的**世界**重心：视图平面与拖动基准都按它算
   let cw = [0, 0, 0];
   for (const i of ctx.idx) {
@@ -574,7 +574,7 @@ export function enterPointRotate(clientX, clientY, axisKey) {
   const ctx = pointEditContext();
   if (!ctx) return false;
   pushUndo();
-  const worldPts = objectWorldPoints(ctx.obj);
+  const worldPts = objectWorldPoints(ctx.obj, { timeMs: state.time });
   let cw = [0, 0, 0];
   for (const i of ctx.idx) {
     cw[0] += worldPts.positions[i * 3];
@@ -599,7 +599,7 @@ export function enterPointScale(clientX) {
   const ctx = pointEditContext();
   if (!ctx) return false;
   pushUndo();
-  const worldPts = objectWorldPoints(ctx.obj);
+  const worldPts = objectWorldPoints(ctx.obj, { timeMs: state.time });
   let cw = [0, 0, 0];
   for (const i of ctx.idx) {
     cw[0] += worldPts.positions[i * 3];
@@ -1818,7 +1818,7 @@ window.addEventListener('pointercancel', releaseTouch, true);
 export function handleEditModeClick(ev) {
   const target = modeTarget();
   if (!target) return false;
-  const cloud = objectWorldPoints(target);
+  const cloud = objectWorldPoints(target, { timeMs: state.time });
   const idx = pickPointInCloud(cloud.positions, cloud.count, ev.clientX, ev.clientY, 10);
   if (idx < 0) {
     if (!ev.shiftKey) clearPointSelection();

@@ -323,7 +323,7 @@ export var LANGS = {
     'obj.sec.shape': '形状', 'obj.sec.sampling': '采样', 'obj.sec.transform': '变换',
     'obj.sec.look': '外观',
     'obj.emitterPreviewNote': '上面的点数与视口预览都来自发射器铺出来的点（跑的就是导出的那段程序，'
-      + '所以与游戏内一致）。预览时刻取一个代表性时刻，暂不随时间轴播放头变化（§19.2）。',
+      + '所以与游戏内一致）。预览跟着时间轴播放头走：拖时间轴就能看到效果演进。',
     'obj.param.primitive': '图元',
     'obj.primitive.box': '立方体', 'obj.primitive.plane': '平面', 'obj.primitive.uvSphere': '球体',
     'obj.primitive.icoSphere': '多面体球', 'obj.primitive.cylinder': '圆柱', 'obj.primitive.cone': '圆锥',
@@ -1054,7 +1054,7 @@ export var LANGS = {
     'obj.sec.emitter': 'Emitter', 'obj.sec.behaviors': 'Behaviors',
     'obj.sec.look': 'Appearance',
     'obj.emitterPreviewNote': 'The count above and the viewport both come from the emitter (it runs the same program '
-      + 'as the export, so it matches in-game). The preview uses one representative time and does not follow the playhead yet (§19.2).',
+      + 'as the export, so it matches in-game). The preview follows the timeline playhead: scrub it to watch the effect evolve.',
     'obj.param.useEmitter': 'Generate with emitter', 'obj.param.placement': 'Placement',
     'obj.place.grid': 'Grid', 'obj.place.line': 'Line', 'obj.place.ring': 'Ring',
     'obj.place.disc': 'Disc', 'obj.place.sphere': 'Sphere', 'obj.place.cube': 'Cube',

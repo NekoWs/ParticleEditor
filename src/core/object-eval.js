@@ -12,16 +12,20 @@ import { sampleGeometry, insideTestFor, MAX_SAMPLE_POINTS } from './sampling.js'
 import { getParticle } from './constants.js';
 import { evalGraph, _clearGraphCache } from './graph-eval.js';
 import { coercePins, hasPins, applyPinsToPositions } from './point-pins.js';
-import { evalEmitterPreview } from './emitter-preview.js';
+import { evalEmitterPreview, quantizePreviewTime } from './emitter-preview.js';
 
 // 每个物体的求值结果：{ geometry, sample, meshError, truncated }
 const cache = new Map();
 
-// 参数指纹：参数一变就重算。JSON 序列化对纯数据参数足够稳，且键序由对象插入序保证。
-// 图也要进指纹：阶段 2 起物体可以由节点图产出点云，「图改了但面板显示旧点数」是最难查的错。
-// 手动钉住的点同理——它是求值的最后一步覆盖，不进指纹就会出现「挪了点但预览没动」。
-// 发射器与行为也要进：它们决定「发射器预览」那一版的点云（§19.2）。
-export function paramFingerprint(obj) {
+/**
+ * 参数指纹：参数一变就重算。
+ *
+ * 图、钉子表、发射器与行为都要进指纹——它们都是求值的一部分，漏一个就会出现
+ * 「改了但预览没动」这类最难查的错。
+ * 发射器预览还带一个**量化过的预览时刻**：预览跟着播放头走（§19.2），
+ * 但按 50ms 量化，否则每帧都是新键，缓存等于没有（每次都重跑 VM）。
+ */
+export function paramFingerprint(obj, opts = {}) {
   const s = obj.sampling || {};
   const pins = coercePins(obj.pins);
   return JSON.stringify([
@@ -30,9 +34,9 @@ export function paramFingerprint(obj) {
     pins.idx.length ? pins : null,
     obj.emitter || null,
     obj.emitter ? (obj.behaviors || []) : null,
+    obj.emitter && opts.timeMs != null ? quantizePreviewTime(opts.timeMs) : null,
   ]);
 }
-
 export function invalidateObject(id) {
   if (id == null) { cache.clear(); _clearGraphCache(); }
   else cache.delete(id);
@@ -56,7 +60,7 @@ export function evalObject(obj, opts = {}) {
   // 点云物体：它自己带着点（params.ids 指向的粒子），不需要几何与采样。
   // 迁移期的过渡形态，见 object-types.js 的 points 类型注释。
   if (obj.type === 'points') {
-    const key = obj.id + '@' + paramFingerprint(obj);
+    const key = obj.id + '@' + paramFingerprint(obj, opts);
     const hitP = cache.get(obj.id);
     if (hitP && hitP.key === key) return hitP.value;
     const ids = Array.isArray(obj.params.ids) ? obj.params.ids : [];
@@ -76,14 +80,14 @@ export function evalObject(obj, opts = {}) {
 
   if (desc.outputs !== 'geometry') return null;
 
-  const key = obj.id + '@' + paramFingerprint(obj);
+  const key = obj.id + '@' + paramFingerprint(obj, opts);
   const hit = cache.get(obj.id);
   if (hit && hit.key === key) return hit.value;
 
   // —— 发射器优先：物体配了发射器就是「游戏里会铺出来的那一堆点」，预览必须跟着它 ——
   // （§19.2：跑导出的同一段程序拿产物当预览，不在 JS 里再实现一遍排布与行为）
   if (obj.emitter) {
-    const em = evalEmitterPreview(obj, { timeMs: opts.timeMs == null ? 0 : opts.timeMs, maxParticles: opts.limit });
+    const em = evalEmitterPreview(obj, { timeMs: opts.timeMs, maxParticles: opts.limit });
     if (em && !em.error && em.count > 0) {
       const value = {
         geometry: null,

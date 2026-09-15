@@ -6,8 +6,9 @@ import { points, selectedPoints, previewPoints, objectPoints, pointsPick, makePa
 import { cameraPoseAt } from '../core/cameras.js';
 import { objectsInHierarchyOrder } from '../core/objects.js';
 import { evalObject } from '../core/object-eval.js';
-import { collectObjectPreview } from '../core/object-preview.js';
+import { collectObjectPreview, objectWorldPoints } from '../core/object-preview.js';
 import { getMode, getEditTargetId, isEditableMode, selectionVersionOf, selectedPointList } from '../core/modes.js';
+import { quantizePreviewTime } from '../core/emitter-preview.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from '../interaction/gizmo.js';
 import { drawTimeline, updatePropPanel, refreshFxTerminal } from '../ui/panels.js';
@@ -598,9 +599,12 @@ export function objectPreviewSignature() {
   const rows = [];
   // 模式也是预览的一部分：同一批物体在编辑模式下要按「目标亮、其余暗、选中的点高亮」
   // 重新着色，所以模式/编辑目标/点选择版本都要进签名（否则按 Tab 视口没有反应）。
-  rows.push('m:' + getMode(), 'et:' + (getEditTargetId() || '-'), 'sv:' + selectionVersionOf());
+  // 预览时刻（量化到 50ms）也要进：发射器预览跟着播放头走（§19.2），
+  // 不进签名就会出现「拖了时间轴但视口不动」——而且量化过的键不会把缓存冲垮。
+  rows.push('m:' + getMode(), 'et:' + (getEditTargetId() || '-'), 'sv:' + selectionVersionOf(),
+    't:' + quantizePreviewTime(state.time));
   for (const o of objectsInHierarchyOrder()) {
-    const ev = evalObject(o);
+    const ev = evalObject(o, { timeMs: state.time });
     rows.push(o.id, o.visible === false ? '0' : '1',
       o.parent || '-',
       o.transform ? o.transform.pos.join(',') + '|' + o.transform.rot.join(',') + '|' + o.transform.scl.join(',') : '-',
@@ -621,7 +625,7 @@ export function rebuildObjectPreview(force = false) {
   const sig = objectPreviewSignature();
   if (!force && sig === _lastObjPreviewSig) return false;
   _lastObjPreviewSig = sig;
-  const pv = collectObjectPreview({ edit: editPreviewOpts() });
+  const pv = collectObjectPreview({ edit: editPreviewOpts(), timeMs: state.time });
   setPointsGeometry(objectPoints, pv.positions, pv.colors, pv.sizes);
   setPointUVAttributes(objectPoints.geometry, {
     uv: new Float32Array(pv.count * 4), uvScale: new Float32Array(pv.count * 4),

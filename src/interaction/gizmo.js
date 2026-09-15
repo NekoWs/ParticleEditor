@@ -137,7 +137,7 @@ export function updateGizmo() {
         // 落在物体原点上会让箭头离正在改的点很远，拖起来没有手感。
         const obj = modeTarget();
         if (obj) {
-          const cloud = objectWorldPoints(obj);
+          const cloud = objectWorldPoints(obj, { timeMs: state.time });
           let n = 0, sx = 0, sy = 0, sz = 0;
           for (const i of selectedPointList()) {
             if (i < 0 || i >= cloud.count) continue;
