@@ -17,7 +17,9 @@ import { paletteNum } from '../core/palette.js';
 import { ownerCurrentCentroid } from '../ui/tree.js';
 import { cameraPoseAt, camOrientationQuaternion } from '../core/cameras.js';
 import { getObject } from '../core/objects.js';
-import { isEditableMode, modeTarget, selectedPointList, selectedPointCount } from '../core/modes.js';
+import { isEditableMode, modeTarget, selectedPointList, selectedPointCount, getElementMode, selectedVertList, selectedEdgeList, selectedFaceList } from '../core/modes.js';
+import { editableMeshOfObject } from '../core/edit-mesh-ops.js';
+import { meshEditWorldPositions } from '../scene/mesh-edit-overlay.js';
 import { objectWorldPoints } from '../core/object-preview.js';
 export function snapValue(v) {
   return Math.round(v / SNAP_STEP) * SNAP_STEP;
@@ -114,6 +116,36 @@ export function spinGizmoQuaternion() {
   return spinQuaternion(spin, t.space);
 }
 
+/**
+ * 编辑模式下选中**网格元素**（顶点/边/面）的世界重心。
+ *
+ * gizmo 摆在这里（Blender 的中位点/选中中心）：用户报的「移动工具选中点或面后不会移动到中心」
+ * 就是这个——早先只有「点云控制点」那条分支，网格元素选中时走了「物体原点」那条，
+ * 于是箭头离正在改的顶点很远，拖起来没有手感。
+ * 没选中元素时返回 null，调用方退回原来的分支（物体原点）。
+ */
+export function meshEditSelectionPivot() {
+  if (!isEditableMode()) return null;
+  const mode = getElementMode();
+  const faces = mode === 'face' ? selectedFaceList() : [];
+  const edges = mode === 'edge' ? selectedEdgeList() : [];
+  const verts = mode === 'vertex' ? selectedVertList() : [];
+  if (!faces.length && !edges.length && !verts.length) return null;
+  const obj = modeTarget();
+  if (!obj) return null;
+  const m = editableMeshOfObject(obj);
+  const w = meshEditWorldPositions(obj);
+  if (!m || !w) return null;
+  const idx = new Set();
+  if (faces.length) for (const fi of faces) { const f = m.faces[fi]; if (f) for (const v of f) idx.add(v); }
+  else if (edges.length) for (const k of edges) { const [a, b] = String(k).split(':').map(Number); idx.add(a); idx.add(b); }
+  else for (const v of verts) idx.add(v);
+  if (!idx.size) return null;
+  let x = 0, y = 0, z = 0, n = 0;
+  for (const i of idx) { x += w[i * 3]; y += w[i * 3 + 1]; z += w[i * 3 + 2]; n++; }
+  return [x / n, y / n, z / n];
+}
+
 export function updateGizmo() {
   // 拼图模式 / 非移动、旋转工具：隐藏控制器
   if (document.body.classList.contains('puzzle-mode') || !TRANSFORM_TOOLS.includes(state.tool)) {
@@ -143,6 +175,9 @@ export function updateGizmo() {
         // 派生粒子选中：gizmo 显示在所属函数对象中心
         const fxId = derivedFxIdFromSelection();
         if (fxId) c = fxCurrentPos(fxId, state.time);
+      } else if (isEditableMode() && meshEditSelectionPivot()) {
+        // 编辑模式：网格元素选中 → gizmo 落在选中元素的重心（见 meshEditSelectionPivot 的注释）
+        c = meshEditSelectionPivot();
       } else if (isEditableMode() && selectedPointCount() > 0) {
         // 编辑模式：gizmo 落在**选中控制点的重心**上（Blender 的中位点）。
         // 落在物体原点上会让箭头离正在改的点很远，拖起来没有手感。
@@ -210,6 +245,10 @@ function setRingTubeWidths(ringTube, viewTube) {
 // 拖拽某个环时：隐藏其他圆环与视图环，选中环整环显示
 export function updateGizmoFrame() {
   if (!gizmoGroup.visible) return;
+  // 编辑模式下 gizmo 跟着**选中元素**走：点选元素只改选择域、不一定触发 updateGizmo，
+  // 所以每帧对一次重心（没选中时只是几次数组长度判断，开销可忽略）。
+  const ep = meshEditSelectionPivot();
+  if (ep) gizmoGroup.position.set(ep[0], ep[1], ep[2]);
   const c = gizmoGroup.position;
   // 恒定屏幕大小：用「沿视线方向的深度」补偿，抵消透视下 gizmo 偏离
   // 屏幕中心时的误差，使缩放/移动视角时 gizmo 屏幕尺寸真正不变。
