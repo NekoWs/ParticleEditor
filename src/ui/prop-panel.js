@@ -66,6 +66,19 @@ function el(tag, cls) {
   if (cls) node.className = cls;
   return node;
 }
+
+/**
+ * 行右侧的**图标槽**（Blender 的行内图标也在值列右边）。
+ *
+ * 行的排布是 `[标签右对齐] [控件] [图标…]` 三列，所以图标必须**最后** append 到行上、
+ * 而不是塞进标签格里。早先关键帧菱形、上下移、删除按钮都在最左边，
+ * 读起来像「标签的一部分」，而且标签宽度一变它们就跟着漂。
+ */
+function rowIcons(row) {
+  const box = el('div', 'prow-icons');
+  row.appendChild(box);
+  return box;
+}
 function fmt(v) {
   return (typeof v === 'number' && isFinite(v)) ? String(Math.round(v * 100) / 100) : '';
 }
@@ -207,16 +220,12 @@ function spaceBtn(kind, key, which) {
   return b;
 }
 
-// 数值属性行（含菱形 + XYZ/标量输入 + 可选 W/L 按钮）
+// 数值属性行（标签右对齐 + XYZ/标量输入 + 右侧图标：菱形 / W-L）
 function numericRow(body, { kind, key, keys, prop, title, comps, withSpace, diamondTitle }) {
   const row = el('div', 'prow');
-  const head = el('div', 'prow-head');
-  head.appendChild(diamondBtn(keys || [key], prop, diamondTitle));
   const lab = el('span', 'prow-label');
   lab.textContent = title;
-  head.appendChild(lab);
-  if (withSpace) head.appendChild(spaceBtn(kind, key, withSpace));
-  row.appendChild(head);
+  row.appendChild(lab);
   const vec = el('div', 'vec3');
   const mk = (comp) => {
     const seg = el('div', 'vec3-seg');
@@ -239,6 +248,9 @@ function numericRow(body, { kind, key, keys, prop, title, comps, withSpace, diam
     comps.forEach(mk);
   }
   row.appendChild(vec);
+  const icons = rowIcons(row);
+  icons.appendChild(diamondBtn(keys || [key], prop, diamondTitle));
+  if (withSpace) icons.appendChild(spaceBtn(kind, key, withSpace));
   body.appendChild(row);
   return row;
 }
@@ -246,12 +258,9 @@ function numericRow(body, { kind, key, keys, prop, title, comps, withSpace, diam
 // 颜色行（十六进制 + 取色器；rgba 四分量）
 function colorRow(body, kind, key, title, keys, diamondTitle, onColor) {
   const row = el('div', 'prow');
-  const head = el('div', 'prow-head');
-  head.appendChild(diamondBtn(keys || [key], 'col', diamondTitle));
   const lab = el('span', 'prow-label');
   lab.textContent = title;
-  head.appendChild(lab);
-  row.appendChild(head);
+  row.appendChild(lab);
   const cw = el('div', 'prow-color');
   const inp = el('input', 'pp-color');
   inp.type = 'text';
@@ -289,6 +298,7 @@ function colorRow(body, kind, key, title, keys, diamondTitle, onColor) {
   cw.appendChild(inp);
   cw.appendChild(sw);
   row.appendChild(cw);
+  rowIcons(row).appendChild(diamondBtn(keys || [key], 'col', diamondTitle));
   body.appendChild(row);
   return { inp, sw, updSwatch };
 }
@@ -318,6 +328,70 @@ const PP_SEC_KEY = 'pdraw-pp-sections';
 // 于是函数对象面板默认只剩一个折起来的标题（截图里一眼看出来）。
 const PP_SEC_DEFAULT_OPEN = new Set(['shape', 'sampling', 'transform', 'emitter']);
 let ppSecState = null;
+
+// —— 面板的分类标签条（Blender 属性编辑器左侧那排图标；本编辑器放到面板**右缘**）——
+//
+// 为什么要有它：一个物体的可调项有形状/采样/变换/外观/修改器/发射器/资产库七类、几十个控件，
+// 折成一行行标题也还是「一面墙」。Blender 的答案是**一次只看一类**：标签条切换，
+// 只渲染当前那一类的分区。标签条放在右缘是用户明确要求的（Blender 在左侧）。
+export const PP_TABS = [
+  {
+    id: 'object',
+    labelKey: 'pp.tab.object',
+    icon: '<path d="M9 3.2l5 2.9v5.8L9 14.8 4 11.9V6.1z"/><path d="M9 3.2v11.6M4 6.1l5 2.9 5-2.9"/>',
+  },
+  {
+    id: 'modifiers',
+    labelKey: 'pp.tab.modifiers',
+    icon: '<path d="M11.2 3.4a3.2 3.2 0 0 0-4 4L3.6 11a1.4 1.4 0 0 0 0 2l1.4 1.4a1.4 1.4 0 0 0 2 0l3.6-3.6a3.2 3.2 0 0 0 4-4l-1.8 1.8-2-2z"/>',
+  },
+  {
+    id: 'emitter',
+    labelKey: 'pp.tab.emitter',
+    icon: '<path d="M9 2.6l1.5 4.1 4.1 1.5-4.1 1.5L9 13.8 7.5 9.7 3.4 8.2l4.1-1.5z"/><path d="M14.2 12.2l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z"/>',
+  },
+  {
+    id: 'library',
+    labelKey: 'pp.tab.library',
+    icon: '<path d="M2.8 5.6h12.4v2.2H2.8zM3.6 7.8h10.8v6.6H3.6z"/><path d="M7.2 10.4h3.6"/>',
+  },
+];
+const PP_TAB_KEY = 'pdraw-pp-tab';
+let ppTabState = null;
+
+function ppTabMap() {
+  if (ppTabState) return ppTabState;
+  try { ppTabState = { id: localStorage.getItem(PP_TAB_KEY) || 'object' }; }
+  catch (e) { ppTabState = { id: 'object' }; }
+  return ppTabState;
+}
+/** 当前分类标签 */
+export function ppActiveTab() {
+  const id = ppTabMap().id;
+  return PP_TABS.some(t2 => t2.id === id) ? id : 'object';
+}
+export function setPpActiveTab(id) {
+  if (!PP_TABS.some(t2 => t2.id === id)) return;
+  ppTabMap().id = id;
+  try { localStorage.setItem(PP_TAB_KEY, id); } catch (e) { /* 存不了就只活在本会话 */ }
+}
+/** 纯测试用：丢掉缓存的标签状态 */
+export function _resetPpTabs() { ppTabState = null; }
+
+/** 分区 → 它属于哪个标签。除三类专门的分区外，其余都归「物体」。 */
+export function ppTabOfSection(secId) {
+  if (secId === 'modifiers') return 'modifiers';
+  if (secId === 'emitter') return 'emitter';
+  if (secId === 'asset-lib') return 'library';
+  return 'object';
+}
+
+// 本次渲染**实际生效**的标签：通常等于持久化的选择，但当持久化的那个在当前目标下没有
+// 内容时（例如从「发射器」标签切到一个没有发射器的物体、或从资产库标签切到有选中物体时）
+// 会回退到第一个可用标签。section() 必须按**生效**的这个判，不能按持久化的那个——
+// 否则会一块分区都不渲染、面板整片空白（第 62 轮踩过：走查里「在面板改宽度」那条因此
+// 连输入框都找不到，Ctrl+Z 于是撤掉的是「新建物体」而不是「改宽度」）。
+let ppEffectiveTab = 'object';
 
 function ppSecMap() {
   if (ppSecState) return ppSecState;
@@ -349,13 +423,19 @@ export function _resetPpSections() { ppSecState = null; }
 
 /**
  * 建一个分区，返回**内容体**（调用方把行 append 到它上面，而不是 panel 上）。
+ *
+ * 不在当前分类标签里的分区**返回一个游离的 body**（照常 append 行，但不接进面板）：
+ * 这样调用方不需要到处判空，也不会出现「少 append 一行就抛异常」。
+ *
  * @param {HTMLElement} panel
- * @param {string} id      折叠状态的键（同一物体类型下要唯一）
+ * @param {string} id      折叠状态与分类归属的键（同一物体类型下要唯一）
  * @param {string} titleKey i18n 键
  * @param {{extra?:HTMLElement, cls?:string, open?:boolean}} [opts] `open` 覆盖默认展开状态
  *        （用于「有内容才展开」的分区，例如物体真配了发射器时的发射器分区）
  */
 function section(panel, id, titleKey, opts = {}) {
+  const bodyEl = el('div', 'pp-sec-body');
+  if (ppTabOfSection(id) !== ppEffectiveTab) return bodyEl;   // 不在当前标签：不接进 DOM
   const sec = el('div', 'pp-sec' + (opts.cls ? ' ' + opts.cls : ''));
   sec.dataset.secId = id;
   const head = el('button', 'pp-sec-head');
@@ -365,7 +445,6 @@ function section(panel, id, titleKey, opts = {}) {
   title.textContent = t(titleKey);
   head.append(caret, title);
   if (opts.extra) head.appendChild(opts.extra);
-  const bodyEl = el('div', 'pp-sec-body');
   sec.append(head, bodyEl);
   panel.appendChild(sec);
   const apply = (open) => {
@@ -1029,12 +1108,10 @@ function meshAssetRows(body, obj) {
   // 资产清单（工程级）：列出每个资产的规模与引用数，可删
   if (assets.length) {
     for (const a of assets) {
-      const r = el('div', 'prow');
-      const h = el('div', 'prow-head');
+      const r = el('div', 'prow pp-row-head');
       const l = el('span', 'prow-label');
       l.textContent = a.name + ' · ' + assetSummary(a);
-      h.appendChild(l);
-      r.appendChild(h);
+      r.appendChild(l);
       const del = el('button', 'pp-mini');
       del.type = 'button';
       del.textContent = '✕';
@@ -1048,7 +1125,7 @@ function meshAssetRows(body, obj) {
         refreshAfterObjectEdit();
         refreshPropPanel();
       });
-      r.appendChild(del);
+      rowIcons(r).appendChild(del);
       body.appendChild(r);
     }
   }
@@ -1147,14 +1224,12 @@ function buildInstanceSection(body, obj) {
   body.appendChild(nameRow);
 
   const defBody = section(body, 'instance', 'obj.sec.instance', { open: true });
-  const row = el('div', 'prow');
-  const head = el('div', 'prow-head');
+  const row = el('div', 'prow pp-row-head');
   const lab = el('span', 'prow-label');
   lab.textContent = def
     ? tf('obj.instanceOf', def.name || objectDisplayName(def, (k, n) => tf(k, n)))
     : t('obj.instanceMissing');
-  head.appendChild(lab);
-  row.appendChild(head);
+  row.appendChild(lab);
   const unlink = el('button', 'pp-mini');
   unlink.type = 'button';
   unlink.textContent = '⛓';
@@ -1164,7 +1239,7 @@ function buildInstanceSection(body, obj) {
     if (!r.ok) void modalAlert(t('obj.unlinkInstance'), r.reason || '');
     refreshPropPanel();
   });
-  row.appendChild(unlink);
+  rowIcons(row).appendChild(unlink);
   defBody.appendChild(row);
 
   // 只读摘要：点数与采样方式（用户至少要知道「它现在是什么规模」）
@@ -1350,12 +1425,10 @@ function buildObjectSection(body, objRaw) {
   // 不显示的话，用户会疑惑「形状怎么和我设的参数不一样」——钉子表是隐形的数据。
   const pinned = coercePins(obj.pins).idx.length;
   if (pinned > 0) {
-    const pinRow = el('div', 'prow');
-    const pinHead = el('div', 'prow-head');
+    const pinRow = el('div', 'prow pp-row-head');
     const pinLab = el('span', 'prow-label');
     pinLab.textContent = tf('obj.pinsCount', pinned);
-    pinHead.appendChild(pinLab);
-    pinRow.appendChild(pinHead);
+    pinRow.appendChild(pinLab);
     const clearBtn = el('button', 'pp-mini');
     clearBtn.type = 'button';
     clearBtn.textContent = '✕';
@@ -1365,7 +1438,7 @@ function buildObjectSection(body, objRaw) {
       refreshAfterObjectEdit();
       refreshPropPanel();
     });
-    pinRow.appendChild(clearBtn);
+    rowIcons(pinRow).appendChild(clearBtn);
     body.appendChild(pinRow);  }
 }
 
@@ -1422,10 +1495,9 @@ function emitterModeRow(body, obj) {
 function behaviorRow(body, obj, bhv, index, total) {
   const def = BEHAVIORS[bhv.type];
   const row = el('div', 'prow pp-bhv');
-  const head = el('div', 'prow-head');
   const lab = el('span', 'prow-label');
   lab.textContent = t(def.label);
-  head.appendChild(lab);
+  row.appendChild(lab);
 
   // 上移 / 下移 / 删除：行为有顺序（后面的读到前面改过的位置），所以要能排序
   const mkBtn = (txt, titleKey, fn, disabled) => {
@@ -1449,10 +1521,10 @@ function behaviorRow(body, obj, bhv, index, total) {
     const next = obj.behaviors.filter((_, i) => i !== index);
     applyCommand(cmdSetObjectField(obj.id, { behaviors: next }, { name: 'behavior.remove', coalesce: false }));
   };
-  head.appendChild(mkBtn('↑', 'obj.bhvUp', () => move(-1), index === 0));
-  head.appendChild(mkBtn('↓', 'obj.bhvDown', () => move(1), index >= total - 1));
-  head.appendChild(mkBtn('✕', 'obj.bhvRemove', remove, false));
-  row.appendChild(head);
+  const icons = rowIcons(row);
+  icons.appendChild(mkBtn('↑', 'obj.bhvUp', () => move(-1), index === 0));
+  icons.appendChild(mkBtn('↓', 'obj.bhvDown', () => move(1), index >= total - 1));
+  icons.appendChild(mkBtn('✕', 'obj.bhvRemove', remove, false));
   body.appendChild(row);
 
   // 该行为的参数（数值与枚举）
@@ -1568,7 +1640,7 @@ function buildEmitterSection(body, obj) {
   bhvTitle.textContent = t('obj.sec.behaviors');
   secBody.appendChild(bhvTitle);
 
-  const addRow = el('div', 'prow');
+  const addRow = el('div', 'prow pp-row-head');
   const addHead = el('div', 'prow-head');
   const addLab = el('span', 'prow-label');
   addLab.textContent = t('obj.bhvAdd');
@@ -1642,7 +1714,7 @@ function buildModifierSection(body, obj) {
   }
 
   // 新增修改器
-  const addRow = el('div', 'prow');
+  const addRow = el('div', 'prow pp-row-head');
   const addHead = el('div', 'prow-head');
   const addLab = el('span', 'prow-label');
   addLab.textContent = t('obj.modAdd');
@@ -1677,7 +1749,7 @@ function buildModifierSection(body, obj) {
   // 需要这个出口是因为图一旦建起来就是几何的权威来源，而用户可能只是想回到简单模式
   // （删掉最后一个修改器并不等价于「没有图」——源与采样的参数还锁在节点里）。
   if (obj.graph && Array.isArray(obj.graph.nodes) && obj.graph.nodes.length) {
-    const resetRow = el('div', 'prow');
+    const resetRow = el('div', 'prow pp-row-head');
     const resetHead = el('div', 'prow-head');
     const resetLab = el('span', 'prow-label');
     resetLab.textContent = t('obj.modReset');
@@ -1730,10 +1802,9 @@ function nodeLabelText(def) {
 function modifierRow(body, obj, chain, node, index, total, writeGraph) {
   const def = getGraphNode(node.type);
   const row = el('div', 'prow pp-bhv');
-  const head = el('div', 'prow-head');
   const lab = el('span', 'prow-label');
   lab.textContent = nodeLabelText(def || { id: node.type, label: node.type });
-  head.appendChild(lab);
+  row.appendChild(lab);
 
   const mkBtn = (txt, titleKey, fn, disabled) => {
     const b = el('button', 'pp-mini');
@@ -1751,10 +1822,10 @@ function modifierRow(body, obj, chain, node, index, total, writeGraph) {
     });
     return b;
   };
-  head.appendChild(mkBtn('↑', 'obj.bhvUp', () => moveModifier(chain, node.id, -1), index === 0));
-  head.appendChild(mkBtn('↓', 'obj.bhvDown', () => moveModifier(chain, node.id, 1), index >= total - 1));
-  head.appendChild(mkBtn('✕', 'obj.bhvRemove', () => removeModifier(chain, node.id), false));
-  row.appendChild(head);
+  const icons = rowIcons(row);
+  icons.appendChild(mkBtn('↑', 'obj.bhvUp', () => moveModifier(chain, node.id, -1), index === 0));
+  icons.appendChild(mkBtn('↓', 'obj.bhvDown', () => moveModifier(chain, node.id, 1), index >= total - 1));
+  icons.appendChild(mkBtn('✕', 'obj.bhvRemove', () => removeModifier(chain, node.id), false));
   body.appendChild(row);
 
   // 参数：改完要把参数写回**图里那个节点**（不是物体参数）
@@ -1924,7 +1995,7 @@ function buildAssetLibrarySection(panel) {
   // 签名状态（§9.3 B2）：库是人分享的，「谁做的、有没有被改过」要一眼看见。
   // 校验是异步的（WebCrypto），所以先把行搭出来、验完再填字。
   {
-    const sigRow = el('div', 'prow pp-lib-sig');
+    const sigRow = el('div', 'prow pp-lib-sig pp-row-head');
     const sigHead = el('div', 'prow-head');
     const sigLab = el('span', 'prow-label');
     sigLab.textContent = t('lib.sigNone');
@@ -1977,7 +2048,7 @@ function buildAssetLibrarySection(panel) {
     if (!cur || compareVersions(it.version, cur) > 0) newest.set(it.id, it.version);
   }
   for (const it of items) {
-    const row = el('div', 'prow pp-lib-item');
+    const row = el('div', 'prow pp-lib-item pp-row-head');
     const h = el('div', 'prow-head');
     const lab = el('span', 'prow-label');
     const st = itemStats(it);
@@ -2017,6 +2088,45 @@ function buildAssetLibrarySection(panel) {
 }
 
 // —— 面板装配 ——
+
+/**
+ * 当前目标下**可能有内容**的分类标签。用来决定标签条上哪些可点，
+ * 以及「当前标签在这一类目标下没有内容」时该退到哪个标签。
+ * 预测而非事后统计，是为了避免「先渲染一遍、发现是空的再渲染一遍」。
+ */
+function ppTabsForTarget(o) {
+  if (!o) return ['library'];                       // 没选中物体时只有工程级资产库
+  if (o.kind === 'object' && !o.obj.instanceOf) return ['object', 'modifiers', 'emitter'];
+  return ['object'];                                // 粒子/组/文字/函数对象/摄像机/实例
+}
+
+/** 右缘的分类标签条（Blender 的图标标签页，位置按用户要求放到右侧） */
+function buildTabStrip(panel, available, active) {
+  const strip = el('div', 'pp-tabs');
+  strip.setAttribute('role', 'tablist');
+  for (const def of PP_TABS) {
+    const btn = el('button', 'pp-tab');
+    btn.type = 'button';
+    btn.dataset.tab = def.id;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', def.id === active ? 'true' : 'false');
+    btn.classList.toggle('active', def.id === active);
+    const has = available.includes(def.id);
+    btn.disabled = !has;
+    btn.title = t(def.labelKey);
+    btn.innerHTML = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" '
+      + 'stroke-linecap="round" stroke-linejoin="round">' + def.icon + '</svg>';
+    btn.addEventListener('click', () => {
+      if (def.id === ppActiveTab()) return;
+      setPpActiveTab(def.id);
+      refreshPropPanel();
+    });
+    strip.appendChild(btn);
+  }
+  panel.appendChild(strip);
+  return strip;
+}
+
 function rebuildPropPanel(panel) {
   // 节点注册表必须在这里确保就绪：面板要用它取节点标签、枚举「新增修改器」的候选项、
   // 以及按物体参数拼虚拟链。早先它只是 `evalGraph` 的副作用（图求值过一次才有），
@@ -2024,6 +2134,12 @@ function rebuildPropPanel(panel) {
   registerBuiltinGraphNodes();
   const o = propPanelTarget();
   panel.innerHTML = '';
+  const available = ppTabsForTarget(o);
+  // 当前标签在这一类目标下没有内容（例如从「发射器」标签切到粒子目标）→ 退到第一个可用标签。
+  // 只改「这次渲染用哪个」，不动持久化的选择：换回物体时用户原来的标签还在。
+  let active = ppActiveTab();
+  if (!available.includes(active)) active = available[0];
+  ppEffectiveTab = active;
   if (!o) {
     const hint = el('p', 'hint');
     hint.textContent = t('propPanel.noSelection');
@@ -2033,6 +2149,7 @@ function rebuildPropPanel(panel) {
     buildAssetLibrarySection(panel);
     panel.dataset.kind = 'none';
     panel.dataset.key = '';
+    buildTabStrip(panel, available, active);
     return;
   }
   panel.dataset.kind = o.kind;
@@ -2048,6 +2165,7 @@ function rebuildPropPanel(panel) {
   } else if (o.kind === 'group') buildOwnerSection(panel, 'group', o.key, true);
   else if (o.kind === 'fx') buildFxSection(panel);
   else if (o.kind === 'camera') buildCameraSection(panel);
+  buildTabStrip(panel, available, active);
 }
 
 // 面板重建签名（文字样式字段不入签名：输入过程中不重建，避免打断输入/丢焦点；

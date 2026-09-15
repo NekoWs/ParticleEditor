@@ -335,6 +335,8 @@ export var LANGS = {
     'obj.meshAsset.failed': '导入失败',
     'obj.sec.shape': '形状', 'obj.sec.sampling': '采样', 'obj.sec.transform': '变换',
     'obj.sec.look': '外观',
+    // 面板右缘的分类标签（Blender 的属性标签页，位置放到右侧）
+    'pp.tab.object': '物体', 'pp.tab.modifiers': '修改器', 'pp.tab.emitter': '发射器', 'pp.tab.library': '资产库',
     // —— 资产库（§9）——
     'menu.libExport': '导出资产库…', 'menu.libImport': '导入资产库…',
     'lib.title': '资产库', 'lib.summary': '共 {0} 条',
@@ -1098,6 +1100,8 @@ export var LANGS = {
     'obj.meshAsset.removeHint': 'Delete this mesh from the project (objects referencing it are left empty, the shape is not silently swapped)',
     'obj.meshAsset.failed': 'Import failed',
     'obj.sec.shape': 'Shape', 'obj.sec.sampling': 'Sampling', 'obj.sec.transform': 'Transform',
+    // 面板右缘的分类标签（Blender 的属性标签页，位置放到右侧）
+    'pp.tab.object': 'Object', 'pp.tab.modifiers': 'Modifiers', 'pp.tab.emitter': 'Emitter', 'pp.tab.library': 'Library',
     'obj.param.primitive': 'Primitive',
     'obj.primitive.box': 'Cuboid', 'obj.primitive.plane': 'Plane', 'obj.primitive.uvSphere': 'UV Sphere',
     'obj.primitive.icoSphere': 'Ico Sphere', 'obj.primitive.cylinder': 'Cylinder', 'obj.primitive.cone': 'Cone',

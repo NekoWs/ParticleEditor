@@ -16,8 +16,88 @@
 /* —— 文字样式区（属性面板）——
    文本 / 字体 / 字号 / 粗细 / 斜体 / 颜色 / 描边 / 对齐 / 行距 / 字间距。
    行外壳用 layout.css 的 .row / #prop-panel .row，这里补齐 section 与专用控件。 */
-#prop-panel { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-1) 0; }
+#prop-panel {
+  display: flex; flex-direction: column; gap: var(--sp-1);
+  padding: var(--sp-1) 0;
+  /* 右缘给分类标签条（.pp-tabs）留出宽度；标签条绝对定位，内容不会滑到它下面 */
+  position: relative;
+  padding-right: calc(28px + var(--sp-1));
+}
 #prop-panel .hint { padding: var(--sp-4); color: var(--muted); font-size: var(--fs-md); }
+
+/* —— 面板右缘的分类标签条（Blender 的属性标签页，位置按用户要求放到右侧）——
+   一次只看一类：切换标签只渲染那一类的分区（§13.1.8）。 */
+.pp-tabs {
+  position: absolute;
+  top: 0; right: 0; bottom: 0;
+  width: 28px;
+  display: flex; flex-direction: column; align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-2) 0;
+  border-left: 1px solid var(--border-soft);
+}
+.pp-tab {
+  width: 22px; height: 22px;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  cursor: pointer;
+}
+.pp-tab svg { width: 16px; height: 16px; display: block; }
+.pp-tab:hover:not(:disabled) { background: var(--panel-3); color: var(--text); }
+.pp-tab.active { background: var(--accent-selected); color: var(--text); }
+.pp-tab:disabled { opacity: 0.28; cursor: default; }
+.pp-tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* —— Blender 式的行排布：`[标签右对齐] [控件] [图标…]` ——
+   为什么要三列而不是「标签左、控件右」：Blender 的标签是**右对齐**的，于是同一列里
+   「位置 X」和「Y」的数值框起点对齐；图标（关键帧菱形 / 上下移 / 删除）统一在最右边，
+   不再混在标签里（早先菱形就在最左，看起来像标签的一部分）。 */
+#prop-panel .prow {
+  display: grid;
+  /* 第一列留一个下限：颜色行的十六进制框默认有 20 个字符宽，不限住的话它会
+     把标签列挤到 0（截图上「颜色」只剩一个「颜」字）。 */
+  grid-template-columns: minmax(56px, 1fr) minmax(0, auto) auto;
+  align-items: center;
+  gap: var(--sp-3);
+}
+#prop-panel .prow-alt-span { grid-column: 1 / -1; }   /* 需要整行宽的控件（如滑条组） */
+#prop-panel .prow .prow-head { justify-content: flex-end; }
+#prop-panel .prow-label { text-align: right; }
+/* 「列表项标题行」（行为 / 修改器 / 资产条目 / 实例链接）：标签靠左、图标靠右——
+   它们不是「标签 + 值」的属性行，而是 Blender 那种条目头。 */
+#prop-panel .prow.pp-bhv .prow-label,
+#prop-panel .prow.pp-row-head .prow-label { text-align: left; }
+.prow-icons { display: flex; align-items: center; gap: var(--sp-1); grid-column: 3; }
+.prow-icons:empty { display: none; }
+/* 行内动作按钮：仓库里原本只定义了 .mini，.pp-mini 一直没有任何样式
+   （面板里的 ✕ ↑ ↓ ⛓ 是浏览器默认外观）。这里补上。 */
+.pp-mini {
+  min-width: 18px; height: 18px; padding: 0 var(--sp-2);
+  background: var(--panel-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  line-height: 1;
+  cursor: pointer;
+}
+.pp-mini:hover:not(:disabled) { background: var(--panel-4); color: var(--text); }
+.pp-mini:disabled { opacity: 0.4; cursor: default; }
+.pp-mini:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* 颜色行：十六进制框固定字符宽（默认的 20 字符宽会把标签挤没） */
+#prop-panel .prow-color input.pp-color { width: 9ch; min-width: 0; }
+
+/* 普通行（.row，非动画属性）：标签固定一列并右对齐，控件贴右 */
+#prop-panel .row > span:first-child {
+  flex: 0 0 42%;
+  text-align: right;
+  padding-right: var(--sp-2);
+}
 
 .pp-section {
   display: flex; flex-direction: column; gap: var(--sp-2);
