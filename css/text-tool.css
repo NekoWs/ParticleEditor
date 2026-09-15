@@ -27,6 +27,77 @@
 .pp-section-head {
   margin-bottom: var(--sp-1); color: var(--muted); font-size: var(--fs-sm); font-weight: var(--fw-strong);
 }
+/* —— 折叠分区（§13.6）：一屏只留要看的那几类 ——
+   视觉层级照 Blender：分区标题条是**实心**的（比内容重）、分区之间有间隔、
+   分区内部行与行之间用细线。折叠只影响内容体的显示，标题条始终在。 */
+.pp-sec {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--sp-2);
+  background: var(--panel-2, var(--panel));
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+.pp-sec:first-of-type { margin-top: 0; }
+.pp-sec-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: calc(var(--row-h) - 2px);
+  padding: 0 var(--sp-2);
+  background: var(--panel-3);
+  border: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-strong);
+  text-align: left;
+  cursor: pointer;
+}
+.pp-sec-head:hover { background: var(--panel-4); }
+.pp-sec-head:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.pp-sec-head.static { cursor: default; }
+.pp-sec-head.static:hover { background: var(--panel-3); }
+/* 折叠箭头：用 CSS 三角，不额外引图标 */
+.pp-sec-caret {
+  flex: none;
+  width: 0; height: 0;
+  border-left: 4px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transform: rotate(90deg);
+  transition: transform var(--dur-2) var(--ease);
+  color: var(--muted);
+}
+.pp-sec.collapsed .pp-sec-caret { transform: rotate(0deg); }
+.pp-sec-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-sec-body { display: flex; flex-direction: column; padding: 0 var(--sp-2) var(--sp-1); }
+.pp-sec.collapsed .pp-sec-body { display: none; }
+/* 分区内的子块标题（如「行为」在「发射器」里）：比分区分区轻一档 */
+.pp-sub-head {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border-soft);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-strong);
+}
+/* 不折叠的分区（文字对象那种整块内容） */
+.pp-sec-plain .pp-sec-head { cursor: default; }
+
+/* 面板顶部 ID 块：物体名 + 类型 + 规模，任何时候都看得见 */
+.pp-id {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--sp-1) var(--sp-2) var(--sp-2);
+}
+.pp-id-name { color: var(--text); font-size: var(--fs-md); font-weight: var(--fw-strong); }
+.pp-id-type { color: var(--muted); font-size: var(--fs-sm); }
+.pp-stat { margin: 0; padding: 0; }
+
 .pp-textarea {
   width: 100%; min-height: 56px; /* 56px：多行文本的三行最小可视高度，无对应令牌 */
   padding: var(--sp-3) var(--sp-4);

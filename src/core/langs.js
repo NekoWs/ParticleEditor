@@ -322,6 +322,7 @@ export var LANGS = {
     'obj.type.text': '文字', 'obj.type.camera': '摄像机',
     'obj.sample.surface': '表面', 'obj.sample.voxel': '体积填充', 'obj.sample.vertex': '顶点',
     'obj.sec.shape': '形状', 'obj.sec.sampling': '采样', 'obj.sec.transform': '变换',
+    'obj.sec.look': '外观',
     'obj.param.primitive': '图元',
     'obj.primitive.box': '立方体', 'obj.primitive.plane': '平面', 'obj.primitive.uvSphere': '球体',
     'obj.primitive.icoSphere': '多面体球', 'obj.primitive.cylinder': '圆柱', 'obj.primitive.cone': '圆锥',
@@ -1047,6 +1048,7 @@ export var LANGS = {
     'obj.budgetMsg': 'These objects cannot be exported as generation programs; lower the sampling density or remove objects:',
     // —— Emitter & behaviors (Phase 1) ——
     'obj.sec.emitter': 'Emitter', 'obj.sec.behaviors': 'Behaviors',
+    'obj.sec.look': 'Appearance',
     'obj.param.useEmitter': 'Generate with emitter', 'obj.param.placement': 'Placement',
     'obj.place.grid': 'Grid', 'obj.place.line': 'Line', 'obj.place.ring': 'Ring',
     'obj.place.disc': 'Disc', 'obj.place.sphere': 'Sphere', 'obj.place.cube': 'Cube',

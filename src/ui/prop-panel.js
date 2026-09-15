@@ -16,6 +16,7 @@ import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '../core/edit.js';
 import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../core/text-objects.js';
 import { getObjectType, trackPrefixFor } from '../core/object-registry.js';
+import { typeLabelKey } from '../core/object-types.js';
 import { PRIMITIVE_PARAMS, PRIMITIVES } from '../core/geometry-primitives.js';
 import { SAMPLE_METHODS } from '../core/sampling.js';
 import { objectStats, invalidateObject } from '../core/object-eval.js';
@@ -297,6 +298,86 @@ function plainRow(body, labelText, ctrl) {
   return row;
 }
 
+// —— 分区（Blender 式折叠面板，§13.6）——
+//
+// 面板信息密度的关键不是「把字改小」，而是**分类 + 折叠**：
+// 一屏只留用户此刻要看的那几类，其余折成一行标题。
+// 所以每个分区 = 可点击的标题条 + 内容体，标题条上带折叠箭头。
+//
+// 折叠状态存 localStorage（按分区 id）：面板每帧可能重建，状态不能只活在 DOM 上。
+const PP_SEC_KEY = 'pdraw-pp-sections';
+// 默认展开的分区：最常用的那几类。其余默认折起——「一眼能看到全部」不等于「一眼能读到重点」。
+// 按**后缀**匹配，这样粒子/函数对象/摄像机面板的 `xxx-transform` 也是默认展开的
+// （那些面板里「变换」就是全部内容，折起来等于什么都不显示）。早先只按全名匹配，
+// 于是函数对象面板默认只剩一个折起来的标题（截图里一眼看出来）。
+const PP_SEC_DEFAULT_OPEN = new Set(['shape', 'sampling', 'transform', 'emitter']);
+let ppSecState = null;
+
+function ppSecMap() {
+  if (ppSecState) return ppSecState;
+  try { ppSecState = JSON.parse(localStorage.getItem(PP_SEC_KEY)) || {}; }
+  catch (e) { ppSecState = {}; } // 无 localStorage / 内容损坏时按默认
+  return ppSecState;
+}
+
+function ppDefaultOpen(id) {
+  if (PP_SEC_DEFAULT_OPEN.has(id)) return true;
+  for (const k of PP_SEC_DEFAULT_OPEN) if (id.endsWith('-' + k)) return true;
+  return false;
+}
+
+export function ppSectionOpen(id) {
+  const m = ppSecMap();
+  if (Object.prototype.hasOwnProperty.call(m, id)) return !!m[id];
+  return ppDefaultOpen(id);
+}
+
+export function setPpSectionOpen(id, open) {
+  const m = ppSecMap();
+  m[id] = !!open;
+  try { localStorage.setItem(PP_SEC_KEY, JSON.stringify(m)); } catch (e) { /* 存不了就只活在本会话 */ }
+}
+
+/** 纯测试用：丢掉缓存的分区状态 */
+export function _resetPpSections() { ppSecState = null; }
+
+/**
+ * 建一个分区，返回**内容体**（调用方把行 append 到它上面，而不是 panel 上）。
+ * @param {HTMLElement} panel
+ * @param {string} id      折叠状态的键（同一物体类型下要唯一）
+ * @param {string} titleKey i18n 键
+ * @param {{extra?:HTMLElement, cls?:string, open?:boolean}} [opts] `open` 覆盖默认展开状态
+ *        （用于「有内容才展开」的分区，例如物体真配了发射器时的发射器分区）
+ */
+function section(panel, id, titleKey, opts = {}) {
+  const sec = el('div', 'pp-sec' + (opts.cls ? ' ' + opts.cls : ''));
+  sec.dataset.secId = id;
+  const head = el('button', 'pp-sec-head');
+  head.type = 'button';
+  const caret = el('span', 'pp-sec-caret');
+  const title = el('span', 'pp-sec-title');
+  title.textContent = t(titleKey);
+  head.append(caret, title);
+  if (opts.extra) head.appendChild(opts.extra);
+  const bodyEl = el('div', 'pp-sec-body');
+  sec.append(head, bodyEl);
+  panel.appendChild(sec);
+  const apply = (open) => {
+    sec.classList.toggle('collapsed', !open);
+    head.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  const stored = ppSecMap();
+  const hasStored = Object.prototype.hasOwnProperty.call(stored, id);
+  apply(hasStored ? !!stored[id] : (opts.open === true || ppDefaultOpen(id)));
+  head.addEventListener('click', () => {
+    // 折叠状态取反后再存：这里读的是当前类名，避免「点两次才生效」这类时序问题
+    const open = sec.classList.contains('collapsed');
+    apply(open);
+    setPpSectionOpen(id, open);
+  });
+  return bodyEl;
+}
+
 // —— 各对象类型面板区 ——
 function buildTrackRows(body, kind, key, props, opts) {
   const keys = (opts && opts.keys) || [key];
@@ -354,8 +435,12 @@ function buildParticleSection(body, target) {
     hint.textContent = derivedHint;
     body.appendChild(hint);
   }
-  buildTrackRows(body, 'particle', target.key, ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl'],
+  // 变换（全部分量）与外观分开：波形/关键帧都在变换上，外观是常驻的开关类参数
+  const tfBody = section(body, 'particle-transform', 'obj.sec.transform');
+  buildTrackRows(tfBody, 'particle', target.key, ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl'],
     { keys: ids, diamondTitle: derivedHint });
+
+  const lookBody = section(body, 'particle-look', 'obj.sec.look');
   const glowChk = el('input', 'pp-chk');
   glowChk.type = 'checkbox';
   glowChk.id = 'pp-glow';
@@ -369,7 +454,7 @@ function buildParticleSection(body, target) {
     currentSelected().forEach(p => { p.glow = ev.target.checked; });
     rebuildPoints();
   });
-  body.appendChild(glowLab);
+  lookBody.appendChild(glowLab);
 
   const lightRow = el('label', 'row');
   const lightLab = el('span', '');
@@ -389,7 +474,7 @@ function buildParticleSection(body, target) {
   const lightVal = el('span', '');
   lightVal.id = 'pp-light-val';
   lightRow.appendChild(lightVal);
-  body.appendChild(lightRow);
+  lookBody.appendChild(lightRow);
 
   const { row: lifeRow, inp: lifeInp } = lifeRowEl();
   lifeInp.addEventListener('change', () => {
@@ -399,7 +484,7 @@ function buildParticleSection(body, target) {
     currentSelected().forEach(p => { if (!isDerivedParticle(p)) p.life = life; });
     import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
   });
-  body.appendChild(lifeRow);
+  lookBody.appendChild(lifeRow);
 
   const bbRow = el('label', 'row chk');
   const bbChk = el('input', 'pp-chk');
@@ -414,11 +499,13 @@ function buildParticleSection(body, target) {
   const bbTxt = el('span', '');
   bbTxt.textContent = t('propPanel.billboard');
   bbRow.appendChild(bbTxt);
-  body.appendChild(bbRow);
+  lookBody.appendChild(bbRow);
 }
 
 function buildOwnerSection(body, kind, key, withLife) {
-  buildTrackRows(body, kind, key, ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl']);
+  const tfBody = section(body, kind + '-transform', 'obj.sec.transform');
+  buildTrackRows(tfBody, kind, key, ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl']);
+  const lookBody = section(body, kind + '-look', 'obj.sec.look');
   if (withLife) {
     const { row: lifeRow, inp: lifeInp } = lifeRowEl();
     lifeInp.addEventListener('change', () => {
@@ -440,7 +527,7 @@ function buildOwnerSection(body, kind, key, withLife) {
       }
       import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
     });
-    body.appendChild(lifeRow);
+    lookBody.appendChild(lifeRow);
   }
   const bbRow = el('label', 'row chk');
   const bbChk = el('input', 'pp-chk');
@@ -467,7 +554,7 @@ function buildOwnerSection(body, kind, key, withLife) {
   const bbTxt = el('span', '');
   bbTxt.textContent = t('propPanel.billboard');
   bbRow.appendChild(bbTxt);
-  body.appendChild(bbRow);
+  lookBody.appendChild(bbRow);
 }
 
 // —— 文字样式区（改动即时重生成粒子） ——
@@ -478,10 +565,16 @@ function textStyleEnd() {
   import('./text-tool.js').then(({ endTextStyleEdit }) => endTextStyleEdit()).catch(() => {});
 }
 function buildTextSection(body, tx) {
-  const sec = el('div', 'pp-section');
-  const head = el('div', 'pp-section-head');
-  head.textContent = t('textObj.createTitle');
+  // 文字对象：内容本身就是一个大输入框，折起来等于什么都看不到——
+  // 所以这一块**不做折叠**，只借 .pp-sec 的边框/间距保持视觉一致。
+  const sec = el('div', 'pp-sec pp-sec-plain');
+  const head = el('div', 'pp-sec-head static');
+  const title = el('span', 'pp-sec-title');
+  title.textContent = t('textObj.createTitle');
+  head.appendChild(title);
   sec.appendChild(head);
+  body.appendChild(sec);
+  body = sec;
 
   const ta = el('textarea', 'pp-textarea');
   ta.id = 'pp-text-text';
@@ -661,11 +754,13 @@ function buildTextSection(body, tx) {
 }
 
 function buildFxSection(body) {
-  buildTrackRows(body, 'fx', propPanelTarget().key, ['pos', 'rot', 'spin', 'center', 'scl']);
+  const tfBody = section(body, 'fx-transform', 'obj.sec.transform');
+  buildTrackRows(tfBody, 'fx', propPanelTarget().key, ['pos', 'rot', 'spin', 'center', 'scl']);
 }
 
 function buildCameraSection(body) {
-  buildTrackRows(body, 'camera', propPanelTarget().key, ['pos', 'rot', 'target', 'fov']);
+  const tfBody = section(body, 'camera-transform', 'obj.sec.transform');
+  buildTrackRows(tfBody, 'camera', propPanelTarget().key, ['pos', 'rot', 'target', 'fov']);
 }
 
 // —— 物体面板（v18）——
@@ -754,12 +849,16 @@ function objectSelectRow(body, obj, key, labelKey, options, labelPrefix) {
 function buildObjectSection(body, obj) {
   const desc = getObjectType(obj.type);
 
-  // 名字
-  const sec = el('div', 'pp-section');
-  const head = el('div', 'pp-section-head');
-  head.textContent = objectDisplayName(obj, (k, n) => tf(k, n));
-  sec.appendChild(head);
-  body.appendChild(sec);
+  // 名字 = 面板顶部的「ID 块」（Blender 的 ID 数据块就在最上面），不是可折叠分区：
+  // 它是「我在改谁」的答案，任何时候都该看得见。
+  const idBlock = el('div', 'pp-id');
+  const idName = el('div', 'pp-id-name');
+  idName.textContent = objectDisplayName(obj, (k, n) => tf(k, n));
+  idBlock.appendChild(idName);
+  const typeTag = el('div', 'pp-id-type');
+  typeTag.textContent = t(typeLabelKey(obj.type));
+  idBlock.appendChild(typeTag);
+  body.appendChild(idBlock);
 
   const nameRow = el('div', 'prow');
   const nameHead = el('div', 'prow-head');
@@ -783,29 +882,21 @@ function buildObjectSection(body, obj) {
   // 形状参数（图元 + 该图元的参数）
   const canSample = Array.isArray(desc.samplers) && desc.samplers.length > 0;
   if (obj.type === 'mesh') {
-    const shapeSec = el('div', 'pp-section');
-    const shapeHead = el('div', 'pp-section-head');
-    shapeHead.textContent = t('obj.sec.shape');
-    shapeSec.appendChild(shapeHead);
-    body.appendChild(shapeSec);
-    objectSelectRow(body, obj, 'primitive', 'obj.param.primitive', PRIMITIVES, 'obj.primitive.');
+    const shapeBody = section(body, 'shape', 'obj.sec.shape');
+    objectSelectRow(shapeBody, obj, 'primitive', 'obj.param.primitive', PRIMITIVES, 'obj.primitive.');
     const defs = PRIMITIVE_PARAMS[obj.params.primitive] || {};
-    for (const [key, def] of Object.entries(defs)) objectParamControl(body, obj, key, def);
+    for (const [key, def] of Object.entries(defs)) objectParamControl(shapeBody, obj, key, def);
   }
 
   // 采样
   if (canSample) {
-    const sampSec = el('div', 'pp-section');
-    const sampHead = el('div', 'pp-section-head');
-    sampHead.textContent = t('obj.sec.sampling');
-    sampSec.appendChild(sampHead);
-    body.appendChild(sampSec);
+    const sampBody = section(body, 'sampling', 'obj.sec.sampling');
     if (desc.samplers.length > 1) {
-      objectSelectRow(body, obj, 'method', 'obj.param.method', desc.samplers, 'obj.sample.');
+      objectSelectRow(sampBody, obj, 'method', 'obj.param.method', desc.samplers, 'obj.sample.');
     }
-    objectParamControl(body, obj, 'density', { def: 8, min: 0.5, max: 64, step: 0.5 });
-    objectParamControl(body, obj, 'jitter', { def: 0.5, min: 0, max: 1, step: 0.05 });
-    objectParamControl(body, obj, 'seed', { def: 0, min: -2147483648, max: 2147483647, step: 1, int: true });
+    objectParamControl(sampBody, obj, 'density', { def: 8, min: 0.5, max: 64, step: 0.5 });
+    objectParamControl(sampBody, obj, 'jitter', { def: 0.5, min: 0, max: 1, step: 0.05 });
+    objectParamControl(sampBody, obj, 'seed', { def: 0, min: -2147483648, max: 2147483647, step: 1, int: true });
   }
 
   // 修改器栈（阶段 2）：单链图的 UI 视图。**与发射器互不影响**——
@@ -819,11 +910,7 @@ function buildObjectSection(body, obj) {
 
   // 变换（数值精确定位；与时间轴的关键帧求值共用同一份基础值）
   if (obj.transform) {
-    const tfSec = el('div', 'pp-section');
-    const tfHead = el('div', 'pp-section-head');
-    tfHead.textContent = t('obj.sec.transform');
-    tfSec.appendChild(tfHead);
-    body.appendChild(tfSec);
+    const tfBody = section(body, 'transform', 'obj.sec.transform');
     for (const [prop, comps] of [['pos', ['x', 'y', 'z']], ['rot', ['x', 'y', 'z']], ['scl', ['x', 'y', 'z']]]) {
       const row = el('div', 'prow');
       const rh = el('div', 'prow-head');
@@ -852,19 +939,20 @@ function buildObjectSection(body, obj) {
         vec.appendChild(seg);
       }
       row.appendChild(vec);
-      body.appendChild(row);
+      tfBody.appendChild(row);
     }
   }
 
-  // 粒子数反馈：面板上直接看得到代价，不用等导出
+  // 粒子数反馈：面板上直接看得到代价，不用等导出。
+  // 放在 ID 块下面（不是面板末尾）——它是「这个物体现在多重」的状态，属于抬头信息。
   const st = objectStats(obj);
-  const info = el('p', 'hint');
+  const info = el('p', 'hint pp-stat');
   if (st.kind === 'error') info.textContent = t('obj.genError') + st.error;
   else if (st.kind === 'ok') {
     info.textContent = st.truncated ? tf('obj.countTruncated', st.particles) : tf('obj.count', st.particles);
     if (!st.exact) info.textContent += ' · ' + t('obj.voxelApprox');
   }
-  if (info.textContent) body.appendChild(info);
+  if (info.textContent) idBlock.appendChild(info);
 }
 
 // —— 发射器 + 行为（Phase 1）——
@@ -1017,13 +1105,10 @@ function behaviorParamControl(body, obj, index, key, pdef) {
 }
 
 function buildEmitterSection(body, obj) {
-  const sec = el('div', 'pp-section');
-  const head = el('div', 'pp-section-head');
-  head.textContent = t('obj.sec.emitter');
-  sec.appendChild(head);
-  body.appendChild(sec);
+  // 物体真配了发射器时默认展开（否则只留一个折起来的标题，用户看不到自己刚开的功能）
+  const secBody = section(body, 'emitter', 'obj.sec.emitter', { open: !!obj.emitter });
 
-  emitterModeRow(body, obj);
+  emitterModeRow(secBody, obj);
   if (!obj.emitter) return;
 
   const em = obj.emitter;
@@ -1049,20 +1134,19 @@ function buildEmitterSection(body, obj) {
     refreshPropPanel();
   });
   placeRow.appendChild(sel);
-  body.appendChild(placeRow);
+  secBody.appendChild(placeRow);
 
   // 排布参数 + 发射参数（数值/布尔）
   const defs = { ...(PLACEMENT_PARAMS[em.placement] || {}), ...EMITTER_PARAMS };
   for (const [key, def] of Object.entries(defs)) {
-    emitterParamControl(body, obj, key, def);
+    emitterParamControl(secBody, obj, key, def);
   }
 
-  // 行为列表
-  const bhvSec = el('div', 'pp-section');
-  const bhvHead = el('div', 'pp-section-head');
-  bhvHead.textContent = t('obj.sec.behaviors');
-  bhvSec.appendChild(bhvHead);
-  body.appendChild(bhvSec);
+  // 行为列表：作为**发射器分区里的子块**，不再单开一个平级分区——
+  // 「行为」离开「发射器」没有意义（没有发射器就没有行为），平级会让分类变含糊。
+  const bhvTitle = el('div', 'pp-sub-head');
+  bhvTitle.textContent = t('obj.sec.behaviors');
+  secBody.appendChild(bhvTitle);
 
   const addRow = el('div', 'prow');
   const addHead = el('div', 'prow-head');
@@ -1089,12 +1173,12 @@ function buildEmitterSection(body, obj) {
   });
   addRow.appendChild(addSel);
   addRow.appendChild(addBtn);
-  body.appendChild(addRow);
+  secBody.appendChild(addRow);
 
   const list = obj.behaviors || [];
-  for (let i = 0; i < list.length; i++) behaviorRow(body, obj, list[i], i, list.length);
+  for (let i = 0; i < list.length; i++) behaviorRow(secBody, obj, list[i], i, list.length);
 
-  emitterHintRow(body, obj);
+  emitterHintRow(secBody, obj);
 }
 
 // —— 修改器栈（设计 §5.1：线性修改器栈是单链图的 UI） ——
@@ -1103,11 +1187,8 @@ function buildEmitterSection(body, obj) {
 // 然后把新图写回物体（走命令，可撤销）。换序必须真的改连线——
 // 只改数组的话，界面上显示的顺序与实际求值的顺序会不一致（两种效果不同，界面却看不出来）。
 function buildModifierSection(body, obj) {
-  const sec = el('div', 'pp-section');
-  const head = el('div', 'pp-section-head');
-  head.textContent = t('obj.sec.modifiers');
-  sec.appendChild(head);
-  body.appendChild(sec);
+  // 分区标题条 + 内容体；下面所有行都写进这个分区，不再平铺到面板上
+  body = section(body, 'modifiers', 'obj.sec.modifiers');
 
   // 没有图时先造一条空链（源 → 采样 → 输出），否则没有东西可编辑
   let graph = obj.graph;
