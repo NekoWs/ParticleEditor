@@ -76,18 +76,57 @@ export function surfaceSampleTables(geo, density) {
   const indices = geo.indices;
   const triCount = indices.length / 3;
   const cum = new Float64Array(triCount);
+  const areas = new Float64Array(triCount);
   let total = 0;
   for (let t = 0; t < triCount; t++) {
-    total += triArea(positions, indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]);
+    const a = triArea(positions, indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]);
+    areas[t] = a;
+    total += a;
     cum[t] = total;
   }
   const count = total > 0 ? Math.max(1, Math.round(total * density * density)) : 0;
+
+  // 每个三角形分几个点：按面积**确定性**分配（最大余数法，和恰好等于 count）。
+  // 确定性是规则点阵的前提——「第 i 个点落在哪个三角形、是它内部第几个」要能直接算出来；
+  // 旧做法（hash 随机挑三角形）做不到，于是「规则分布」只剩「点堆在重心」这一种可能
+  // （那正是「立方体不像立方体」的根因）。
+  const nt = new Array(triCount).fill(0);
+  if (triCount > 0 && count > 0) {
+    // 注意 `areas` 是 Float64Array：它的 `.map` 返回**数值数组**，回调里返回对象会被强制
+    // 转成 NaN（早先就是这么丢掉了 39 个点：`order[k].idx` 全是 undefined，补点加到了
+    // 数组的 "undefined" 属性上）。所以这里用 `Array.from` 显式转成普通数组。
+    const raw = Array.from(areas, a => (total > 0 ? (a / total) * count : 0));
+    let assigned = 0;
+    for (let t = 0; t < triCount; t++) { nt[t] = Math.floor(raw[t]); assigned += nt[t]; }
+    let left = count - assigned;
+    // 余数最大者优先补；相等时按序号（两端必须同序，否则预览与游戏内会差一个点）
+    const order = raw
+      .map((r, idx) => ({ idx, frac: r - Math.floor(r) }))
+      .sort((a, b) => (b.frac - a.frac) || (a.idx - b.idx));
+    for (let k = 0; left > 0 && k < order.length; k++, left--) nt[order[k].idx]++;
+    if (left > 0) nt[0] += left;   // 面积全 0 之类的退化情况：别把总数弄丢
+  }
+  // 每三角形的格点规模 + 起始序号（生成程序按 cumN 线性扫描反查）
+  const cols = new Array(triCount).fill(1);
+  const rows = new Array(triCount).fill(1);
+  const cumN = new Array(triCount + 1).fill(0);
+  for (let t = 0; t < triCount; t++) {
+    const m = nt[t];
+    const c = m <= 1 ? 1 : Math.max(1, Math.round(Math.sqrt(m)));   // 格点尽量接近方形
+    cols[t] = c;
+    rows[t] = m <= 0 ? 1 : Math.ceil(m / c);
+    cumN[t + 1] = cumN[t] + m;
+  }
   return {
     count,
     tri: Array.from(indices),
     cum: Array.from(cum),
     total,
     verts: positions,
+    nt,
+    cols,
+    rows,
+    cumN,
   };
 }
 
@@ -96,28 +135,41 @@ export function surfaceSampleTables(geo, density) {
  * 公式与 `surfaceSamplerSource()` 生成的程序**完全相同**（同一个文件、同一批常量）。
  */
 export function sampleFromTables(T, seed, jitter) {
-  const { tri, cum, total, count, verts } = T;
+  const { tri, count, verts, cols, rows, cumN } = T;
   const j = Math.min(1, Math.max(0, Number(jitter) || 0));
   const out = new Float32Array(count * 3);
+  const triCount = cols.length;
   for (let i = 0; i < count; i++) {
-    const target = hash01(seed, hashSalt(i, SAMPLE_LANES.tri)) * total;
-    const t = pickTriangle(cum, target);
-    // 均匀重心坐标：u+v>1 时折回三角形内
-    let u = hash01(seed, hashSalt(i, SAMPLE_LANES.u));
-    let v = hash01(seed, hashSalt(i, SAMPLE_LANES.v));
+    // 反查「第 i 个点属于哪个三角形」：cumN 是每三角形**起始序号**的前缀表，
+    // 与生成程序里的线性扫描同义（单调不减 → 答案唯一）。
+    let t = 0;
+    while (t < triCount - 1 && cumN[t + 1] <= i) t++;
+    const k = i - cumN[t];
+    // 三角形内的**格点**位置（规则排布的来源）：cols×rows 均匀铺，越界镜像折回
+    let u = cols[t] > 0 ? ((k % cols[t]) + 0.5) / cols[t] : 0.5;
+    let v = rows[t] > 0 ? (Math.floor(k / cols[t]) + 0.5) / rows[t] : 0.5;
     if (u + v > 1) { u = 1 - u; v = 1 - v; }
-    const cu = (1 - j) / 3 + u * j;
-    const cv = (1 - j) / 3 + v * j;
-    const cw = 1 - cu - cv;
+    if (j > 0) {
+      // jitter 在「格点」与「均匀随机」之间插值：**两个端点都铺满**整个三角形。
+      // 旧实现按 `(1-j)/3 + u·j` 混合重心坐标，j<1 时只覆盖中间一块
+      // （j=0.5 → 1/4 面积），那才是「立方体不像立方体」的根因。
+      let ur = hash01(seed, hashSalt(i, SAMPLE_LANES.u));
+      let vr = hash01(seed, hashSalt(i, SAMPLE_LANES.v));
+      if (ur + vr > 1) { ur = 1 - ur; vr = 1 - vr; }
+      u = u * (1 - j) + ur * j;
+      v = v * (1 - j) + vr * j;
+      if (u + v > 1) { u = 1 - u; v = 1 - v; }
+    }
+    const cw = 1 - u - v;
     const i0 = tri[t * 3], i1 = tri[t * 3 + 1], i2 = tri[t * 3 + 2];
     for (let c = 0; c < 3; c++) {
       out[i * 3 + c] =
         verts[i0 * 3 + c] * cw +
-        verts[i1 * 3 + c] * cu +
-        verts[i2 * 3 + c] * cv;
+        verts[i1 * 3 + c] * u +
+        verts[i2 * 3 + c] * v;
     }
   }
-  return { positions: out, count, method: 'surface', area: total, exact: true };
+  return { positions: out, count, method: 'surface', area: T.total, exact: true };
 }
 
 /** 索引化 hash 表面采样（编辑器侧入口） */
@@ -479,7 +531,7 @@ function intArray(name, values, perLine = 24) {
 export function surfaceSamplerSource(T, opts = {}) {
   const seed = (opts.seed | 0) || 0;
   const jitter = Math.min(1, Math.max(0, Number(opts.jitter) || 0));
-  const last = Math.max(0, T.cum.length - 1);
+  const triCount = T.cols.length;
   const q = VERT_QUANT;
   // 表名前缀可替换：图的编译用 gp_*，这里用 st_*。**公式只有这一份**（见下）。
   const pre = opts.prefix || 'st';
@@ -495,35 +547,51 @@ export function surfaceSamplerSource(T, opts = {}) {
     consts.push(intArray(N('p'), Array.from(T.verts, v => Math.round(v * q) || 0)));
   }
   if (!skip.has('tri')) consts.push(intArray(N('tri'), T.tri));
-  if (!skip.has('cum')) consts.push(intArray(N('cum'), T.cum.map(v => Number(v.toPrecision(8)))));
+  // 每三角形的起始序号与格点规模：规则点阵靠这三张表（大小只与几何有关、与点数无关）
+  if (!skip.has('cumN')) consts.push(intArray(N('cumN'), T.cumN));
+  if (!skip.has('ncols')) consts.push(intArray(N('ncols'), T.cols));
+  if (!skip.has('nrows')) consts.push(intArray(N('nrows'), T.rows));
 
   const body = [];
-  // 选三角形：按 hash 取目标面积，再在累计表里找第一个 ≥ 它的下标（线性扫描与
-  // 编辑器侧的二分等价：cum 单调不减，答案唯一）。
-  //
-  // **本函数是表面采样公式的唯一实现**：graph-compile 也调它，只是把表名前缀换成
-  // gp_、序号换成它自己的表达式（序号可能被镜像之类的节点折过）。
-  // 早先图那边自己抄了一份，改采样时一处改一处没改，「图求值 vs 编译结果逐点一致」全线挂掉。
-  body.push(`let st_target = hash(${seed}, ${idx} * ${HASH_LANES} + ${SAMPLE_LANES.tri}) * ${F(T.total)}`);
+  // **本函数是表面采样公式的唯一实现**：graph-compile 也调它，只换表名前缀（gp_）、
+  // 序号表达式（state.idx）与「哪几张表我已经有」（skipConsts）。早先图那边自己抄了一份，
+  // 改采样时一处改一处没改，「图求值 vs 编译结果逐点一致」全线挂掉。
+  // 反查三角形：cumN 是每三角形**起始序号**的前缀表，线性扫描答案唯一（与编辑器侧同一判据）
   body.push('let st_t = 0');
-  body.push(`while (st_t < ${last} && ${N('cum')}[st_t] < st_target) { st_t = st_t + 1 }`);
-  body.push(`let st_u = hash(${seed}, ${idx} * ${HASH_LANES} + ${SAMPLE_LANES.u})`);
-  body.push(`let st_v = hash(${seed}, ${idx} * ${HASH_LANES} + ${SAMPLE_LANES.v})`);
+  body.push(`while (st_t < ${Math.max(0, triCount - 1)} && ${N('cumN')}[st_t + 1] <= ${idx}) { st_t = st_t + 1 }`);
+  body.push(`let st_k = ${idx} - ${N('cumN')}[st_t]`);
+  body.push(`let st_cc = ${N('ncols')}[st_t]`);
+  body.push(`let st_rr = ${N('nrows')}[st_t]`);
+  body.push('if (st_cc < 1) { st_cc = 1 }');
+  body.push('if (st_rr < 1) { st_rr = 1 }');
+  // 三角形内的**格点**位置（规则排布）；越界镜像折回，两个端点都铺满整个三角形
+  body.push('let st_u = ((st_k % st_cc) + 0.5) / st_cc');
+  body.push('let st_v = (floor(st_k / st_cc) + 0.5) / st_rr');
   body.push('if (st_u + st_v > 1) { st_u = 1 - st_u; st_v = 1 - st_v }');
-  // jitter 在「重心」与「均匀随机」之间插值：j=0 取重心（规则分布）、j=1 取均匀随机
-  body.push(`let st_cu = ${F((1 - jitter) / 3)} + st_u * ${F(jitter)}`);
-  body.push(`let st_cv = ${F((1 - jitter) / 3)} + st_v * ${F(jitter)}`);
-  body.push('let st_cw = 1 - st_cu - st_cv');
+  if (jitter > 0) {
+    body.push(`let st_ur = hash(${seed}, ${idx} * ${HASH_LANES} + ${SAMPLE_LANES.u})`);
+    body.push(`let st_vr = hash(${seed}, ${idx} * ${HASH_LANES} + ${SAMPLE_LANES.v})`);
+    body.push('if (st_ur + st_vr > 1) { st_ur = 1 - st_ur; st_vr = 1 - st_vr }');
+    body.push(`st_u = st_u * ${F(1 - jitter)} + st_ur * ${F(jitter)}`);
+    body.push(`st_v = st_v * ${F(1 - jitter)} + st_vr * ${F(jitter)}`);
+    body.push('if (st_u + st_v > 1) { st_u = 1 - st_u; st_v = 1 - st_v }');
+  }
+  body.push('let st_cw = 1 - st_u - st_v');
   body.push(`let st_i0 = ${N('tri')}[st_t * 3]`);
   body.push(`let st_i1 = ${N('tri')}[st_t * 3 + 1]`);
   body.push(`let st_i2 = ${N('tri')}[st_t * 3 + 2]`);
   // 三个轴各算一次插值（脚本语言不能对取回来的 vec 取索引，所以逐分量写）
   const PA = N('p');
-  body.push(`let st_x = (${PA}[st_i0 * 3] * st_cw + ${PA}[st_i1 * 3] * st_cu + ${PA}[st_i2 * 3] * st_cv) / ${q}`);
-  body.push(`let st_y = (${PA}[st_i0 * 3 + 1] * st_cw + ${PA}[st_i1 * 3 + 1] * st_cu + ${PA}[st_i2 * 3 + 1] * st_cv) / ${q}`);
-  body.push(`let st_z = (${PA}[st_i0 * 3 + 2] * st_cw + ${PA}[st_i1 * 3 + 2] * st_cu + ${PA}[st_i2 * 3 + 2] * st_cv) / ${q}`);
+  body.push(`let st_x = (${PA}[st_i0 * 3] * st_cw + ${PA}[st_i1 * 3] * st_u + ${PA}[st_i2 * 3] * st_v) / ${q}`);
+  body.push(`let st_y = (${PA}[st_i0 * 3 + 1] * st_cw + ${PA}[st_i1 * 3 + 1] * st_u + ${PA}[st_i2 * 3 + 1] * st_v) / ${q}`);
+  body.push(`let st_z = (${PA}[st_i0 * 3 + 2] * st_cw + ${PA}[st_i1 * 3 + 2] * st_u + ${PA}[st_i2 * 3 + 2] * st_v) / ${q}`);
 
-  return { consts, body, count: T.count, tableNumbers: T.tri.length + T.cum.length + T.verts.length };
+  return {
+    consts,
+    body,
+    count: T.count,
+    tableNumbers: T.tri.length + T.cumN.length + T.cols.length + T.rows.length + T.verts.length,
+  };
 }
 
 /**

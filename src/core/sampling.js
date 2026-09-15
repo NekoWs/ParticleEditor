@@ -44,7 +44,7 @@ export function sampleGeometry(geo, opts = {}) {
   else if (method === 'edge') out = sampleEdges(geo, density, seed, Number(opts.jitter) || 0);
   // 缺省 jitter 按**默认值 1**（均匀铺满三角形）：用 `|| 0` 兜底会让「没写 jitter 的物体」
   // 把所有点都堆到各自三角形的重心上（立方体只剩 12 个点）——probe 与手写 .pdraw 都会踩到。
-  else out = sampleSurface(geo, density, seed, opts.jitter == null ? 1 : (Number(opts.jitter) || 0));
+  else out = sampleSurface(geo, density, seed, opts.jitter == null ? 0 : (Number(opts.jitter) || 0));
 
   let truncated = false;
   let positions = out.positions;

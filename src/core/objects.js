@@ -38,7 +38,7 @@ export function blankObject(id, type, params, name) {
     // jitter < 1 会把重心坐标朝重心收缩，每个三角形只覆盖中间一小块：
     // 立方体每张面只有两个三角形，于是面上只剩两团中央色块 —— 用户看到的
     // 「完全不像立方体」就是这个。jitter 仍然是可调的风格开关（见 §4.5 采样）。
-    sampling: { method: 'surface', density: 8, seed: 0, jitter: 1 },
+    sampling: { method: 'surface', density: 8, seed: 0, jitter: 0 },
     // 外观：**物体自己**的粒子长什么样（颜色/大小/自发光/光照/寿命）。
     // 为什么放在物体上而不是只留给图的输出节点：不建图就没法设颜色的话，
     // 「导入一个模型、铺成青色棱线」这种最基本的诉求都表达不了（示例重做时撞上的）。
