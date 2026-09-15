@@ -392,12 +392,12 @@ function emitBehavior(bhv, ctx) {
     return { pre, body };
   }
   if (bhv.type === 'spin') {
-    put(`p.rotation.${AX} = p.rotation.${AX} + ${num('speed')} * this.delta / 1000`);
+    put(`p.rotation.${AX} = p.rotation.${AX} + ${num('speed')} * dt / 1000`);
     return { pre, body };
   }
   if (bhv.type === 'drift') {
     const x = num('x'), y = num('y'), z = num('z');
-    put(`p.position = [p.position.x + ${x} * this.delta / 1000, p.position.y + ${y} * this.delta / 1000, p.position.z + ${z} * this.delta / 1000]`);
+    put(`p.position = [p.position.x + ${x} * dt / 1000, p.position.y + ${y} * dt / 1000, p.position.z + ${z} * dt / 1000]`);
     return { pre, body };
   }
   if (bhv.type === 'pulse') {
@@ -433,7 +433,7 @@ function emitBehavior(bhv, ctx) {
     // 于是「一团粒子各自乱走」而不是「整团一起漂」。
     const sp = num('speed');
     const vx = name('vx'), vy = name('vy'), vz = name('vz');
-    const k = `(${sp} * this.delta / 1000)`;
+    const k = `(${sp} * dt / 1000)`;
     put(`let ${vx} = ${srand('jx')} * ${k}`);
     put(`let ${vy} = ${srand('jy')} * ${k}`);
     put(`let ${vz} = ${srand('jz')} * ${k}`);
@@ -443,16 +443,16 @@ function emitBehavior(bhv, ctx) {
 
   if (bhv.type === 'gravity') {
     const g = num('g'), drag = num('drag');
-    const dv = `(${g} * this.delta / 1000)`;
+    const dv = `(${g} * dt / 1000)`;
     if (drag > 0) {
       const k = name('dk');
       // 阻尼用逐帧衰减因子：乘性衰减比线性减法稳定，damp≥1 时因子为 0，不会反向加速
-      put(`let ${k} = pow(max(0, 1 - ${F(drag)} * this.delta / 1000), 1)`);
+      put(`let ${k} = pow(max(0, 1 - ${F(drag)} * dt / 1000), 1)`);
       put(`p.velocity = [p.velocity.x * ${k}, (p.velocity.y + ${dv}) * ${k}, p.velocity.z * ${k}]`);
     } else {
       put(`p.velocity = [p.velocity.x, p.velocity.y + ${dv}, p.velocity.z]`);
     }
-    put('p.position = [p.position.x + p.velocity.x * this.delta / 1000, p.position.y + p.velocity.y * this.delta / 1000, p.position.z + p.velocity.z * this.delta / 1000]');
+    put('p.position = [p.position.x + p.velocity.x * dt / 1000, p.position.y + p.velocity.y * dt / 1000, p.position.z + p.velocity.z * dt / 1000]');
     return { pre, body };
   }
 
@@ -484,7 +484,7 @@ function emitBehavior(bhv, ctx) {
     // 1.0 表示 1 秒内降到 0。
     put(`let ${k} = ${sp} * max(0, 1 - ${damp} * this.time / 1000)`);
     put(`p.velocity = [${dx} / ${dl} * ${k}, ${dy} / ${dl} * ${k}, ${dz} / ${dl} * ${k}]`);
-    put('p.position = [p.position.x + p.velocity.x * this.delta / 1000, p.position.y + p.velocity.y * this.delta / 1000, p.position.z + p.velocity.z * this.delta / 1000]');
+    put('p.position = [p.position.x + p.velocity.x * dt / 1000, p.position.y + p.velocity.y * dt / 1000, p.position.z + p.velocity.z * dt / 1000]');
     // 半径封顶：避免阻尼没调好时整团飞到天边。
     // 早先拿 `num()` 的返回值当判据（那是脚本片段，Number() 得 NaN），于是 maxR 明明设了 24
     // 却生成 `clamp(x, -0, 0)`，粒子被钉死在批心上。
@@ -644,7 +644,12 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
 
   if (mode !== 'spawn') {
     lines.push('');
-    lines.push('func setup() {');
+    if (behaviors.length > 0) {
+    // 行为需要「上一次的时间」来算 dt：顶层 let 由 runTopLevel 执行一次，
+    // 之后每次 process 都能读写（编辑器与播放端都支持顶层可变全局）。
+    lines.push('let __fxLastT = -1');
+  }
+  lines.push('func setup() {');
     lines.push('  let i = 0');
     // bursts 模式也要先把全部席位铺好：`tick` 只负责「点亮」某批。
     // 席位总数 = burstCount × 批数，与另外两种模式一样，界面上报的粒子数就是真实上界。
@@ -725,6 +730,15 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
   if (behaviors.length > 0) {
     lines.push('');
     lines.push('func process() {');
+    // 帧步长：**不能用 `dt`**——播放端有意不再把它暴露给脚本
+    // （ScriptRuntime.kt:148「内部调度保留字段；脚本语言不再将其暴露给 process」），
+    // 用了会在游戏里抛 `dt is not available here`。改成程序自己按 `this.time` 的差算，
+    // 两端都只有 time/animTime/duration/particles 这套字段，于是不会再有分岔。
+    // 语义差别：同一个 tick 内的多次 process 之间 dt = 0（位置只在 tick 边界推进），
+    // 这正合播放端「process 是渲染帧、tick 才是模拟步」的设计。
+    lines.push('  let dt = this.time - __fxLastT');
+    lines.push('  if (__fxLastT < 0) { dt = 0 }');
+    lines.push('  __fxLastT = this.time');
     // 临时变量命名空间在整个 process 块上共享，避免多个行为各自声明 `let ph`
     const used = new Set();
     const ctx = {

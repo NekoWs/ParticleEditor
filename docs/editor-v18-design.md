@@ -1457,6 +1457,14 @@ Blender 的答案有三条，都照抄：
   `-----STEPS-----` 段与两端的时间表驱动已经实现并保留（修好后把用例移回来即可），
   `known-gaps.txt` 机制也已就位（播放端跳过缺口夹具但**打印原因**，不许静默跳过）。
   实测收尾：编辑器 986 通过 / 80 文件；播放端 101 项 / 18 类 / 0 失败；跨仓 9 份夹具逐点一致。
+  **已修（第 48 轮）**：codegen 不再用 `this.delta`，改成程序自己按 `this.time` 的差算 dt——
+  顶层声明 `let __fxLastT = -1`，`process()` 开头算 `dt = this.time - __fxLastT`（首帧 0）并回写，
+  行为里的 15 处 `this.delta` 全部换成 `dt`。语义差别只有一个：同一 tick 内的多次 process 之间 dt = 0
+  （位置只在 tick 边界推进）——这正合播放端「process 是渲染帧、tick 才是模拟步」的设计。
+  两端都只有 `time/animTime/duration/particles` 这套字段，于是这条分岔根治了。
+  `behavior-drift` 夹具（时间表 setup → tick → tick → process）回到夹具集：
+  **跨仓 10 份夹具全部逐点一致（0 失败）**，编辑器 986 通过 / 80 文件。
+  `known-gaps.txt` 机制保留（当前为空）——它保证了将来出现缺口时**必须写明原因**，不许静默跳过。
 - **A2（通用参数容器）已在播放端落地（第 46 轮）**：`applySpawnConfig` 里未知键不再抛
   `unknown spawn config field`，而是作为粒子的**命名标量**存进 `fields`，脚本里 `p.键名` 读写
   （`uv` 本来就是这么做的，现在推广到任意键）。配套改了一处播放端契约测试：
