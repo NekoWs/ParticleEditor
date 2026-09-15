@@ -193,7 +193,7 @@ registerObjectType({
         | { kind:'points', data:[...] }
         | { kind:'text', textId:'t1' }
         | { kind:'audio', audioId:'a1', feature:'rms' },
-  sampling: { method:'surface', density:16, seed:0, jitter:0.5 },
+  sampling: { method:'surface', density:16, seed:0, jitter:0 },   // jitter 0 = 规则点阵（§4.5）
   emitters: [ { id:'e1', mode:'continuous', rate:200, window:[0,3000], life:[800,1200], curve:'c1' } ],
   behaviors: [ { id:'b1', type:'gravity', params:{ g:[0,-9.8,0] } } ],
   graph: { nodes:[...], edges:[...], output:'n_out' },
