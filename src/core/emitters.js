@@ -15,7 +15,7 @@ import { coerceCurve, isCurve } from './curves.js';
 
 // —— 参数模式 ——
 // 每个参数 { def, min, max, step, int?, type }；面板按它生成控件，校验按它钳制。
-export const PLACEMENTS = ['grid', 'line', 'ring', 'disc', 'sphere', 'cube', 'volume', 'point'];
+export const PLACEMENTS = ['grid', 'line', 'ring', 'disc', 'sphere', 'cube', 'volume', 'point', 'lattice'];
 
 export const PLACEMENT_PARAMS = {
   grid: {
@@ -40,6 +40,20 @@ export const PLACEMENT_PARAMS = {
   sphere: {
     count: { def: 512, min: 1, max: 50000, step: 1, int: true },
     radius: { def: 2, min: 0, max: 128, step: 0.05 },
+    // 球面上的分布方式：
+    //   hash   —— 逐点 hash 均匀撒（默认；看起来最「随机」）
+    //   spiral —— 黄金角螺旋（Fibonacci 球），点按序号沿球面绕行。
+    //             于是「第 i 个点在哪」可预测，能复刻球面螺旋那种有序盘绕。
+    place: { def: 'hash', type: 'enum', options: ['hash', 'spiral'] },
+    // spiral 的绕行圈数。n 个点绕 turns 圈：i·2π·turns/n。
+    // 1 圈是「一本正经的螺旋」；大圈数（如 n/8）会得到原始示例那种密集盘绕。
+    turns: { def: 8, min: 1, max: 512, step: 1, int: true },
+  },
+  // 立方点阵：n×n×n 的规则格点（与 cube 的区别：cube 是内部随机撒点，lattice 是有序栅格）。
+  // 「三色立方体」这类靠位置上色、要看出网格结构的效果必须用格点，随机撒点看不出行列。
+  lattice: {
+    n: { def: 8, min: 2, max: 64, step: 1, int: true },
+    size: { def: 4, min: 0, max: 256, step: 0.05 },
   },
   cube: {
     count: { def: 512, min: 1, max: 50000, step: 1, int: true },
@@ -135,9 +149,13 @@ export function coerceEmitter(raw) {
   return out;
 }
 
-// 该排布实际需要发射多少粒子（网格按行列相乘）
+// 该排布实际需要发射多少粒子（网格按行列相乘，点阵按边长立方）
 export function emitterCount(em) {
   if (em.placement === 'grid') return Math.max(1, em.cols | 0) * Math.max(1, em.rows | 0);
+  if (em.placement === 'lattice') {
+    const side = Math.max(2, em.n | 0);
+    return side * side * side;
+  }
   return Math.max(1, em.count | 0);
 }
 
@@ -178,9 +196,20 @@ export const BEHAVIORS = {
   spectrum: {
     label: 'bhv.spectrum',
     params: {
+      // 底色分通道：三个通道的节奏不同（R/G 跟着位置与时间走、B 跟着高度走），
+      // 底色自然也该分开——共用一个 base 时「R/G 对上了、B 就偏 0.2」。
+      // `base` 是给三通道相同的场合用的简写，具体取值在 coerceBehavior 里落到 baseR/G/B。
+      base: { def: 0.5, min: 0, max: 1, step: 0.02 },
+      baseR: { def: 0.5, min: 0, max: 1, step: 0.02 },
+      baseG: { def: 0.5, min: 0, max: 1, step: 0.02 },
+      baseB: { def: 0.7, min: 0, max: 1, step: 0.02 },
       r: { def: 0.5, min: 0, max: 1, step: 0.05 },
       g: { def: 0.5, min: 0, max: 1, step: 0.05 },
-      b: { def: 0.7, min: 0, max: 1, step: 0.05 },
+      b: { def: 0.3, min: 0, max: 1, step: 0.05 },
+      // 波形疏密：位置 → 相位的倍率（4 ≈ 每 1/4 个排布宽度一个完整波形）
+      spatial: { def: 4, min: 0, max: 64, step: 0.1 },
+      // 整体相位偏移（弧度）：用来对齐「第 0 个粒子是什么颜色」
+      phase: { def: 0, min: -64, max: 64, step: 0.05 },
       speed: { def: 1, min: -32, max: 32, step: 0.05 },
     },
   },
@@ -213,6 +242,20 @@ export const BEHAVIORS = {
       floor: { def: 0, min: 0, max: 0.95, step: 0.01 },
     },
   },
+  // 按位置上色：颜色 = bias + gain · 各轴归一化位置（0..1 占比）。
+  // 与 spectrum 的分工：spectrum 是**随时间**振荡（整团一起变色），
+  // axisColor 是**随空间**变化（同一时刻不同位置不同色），三色立方体那种要后者。
+  // r/g/b 是「该轴影响该通道的比重」，默认 1；想让某轴只影响一个通道就调这里。
+  axisColor: {
+    label: 'bhv.axisColor',
+    params: {
+      r: { def: 1, min: 0, max: 4, step: 0.05 },
+      g: { def: 1, min: 0, max: 4, step: 0.05 },
+      b: { def: 1, min: 0, max: 4, step: 0.05 },
+      bias: { def: 0.6, min: 0, max: 1, step: 0.02 },
+      gain: { def: 0.35, min: 0, max: 4, step: 0.02 },
+    },
+  },
 };
 
 export function defaultBehavior(type) {
@@ -231,6 +274,13 @@ export function coerceBehavior(raw) {
     const v = raw.params && raw.params[k] !== undefined ? raw.params[k] : d.def;
     if (d.type === 'enum') { params[k] = d.options.includes(v) ? v : d.def; continue; }
     params[k] = coerceNumParam(v, d);
+  }
+  // `base` 是三通道同底色时的简写：**没有显式给 baseR/G/B 的调用**才沿用它。
+  // 只在 JSON 里写了 base 的旧工程因此仍然得到「三通道同底色」的行为。
+  if (raw && raw.params && raw.params.base !== undefined) {
+    for (const ch of ['R', 'G', 'B']) {
+      if (raw.params['base' + ch] === undefined) params['base' + ch] = params.base;
+    }
   }
   return { type: raw.type, params };
 }

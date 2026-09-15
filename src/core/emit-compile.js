@@ -15,7 +15,11 @@ import { isCurve, compileCurve } from './curves.js';
 const F = (v) => {
   if (!Number.isFinite(v)) return '0';
   if (Number.isInteger(v)) return String(v);
-  return String(Number(v.toFixed(4)));
+  // 7 位有效小数：文本比 4 位多一点，但避免了「每步一点点、累加后跑偏」的问题。
+  // 踩过的坑：螺旋的每步角度 8π/1600 = 0.0157080，只写 4 位得到 0.0157，
+  // 1600 步累计偏差 0.72 格（示例逐粒子对账才暴露）。
+  const s = Number(v.toPrecision(8));
+  return String(s);
 };
 
 // —— 确定性随机 ——
@@ -50,6 +54,74 @@ function randomizeExpr(baseExpr, jitter, randExpr) {
   return `((${baseExpr}) * (1 + ${F(jitter)} * (${randExpr} - 0.5) * 2))`;
 }
 
+/**
+ * u/v/w 的精确逆映射增益：位置 → 占比 → 再乘回增益，得到「以排布中心为原点」的坐标。
+ *
+ * 为什么不能一律用 2：网格的位置是 `spanX·(i/(cols−1) − 0.5)`，反推出的占比是
+ * `i/(cols−1)`，乘 2 得到的是 `2i/(cols−1)`——比手写脚本的 `i/49 − 0.5` 差了半格，
+ * 波形整体错位。取 `cols/(cols−1)` 才能逐位还原。
+ * 返回数组表示三轴各一套（网格 X/Z 用列/行数，Y 无意义）。
+ */
+function uvGainOf(em, n) {
+  if (em.placement === 'grid') {
+    // 数组按 **u/v/w 分量**索引，不是按世界轴（轴→分量见 uvAxisMap）。
+    // 网格只有 X/Z 两个方向：uv.u 是 X 的占比、uv.v 是 Z 的占比（uv.w 恒 0）。
+    const cols = Math.max(1, em.cols | 0);
+    const rows = Math.max(1, Math.ceil(n / cols));
+    return [cols / Math.max(1, cols - 1), rows / Math.max(1, rows - 1), 1];
+  }
+  if (em.placement === 'line') return [n / Math.max(1, n - 1), 1, 1];
+  if (em.placement === 'lattice') {
+    // 点阵的 u/v/w 是 ix/iy/iz 的占比，增益都是 (side−1)
+    const d = Math.max(1, Math.max(2, em.n | 0) - 1);
+    return [d, d, d];
+  }
+  return [2, 2, 2];
+}
+
+/**
+ * 各轴的排布尺寸（世界单位）。行为用它把 `p.position` 换算成「以排布中心为零点、
+ * 以排布宽度为 1」的坐标——这就是手写脚本里那个归一化坐标的量纲。
+ * 轴上没有位置概念的排布（直线的 Y/Z、环的直角轴）给 0，行为读到 0 就当常量 0 处理。
+ */
+function placementSpan(em) {
+  const r = Number(em.radius) || 0;
+  const size = Number(em.size) || 0;
+  switch (em.placement) {
+    case 'grid': return { x: Number(em.spanX) || 0, y: 0, z: Number(em.spanZ) || 0 };
+    case 'line': return { x: Number(em.length) || 0, y: 0, z: 0 };
+    // 环/球：位置在半径 r 的圆/球面上，直径 2r 才是「宽度」
+    case 'ring': return { x: r * 2, y: 0, z: r * 2 };
+    case 'sphere': return { x: r * 2, y: r * 2, z: r * 2 };
+    // 圆盘：半径方向的范围是 2r（中心到边缘），方位角行为里用不到
+    case 'disc': return { x: r * 2, y: 0, z: r * 2 };
+    default: return { x: size, y: size, z: size };
+  }
+}
+
+/**
+ * x/y/z 三个世界轴分别落在 u/v/w 的哪一格。`-1` 表示这个排布在该轴上没有位置概念。
+ *
+ * 这张表和 `emitPlacement` 是一对：那边的 `u/v/w` 表达式**故意**按几何量命名
+ * （球的半径、环的角度…），而不是硬套世界轴——因为「归一化坐标」对每种排布的含义本就不同。
+ * 行为要的是「沿世界 X/Z 的位置」，所以必须显式查这张表，不能默认 u=X、v=Z。
+ * 踩过的坑：网格的 Z 在 `v` 里，早先按 `w` 取，Z 增益永远作用在常量 0 上，
+ * 波形整体错位（示例重做的逐粒子对账才暴露出来）。
+ */
+function uvAxisMap(placement) {
+  switch (placement) {
+    case 'grid': return { x: 0, y: -1, z: 1 };
+    case 'line': return { x: 0, y: -1, z: -1 };
+    case 'ring': return { x: -1, y: -1, z: -1 };
+    case 'disc': return { x: 0, y: -1, z: 1 };
+    case 'sphere': return { x: 2, y: 1, z: 2 };
+    case 'lattice': return { x: 0, y: 1, z: 2 };
+    case 'cube':
+    case 'volume': return { x: 0, y: 1, z: 2 };
+    default: return { x: 0, y: 1, z: 2 };
+  }
+}
+
 // 数值参数：既可能是字面量，也可能是时序曲线。
 // 与粒子无关的（振幅、频率、速度…）一律在**循环外**求值一次，循环内只引用变量——
 // 否则每个粒子每帧都要重算一遍嵌套三元，白烧指令。
@@ -64,6 +136,11 @@ function resolveNum(raw, ctx) {
 /**
  * 排布 → setup 里算位置的语句，以及「从位置反推归一化坐标」的表达式。
  *
+ * u/v/w 是 [0,1] 的**占比**（0 = 排布的这一端起，1 = 另一端），行为里再按 `uvGain` 缩放。
+ * 为什么用占比而不是 [-0.5,0.5]：占比对任何排布都成立（网格/球/环都能给出 0..1），
+ * 行为里 `(u − 0.5) · 2` 之类的换算由 `uvGain` 集中一次，避免每种排布各写一套中心化公式。
+ * 代价：习惯「以原点为中心」的脚本坐标要乘 2 才对得上——示例重做时就踩过
+ * （`u·4` 实际得到的是 `2x·4` 而不是 `x·4`，波形整个错位）。
  * 行为不依赖粒子自定义字段，而是从 `p.position` 反推 u/v/w——
  * 位置是单一真源，任何几何源（图元采样、点云、以后的网格）都给得出位置，
  * 于是行为对它们一视同仁。自定义字段（`w.cf`）留着以后放不变量。
@@ -161,14 +238,35 @@ function emitPlacement(em, n) {
   }
 
   if (em.placement === 'sphere') {
-    // 半径**抖动**由 emitSpawnJitter 负责；这里先铺满球面（等面积）。
-    // 早先这里用 `v = zz`（归一化高度）当球半径，球其实没半径感，
-    // 现在 u/v/w 明确成「方向」，与行为里从位置读 `p.position` 一致。
-    put('let zz = 2 * h0 - 1');
-    put('let rr = sqrt(max(0, 1 - zz * zz))');
-    put(`let u = ${F(em.radius)} * rr`);
-    put('let v = zz');
-    put('let w = 6.2831853 * h1');
+    // 球面分布两种：
+    //   hash   —— 每条 lane 独立取 hash，点看着随机（默认）
+    //   spiral —— 点按序号沿球面绕行：纬度按序号均匀取，经度按 `turns` 圈推进。
+    //             turns 决定盘绕的疏密，于是能复刻「球面螺旋」这类**有序**效果。
+    if (em.place === 'spiral') {
+      // 纬度与经度都按序号线性推进，这是「球面螺旋」的定义：
+      //   θ = π·i/n       （纬度，从北极到南极）
+      //   φ = 2π·turns·i/n（经度，绕 turns 圈）
+      // 于是 zz = cosθ、u = r·sinθ、w = φ。
+      //
+      // zz 不能写成 `1 − 2(i+0.5)/n`：那是余弦的**线性近似**，与 cos 差一个量级，
+      // 整条螺旋会整体错位（示例 12 的逐粒子对账差 0.72 格就是这么来的）。
+      // 只用 sin/cos/sqrt 这几个播放端已有的内建，所以这里直接算真值。
+      const turns = Math.max(1, em.turns | 0);
+      // π 必须写到 8 位：`3.1415927`（8 位有效）时 θ 有 1e-7 量级的误差，
+      // 到 i=n/2 处 cos 正好跨过零点、符号翻掉，位置直接差 2 个半径（示例对账差 5 格）。
+      put('let th = 3.14159265358979 * i / ' + n);
+      put('let zz = cos(th)');
+      put(`let ang = ${F(6.2831853 * turns)} * i / ${n}`);
+      put(`let u = ${F(em.radius)} * sin(th)`);
+      put('let v = zz');
+      put('let w = ang');
+    } else {
+      put('let zz = 2 * h0 - 1');
+      put('let rr = sqrt(max(0, 1 - zz * zz))');
+      put(`let u = ${F(em.radius)} * rr`);
+      put('let v = zz');
+      put('let w = 6.2831853 * h1');
+    }
     return {
       lines,
       pre,
@@ -176,6 +274,31 @@ function emitPlacement(em, n) {
       v: `(${PY} / max(1e-6, ${F(em.radius)}))`,
       w: `(atan2(${PZ}, ${PX}) / 6.2831853)`,
       pos: (u, v, w) => [`(${u} * cos(${w}))`, `(${F(em.radius)} * ${v})`, `(${u} * sin(${w}))`],
+    };
+  }
+
+  if (em.placement === 'lattice') {
+    // 规则立方点阵：点的序号 → (ix, iy, iz) → 位置。
+    // x 变化最快、z 最慢（与「逐层铺格子」的直觉一致，也和原示例的 index 分解同序）。
+    const side = Math.max(2, em.n | 0);
+    const d = side - 1;
+    put(`let ix = i % ${side}`);
+    put(`let iy = floor(i / ${side}) % ${side}`);
+    put(`let iz = floor(i / ${side * side})`);
+    put(`let u = ix / ${d}`);
+    put(`let v = iy / ${d}`);
+    put(`let w = iz / ${d}`);
+    return {
+      lines,
+      pre,
+      u: `(${PX} / ${F(em.size)} + 0.5)`,
+      v: `(${PY} / ${F(em.size)} + 0.5)`,
+      w: `(${PZ} / ${F(em.size)} + 0.5)`,
+      pos: (u, v, w) => [
+        `(${F(em.size)} * (${u} - 0.5))`,
+        `(${F(em.size)} * (${v} - 0.5))`,
+        `(${F(em.size)} * (${w} - 0.5))`,
+      ],
     };
   }
 
@@ -203,6 +326,28 @@ function emitPlacement(em, n) {
 // body 是循环体内的语句。
 function emitBehavior(bhv, ctx) {
   const { uv, name } = ctx;
+
+  // —— 行为里怎么读「粒子在排布里的位置」 ——
+  //
+  // u/v/w 是 emitPlacement 按**几何量**命名的占比（球的半径、环的角度…），
+  // 每种排布含义不同，轴到分量的对应也不固定（网格的 X 在 u、Z 在 v）。
+  // 行为要的是「沿世界轴、以排布中心为零点」的坐标，所以这里直接用 `p.position`
+  // 除以排布尺寸——**不经过 u/v/w**，绕开「轴↔分量」这层最容易搞错的映射。
+  //
+  // 踩过的坑：早先给 u/v/w 乘一个「逆映射增益」想把占比还原成中心坐标，
+  // 网格 X 的增益取 cols/(cols−1)、Z 取 rows/(rows−1)；但 emitPlacement 返回的表达式
+  // 已经把 /(cols−1) 吸收进去了，再乘一次就是重复归一化，波形整体偏半格
+  // （示例重做的逐粒子对账才暴露）。
+  const spanOf = ctx.span || {};
+  const posOf = (axis) => {
+    const span = spanOf[axis];
+    const f = axis === 'x' ? 'p.position.x' : (axis === 'y' ? 'p.position.y' : 'p.position.z');
+    // 排布在该轴上没有位置概念（span 为 0）时给 0：行为里得到常量，不影响其它轴
+    if (!(span > 0)) return '0';
+    return span === 1 ? f : `(${f} / ${F(span)})`;
+  };
+  // 未中心化的占比（axisColor 这类「按 0..1 上色」的行为用）
+  const uvRaw = (axis) => (axis === 'x' ? uv.u : (axis === 'y' ? uv.v : uv.w));
   const p = bhv.params;
   const pre = [];
   const body = [];
@@ -225,7 +370,7 @@ function emitBehavior(bhv, ctx) {
     const amp = num('amp'), freq = num('freq'), speed = num('speed');
     const ph = name('ph'), wv = name('wv');
     put(`let ${ph} = this.time / 400 * ${speed}`);
-    put(`let ${wv} = ${amp} * sin(${uv.u} * ${freq} + ${ph}) * cos(${uv.v} * ${freq} - ${ph} * 0.8)`);
+    put(`let ${wv} = ${amp} * sin(${posOf('x')} * ${freq} + ${ph}) * cos(${posOf('z')} * ${freq} - ${ph} * 0.8)`);
     const c = ['p.position.x', 'p.position.y', 'p.position.z'];
     c[ai] = wv;
     put(`p.position = [${c[0]}, ${c[1]}, ${c[2]}]`);
@@ -251,10 +396,16 @@ function emitBehavior(bhv, ctx) {
     return { pre, body };
   }
   if (bhv.type === 'spectrum') {
+    // 颜色 = base + 各通道摆幅 × 波形。三个通道的**相位来源不同**，这是谱色的定义：
+    //   R: u（沿排布 X 的归一化位置）   G: v（沿 Z）   B: 世界 Y（高度，于是波峰波谷不同色）
+    // `spatial` 是位置→相位的倍率（波形疏密），`phase` 是整体相位偏移（对齐用）。
+    // 默认 `spatial=4, phase=0` 就是最经典的「流动光谱」。
     const r = num('r'), g = num('g'), b = num('b'), speed = num('speed');
+    const baseR = num('baseR'), baseG = num('baseG'), baseB = num('baseB');
+    const spatial = num('spatial'), phase = num('phase');
     const ph = name('ph');
-    put(`let ${ph} = this.time / 400 * ${speed}`);
-    put(`p.color = [${r} + ${r} * sin(${uv.u} * 4 + ${ph}), ${g} + ${g} * cos(${uv.v} * 4 - ${ph}), ${b} + ${F(1 - (Number(p.b) || 0))} * sin(p.position.y), 1]`);
+    put(`let ${ph} = this.time / 400 * ${speed} + ${phase}`);
+    put(`p.color = [clamp(${baseR} + ${r} * sin(${posOf('x')} * ${spatial} + ${ph}), 0, 1), clamp(${baseG} + ${g} * cos(${posOf('z')} * ${spatial} - ${ph}), 0, 1), clamp(${baseB} + ${b} * sin(p.position.y), 0, 1), 1]`);
     return { pre, body };
   }
 
@@ -343,6 +494,19 @@ function emitBehavior(bhv, ctx) {
     put(`let ${ph} = clamp(1 - this.time / max(1, ${period}), clamp(${floorPct}, 0, 0.95), 1)`);
     put(`let ${kk} = ${ph} * ${ph}`);
     put(`p.color = [p.color.r * ${kk}, p.color.g * ${kk}, p.color.b * ${kk}, p.color.a]`);
+    return { pre, body };
+  }
+
+  if (bhv.type === 'axisColor') {
+    // 颜色 = bias + gain · 各轴归一化位置（0..1 占比，不是中心化坐标）。
+    // 于是「参考里 (p.x+2)/4·0.35+0.6」这种线性映射直接对应 gain=0.35、bias=0.6，
+    // 不需要按通道再乘系数——r/g/b 只用来给某个通道额外加权（比如只让 X 影响红色）。
+    const r = num('r'), g = num('g'), b = num('b'), bias = num('bias'), gain = num('gain');
+    const rr = name('kr'), gg = name('kg'), bb = name('kb');
+    put(`let ${rr} = ${bias} + ${gain} * ${r} * ${uvRaw('x')}`);
+    put(`let ${gg} = ${bias} + ${gain} * ${g} * ${uvRaw('y')}`);
+    put(`let ${bb} = ${bias} + ${gain} * ${b} * ${uvRaw('z')}`);
+    put(`p.color = [clamp(${rr}, 0, 1), clamp(${gg}, 0, 1), clamp(${bb}, 0, 1), 1]`);
     return { pre, body };
   }
 
@@ -518,6 +682,8 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
     const ctx = {
       uv: pl,
       seed: em.seed | 0,
+      // 各轴的排布尺寸：行为用它把 p.position 换算成「以排布中心为零点」的坐标
+      span: placementSpan(em),
       // 逐粒子序号：来自 spawn 时写的自定义字段，位置被行为改动也不受影响。
       // 必须写 `== undefined`：脚本语言**没有 `===`**（parser 报 `unexpected token '='`），
       // 也没有 `null` 字面量（报 `unknown variable 'null'`）；`==` / `!=` 是全部的相等判定
