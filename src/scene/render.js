@@ -7,6 +7,7 @@ import { cameraPoseAt } from '../core/cameras.js';
 import { objectsInHierarchyOrder } from '../core/objects.js';
 import { evalObject } from '../core/object-eval.js';
 import { collectObjectPreview } from '../core/object-preview.js';
+import { getMode, getEditTargetId, isEditableMode, selectionVersionOf, selectedPointList } from '../core/modes.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from '../interaction/gizmo.js';
 import { drawTimeline, updatePropPanel, refreshFxTerminal } from '../ui/panels.js';
@@ -595,6 +596,9 @@ export function clearPreview() { setPointsGeometry(previewPoints, new Float32Arr
 let _lastObjPreviewSig = null;
 export function objectPreviewSignature() {
   const rows = [];
+  // 模式也是预览的一部分：同一批物体在编辑模式下要按「目标亮、其余暗、选中的点高亮」
+  // 重新着色，所以模式/编辑目标/点选择版本都要进签名（否则按 Tab 视口没有反应）。
+  rows.push('m:' + getMode(), 'et:' + (getEditTargetId() || '-'), 'sv:' + selectionVersionOf());
   for (const o of objectsInHierarchyOrder()) {
     const ev = evalObject(o);
     rows.push(o.id, o.visible === false ? '0' : '1',
@@ -605,11 +609,19 @@ export function objectPreviewSignature() {
   return rows.join(';');
 }
 
+// 编辑模式下给预览的着色参数（物体模式返回 null = 不特殊着色）
+function editPreviewOpts() {
+  if (!isEditableMode()) return null;
+  const targetId = getEditTargetId();
+  if (targetId == null) return null;
+  return { targetId, selected: new Set(selectedPointList()) };
+}
+
 export function rebuildObjectPreview(force = false) {
   const sig = objectPreviewSignature();
   if (!force && sig === _lastObjPreviewSig) return false;
   _lastObjPreviewSig = sig;
-  const pv = collectObjectPreview();
+  const pv = collectObjectPreview({ edit: editPreviewOpts() });
   setPointsGeometry(objectPoints, pv.positions, pv.colors, pv.sizes);
   setPointUVAttributes(objectPoints.geometry, {
     uv: new Float32Array(pv.count * 4), uvScale: new Float32Array(pv.count * 4),

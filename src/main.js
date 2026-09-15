@@ -35,6 +35,7 @@ import { initWorkspace } from './ui/workspace.js';
 import { initTitleBar } from './ui/titlebar.js';
 import { initPresetPanel, refreshPresetPanel } from './ui/preset-panel.js';
 import { initGuide, maybeAutoStartTour } from './ui/guide.js';
+import { initModeBar, refreshModeBar } from './ui/mode-bar.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, loadFile, confirmDiscardChanges, ensureProjectKey } from './io/io.js';
 import { registerBuiltinTypes } from './core/object-types.js';
 import { setObjectStore } from './core/objects.js';
@@ -307,6 +308,7 @@ export function initUI() {
     refreshCameraTabs();
     refreshPresetPanel();
     refreshPropPanel();
+    refreshModeBar();
   });
   // 主题切换（亮/暗配色）
   applyThemeDom();
@@ -365,6 +367,8 @@ export function initUI() {
     camTabs.scrollLeft += dx;
   }, { passive: false });
   refreshCameraTabs();
+  // 操作模式条（§7.1）：视口抬头显示当前模式，Tab 切换。
+  initModeBar();
 
   // 选项卡切换、停靠与分窗由 workspace.js 管理（initWorkspace 在 initUI 之前运行）。
 

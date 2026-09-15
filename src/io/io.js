@@ -17,6 +17,7 @@ import { buildPdrawc } from '../core/pdrawc.js';
 import { serializeObjects, loadObjects } from '../core/objects.js';
 import { registerBuiltinTypes } from '../core/object-types.js';
 import { buildObjectFunctions } from '../core/export-objects.js';
+import { resetModes } from '../core/modes.js';
 import * as tauriBridge from './tauri-bridge.js';
 
 export const r3 = x => Math.round(x * 1000) / 1000;
@@ -471,6 +472,9 @@ export async function importProject(obj) {
   registerBuiltinTypes();
   const { skipped } = loadObjects(obj.objs || { rows: [] });
   state.selectedObject = null;
+  // 模式是编辑器 UI 状态，不写进 .pdraw（§7.1）：打开/新建工程一律回到物体模式。
+  // 放在这里而不是靠「反正没选中就进不了编辑模式」——选中会在导入后被别处恢复。
+  resetModes();
   if (skipped.length) {
     console.warn('导入时跳过了未注册的物体类型：' + skipped.join(', '));
   }

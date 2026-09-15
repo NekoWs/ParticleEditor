@@ -30,6 +30,7 @@ import { renameTextObjectDirect, renameTextObject, deleteTextObjectUI } from './
 import { renameAudioAssetDirect, renameAudioAsset, deleteAudioAssetUI } from './audio-tool.js';
 import { modalAlert, modalConfirm } from './ui.js';
 import { updateGizmo } from '../interaction/gizmo.js';
+import { onSelectionChanged } from '../core/modes.js';
 
 const ROOT_PARTICLES = 'r:particles';
 const ROOT_TEXTS = 'r:texts';
@@ -593,6 +594,8 @@ function onClick(ev) {
   if (kind === 'object') {
     clearObjects();
     state.selectedObject = rowEl.dataset.objid;
+    // 编辑模式下换了物体 = 先退出再锁定到新物体（§7.1），规则在 modes.js 里
+    onSelectionChanged();
     syncTreeSelection();
     refreshPropPanel();
     refreshTimelineTree();

@@ -359,10 +359,38 @@ export function pickParticleAt(clientX, clientY) {
 
 export function particleAt(index) { return state.particles[index] || null; }
 
+/**
+ * 在一组世界坐标点里挑离光标最近的一个（阈值按**屏幕像素**算）。命中返回下标，否则 -1。
+ *
+ * 为什么不用射线求交（`pickParticleAt` 那套）：控制点没有自己的拾取网格，
+ * 而且编辑模式要的是「离光标最近的点」——Blender 的编辑模式也是这个语义，
+ * 不要求视线先打到它前面没有遮挡。
+ */
+const _cpVec = new THREE.Vector3();
+export function pickPointInCloud(positions, count, clientX, clientY, maxPx = 10) {
+  if (!positions || !count) return -1;
+  const rect = renderer.domElement.getBoundingClientRect();
+  const px = clientX - rect.left, py = clientY - rect.top;
+  let best = -1, bestD = maxPx;
+  for (let i = 0; i < count; i++) {
+    _cpVec.set(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]).project(camera);
+    // 相机背后的点投影后会落回屏幕范围内（|z| > 1）：不排除的话会出现
+    // 「点空白处却选中了物体背面的控制点」。
+    if (_cpVec.z < -1 || _cpVec.z > 1) continue;
+    const sx = (_cpVec.x + 1) / 2 * rect.width;
+    const sy = (1 - _cpVec.y) / 2 * rect.height;
+    const d = Math.hypot(px - sx, py - sy);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+
+// 世界点 → 画布像素坐标。`z` 是 NDC 深度：|z| > 1 表示点在相机背后/裁剪面外，
+// 调用方（控制点点选、走查脚本）要靠它排除「投影后落回屏幕内」的物体背面的点。
 export function projectToScreen(x, y, z) {
   const v = new THREE.Vector3(x, y, z).project(camera);
   const rect = renderer.domElement.getBoundingClientRect();
-  return { x: (v.x + 1) / 2 * rect.width, y: (1 - v.y) / 2 * rect.height };
+  return { x: (v.x + 1) / 2 * rect.width, y: (1 - v.y) / 2 * rect.height, z: v.z };
 }
 
 export function distToSegment(px, py, ax, ay, bx, by) {

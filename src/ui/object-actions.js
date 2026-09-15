@@ -16,6 +16,7 @@ import { invalidateObject } from '../core/object-eval.js';
 import { invalidateObjectPreview } from '../scene/render.js';
 import { showContextMenu } from './tree.js';
 import { refreshTimelineTree } from './timeline-tree.js';
+import { getEditTargetId, onSelectionChanged, onObjectRemoved } from '../core/modes.js';
 
 // 类型显示名。类型 id 是文件里的稳定标识，显示名走 i18n。
 export function objectTypeLabel(typeId) {
@@ -122,6 +123,12 @@ export function afterObjectChange() {
   invalidateObjectPreview();
   rebuildPoints();
   refreshTimelineTree();
+  // 模式收尾（§7.1）：编辑目标被删掉/取消选中就退回物体模式。
+  // 放在这里而不是散落到每个删除/新建入口，是因为「物体集合变了」是所有这些入口的
+  // 必经之路；散着写迟早漏一个，留下「正在编辑一个已经不存在的物体」的坏状态。
+  const editId = getEditTargetId();
+  if (editId != null && !getObject(editId)) onObjectRemoved(editId);
+  else onSelectionChanged();
   import('./object-tree.js').then(m => m.refreshObjectTree(true)).catch(() => {});
   import('./prop-panel.js').then(m => m.refreshPropPanel()).catch(() => {});
 }

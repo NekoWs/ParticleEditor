@@ -226,6 +226,50 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 .tool:disabled { opacity: 0.35; pointer-events: none; }
 
 /* ---- 场景 / 摄像机选项卡 ---- */
+/* 视口抬头：左边是操作模式（§7.1），右边是模式状态提示。
+   模式条常驻显示——它是「我现在在改什么」的唯一指示，藏起来会让人不知道 Tab 去了哪。 */
+.viewport-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: 30px;
+  padding: 0 var(--sp-4);
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.mode-menu { flex: none; }
+.mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 24px;
+  padding: 0 var(--sp-4);
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.mode-btn:hover { background: var(--hover); }
+.mode-menu.open .mode-btn { border-color: var(--accent); color: var(--accent); }
+/* 编辑类模式整体换个色调，一眼能看出「现在不是在改物体」 */
+.mode-menu.edit-mode .mode-btn { border-color: var(--accent); color: var(--accent); }
+.mode-caret { width: 10px; height: 6px; opacity: 0.7; }
+.mode-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.mode-status[hidden] { display: none; }
+.mode-status.warn { color: var(--danger); }
+.mode-item .dd-check { margin-left: auto; }
+
 .cam-tabs {
   flex: none;
   display: flex;

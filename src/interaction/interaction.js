@@ -8,7 +8,7 @@ import { state, getParticle, getFunction, getCamera, isDerivedParticle, RAD2DEG,
 import { shiftHeld } from './input-state.js';
 import { camera, renderer, controls, raycaster, pointer, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, AXIS_RING_COLORS, GIZMO_FACE_DEFS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, resetWorldAxisState, focalLengthPx, setMatColor } from '../scene/scene.js';
 import { currentVisual, componentValueAt, rebuildPoints, setPreview, clearPreview, rotVectorAt, spinVectorAt, orbitCenterAt, trackValueAt, findTrackByPr, groupScaleAt, spinMatrix, mat3VecArray, applyLocalSpinRotation, applyLocalSpinRotationVec, applyLocalOrbitRotation, applyLocalOrbitRotationVec, eulerNearPrevDeg, ownerSpinSpace, ownerRotSpace } from '../core/animation.js';
-import { screenToNdc, planePointAt, worldToUV, viewToWorld, computeShapePositions, snapGrid, snapValue, pickParticleAt, particleAt, projectToScreen, distToSegment, selectionCentroid, updateGizmo, updateGizmoFrame } from './gizmo.js';
+import { screenToNdc, planePointAt, worldToUV, viewToWorld, computeShapePositions, snapGrid, snapValue, pickParticleAt, particleAt, projectToScreen, distToSegment, selectionCentroid, updateGizmo, updateGizmoFrame, pickPointInCloud } from './gizmo.js';
 import { ownerCurrentCentroid, ownerCentroidValue, deleteGroup, createGroup } from '../ui/tree.js';
 import { refreshFunctionPanel } from '../ui/panels.js';
 import { refreshTimelineTree, syncSelectionClasses } from '../ui/timeline-tree.js';
@@ -22,6 +22,9 @@ import { nextCameraId, nextCameraName } from '../core/constants.js';
 import { paletteNum } from '../core/palette.js';
 import { createCameraAt, camOrientationQuaternion, cameraPoseAt } from '../core/cameras.js';
 import { buildTextObject } from '../core/text-objects.js';
+import { requestToggleEditMode } from '../ui/mode-bar.js';
+import { isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget } from '../core/modes.js';
+import { objectWorldPoints } from '../core/object-preview.js';
 
 export let drag = null;
 export let modal = null;
@@ -1106,6 +1109,24 @@ window.addEventListener('pointerdown', (ev) => {
 window.addEventListener('pointerup', releaseTouch, true);
 window.addEventListener('pointercancel', releaseTouch, true);
 
+// 编辑模式下的左键：点选控制点。点空白处清空选择（Shift 保持，方便多选后平移视角）。
+// 控制点用物体自己的点序（`objectWorldPoints`，不做预览抽稀），所以选中的下标
+// 与 `modes.js` 的点选择是同一套编号。
+export function handleEditModeClick(ev) {
+  const target = modeTarget();
+  if (!target) return false;
+  const cloud = objectWorldPoints(target);
+  const idx = pickPointInCloud(cloud.positions, cloud.count, ev.clientX, ev.clientY, 10);
+  if (idx < 0) {
+    if (!ev.shiftKey) clearPointSelection();
+    return true;
+  }
+  if (ev.shiftKey) togglePoint(idx);
+  else if (ev.ctrlKey || ev.metaKey) deselectPoint(idx);
+  else selectPoint(idx);
+  return true;
+}
+
 renderer.domElement.addEventListener('pointerdown', (ev) => {
   lastMouse.x = ev.clientX; lastMouse.y = ev.clientY;
   const touch = ev.pointerType === 'touch';
@@ -1125,6 +1146,10 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
   if (modal) { confirmModal(); return; }
   // 锁定摄像机时不做点选/框选/工具操作
   if (cameraViewLocked()) return;
+
+  // 编辑类模式：左键点中的是**物体内部的控制点**，不是物体/粒子（§7.1）。
+  // 必须早于工具分支——否则「移动」工具会把这次点击解释成拖动整个物体。
+  if (isEditableMode()) { handleEditModeClick(ev); return; }
 
   if (['select', 'move', 'rotate'].includes(state.tool)) {
     const derived = selectionHasDerived() && !state.selectedFunction;
@@ -1379,6 +1404,13 @@ window.addEventListener('keydown', (ev) => {
   }
   // 非输入框内 Alt+Left 会触发浏览器后退，屏蔽；输入框内保留按词移动光标。
   if (ev.altKey && ev.key === 'ArrowLeft') { ev.preventDefault(); return; }
+  // Tab：物体模式 ↔ 编辑模式（§7.1）。这是模式系统的唯一快捷键，
+  // 且必须早于「锁摄像机屏蔽」——锁定摄像机只是视角被驱动，模式本身照样能切。
+  if (ev.key === 'Tab' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    ev.preventDefault(); // 否则焦点会跳到下一个控件上
+    requestToggleEditMode();
+    return;
+  }
   // 锁定摄像机时保留文件/播放/撤回等全局快捷键，屏蔽编辑类快捷键
   if (cameraViewLocked()) {
     if (ev.ctrlKey && (k === 'g' || k === 'a' || k === 'd' || k === 'c' || k === 'v')) { ev.preventDefault(); return; }
@@ -1405,6 +1437,14 @@ window.addEventListener('keydown', (ev) => {
       if (modal.axis) modal.face = null; // 切换为单轴约束时放弃面移动
       setDragAxisHighlight();
     }
+    return;
+  }
+  // 编辑类模式下屏蔽**物体级**快捷键（G/R/S、Delete、框选…）。
+  // 模式的意义就是「同一个 S 改的是控制点而不是物体」；控制点变换还没落地（§19），
+  // 所以这里明确什么都不做，而不是让 S 悄悄把整个物体缩了。
+  // 文件/播放/撤销类快捷键在本行之前已处理，编辑模式下照旧可用。
+  if (isEditableMode()) {
+    if (k === 'escape') { clearPointSelection(); return; }
     return;
   }
   if (k === 'r' && state.tool === 'rotate') {

@@ -29,6 +29,7 @@ import { objectsInHierarchyOrder, objectTrackId, objectDisplayName } from '../co
 import { objectTypeLabel } from './object-actions.js';
 import { refreshCameraTabs } from '../main.js';
 import { updateGizmo } from '../interaction/gizmo.js';
+import { onSelectionChanged } from '../core/modes.js';
 import { getRowH } from './row-scale.js';
 
 // 行高由 ui/row-scale.js 统一管理（Ctrl+滚轮缩放；桌面默认 28，触屏默认 32），
@@ -867,6 +868,8 @@ function onTreeClick(ev) {
     state.selectedText = null;
     state.selectedAudio = null;
     state.selectedObject = objid;
+    // 编辑模式下换物体 = 先退出再锁定到新物体（§7.1）
+    onSelectionChanged();
     tlTreeAnchor = { kind: 'object', id: objid };
     tlTreeState.expanded.add(objectTrackId(objid));
     refreshTimelineTree(true);

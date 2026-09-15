@@ -79,6 +79,31 @@ export function buildPreviewBuffers(points, color, scale) {
 }
 
 /**
+ * 单个物体自己的世界坐标采样点（**保持物体的原始点序**，不抽稀）。
+ *
+ * 与 `collectObjectPreview` 的区别：预览为了流畅会按步长抽稀，抽稀后
+ * 「第 k 个渲染点」不再等于「物体里第 k 个点」；而编辑模式的点选必须落在
+ * 物体真实的点序上（否则 `selectPoint(i)` 选中的是另一个点）。所以点选走这里。
+ *
+ * @returns {{positions:Float32Array, count:number, truncated:boolean}}
+ */
+export function objectWorldPoints(obj) {
+  const empty = { positions: new Float32Array(0), count: 0, truncated: false };
+  if (!obj || obj.visible === false) return empty;
+  const ev = evalObject(obj);
+  if (!ev || !ev.sample || !ev.sample.count) return empty;
+  const src = ev.sample.positions;
+  const out = new Float32Array(ev.sample.count * 3);
+  const tmp = [0, 0, 0];
+  for (let i = 0; i < ev.sample.count; i++) {
+    tmp[0] = src[i * 3]; tmp[1] = src[i * 3 + 1]; tmp[2] = src[i * 3 + 2];
+    const w = localToWorld(tmp, obj);
+    out[i * 3] = w[0]; out[i * 3 + 1] = w[1]; out[i * 3 + 2] = w[2];
+  }
+  return { positions: out, count: ev.sample.count, truncated: !!ev.truncated };
+}
+
+/**
  * 收集所有可见物体的预览点，并直接整理成渲染缓冲。
  *
  * 返回的字段名与 `setPointsGeometry(pts, positions, colors, sizes)` 一一对应——
@@ -86,48 +111,80 @@ export function buildPreviewBuffers(points, color, scale) {
  * 长度为 undefined 的数组，three 在渲染循环里才炸（且报的是 byteLength 的错，很难查）。
  * 契约统一在这里，调用方不要再自己拼缓冲。
  *
- * @param {object} opts { maxPoints, color }
+ * @param {object} opts { maxPoints, color, edit }
+ *   `edit` 为 `{ targetId, selected:Set<number> }` 时进入编辑模式着色：
+ *   目标物体的点画成控制点色、选中的点高亮、其余物体压暗（见 §7.1）。
  * @returns {{positions:Float32Array, colors:Float32Array, sizes:Float32Array,
  *            count:number, truncated:boolean, byObject:Map}}
  */
 export function collectObjectPreview(opts = {}) {
   const maxPoints = opts.maxPoints == null ? MAX_PREVIEW_POINTS : opts.maxPoints;
   const color = opts.color || [0.55, 0.78, 1, 0.85];
+  const edit = opts.edit || null;
   const ordered = objectsInHierarchyOrder();
   const all = [];
+  // 逐点记「属于哪个物体」与「是物体里的第几个点」。抽稀时和位置一起抽，
+  // 这样编辑模式的着色/高亮不会因为抽稀而错位——早先按全局缓冲下标算范围的做法
+  // 一旦抽稀就全错（选中的点会亮在别的物体上）。
+  const owner = [];
+  const srcIdx = [];
   const byObject = new Map();
 
   for (const obj of ordered) {
     if (obj.visible === false) continue;
-    const ev = evalObject(obj);
-    if (!ev || !ev.sample || ev.sample.count === 0) continue;
-    const src = ev.sample.positions;
+    const own = objectWorldPoints(obj);
+    if (!own.count) continue;
+    const src = own.positions;
     const start = all.length / 3;
-    for (let i = 0; i < ev.sample.count; i++) {
-      const p = [src[i * 3], src[i * 3 + 1], src[i * 3 + 2]];
-      const w = localToWorld(p, obj);
-      all.push(w[0], w[1], w[2]);
+    for (let i = 0; i < own.count; i++) {
+      all.push(src[i * 3], src[i * 3 + 1], src[i * 3 + 2]);
+      owner.push(obj.id);
+      srcIdx.push(i);
     }
-    byObject.set(obj.id, { start, count: ev.sample.count, truncated: ev.truncated });
+    byObject.set(obj.id, { start, count: own.count, truncated: own.truncated });
   }
 
   let positions = Float32Array.from(all);
+  let owners = owner;
+  let srcs = srcIdx;
   let truncated = false;
   if (positions.length / 3 > maxPoints) {
+    const n = positions.length / 3;
     const keep = new Float32Array(maxPoints * 3);
-    const step = positions.length / 3 / maxPoints;
+    const keepOwner = new Array(maxPoints);
+    const keepSrc = new Array(maxPoints);
+    const step = n / maxPoints;
     for (let i = 0; i < maxPoints; i++) {
-      const src = Math.min(positions.length / 3 - 1, Math.floor(i * step));
+      const src = Math.min(n - 1, Math.floor(i * step));
       keep[i * 3] = positions[src * 3];
       keep[i * 3 + 1] = positions[src * 3 + 1];
       keep[i * 3 + 2] = positions[src * 3 + 2];
+      keepOwner[i] = owners[src];
+      keepSrc[i] = srcs[src];
     }
     positions = keep;
+    owners = keepOwner;
+    srcs = keepSrc;
     truncated = true;
   }
 
   const count = positions.length / 3;
   const buffers = buildPreviewBuffers(positions, color, 1);
+  // 编辑模式着色：目标物体的点画成控制点色、选中的点高亮、其余物体压暗。
+  // 逐点写色而不是给整个 InstancedMesh 换材质——否则「目标亮、其它暗」只能二选一。
+  if (edit) {
+    const c = buffers.colors;
+    const dim = [color[0], color[1], color[2], color[3] * 0.22];
+    const ctl = [1, 0.72, 0.25, 1];
+    const sel = [1, 1, 1, 1];
+    const selected = edit.selected;
+    for (let i = 0; i < count; i++) {
+      const col = owners[i] === edit.targetId
+        ? (selected && selected.has(srcs[i]) ? sel : ctl)
+        : dim;
+      c[i * 4] = col[0]; c[i * 4 + 1] = col[1]; c[i * 4 + 2] = col[2]; c[i * 4 + 3] = col[3];
+    }
+  }
   return {
     positions,
     colors: buffers.colors,
