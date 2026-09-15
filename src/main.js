@@ -35,6 +35,7 @@ import { initGuide, maybeAutoStartTour } from './ui/guide.js';
 import { initModeBar, refreshModeBar } from './ui/mode-bar.js';
 import { initModalHud } from './ui/modal-hud.js';
 import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
+import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler } from './ui/effect-panel.js';
 import { updateAngleDialFrame } from './scene/angle-dial.js';
 import { setPreviewBuffers, clearPreview } from './scene/render.js';
 import { previewEffectCached } from './core/effect-preview.js';
@@ -389,6 +390,11 @@ export function initUI() {
   document.getElementById('btn-selall').addEventListener('click', () => { closeMenus(); selectAll(); });
   document.getElementById('btn-delete-selected').addEventListener('click', () => { closeMenus(); deleteSelected(); });
   document.getElementById('btn-group').addEventListener('click', () => { closeMenus(); createGroup(); });
+
+  // 效果面板（阶段 2 的正面入口）：插入模板/改参数/删效果之后立刻刷新预览——
+  // 预览是唯一的反馈，等下一次重绘再更新会让人以为「改了没反应」
+  setEffectPanelChangeHandler(() => { refreshEffectPreview(); });
+  initEffectPanel({ onChange: () => { refreshEffectPreview(); } });
 
   // 工具条：五个工具**平铺**在工具条上（§13.1.3）。选中动作统一走 selectTool，
   // 面板/快捷键/结构树的任何工具切换都从这里过，避免「有的地方刷新了图标、有的地方没刷」。

@@ -34,7 +34,9 @@ function defOf(key, def, group) {
   const out = {
     key,
     group,
-    labelKey: LABEL_PREFIX + key,
+    // 内联写 'eff.param.' + key（而不是用常量）：i18n 反向校验靠「引号前缀 + 加号」识别动态键族，
+    // 走常量会让这些标签被判成「没人引用」的残留文案。
+    labelKey: 'eff.param.' + key,
     def: def.def,
     min: def.min,
     max: def.max,
@@ -46,7 +48,9 @@ function defOf(key, def, group) {
   };
   if (def.type === 'enum' || Array.isArray(def.options)) {
     out.type = 'enum';
-    out.options = (def.options || []).map(v => ({ value: v, labelKey: OPTION_LABEL_PREFIX + key + '.' + v }));
+    // 选项键带**分组**：发射方式的 mode（all/bursts/spawn）与 mesh 排布的 mode（surface/edge/vertex）
+    // 同名，不带分组就会撞键（撞了之后两边显示同一段文案，还查不出来）。
+    out.options = (def.options || []).map(v => ({ value: v, labelKey: 'eff.opt.' + group + '.' + key + '.' + v }));
   }
   return out;
 }
@@ -98,8 +102,11 @@ export function layerParamGroups(layer) {
   return { common, advanced };
 }
 
-// 面板自查：schema 里用到的标签键有哪些还没翻译（接面板时断言为空）
-export function missingLabels(langs) {
+// 面板自查：schema 里用到的标签键有哪些还没翻译（接面板时断言为空）。
+// scope：
+//   'panel'（默认）= 面板真正渲染的那些（排布 + 发射 + 观感）；
+//   'all' = 连行为参数一起查（行为面板在阶段 3 做，现在还没渲染它们的标签）。
+export function missingLabels(langs, scope = 'panel') {
   const zh = (langs && langs.zh) || {};
   const en = (langs && langs.en) || {};
   const need = new Set();
@@ -108,9 +115,11 @@ export function missingLabels(langs) {
     for (const o of p.options || []) need.add(o.labelKey);
   };
   for (const type of Object.keys(PLACEMENT_PARAMS)) for (const p of placementParams(type)) add(p);
-  add(...placementParams('mesh'));
+  for (const p of placementParams('mesh')) add(p);
   for (const p of emitParams()) add(p);
-  for (const type of Object.keys(BEHAVIORS)) for (const p of behaviorParams(type)) add(p);
+  if (scope === 'all') {
+    for (const type of Object.keys(BEHAVIORS)) for (const p of behaviorParams(type)) add(p);
+  }
   return [...need].filter(k => !(k in zh) || !(k in en)).sort();
 }
 
