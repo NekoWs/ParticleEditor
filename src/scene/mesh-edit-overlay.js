@@ -43,7 +43,9 @@ meshEditGroup.visible = false;
 scene.add(meshEditGroup);
 
 // 未选中 / 选中两组。选中色用主题里的橙色（与「选中物体描边」同一个语义色）。
-const vertMat = new THREE.PointsMaterial({ size: 6, sizeAttenuation: false, color: paletteNum('text'), depthTest: true, transparent: true, opacity: 0.55 });
+// 顶点：**不吃深度**（始终画在粒子云之上）+ 更大更实——编辑模式里点云是半透明的，
+// 让顶点参与深度测试时会被前方粒子挡住，用户的原话是「顶点根本不明显，这么多粒子挡住根本看不清」。
+const vertMat = new THREE.PointsMaterial({ size: 8, sizeAttenuation: false, color: paletteNum('text'), depthTest: false, transparent: true, opacity: 0.95 });
 // 未选中的边：Blender 进编辑模式看到的是**被表面挡住**的细线框（背面的线不画），
 // 所以这里开 depthTest 并压低不透明度——早先是 depthTest:false + 0.85，前后重叠看着很乱。
 const edgeMat = new THREE.LineBasicMaterial({ color: paletteNum('muted'), depthTest: true, transparent: true, opacity: 0.5 });

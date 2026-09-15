@@ -503,9 +503,6 @@ export var LANGS = {
     'objectTree.deleteWithChildrenTitle': '删除物体',
     'objectTree.deleteWithChildrenMsg': '该物体有 {0} 个子物体，会一起删除。继续？',
     // —— 文字对象 ——
-    'prop.brush': '笔刷',
-    'prop.brushRadius': '半径',
-    'prop.brushStrength': '力度',
     'tool.addObject': '添加物体',
     'textObj.createTitle': '新建文字', 'textObj.renameTitle': '重命名文字对象',
     'textObj.defaultText': '请输入文本', 'textObj.genFailed': '文字生成失败：文本过大或无可见像素',
@@ -1286,9 +1283,6 @@ export var LANGS = {
     'objectTree.deleteWithChildrenTitle': 'Delete object',
     'objectTree.deleteWithChildrenMsg': 'This object has {0} children; they will be deleted too. Continue?',
     // —— 文字对象 ——
-    'prop.brush': 'Brush',
-    'prop.brushRadius': 'Radius',
-    'prop.brushStrength': 'Strength',
     'tool.addObject': 'Add object',
     'textObj.createTitle': 'New Text', 'textObj.renameTitle': 'Rename Text Object',
     'textObj.defaultText': 'Enter text', 'textObj.genFailed': 'Text generation failed: too large or no visible pixels',

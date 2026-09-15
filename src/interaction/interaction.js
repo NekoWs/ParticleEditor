@@ -36,7 +36,6 @@ import { meshEdges, cloneMesh, extrudeFaces, insetFaces, bevelEdges, bevelVertic
 import { meshEditTarget, meshEditWorldPositions } from '../scene/mesh-edit-overlay.js';
 import { objectWorldPoints } from '../core/object-preview.js';
 import { setPins } from '../core/point-pins.js';
-import { sculptOffsets } from '../core/sculpt.js';
 import { evalObject, invalidateObject } from '../core/object-eval.js';
 import { snapHeld } from './input-state.js';
 import { hudSpec, snapScale } from '../core/modal-hud.js';
@@ -544,6 +543,15 @@ function worldDeltaToLocal(obj, worldDelta) {
   return d.sub(zero);
 }
 
+/** 世界点 → 物体局部点（含平移，和 `worldDeltaToLocal` 同源）。
+ *  切割折线的取点在**世界**空间，而 `knifeByPolyline` 吃的是**局部**坐标，这里做那一步换算。
+ *  （原来它和雕刻笔刷挤在同一段里，删雕刻代码时被一起删掉了——走查 §13.5-41 当场报
+ *  \`worldPointToLocal is not defined\`，所以单独放回这里。） */
+function worldPointToLocal(obj, worldPoint) {
+  const inv = objectWorldMatrix(obj).invert();
+  return new THREE.Vector3(worldPoint[0], worldPoint[1], worldPoint[2]).applyMatrix4(inv).toArray();
+}
+
 /** 世界方向 → 物体局部方向（旋转轴用） */
 function worldDirToLocal(obj, worldDir) {
   const inv = objectWorldMatrix(obj).invert();
@@ -579,108 +587,6 @@ function writePointPins(obj, entries) {
   rebuildPoints();
 }
 
-// —— 雕刻笔刷（§7.1，Phase 3）——
-//
-// 与 G/R/S 的分工：那两个作用在**选中的**控制点上（先框选、再变换），笔刷按**屏幕半径**
-// 直接选点——想推一片就直接推，不必先选。数据产物一样是钉子表（D2：粒子是求值产物，
-// 没有可以就地改的坐标数组）。
-//
-// 手感上的三条决定：
-//   · 半径用**像素**存（`state.brush.radiusPx`），换算成世界半径时按「刷心到相机的距离」
-//     折算——这样拉远拉近时笔刷在**屏幕上**大小不变，符合直觉。
-//   · 一笔 = 一次撤销（`pointerdown` 时 pushUndo）。笔刷是连续动作，若每个 move 都进撤销栈，
-//     一次涂抹会塞进上百步，Ctrl+Z 就成了逐帧回退。
-//   · 位移取「两次 move 之间指针在视平面上的位移」——**拖多少推多少**，单击不推
-//     （零位移不该改任何点，否则误点一下就留下痕迹）。
-let sculptStroke = null;
-
-/** 屏幕像素半径 → 世界半径（在指定世界点的深度上） */
-function pxToWorldRadius(worldPoint, px) {
-  const dist = camera.position.distanceTo(new THREE.Vector3(worldPoint[0], worldPoint[1], worldPoint[2]));
-  const h = renderer.domElement.clientHeight || 1;
-  const worldPerPx = (2 * Math.tan((camera.fov * Math.PI) / 360) * dist) / h;
-  return Math.max(1e-6, px * worldPerPx);
-}
-
-/** 世界点 → 物体局部点（含平移，和 worldDeltaToLocal 同源） */
-function worldPointToLocal(obj, worldPoint) {
-  const inv = objectWorldMatrix(obj).invert();
-  const v = new THREE.Vector3(worldPoint[0], worldPoint[1], worldPoint[2]).applyMatrix4(inv);
-  return [v.x, v.y, v.z];
-}
-
-/** 点云的世界重心（刷心落在它所在的视平面上，笔刷才不会因为点云厚度而偏） */
-function sampleWorldCentroid(obj, sample) {
-  let cx = 0, cy = 0, cz = 0;
-  const n = Math.max(1, sample.count);
-  for (let i = 0; i < sample.count; i++) {
-    cx += sample.positions[i * 3];
-    cy += sample.positions[i * 3 + 1];
-    cz += sample.positions[i * 3 + 2];
-  }
-  const m = objectWorldMatrix(obj);
-  const v = new THREE.Vector3(cx / n, cy / n, cz / n).applyMatrix4(m);
-  return [v.x, v.y, v.z];
-}
-
-/** 一次笔刷推动：在当前点云上推一把（当前点云已含此前的钉子，所以拖动是连续的） */
-function applySculptAt(clientX, clientY, from) {
-  const s = sculptStroke;
-  if (!s) return 0;
-  const obj = getObject(s.objId);
-  if (!obj) return 0;
-  const ev = evalObject(obj);
-  if (!ev || !ev.sample || !ev.sample.count) return 0;
-  const center = sampleWorldCentroid(obj, ev.sample);
-  const p = rayOnViewPlane(clientX, clientY, { x: center[0], y: center[1], z: center[2] });
-  if (!p) return 0;
-  const brush = state.brush || {};
-  const radius = pxToWorldRadius([p.x, p.y, p.z], brush.radiusPx == null ? 56 : brush.radiusPx);
-  let worldDelta = [0, 0, 0];
-  if (from) {
-    const q = rayOnViewPlane(from[0], from[1], { x: center[0], y: center[1], z: center[2] });
-    if (q) worldDelta = [p.x - q.x, p.y - q.y, p.z - q.z];
-  }
-  if (!worldDelta[0] && !worldDelta[1] && !worldDelta[2]) return 0;   // 单击不推
-  const localDelta = worldDeltaToLocal(obj, worldDelta);
-  const localCenter = worldPointToLocal(obj, [p.x, p.y, p.z]);
-  const res = sculptOffsets(ev.sample.positions, ev.sample.count, {
-    center: localCenter,
-    radius,
-    delta: [localDelta.x, localDelta.y, localDelta.z],
-    strength: brush.strength == null ? 0.5 : brush.strength,
-    invert: shiftHeld,
-  });
-  if (!res.hit) return 0;
-  writePointPins(obj, res.entries);
-  return res.hit;
-}
-
-/** 开始一笔（返回 false 表示当前不能雕刻：不在编辑模式/没有编辑目标） */
-export function beginSculptStroke(clientX, clientY) {
-  const obj = modeTarget();
-  if (!obj) return false;
-  const ev = evalObject(obj);
-  if (!ev || !ev.sample || !ev.sample.count) return false;
-  pushUndo();                          // 一笔 = 一步撤销
-  sculptStroke = { objId: obj.id, last: [clientX, clientY], hit: 0 };
-  return true;
-}
-
-export function updateSculptStroke(clientX, clientY) {
-  if (!sculptStroke) return false;
-  sculptStroke.hit += applySculptAt(clientX, clientY, sculptStroke.last);
-  sculptStroke.last = [clientX, clientY];
-  return true;
-}
-
-export function endSculptStroke() {
-  const s = sculptStroke;
-  sculptStroke = null;
-  return s ? s.hit : 0;
-}
-
-export function sculptStrokeActive() { return !!sculptStroke; }
 
 export function enterPointGrab(clientX, clientY, axisKey) {
   const ctx = pointEditContext();
@@ -2946,14 +2852,6 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
   // 编辑类模式：左键点中的是**物体内部的控制点**，不是物体/粒子（§7.1）。
   // 必须早于工具分支——否则「移动」工具会把这次点击解释成拖动整个物体。
   if (isEditableMode()) {
-    // 雕刻笔刷（§7.1）：**雕刻模式**下按下左键就开始一笔——不需要先选点，按屏幕半径选。
-    // 它是模式行为而不是工具：模式层本来就有 sculpt（MODES 里就有），别再往工具列表塞一个同名的。
-    if (getMode() === 'sculpt' && ev.button === 0 && !ev.altKey) {
-      if (beginSculptStroke(ev.clientX, ev.clientY)) {
-        ev.preventDefault();
-        return;
-      }
-    }
     // 拖 gizmo 起变换。作用对象按「有没有可编辑网格」二选一：
     //   有 → 网格元素（enterMesh*，写 obj.editMesh）；没有 → 点云控制点（enterPoint*，写 obj.pins）。
     // 两者是两套下标（见 modes.js），所以必须先判、不能混着调。
@@ -3095,13 +2993,6 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     if (!gatedTouchIds.has(ev.pointerId)) return;
   }
 
-  // 雕刻笔刷：一笔进行中时，指针每次移动都在**当前**点云上继续推。
-  // 它不占用 `modal`——笔刷没有需要读数确认的数值，只报半径（见 §7.1 与 sculpt.js 注释）。
-  if (sculptStroke) {
-    updateSculptStroke(ev.clientX, ev.clientY);
-    return;
-  }
-
   if (modal) {
     if (modal.type === 'grab' || modal.type === 'fx-grab' || modal.type === 'camera-grab') updateGrab(ev.clientX, ev.clientY);    else if (modal.type === 'obj-grab') updateObjectGrab(ev.clientX, ev.clientY);
     else if (modal.type === 'scale' || modal.type === 'fx-scale') updateScale(ev.clientX, ev.clientY);
@@ -3156,11 +3047,6 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
 
 renderer.domElement.addEventListener('pointerup', (ev) => {
   if (ev.button !== 0) return;
-  // 雕刻笔刷：松手 = 一笔结束（这一笔的撤销已经在 pointerdown 时压过栈了）
-  if (sculptStroke) {
-    endSculptStroke();
-    return;
-  }
   // 交互式新建第一相：松手 = 底面定稿，切到「拉高」相（**不结束**整个操作）
   if (modal && modal.type === 'primitive-create' && modal.phase === 'base') {
     advancePrimitiveCreate(ev.clientX, ev.clientY);
