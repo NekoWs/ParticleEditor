@@ -23,6 +23,7 @@
 
 import * as THREE from 'three';
 import { state } from '../core/constants.js';
+import { isEditableMode } from '../core/modes.js';
 import { getObject } from '../core/objects.js';
 import { evalObject, paramFingerprint } from '../core/object-eval.js';
 import { objectWorldPoints } from '../core/object-preview.js';
@@ -101,6 +102,10 @@ let lastKey = null;
 
 /** 当前该描边的物体：选中的那个；不可见就不描 */
 function outlineTarget() {
+  // **编辑模式不画这条橙色描边**：进编辑模式后「选中」由网格覆盖层（顶点/边/选中面）表达，
+  // 再套一圈橙色棱线会和覆盖层/选中面叠在一起——用户报的「没选中任何东西整块也是橙色」
+  // 就是这条描边叠在压暗后的粒子上（Blender 进编辑模式也不显示物体描边）。
+  if (isEditableMode()) return null;
   const obj = state.selectedObject ? getObject(state.selectedObject) : null;
   if (!obj || obj.visible === false) return null;
   return obj;
