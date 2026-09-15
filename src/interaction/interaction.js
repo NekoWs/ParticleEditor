@@ -42,7 +42,9 @@ import { snapHeld } from './input-state.js';
 import { hudSpec, snapScale } from '../core/modal-hud.js';
 import { showModalHud, updateModalHud, hideModalHud } from '../ui/modal-hud.js';
 import { showAngleDial, updateAngleDial, hideAngleDial, updateAngleDialFrame } from '../scene/angle-dial.js';
-import { baseFromGroundPoints, primitiveShapeKind, primitiveFromDrag, tidyBase } from '../core/create-primitive.js';
+import { baseFromGroundPoints, primitiveShapeKind, primitiveFromDrag, tidyBase, MIN_SIZE, growsByHeight, secondPhaseStart } from '../core/create-primitive.js';
+// 交互式新建的线框预览（拖动期间物体的点云是隐藏的，屏幕上只有这几根线）
+import { showCreatePreview, hideCreatePreview } from '../scene/create-preview.js';
 import { getObject } from '../core/objects.js';
 import { objectWorldMatrix as worldMatrixOf } from '../scene/object-matrix.js';
 import { invalidateObjectPreview } from '../scene/render.js';
@@ -1308,6 +1310,7 @@ function dropModal() {
   if (!m) return;
   if ((m.type === 'mesh-op' || m.type === 'mesh-loopcut') && !m.applied) popUndo();
   if (m.type === 'mesh-knife') setKnifePreview([]);
+  endPrimitiveCreate(m);
   modal = null;
   controls.enabled = true;
   resetWorldAxisState();
@@ -1438,10 +1441,16 @@ export function enterPrimitiveCreate(objId, primitive, opts = {}) {
   if (!obj) return false;
   pushUndo();               // 一次操作 = 一步撤销（含「新建」与「拖出来的尺寸」）
   const press = (opts.clientX != null && opts.clientY != null) ? groundPointAt(opts.clientX, opts.clientY) : null;
+  // 拖动期间**把物体的点云藏起来**，只画线框（见 `scene/create-preview.js`）：
+  // 用户报的「选底面时就已经是一个有体积的方盒」在点云上尤其明显。确认/取消时还原。
+  const wasVisible = obj.visible !== false;
+  obj.visible = false;
+  invalidateObjectPreview();
   modal = {
     type: 'primitive-create', objId, primitive,
-    phase: 'base', anchor: press, base: null, height: 1, startY: 0,
+    phase: 'base', anchor: press, base: null, height: MIN_SIZE, startY: 0,
     pressX: opts.clientX, pressY: opts.clientY,
+    prevVisible: wasVisible,
     // 进场先给一句「该做什么」：没有提示时用户看到物体已经在那儿了，
     // 就会以为「点了菜单就直接建好了」——两相交互等于白做（用户报过这个）。
     __hint: 'hud.createBase',
@@ -1449,7 +1458,28 @@ export function enterPrimitiveCreate(objId, primitive, opts = {}) {
   afterModalStart();
   // 提示要**立刻**出现（afterModalStart 之后 HUD 才可用），不等到第一次按下
   pushModalHud('size', 0, modal);
+  showCreatePreview({ kind: 'box', cx: 0, cz: 0 });   // 尺寸为 0 → 什么都不画
   return true;
+}
+
+/** 交互式新建的线框预览：把「当前这一相」的尺寸交给覆盖层 */
+function previewCreate(m, base, height, phase) {
+  const kind = primitiveShapeKind(m.primitive) === 'radial' ? 'radial' : 'box';
+  if (kind === 'radial') {
+    showCreatePreview({ kind, cx: base.cx, cz: base.cz, radius: base.radius, height, phase });
+  } else {
+    showCreatePreview({ kind, cx: base.cx, cz: base.cz, width: base.width, depth: base.depth, height, phase });
+  }
+}
+
+/** 新建结束时收尾：还原物体可见性 + 收起线框（确认 / 取消 / 切模式都要走） */
+function endPrimitiveCreate(m) {
+  if (!m || m.type !== 'primitive-create') return;
+  hideCreatePreview();
+  const obj = getObject(m.objId);
+  if (!obj) return;
+  obj.visible = m.prevVisible !== false;
+  invalidateObjectPreview();
 }
 
 function writePrimitive(m, base, height) {
@@ -1484,16 +1514,29 @@ export function updatePrimitiveCreate(clientX, clientY) {
       m.anchor[2] + (p[2] - m.anchor[2]) * k,
     ]);
     // 输入态下数值由 applyTypedModalValue 负责，这里不要用鼠标覆盖掉
-    if (m.__typed == null) writePrimitive(m, snapped, m.height);
+    if (m.__typed == null) {
+      // **底面这一相不要体积**：高度压在 MIN_SIZE（一张平板），而且拖动期间物体是隐藏的，
+      // 屏幕上只有线框——Blender 的 Add Cube 工具就是这个观感。
+      writePrimitive(m, snapped, MIN_SIZE);
+      previewCreate(m, snapped, MIN_SIZE, 'base');
+    }
     return;
   }
-  // 高度相：用屏幕竖直位移换算高度（向上拖动 = 变高）
+  // 第二相：有高度的图元（box/cylinder/cone）拉高；平面与球/环体没有高度，改为二次精修尺寸。
+  // 起点是 `heightAtRelease`（有高度的从 MIN_SIZE 起 = **鼠标没动就没有高度**）。
   const dy = m.startY - clientY;
-  const raw = (m.heightAtRelease || 1) + dy * worldPerPixel();
+  const raw = (m.heightAtRelease != null ? m.heightAtRelease : MIN_SIZE) + dy * worldPerPixel();
   const spec = pushModalHud('size', raw, m);
-  if (m.__typed == null) {
-    m.height = Math.max(0.02, spec.value);
+  if (m.__typed != null) return;
+  if (growsByHeight(m.primitive)) {
+    m.height = Math.max(MIN_SIZE, spec.value);
     writePrimitive(m, m.base, m.height);
+    previewCreate(m, m.base, m.height, 'height');
+  } else {
+    const size = Math.max(MIN_SIZE, spec.value);
+    const base = { ...m.base, width: size, depth: size, radius: size / 2 };
+    writePrimitive(m, base, 0);
+    previewCreate(m, base, 0, 'base');
   }
 }
 
@@ -1565,8 +1608,12 @@ export function advancePrimitiveCreate(clientX, clientY) {
   m.phase = 'height';
   m.__hint = 'hud.createHeight';   // 换相时再提示一次「上下移动定高度」
   m.startY = clientY;
-  m.heightAtRelease = primitiveShapeKind(m.primitive) === 'radial' ? base.radius : Math.max(0.2, base.radius);
+  // 第二相的**起点**：有高度的图元从 MIN_SIZE 起——鼠标不动就没有高度（用户报的
+  // 「没拉高就已经有高度了」就是这里原来写成了 `max(0.2, radius)`）；
+  // 无高度的图元（平面/球/环体）从刚拖出来的尺寸起，第二相是「二次精修尺寸」。
+  m.heightAtRelease = secondPhaseStart(m.primitive, base);
   m.height = m.heightAtRelease;
+  previewCreate(m, base, growsByHeight(m.primitive) ? m.height : 0, growsByHeight(m.primitive) ? 'height' : 'base');
   pushModalHud('size', m.height, m);
 }
 
@@ -2142,6 +2189,7 @@ export function cancelModal() {
   if (!modal) return;
   const m = modal;
   if (m.type === 'mesh-knife') setKnifePreview([]);   // 折线预览是覆盖层画的，模态结束必须收掉
+  endPrimitiveCreate(m);                              // 新建模态：还原物体可见性 + 收起线框
   modeSyncGuard = true;   // restore() 会改选中 → 可能发模式通知，别把自己收掉
   modal = null;
   controls.enabled = true;
@@ -2169,6 +2217,7 @@ export function confirmModal() {
   // 一次都没调过参数的算子模态：进模态时推的快照与当前状态一模一样，留着会让
   // 第一次 Ctrl+Z「什么都没发生」（与「点一下建图元」那条路同源的坑）。
   if (m && (m.type === 'mesh-op' || m.type === 'mesh-loopcut' || m.type === 'mesh-knife') && !m.applied) popUndo();
+  endPrimitiveCreate(m);   // 新建模态：还原物体可见性 + 收起线框
   if (m && m.type === 'mesh-knife') setKnifePreview([]);   // 切完把预览线收掉
   modal = null;
   modeSyncGuard = false;

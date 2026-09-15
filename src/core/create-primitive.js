@@ -84,3 +84,75 @@ export function tidyBase(base, fallback = 1) {
     radius: base.radius >= MIN_SIZE ? base.radius : fallback / 2,
   };
 }
+
+/**
+ * 这个图元的第二相是「拉高」还是「精修尺寸」。
+ *
+ * box/cylinder/cone 有高度参数，第二相就是拉高；plane 与回转类（球/环体）没有高度，
+ * 第二相只能二次精修尺寸（早先的注释是这么写的，但代码只是把 height 传进去——对球来说
+ * 等于**什么都不做**，拖上去一点反应都没有）。
+ */
+export function growsByHeight(primitive) {
+  return primitive === 'box' || primitive === 'cylinder' || primitive === 'cone';
+}
+
+/** 第二相的起始量：有高度的从 MIN_SIZE 起（**不是**一上来就有高度），无高度的从刚拖出来的尺寸起 */
+export function secondPhaseStart(primitive, base) {
+  if (growsByHeight(primitive)) return MIN_SIZE;
+  if (primitiveShapeKind(primitive) === 'radial') return Math.max(MIN_SIZE, base.radius * 2);
+  return Math.max(MIN_SIZE, base.width, base.depth);
+}
+
+/**
+ * 交互式新建时的**线框预览**（世界坐标线段表：每 6 个数一段 `[ax,ay,az, bx,by,bz]`）。
+ *
+ * Blender 的 Add Cube 工具在拖动期间只画线：`phase='base'` 只画底面轮廓，
+ * `phase='height'` 再加上顶面与四条竖棱（回转类是上下两个圆 + 四条竖母线）+ 一条中心竖线。
+ * 纯函数（返回普通数组），所以「画了几段、每段在哪」可以裸测；three 那边只负责塞进几何。
+ *
+ * @param {{kind?:'box'|'radial', cx?:number, cz?:number, width?:number, depth?:number,
+ *          radius?:number, height?:number, phase?:'base'|'height', segments?:number}} spec
+ * @returns {number[]}
+ */
+export function previewSegments(spec) {
+  const s = spec || {};   // 显式传 null 也要安全（面板/模态那边可能是「还没有尺寸」）
+  const kind = s.kind === 'radial' ? 'radial' : 'box';
+  const cx = Number(s.cx) || 0, cz = Number(s.cz) || 0;
+  const width = Math.max(0, Number(s.width) || 0);
+  const depth = Math.max(0, Number(s.depth) || 0);
+  const radius = Math.max(0, Number(s.radius) || 0);
+  const height = Math.max(0, Number(s.height) || 0);
+  const phase = s.phase === 'height' ? 'height' : 'base';
+  const n = Math.max(6, Math.min(96, Math.round(s.segments || 32)));
+  const out = [];
+  const push = (a, b) => out.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+  const loop = (pts) => { for (let i = 0; i < pts.length; i++) push(pts[i], pts[(i + 1) % pts.length]); };
+  const ringPts = (r, y) => {
+    const pts = [];
+    for (let i = 0; i < n; i++) {
+      const t = (i / n) * Math.PI * 2;
+      pts.push([cx + Math.cos(t) * r, y, cz + Math.sin(t) * r]);
+    }
+    return pts;
+  };
+  const rectPts = (w, d, y) => [
+    [cx - w / 2, y, cz - d / 2], [cx + w / 2, y, cz - d / 2],
+    [cx + w / 2, y, cz + d / 2], [cx - w / 2, y, cz + d / 2],
+  ];
+
+  const bottom = kind === 'radial' ? (radius > 0 ? ringPts(radius, 0) : []) : (width > 0 || depth > 0 ? rectPts(width, depth, 0) : []);
+  if (bottom.length >= 2) loop(bottom);
+  if (phase === 'height' && height > 0 && bottom.length >= 2) {
+    loop(kind === 'radial' ? ringPts(radius, height) : rectPts(width, depth, height));
+    // 四条竖棱：盒取四个底角；回转类取 0°/90°/180°/270° 四个方位（线框立得住，又不多画线）
+    const vs = kind === 'radial'
+      ? [0, 1, 2, 3].map((i) => {
+        const t = (i / 4) * Math.PI * 2;
+        return [cx + Math.cos(t) * radius, 0, cz + Math.sin(t) * radius];
+      })
+      : bottom;
+    for (const p of vs) push(p, [p[0], height, p[2]]);
+    push([cx, 0, cz], [cx, height, cz]);   // 中心竖线：高度还很小的时候也看得出在往上拉
+  }
+  return out;
+}

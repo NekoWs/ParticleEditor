@@ -1362,20 +1362,37 @@ Blender 的答案有三条，都照抄：
 |---|---|
 | 在添加菜单（工具栏 `+` 或 `Shift+A`）里选中图元 | **不建任何物体**。只是把当前工具切成「创建 <图元>」：工具栏末尾出现高亮的待建按钮，状态行写「拖动创建 长方体（点一下=默认尺寸，Esc 取消）」 |
 | 在视口里**左键按下** | 这一刻才建物体（位置取按下处的地面点），并进入两相模态 |
-| 拖动 | 拖出底面（宽/深或半径），松手进「拉高」相，上下移动定高，再点一下确认 |
+| 拖动（底面这一相） | **不要体积**：物体的点云在整段模态里是**隐藏**的，屏幕上只有一圈**线框**（方框/圆，见 §13.1.3.0 下一节），物体的高度参数压在 `MIN_SIZE`（0.05）＝一张平板。用户报的「选底面时就已经是一个有体积的方盒」由此修掉 |
+| 松手 → 第二相 | 「拉高」相（box/cylinder/cone）或「精修尺寸」相（plane/球/环体）。**起点是 `MIN_SIZE`**：鼠标没往上拖就没有高度（用户报的「没拉高就已经有高度了」）。往上拖 = 长高/变大，线框跟着长，再点一下确认 |
 | **点一下不拖** | 就地按默认尺寸建好（宽=深=高=1，回转半径 0.5），**不进**两相模态 |
+| 确认 | 物体恢复可见（点云出现）、线框收起、新物体被选中 |
 | 曲线（`primitiveShapeKind === 'none'`） | 没有底面/高度语义：按下即建默认尺寸的物体，建完即止 |
-| `Esc` / 视口右键 / 点待建按钮 / 切到别的工具 | 取消这个创建工具（不留下半截状态） |
+| `Esc` / 视口右键 / 点待建按钮 / 切到别的工具 | 取消这个创建工具（不留下半截状态）；`Esc`/取消那条路也会还原物体可见性、收起线框 |
 
-实现落点：`interaction.js` 的 `beginPrimitiveTool` / `cancelPrimitiveTool` / `spawnPendingPrimitive`
-（待用状态在 `state.createPrimitive`），`ui/tool-list.js` 的 `setCreateTool`（那个按钮），
-`mode-bar.js` 的 `modeStatusText()`（状态行提示），`ui/object-actions.js` 的
-`startPrimitiveCreateUI`（菜单项 → 只切工具）。
+实现落点：`interaction.js` 的 `beginPrimitiveTool` / `cancelPrimitiveTool` / `spawnPendingPrimitive` /
+`enterPrimitiveCreate` / `previewCreate` / `endPrimitiveCreate`（待用状态在 `state.createPrimitive`），
+`ui/tool-list.js` 的 `setCreateTool`（那个按钮），`mode-bar.js` 的 `modeStatusText()`（状态行提示），
+`ui/object-actions.js` 的 `startPrimitiveCreateUI`（菜单项 → 只切工具）。
+
+**线框预览**（`scene/create-preview.js` + `core/create-primitive.js` 的 `previewSegments`）：
+Blender 的 Add Cube 工具在拖动期间只画线——底面是一圈方框/圆，拉高时是长方体/柱体的线框，
+真正的物体在确认那一刻才出现。这里照做：`previewSegments` 是纯函数（返回世界坐标线段表，
+可裸测：底面相 4 段方框 / 32 段圆、高度相 = 底面 + 顶面 + 4 条竖棱 + 1 条中心竖线、
+尺寸为 0 时一条都不画），`scene/create-preview.js` 只把它塞进 `LineSegments`（配色走 `palette.js`）。
+
+**两个容易漏的收尾**：`endPrimitiveCreate(m)` 必须在**所有**模态出口调用
+（`confirmModal` / `cancelModal` / 模式切换的 `dropModal`）——它负责还原 `obj.visible` 与收起线框，
+漏一处就会出现「取消之后物体还是看不见的」。
 
 一个必须写下来的细节：**「点一下」这条路上不要留快照**。进两相模态时会 `pushUndo()`
 记一份「刚建好的物体」的快照，而点一下不拖时这份快照与当前状态一模一样——留着它，
 用户的第一次 `Ctrl+Z` 会「什么都没发生」、第二次才把物体撤掉。所以那条路上显式
 `popUndo()` 丢掉它（走查 §13.5-20 断言了「一次撤销就整个没了」）。
+
+**顺带修掉的一个真缺陷**：平面与球/环体的第二相原来**什么都不做**（`primitiveFromDrag` 对它们
+忽略 `height`，而第二相只改 height）——拖上去一点反应都没有。现在按 `growsByHeight(primitive)`
+分流：box/cylinder/cone 拉高；plane/球/环体改成「二次精修尺寸」（`secondPhaseStart` 给出起点，
+球按直径计），拖动真的会改大小。
 
 
 
@@ -1988,7 +2005,7 @@ for (let i = chain.length - 1; i >= 0; i--) applyTRS(chain[i]);
 
 | 命令 | 期望 |
 | --- | --- |
-| `npx vitest run` | **1111 通过 / 88 文件**（第 62 轮第 6 段；旧数字 1105/87） |
+| `npx vitest run` | **1117 通过 / 88 文件**（第 62 轮第 7 段；旧数字 1111/88） |
 | `node test/zz-walkthrough.mjs` | **41/41**（真实路径：菜单/画布事件/DOM 断言） |
 | `npm run build` | 通过 |
 | `node test/zz-ui-shots.mjs` | 页面异常 **0** |
@@ -2038,6 +2055,7 @@ for (let i = chain.length - 1; i >= 0; i--) applyTRS(chain[i]);
 | **第 62 轮 · 用户反馈三处修复 + 编辑模式框选（第 4 段）** | **已完成并走查** | ① **工具条改成五项平铺**（用户：「框选工具应该列出显示，不要再放折叠菜单了」）：`tool-list.js` 重写为装配平铺按钮 + 统一高亮刷新，长按展开那套（计时器、拖拽高亮、`position:fixed` 列表、三条死 CSS）全删；见 §13.1.3。② **添加图元变成「工具」而不是「立刻建物体」**（用户报的「点完菜单鼠标一动就冒出大方块」）：菜单只把当前工具切成「创建 <图元>」，**视口里左键按下才建**，拖动走两相模态、点一下按默认尺寸建好，`Esc`/右键/待建按钮/切工具都取消；「点一下」那条路 `popUndo()` 丢掉多余快照（否则第一次 Ctrl+Z 什么都不发生）；见 §13.1.3.0。③ **属性面板排版重做**（用户：「右侧面板太丑了」）：标签列改**固定宽度**（原来每行分界线都不同）、面板顶部不在分区里的几行补 5px 内缩、行内控件统一外观（凹进面板的字段底色）、三分量组改成一个共用外框的等分格并带上 X/Y/Z 轴字母；见 §13.1.8 的 ③。④ **编辑模式框选**（上一段选的「编辑模式收尾」的第一件）：新纯模块 `core/mesh-edit-select.js`（顶点=投影在框内 / 边=两端都在 / 面=所有顶点都在 / 不判遮挡）+ `deselectElements`（Ctrl 减选）+ 空白按下开始框选、<3px 当点选清空；见 §7.1.3.4。另外顺手修掉：网格元素模态里输入数字会走错分支（`applyTypedModalValue` 把 `mesh-grab` 当成点云 grab），现在 `mesh-grab` 支持精确输入且方向取轴约束/当前拖动方向。验收：`npx vitest run` **1104 通过 / 87 文件**（新增 `test/mesh-edit-select.test.js` 6 项）、走查 **39/39**（新增 §13.5-38 面板排版的坐标断言、§13.5-39 框选；重写 §13.5-19/20）、`npm run build` 通过、`zz-ui-shots` 页面异常 0；工具条、面板（整页）、框选逐张截图人眼确认。**仍未做**：切割的交互式折线、环切滑移、算子参数输入框、图像对象。|
 | **第 62 轮 · 算子参数模态 + 环切滑移（第 5 段）** | **已完成并走查** | 算子从「按默认量直接应用」改成 Blender 式的「**先执行、再就地调参**」（§7.1.3.5）：菜单点下去立刻按默认量（网格尺度的固定倍数）算一遍，HUD 显示引导句；鼠标左右移动在默认量上加减（挤出按带符号位移沿平均法线，内插/倒角按距离）、直接输数字给精确值（显示原始输入）、回车确认并**自动选中刚做出来的面/边**、`Esc` 退回算子执行前的网格。环切有了**滑移**：一条边起步 → 进场切在 50% → 左右移动沿边环滑动（HUD 显示百分比）→ 回车，新边自动选中。为此：`extrudeFaces` 的 `delta` 支持**标量**（沿选中面平均法线；早先传标量会静默算出 NaN，网格整块消失——补了回归线）、`hudSpec` 支持调用方覆盖 `textKey`/`unitKey` 并新增 `ratio`（百分比）类型、`dropModal()` 在模式切换时收掉还开着的编辑模态（不回退几何；否则模态会漏到下一个模式的交互里，走查 §13.5-37→39 抓到的）。验收：`npx vitest run` **1105 通过 / 87 文件**、走查 **40/40**（新增 §13.5-40：真实路径点菜单 → 调量 → 输入精确值 → 确认 → 撤销；倒角全程闭合；环切滑移；Esc 原样退回）、`npm run build` 通过、`zz-ui-shots` 页面异常 0。**仍未做**：切割的交互式折线绘制（`knifeByPolyline` 已就绪、缺视口入口）。|
 | **第 62 轮 · 切割：交互式折线（第 6 段，用户要求 5 的最后一件）** | **已完成并走查** | 切割原来只有「按视线投影平面一步切完」（`knifeByViewPlane`），`knifeByPolyline` 早就写好却没有视口入口。现在照 Blender 的 `K`：菜单「切割（画折线）」进模态 → 左键在**网格表面**逐点取点（射线 × 世界三角形，纯函数 `rayHitTriangles`，Möller–Trumbore）+ 预览线实时画 → `Backspace` 退一点 → 回车切开（一步可撤销）→ `Esc`/右键取消；原来的「沿视线投影」保留成第二项。两处收尾：预览线由覆盖层画，模态结束（确认 / `Esc` / 模式切换）必须显式收掉；数字键与输入态对折线模态要早退（否则掉进「移动」分支去改粒子）。验收：`npx vitest run` **1111 通过 / 88 文件**（新增 `test/mesh-knife.test.js` 6 项）、走查 **41/41**（新增 §13.5-41）、`npm run build` 通过、`zz-ui-shots` 页面异常 0。**至此用户要求 5 的算子清单全部落地**。| 
+| **第 62 轮 · 交互式新建的观感与手感（第 7 段，用户反馈）** | **已完成并走查** | 用户两条反馈：「选底面时不要有体积，像 Blender 一样极简的线条」「选完底面后高度手感不好，鼠标没拉高就已经有高度了」。① **底面不相没有体积**：拖动期间物体的点云**隐藏**（`obj.visible = false`），屏幕上只画一圈**线框**（新模块 `scene/create-preview.js` + 纯函数 `core/create-primitive.js` 的 `previewSegments`：底面相 4 段方框 / 32 段圆，高度相再加顶面 + 4 条竖棱 + 1 条中心竖线），物体的高度参数压在 `MIN_SIZE`。② **第二相从 `MIN_SIZE` 起**（`secondPhaseStart`）：鼠标没往上拖就没有高度；顺带修掉「平面/球/环体的第二相什么都不做」（`primitiveFromDrag` 对它们忽略 height，现在按 `growsByHeight` 分成拉高 / 精修尺寸两路，拖动真的会改大小）。③ `endPrimitiveCreate` 在确认 / 取消 / 切模式三个出口都还原可见性与线框（走查断言了取消后物体仍然可见）。验收：`npx vitest run` **1117 通过 / 88 文件**（`test/create-primitive.test.js` 12 → 18 项：线框段数/高度为 0 不画/回转类竖棱、`growsByHeight` 与 `secondPhaseStart`）、走查 **41/41**（§13.5-20 扩了「底面高度 = MIN_SIZE、点云隐藏、线框可见且 4 段、松手时高度仍是 MIN_SIZE、确认后物体可见且线框收起」）、`npm run build` 通过、`zz-ui-shots` 页面异常 0；底面相与高度相各截一张图人眼确认（只有线框、没有体积）。| 
 | 设计 | 已完成 | 本文件 |
 | Phase 0 · 地基模块 | 已完成 | 类型注册表、内置类型登记、物体模型、图元几何、点云采样、`mulberry32` 入 `fastmath.js`；提交 `e18ae43` |
 | Phase 0 · 命令式撤销 | 已完成 | `state/commands.js`：命令栈/合并/事务/陈旧引用容错，27 项测试；提交 `483f6bc` |
