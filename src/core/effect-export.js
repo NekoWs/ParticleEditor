@@ -10,12 +10,16 @@
 // - 脚本层：source 原样进容器（它本来就是 pdraw 脚本），空 source 直接报错。
 // - **加法混合已可导出**：走函数对象 flags 的空闲位 bit7（`pdrawc.js` 编码/解码），不新增字节、
 //   不动容器版本号；播放端要新增 additive 管线才看得到效果，所以这里给 **warn** 提示而不是挡导出。
-// - **仍然表达不了的一律抛结构化错误并且不产出文件**：层的贴图 uv（容器 uv 字段要接 serializeUV）、
-//   mesh 排布（未实现）。宁可导出失败并说清原因，也不允许少导出一层还生成一个看起来正常的文件。
+// - 层的贴图：uv 映射成容器的像素级字段（texSize/uvStart/uvSize/uvStep/fps/maxFrame），
+//   贴图 PNG 字节随文件内嵌（`core/png.js` 纯计算编码，见 §5.3 第 4 条）。
+//   引用了没提供的贴图 → 显式报 `texture-missing`，不允许悄悄变成「无贴图」。
+// - **仍然表达不了的一律抛结构化错误并且不产出文件**：mesh 排布（未实现）。
+//   宁可导出失败并说清原因，也不允许少导出一层还生成一个看起来正常的文件。
 
 import { compileEmitter } from './emit-compile.js';
 import { blockingIssues, validateProject } from './effect-model.js';
 import { buildPdrawc } from './pdrawc.js';
+import { encodePNG } from './png.js';
 
 // 导出失败：issues 里每条都带 path/code/level（与 effect-model 的校验问题同一套形状）
 export class EffectExportError extends Error {
@@ -66,9 +70,49 @@ export function applyCurves(flat, curves, path, issues) {
   return flat;
 }
 
+// 层的 uv（编辑器模型：texture/mode/cols/rows/fps）→ 容器的像素级 uv。
+// 语义严格照 `core/constants.js` 的 defaultUV：
+//   texSize = 贴图分辨率；uvStart/uvSize = [0,0]（uvSize 0 = 铺满整张贴图，渲染端与播放端同款约定）；
+//   动画模式用 uvStep = 每帧格子的像素尺寸，maxFrame 留 1（= 自动帧数，按 uvStep 算满整张）。
+// 这么做是为了让「编辑器预览的帧数」和「游戏里的帧数」由同一套规则算出来。
+export function containerUv(layerUv, tex) {
+  const mode = layerUv.mode || 'static';
+  const cols = Math.max(1, Math.round(Number(layerUv.cols) || 1));
+  const rows = Math.max(1, Math.round(Number(layerUv.rows) || 1));
+  const animated = mode === 'animated';
+  const stepX = animated ? Math.max(1, Math.floor(tex.width / cols)) : 0;
+  const stepY = animated ? Math.max(1, Math.floor(tex.height / rows)) : 0;
+  return {
+    texture: layerUv.texture,
+    mode,
+    texSize: [tex.width, tex.height],
+    uvStart: [0, 0],
+    uvSize: [0, 0],
+    uvStep: [stepX, stepY],
+    fps: animated ? Math.max(0, Number(layerUv.fps) || 0) : 1,
+    maxFrame: 1,
+    loop: true,
+  };
+}
+
+// 该层引用的贴图记录（{name,width,height,data}）。没提供就是明确的错误，不是「当没有贴图」。
+function textureOf(layer, textures) {
+  const name = layer.uv && layer.uv.texture;
+  if (!name) return { ok: true, tex: null };
+  const tex = textures && textures[name];
+  if (!tex) return { ok: false, code: 'texture-missing', name };
+  const w = Math.round(Number(tex.width) || 0), h = Math.round(Number(tex.height) || 0);
+  if (w <= 0 || h <= 0 || !tex.data || tex.data.length !== w * h * 4) {
+    return { ok: false, code: 'texture-invalid', name };
+  }
+  return { ok: true, tex: { name, width: w, height: h, data: tex.data } };
+}
+
 // 把一条效果编译成函数对象数组（每层一个）。
+// ctx.textures：{ 贴图名: {width,height,data} }，层的 uv 引用必须在这里找得到。
 // 返回 { functions, issues }；issues 非空时调用方必须报错，不许照常导出。
-export function compileEffectLayers(effect) {
+export function compileEffectLayers(effect, ctx = {}) {
+  const textures = ctx.textures || {};
   const issues = [];
   const functions = [];
   const layers = Array.isArray(effect && effect.layers) ? effect.layers : [];
@@ -92,8 +136,9 @@ export function compileEffectLayers(effect) {
       // 这不是「导出失败」，而是「需要较新的播放端」——所以是 warn，让 UI 如实提示，不挡导出。
       issues.push({ path: path + '.blend', code: 'blend-additive-needs-player', level: 'warn', detail: 'additive' });
     }
-    if (layer.uv && layer.uv.texture) {
-      issues.push({ path: path + '.uv.texture', code: 'uv-not-expressible', level: 'error', detail: layer.uv.texture });
+    const t = textureOf(layer, textures);
+    if (!t.ok) {
+      issues.push({ path: path + '.uv.texture', code: t.code, level: 'error', detail: t.name });
     }
     if (layer.placement && layer.placement.type === 'mesh') {
       issues.push({ path: path + '.placement.type', code: 'placement-mesh-unimplemented', level: 'error' });
@@ -109,15 +154,16 @@ export function compileEffectLayers(effect) {
     // （「少导出一层还生成文件」正是硬规则 7 禁止的）。注意只算 error——warn（例如 additive 需要
     // 较新播放端）不该把层丢掉。
     if (errorsOf(issues) > errorsBefore) return;
-    functions.push(functionObjectOf(effect, layer, i, r.source));
+    functions.push(functionObjectOf(effect, layer, i, r.source, t.tex));
   });
   return { functions, issues };
 }
 
 // 函数对象字段与 io.js 的 serializeFunction 保持一致（测试里会用 parseFunction 反解校验）。
-// blend 走容器 flags bit7（pdrawc.js 的编码/解码），播放端据此选加法管线。
-function functionObjectOf(effect, layer, i, source) {
-  return {
+// blend 走容器 flags bit7（pdrawc.js 的编码/解码），播放端据此选加法管线；
+// uv 只有在**有贴图**时才写（容器只在贴图表里有这个名字时才写 uv，见 pdrawc.js 的 hasUV）。
+function functionObjectOf(effect, layer, i, source, tex) {
+  const out = {
     id: effect.id + ':' + i,
     name: effect.name + ' · ' + (layer.name || ('层' + (i + 1))),
     center: [0, 0, 0],
@@ -128,11 +174,17 @@ function functionObjectOf(effect, layer, i, source) {
     st: effect.start || 0,
     blend: layer.blend === 'additive' ? 'additive' : 'normal',
   };
+  if (tex) out.uv = containerUv(layer.uv, tex);
+  return out;
 }
 
 // 导出用的最小 state：只要 buildPdrawc 读到的字段，粒子/轨道/组/相机全空
 // （效果的粒子是运行期由函数对象生成的，不烘焙进文件——与物体导出同一条路）。
-function exportStateOf(functions, key) {
+// textures = { 名: {width,height,data} }，texPngOf 把它们编成 PNG 字节内嵌进容器。
+function exportStateOf(functions, key, textures) {
+  const tex = textures || {};
+  const records = {};
+  for (const [name, t] of Object.entries(tex)) records[name] = { width: t.width, height: t.height, data: t.data };
   return {
     loop: false,
     key,
@@ -143,7 +195,7 @@ function exportStateOf(functions, key) {
     groupUV: {},
     groupSpinSpace: {},
     groupRotSpace: {},
-    textures: {},
+    textures: records,
     texts: [],
     audios: [],
     cameras: [],
@@ -157,11 +209,12 @@ export async function exportEffectAsPdrawc(effect, opts = {}) {
 }
 
 // 编译 + 收集问题（含 warn，给 UI 提示用），不抛异常、不产出字节
-export function collectExportIssues(project) {
+// opts.textures：{ 贴图名: {width,height,data} }（层 uv 引用的贴图必须在这里）
+export function collectExportIssues(project, opts = {}) {
   const issues = validateProject(project).slice();
   const functions = [];
   for (const effect of (project && project.effects) || []) {
-    const r = compileEffectLayers(effect);
+    const r = compileEffectLayers(effect, { textures: opts.textures });
     issues.push(...r.issues);
     functions.push(...r.functions);
   }
@@ -180,8 +233,13 @@ export function collectExportIssues(project) {
 export async function exportProjectAsPdrawc(project, opts = {}) {
   const key = opts.key;
   if (!key || !key.private) throw new Error('导出需要签名密钥（state.key）');
-  const { issues, functions } = collectExportIssues(project);
+  const textures = opts.textures || {};
+  const { issues, functions } = collectExportIssues(project, { textures });
   const blocking = blockingIssues(issues);
   if (blocking.length) throw new EffectExportError(blocking);
-  return buildPdrawc(exportStateOf(functions, key), () => null);
+  return buildPdrawc(exportStateOf(functions, key, textures), (name) => {
+    const t = textures[name];
+    if (!t) return null;                 // 容器只会为表里存在的贴图要字节（defensive）
+    return encodePNG(t.data, t.width, t.height);
+  });
 }

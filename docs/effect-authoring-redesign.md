@@ -217,9 +217,11 @@ object 系列 6 个中可独立删除的部分、`state/commands.js`、`core/exp
 - ✅ 加法混合进容器（函数对象 flags bit7，`pdrawc.js` 编码/解码；播放端只需注册 additive 管线）
 - ✅ 内置模板「魔法阵 / 护盾」`src/core/effect-templates.js`（参数 8 / 7 个，模板产出的就是普通效果）
 - ✅ 参数模式 `src/core/effect-params.js`（常用/高级分层、常用区 ≤12、曲线可用性与编译链事实一致）
-- ⬜ 还差：层贴图 uv 进导出（`uv-not-expressible` 转正，接 `serializeUV`）、编辑器预览的加法混合与
-  近景淡出、效果参数面板 + 模板一键插入（用上面的模式表渲染）、时间轴效果块、三条真实路径走查项、
-  以及播放端 additive 管线（§5.3 第 2 条，那一小步在播放端仓库里）
+- ✅ 层贴图 uv 进导出：uv 映射成容器的像素级字段（`texSize/uvStart/uvSize/uvStep/fps/maxFrame`，
+  语义照 `constants.defaultUV`），贴图 PNG **纯计算编码**（`src/core/png.js`，无 canvas、确定性、
+  可单测）并随文件内嵌；引用了没提供的贴图或记录坏掉 → `texture-missing` / `texture-invalid` 报错
+- ⬜ 还差：编辑器预览的加法混合与近景淡出、效果参数面板 + 模板一键插入（用上面的模式表渲染）、
+  时间轴效果块、三条真实路径走查项、以及播放端 additive 管线（§5.3 第 2 条，那一小步在播放端仓库里）
 
 **验收**（四项门禁 + 一条真实路径）：
 - `npx vitest run` / `npm run build` / `node test/zz-walkthrough.mjs` / `node test/zz-ui-shots.mjs` 全绿；
