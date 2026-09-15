@@ -159,6 +159,36 @@ function renderLayerFields(box, layer) {
   ], layer.blend || 'normal', (v) => { layer.blend = v; }));
 }
 
+// 效果块在时间轴上的两个字段（起始/时长）。它们是效果级字段而不是层参数，
+// 但「拖时间轴块」的手感就靠它们；预览与播放端都用同一套门控（见 effect-preview）。
+function renderEffectTiming(box, fx) {
+  const mk = (labelKey, key, min, max, step) => {
+    const row = document.createElement('label');
+    row.className = 'eff-row';
+    row.dataset.field = key;
+    const name = document.createElement('span');
+    name.className = 'eff-label';
+    name.textContent = t(labelKey);
+    row.appendChild(name);
+    const num = document.createElement('input');
+    num.type = 'number';
+    num.className = 'eff-num';
+    num.min = String(min); num.max = String(max); num.step = String(step);
+    num.value = String(fx[key]);
+    num.addEventListener('change', () => {
+      let v = Number(num.value);
+      if (!Number.isFinite(v)) v = fx[key];
+      fx[key] = Math.min(max, Math.max(min, Math.round(v)));
+      num.value = String(fx[key]);
+      changed();
+    });
+    row.appendChild(num);
+    return row;
+  };
+  box.appendChild(mk('eff.panel.start', 'start', 0, 600000, 50));
+  box.appendChild(mk('eff.panel.duration', 'duration', 200, 600000, 100));
+}
+
 function renderParams(box, fx) {
   const layer = (fx.layers || []).find(l => l && l.kind === 'emitter');
   if (!layer) {
@@ -292,6 +322,7 @@ export function refreshEffectPanel() {
     head.className = 'eff-sub';
     head.textContent = fx.name;
     wrap.appendChild(head);
+    renderEffectTiming(wrap, fx);
     renderParams(wrap, fx);
 
     // 导出这一条效果（共识 10 的第二种粒度）。回调由 main.js 注入，面板不直接碰 io——

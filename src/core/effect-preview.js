@@ -30,6 +30,14 @@ export function previewEffect(effect, opts = {}) {
   };
   if (!effect || !Array.isArray(effect.layers)) return empty;
 
+  // 效果块的时间门控：播放端按函数对象的 st/duration 决定可见性（局部时间 = t − st），
+  // 预览必须用同一套规则——否则「把起始拖到 1500ms」在预览里毫无变化，而游戏里前 1.5 秒是空的。
+  const start = Number(effect.start) || 0;
+  const local = time - start;
+  if (local < 0 || (Number(effect.duration) > 0 && local > Number(effect.duration))) {
+    return { ...empty, time, gated: true };
+  }
+
   const chunks = [];
   const errors = [];
   let truncated = false;
@@ -48,7 +56,7 @@ export function previewEffect(effect, opts = {}) {
     // 层的发射参数 + 排布参数 → 编译链认的扁平形状；duration 用效果块的真实长度，
     // 这样 bursts 模式的批数与导出**完全一致**（预览与游戏对不上是最难查的一类问题）。
     const flat = flatEmitterOf(layer, effect);
-    const r = evalEmitterPreview({ emitter: flat, behaviors: layer.behaviors || [] }, { timeMs: time, maxParticles: cap });
+    const r = evalEmitterPreview({ emitter: flat, behaviors: layer.behaviors || [] }, { timeMs: local, maxParticles: cap });
     if (!r) continue;
     if (r.error) { errors.push((layer.name || '层') + '：' + r.error); continue; }
     if (r.count > 0) chunks.push(r);

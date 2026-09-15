@@ -149,6 +149,12 @@
   background: var(--bg-raise, #232733);
 }
 
+/* 效果块的起始/时长：只有数字框，占掉滑块那两列 */
+.eff-row[data-field='start'] input,
+.eff-row[data-field='duration'] input {
+  grid-column: 2 / span 2;
+}
+
 /* —— 高级参数折叠 —— */
 .eff-adv summary {
   font-size: 12px;
