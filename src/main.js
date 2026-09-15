@@ -37,6 +37,7 @@ import { initPresetPanel, refreshPresetPanel } from './ui/preset-panel.js';
 import { initGuide, maybeAutoStartTour } from './ui/guide.js';
 import { initModeBar, refreshModeBar } from './ui/mode-bar.js';
 import { initModalHud } from './ui/modal-hud.js';
+import { updateAngleDialFrame } from './scene/angle-dial.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, loadFile, confirmDiscardChanges, ensureProjectKey } from './io/io.js';
 import { registerBuiltinTypes } from './core/object-types.js';
 import { setObjectStore } from './core/objects.js';
@@ -621,6 +622,8 @@ export function animate(now) {
   void updateAudioPlayback();
   controls.update();
   updateGizmoFrame();
+  // 模态角度盘每帧按相机距离缩放（屏幕尺寸恒定），必须在相机更新之后
+  updateAngleDialFrame();
   // 切到某摄像机时：视口相机跟随该摄像机在当前 time 的关键帧姿态（运镜预览）
   if (state.activeCamera && state.activeCamera !== DEFAULT_CAMERA_ID) {
     applyCameraPose(state.activeCamera, state.time);

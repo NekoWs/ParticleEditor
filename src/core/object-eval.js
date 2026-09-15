@@ -11,17 +11,21 @@ import { buildPrimitiveGeometry } from './geometry-primitives.js';
 import { sampleGeometry, insideTestFor, MAX_SAMPLE_POINTS } from './sampling.js';
 import { getParticle } from './constants.js';
 import { evalGraph, _clearGraphCache } from './graph-eval.js';
+import { coercePins, hasPins, applyPinsToPositions } from './point-pins.js';
 
 // 每个物体的求值结果：{ geometry, sample, meshError, truncated }
 const cache = new Map();
 
 // 参数指纹：参数一变就重算。JSON 序列化对纯数据参数足够稳，且键序由对象插入序保证。
 // 图也要进指纹：阶段 2 起物体可以由节点图产出点云，「图改了但面板显示旧点数」是最难查的错。
+// 手动钉住的点同理——它是求值的最后一步覆盖，不进指纹就会出现「挪了点但预览没动」。
 export function paramFingerprint(obj) {
   const s = obj.sampling || {};
+  const pins = coercePins(obj.pins);
   return JSON.stringify([
     obj.type, obj.params, s.method, s.density, s.seed, s.jitter, s.shellOnly === true,
     obj.graph && obj.graph.nodes && obj.graph.nodes.length ? obj.graph : null,
+    pins.idx.length ? pins : null,
   ]);
 }
 
@@ -79,7 +83,8 @@ export function evalObject(obj, opts = {}) {
       ? {
         geometry: null,
         sample: {
-          positions: r.cloud.positions,
+          // 手改的点是**最后一步**覆盖：图怎么算出来的都无所谓，序号对上就覆盖
+          positions: hasPins(obj.pins) ? applyPinsToPositions(r.cloud.positions, obj.pins) : r.cloud.positions,
           count: r.cloud.count,
           method: 'graph',
           exact: true,

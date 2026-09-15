@@ -29,7 +29,7 @@ import { isCurve, curveValueAt } from '../core/curves.js';
 import { makeCurveBtn } from './curve-editor.js';
 import { graphNodesOfKind, getGraphNode } from '../core/graph-nodes.js';
 import { registerBuiltinGraphNodes } from '../core/graph-builtins.js';
-import { emptyChain, readChain, insertModifier, removeModifier, moveModifier, nextModifierId, chainSummary } from '../core/graph-chain.js';
+import { chainForObject, readChain, insertModifier, removeModifier, moveModifier, nextModifierId, chainSummary } from '../core/graph-chain.js';
 
 const FONT_CUSTOM = '__custom__';
 
@@ -766,6 +766,49 @@ function buildCameraSection(body) {
 // —— 物体面板（v18）——
 // 参数表单由注册表 + 图元参数表驱动：加图元或改参数定义，这里不用动。
 // 数值控件按定义给出的 min/max/step 生成，输入即生效（与属性面板其他行一致）。
+/**
+ * 形状/采样参数的**唯一**写法。
+ *
+ * 为什么要同时写两处：图存在时求值走图（图是权威），但 `obj.params`/`obj.sampling`
+ * 还被结构树、导出、统计读着——只写一边就会出现「面板显示 A、视口画的是 B」。
+ * 一条命令里同时带上 `params`/`sampling` 与 `graph`，所以撤销仍然是一步。
+ *
+ * 这里也是「改半径不生效」那个缺陷的收口：面板上的形状参数必须落到**真正在求值的那一处**。
+ */
+function commitObjectParam(obj, key, value) {
+  const SAMPLE_KEYS = new Set(['method', 'density', 'jitter', 'seed']);
+  const isSample = SAMPLE_KEYS.has(key);
+  const primKeys = new Set(Object.keys(PRIMITIVE_PARAMS[obj.params && obj.params.primitive] || {}));
+  const isShape = key === 'primitive' || primKeys.has(key);
+
+  const nextParams = { ...obj.params };
+  const nextSampling = { ...(obj.sampling || {}) };
+  if (isSample) nextSampling[key] = value;
+  else nextParams[key] = value;
+
+  const patch = isSample ? { sampling: nextSampling } : { params: nextParams };
+  const chain = chainForObject(obj);
+  const node = isSample ? chain.sample : chain.source;
+  if (chain && !chain.virtual && node && node.id) {
+    // 图里对应的节点也要改：形状 → 源节点的 primitive/args；采样 → 采样节点的那四个参数
+    let nodePatch;
+    if (isSample) {
+      nodePatch = { [key]: value };
+    } else if (key === 'primitive') {
+      nodePatch = { primitive: value };
+    } else {
+      nodePatch = { args: { ...((node.params && node.params.args) || {}), [key]: value } };
+    }
+    patch.graph = {
+      ...obj.graph,
+      nodes: obj.graph.nodes.map(n => (n.id === node.id ? { ...n, params: { ...n.params, ...nodePatch } } : n)),
+    };
+  }
+  // 名字固定、键集合固定（图在时才多一个 graph 键），连续拖动才会合并成一步
+  applyCommand(cmdSetObjectField(obj.id, patch, { name: 'obj.shape', coalesce: true }));
+  refreshAfterObjectEdit();
+}
+
 function objectParamControl(body, obj, key, def) {
   const row = el('div', 'prow');
   const head = el('div', 'prow-head');
@@ -777,10 +820,7 @@ function objectParamControl(body, obj, key, def) {
   const wrap = el('div', 'vec3');
   const seg = el('div', 'vec3-seg');
 
-  const commit = (value) => {
-    applyCommand(cmdSetParams(obj.id, { [key]: value }));
-    refreshAfterObjectEdit();
-  };
+  const commit = (value) => commitObjectParam(obj, key, value);
 
   if (typeof def.def === 'boolean') {
     const cb = el('input', 'pp-check');
@@ -830,16 +870,25 @@ function objectSelectRow(body, obj, key, labelKey, options, labelPrefix) {
   }
   sel.addEventListener('change', () => {
     if (key === 'method') {
-      applyCommand(reversible('object.sampling', () => {
-        const before = obj.sampling.method;
-        obj.sampling.method = sel.value;
-        return before;
-      }, (before) => { obj.sampling.method = before; }));
-    } else {
-      // 换图元要同时换成该图元的默认参数，否则会留下上一个图元的键
-      const def = getObjectType('mesh').defaultParams({ primitive: sel.value });
-      applyCommand(cmdSetParams(obj.id, def));
+      commitObjectParam(obj, 'method', sel.value);
+      return;
     }
+    // 换图元要同时换成该图元的默认参数，否则会留下上一个图元的键。
+    // 走 commitObjectParam 的批量版本：params 与图里的源节点一起换（否则换完形状还是旧的）。
+    const def = getObjectType('mesh').defaultParams({ primitive: sel.value });
+    const nextParams = { ...def };
+    const chain = chainForObject(obj);
+    const node = chain && chain.source;
+    const patch = { params: nextParams };
+    if (chain && !chain.virtual && node && node.id) {
+      const args = { ...nextParams };
+      delete args.primitive;
+      patch.graph = {
+        ...obj.graph,
+        nodes: obj.graph.nodes.map(n => (n.id === node.id ? { ...n, params: { ...n.params, primitive: sel.value, args } } : n)),
+      };
+    }
+    applyCommand(cmdSetObjectField(obj.id, patch, { name: 'obj.primitive', coalesce: false }));
     refreshAfterObjectEdit();
   });
   row.appendChild(sel);
@@ -1190,15 +1239,10 @@ function buildModifierSection(body, obj) {
   // 分区标题条 + 内容体；下面所有行都写进这个分区，不再平铺到面板上
   body = section(body, 'modifiers', 'obj.sec.modifiers');
 
-  // 没有图时先造一条空链（源 → 采样 → 输出），否则没有东西可编辑
-  let graph = obj.graph;
-  if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) {
-    const c = emptyChain();
-    applyCommand(cmdSetObjectField(obj.id, { graph: c.graph }, { name: 'graph.init', coalesce: false }));
-    graph = c.graph;
-  }
-
-  const chain = readChain(graph);
+  // **只看不写**：没有图时用「按物体参数造出来的虚拟链」显示。
+  // 早先这里是「没图就先造一张写进物体」，于是打开面板这个只读动作把几何来源
+  // 从「物体参数」换成了图里的默认 box——用户报的「改半径/边长不生效」就是它。
+  const chain = chainForObject(obj);
   if (!chain.chainOk) {
     // 分叉/断链的图不改写、只提示：猜一个顺序出来比不显示更糟
     const warn = el('p', 'hint warn');
@@ -1209,6 +1253,11 @@ function buildModifierSection(body, obj) {
 
   const writeGraph = (next, name) => {
     applyCommand(cmdSetObjectField(obj.id, { graph: next }, { name, coalesce: false }));
+  };
+  // 虚拟链在第一次真的要改图时落成真图：链里已经带着物体当前的形状与采样参数
+  const ensureGraph = () => {
+    if (!chain.virtual && obj.graph) return obj.graph;
+    return chain.graph;
   };
 
   // 链的一行摘要（与测试同一口径）
@@ -1240,7 +1289,10 @@ function buildModifierSection(body, obj) {
   addBtn.textContent = '+';
   addBtn.title = t('obj.modAdd');
   addBtn.addEventListener('click', () => {
-    const r = insertModifier(chain, addSel.value, nextModifierId(graph, addSel.value));
+    // 虚拟链上第一次插入修改器时，先把链落成真图（链里已带物体当前的形状与采样参数）
+    const base = ensureGraph();
+    const liveChain = chain.virtual ? readChain(base) : chain;
+    const r = insertModifier(liveChain, addSel.value, nextModifierId(base, addSel.value));
     if (!r.ok) return;
     writeGraph(r.graph, 'modifier.add');
     refreshAfterObjectEdit();
@@ -1249,6 +1301,38 @@ function buildModifierSection(body, obj) {
   addRow.appendChild(addSel);
   addRow.appendChild(addBtn);
   body.appendChild(addRow);
+
+  // 「清空图」：回到「形状/采样直接由物体参数决定」的状态。
+  // 需要这个出口是因为图一旦建起来就是几何的权威来源，而用户可能只是想回到简单模式
+  // （删掉最后一个修改器并不等价于「没有图」——源与采样的参数还锁在节点里）。
+  if (obj.graph && Array.isArray(obj.graph.nodes) && obj.graph.nodes.length) {
+    const resetRow = el('div', 'prow');
+    const resetHead = el('div', 'prow-head');
+    const resetLab = el('span', 'prow-label');
+    resetLab.textContent = t('obj.modReset');
+    resetHead.appendChild(resetLab);
+    resetRow.appendChild(resetHead);
+    const resetBtn = el('button', 'pp-mini');
+    resetBtn.type = 'button';
+    resetBtn.textContent = '✕';
+    resetBtn.title = t('obj.modResetHint');
+    resetBtn.addEventListener('click', () => {
+      // 图里的形状与采样先写回物体参数，再丢掉图：否则「清空」会把形状也清成默认值
+      const c = readChain(obj.graph);
+      const src = c.source && c.source.params ? c.source.params : {};
+      const smp = c.sample && c.sample.params ? c.sample.params : {};
+      const nextParams = { ...obj.params, ...(src.args || {}) };
+      if (src.primitive) nextParams.primitive = src.primitive;
+      delete nextParams.graph;
+      const nextSampling = { ...(obj.sampling || {}) };
+      for (const k of ['method', 'density', 'jitter', 'seed']) if (smp[k] != null) nextSampling[k] = smp[k];
+      applyCommand(cmdSetObjectField(obj.id, { params: nextParams, sampling: nextSampling, graph: null }, { name: 'graph.clear', coalesce: false }));
+      refreshAfterObjectEdit();
+      refreshPropPanel();
+    });
+    resetRow.appendChild(resetBtn);
+    body.appendChild(resetRow);
+  }
 
   // 程序化 / 烘焙 + 预算：把体积代价摆在明面上（§19 的待办之一）
   const est = estimateObject(obj);
@@ -1456,6 +1540,10 @@ function refreshTimelineTreeSoon() {
 
 // —— 面板装配 ——
 function rebuildPropPanel(panel) {
+  // 节点注册表必须在这里确保就绪：面板要用它取节点标签、枚举「新增修改器」的候选项、
+  // 以及按物体参数拼虚拟链。早先它只是 `evalGraph` 的副作用（图求值过一次才有），
+  // 于是一个「没有图」的物体打开面板时下拉是空的——面板不该依赖求值的先后顺序。
+  registerBuiltinGraphNodes();
   const o = propPanelTarget();
   panel.innerHTML = '';
   if (!o) {

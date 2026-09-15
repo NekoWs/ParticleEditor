@@ -28,6 +28,7 @@ import { objectWorldPoints } from '../core/object-preview.js';
 import { snapHeld } from './input-state.js';
 import { hudSpec, snapScale } from '../core/modal-hud.js';
 import { showModalHud, updateModalHud, hideModalHud } from '../ui/modal-hud.js';
+import { showAngleDial, updateAngleDial, hideAngleDial, updateAngleDialFrame } from '../scene/angle-dial.js';
 import { getObject } from '../core/objects.js';
 import { invalidateObject } from '../core/object-eval.js';
 import { invalidateObjectPreview } from '../scene/render.js';
@@ -353,6 +354,15 @@ export function pushModalHud(kind, value, m) {
     axis: modalAxisLabel(mm),
   });
   updateModalHud(pivotClientPoint(mm.centroid), spec);
+  // 旋转的盘在**场景里**（旋转轴所在的那个平面），不在屏幕上：
+  // 朝向取算角度用的同一套基（u/v/轴），所以指针指的方向就是物体真正转到的方向。
+  if (kind === 'rotate') {
+    const axis = mm.axis || mm.lookAxis;
+    showAngleDial(mm.centroid, axis, mm.u, mm.v, mm.startAngle == null ? 0 : mm.startAngle * RAD2DEG);
+    updateAngleDial(spec.value);
+  } else {
+    hideAngleDial();
+  }
   return spec;
 }
 
@@ -940,6 +950,7 @@ export function cancelModal() {
   controls.enabled = true;
   resetWorldAxisState();
   hideModalHud();
+  hideAngleDial();
   if (undoStack.length > 0) restore(undoStack.pop());
   updateGizmoFrame(); // 恢复圆环/视图环显示
   setGizmoHover(null, null, null, false); // 恢复拖拽高亮为基色
@@ -950,6 +961,7 @@ export function confirmModal() {
   controls.enabled = true;
   resetWorldAxisState();
   hideModalHud();
+  hideAngleDial();
   updateGizmoFrame();
   setGizmoHover(null, null, null, false); // 恢复拖拽高亮为基色
 }

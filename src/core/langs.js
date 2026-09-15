@@ -376,6 +376,7 @@ export var LANGS = {
     'hud.unitDeg': '°', 'hud.unitWorld': ' 格', 'hud.unitTimes': '×',
     'hud.hintAxis': 'X/Y/Z 约束轴',
     'hud.hintSnap': 'Ctrl 吸附',
+    'hud.hintType': '输入数值',
     'hud.hintConfirm': '回车/左键确认',
     'hud.hintCancel': '右键/Esc 取消',
     // —— 时序曲线编辑器 ——
@@ -390,6 +391,7 @@ export var LANGS = {
     'obj.param.damp': '减速', 'obj.param.maxR': '最大半径',
     'obj.param.period': '周期（毫秒）', 'obj.param.floor': '保留亮度',
     'obj.bhvAdd': '新增行为', 'obj.bhvUp': '上移', 'obj.bhvDown': '下移', 'obj.bhvRemove': '删除行为',
+    'obj.modReset': '清空图', 'obj.modResetHint': '回到「形状与采样直接由物体参数决定」的状态',
     'bhv.wave': '正弦波', 'bhv.spin': '自转', 'bhv.drift': '漂移',
     'bhv.pulse': '呼吸', 'bhv.spectrum': '谱色',
     'bhv.jitter': '随机抖动', 'bhv.gravity': '重力', 'bhv.spray': '径向迸发', 'bhv.fade': '亮度衰减',
@@ -1084,6 +1086,7 @@ export var LANGS = {
     'hud.unitDeg': '°', 'hud.unitWorld': ' u', 'hud.unitTimes': '×',
     'hud.hintAxis': 'X/Y/Z constrain',
     'hud.hintSnap': 'Ctrl snap',
+    'hud.hintType': 'Type a value',
     'hud.hintConfirm': 'Enter/click to confirm',
     'hud.hintCancel': 'RMB/Esc to cancel',
     // —— Time curve editor ——
@@ -1098,6 +1101,7 @@ export var LANGS = {
     'obj.param.damp': 'Deceleration', 'obj.param.maxR': 'Max radius',
     'obj.param.period': 'Period (ms)', 'obj.param.floor': 'Brightness floor',
     'obj.bhvAdd': 'Add behavior', 'obj.bhvUp': 'Move up', 'obj.bhvDown': 'Move down', 'obj.bhvRemove': 'Remove behavior',
+    'obj.modReset': 'Clear graph', 'obj.modResetHint': 'Back to "shape and sampling come straight from the object params"',
     'bhv.wave': 'Sine wave', 'bhv.spin': 'Spin', 'bhv.drift': 'Drift',
     'bhv.pulse': 'Pulse', 'bhv.spectrum': 'Spectrum',
     'bhv.jitter': 'Random jitter', 'bhv.gravity': 'Gravity', 'bhv.spray': 'Radial burst', 'bhv.fade': 'Brightness fade',

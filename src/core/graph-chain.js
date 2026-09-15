@@ -180,13 +180,55 @@ export function validateChain(graph) {
 
 /**
  * 空图（新物体还没建图时用）：源 → 采样 → 输出。
- * 参数取各自的默认值，于是「新建一个物体」就有一条能跑的链。
+ *
+ * `seed` 用来把**物体当前的样子**带进图里：不传就会建成默认的 `primitive(box)`，
+ * 于是一个球体在「第一次打开修改器面板」之后变成了盒子——静默改掉几何是这里最糟的失败方式
+ * （用户报的「改半径没反应」就是它：图一建起来，几何就由图决定，物体参数再也不参与求值）。
+ *
+ * @param {{source?:string, sample?:string, output?:string}} ids
+ * @param {{primitive?:string, args?:object, sampling?:object}} [seed]
  */
-export function emptyChain(ids = {}) {
-  const src = { id: ids.source || CHAIN_SOURCE_ID, type: 'geometry.primitive', params: defaultNodeParams('geometry.primitive') };
-  const smp = { id: ids.sample || CHAIN_SAMPLE_ID, type: 'sample.surface', params: defaultNodeParams('sample.surface') };
+export function emptyChain(ids = {}, seed = {}) {
+  const srcParams = defaultNodeParams('geometry.primitive');
+  if (seed.primitive) srcParams.primitive = seed.primitive;
+  if (seed.args) srcParams.args = { ...seed.args };
+  const smpParams = defaultNodeParams('sample.surface');
+  const s = seed.sampling || {};
+  for (const k of ['method', 'density', 'jitter', 'seed']) {
+    if (s[k] != null) smpParams[k] = s[k];
+  }
+  const src = { id: ids.source || CHAIN_SOURCE_ID, type: 'geometry.primitive', params: srcParams };
+  const smp = { id: ids.sample || CHAIN_SAMPLE_ID, type: 'sample.surface', params: smpParams };
   const out = { id: ids.output || CHAIN_OUTPUT_ID, type: 'output.particles', params: defaultNodeParams('output.particles') };
   return { source: src, sample: smp, modifiers: [], output: out, chainOk: true, graph: writeChain({ source: src, sample: smp, modifiers: [], output: out }) };
+}
+
+/**
+ * 面板要显示的那条链。
+ *
+ * **有图用图；没图就按物体自己的参数造一条「虚拟链」**（`virtual: true`，不写进物体）。
+ * 这样「看一眼修改器分区」不会改动物体的数据——早先这里是「没图就先造一张写进去」，
+ * 于是打开面板这个只读动作把几何来源从「物体参数」换成了「图里的 box」
+ * （用户报的「改半径/边长不生效」根因）。
+ */
+export function chainForObject(obj) {
+  if (obj && obj.graph && Array.isArray(obj.graph.nodes) && obj.graph.nodes.length) {
+    return readChain(obj.graph);
+  }
+  const prim = (obj && obj.params && obj.params.primitive) || 'box';
+  const args = {};
+  for (const [k, v] of Object.entries((obj && obj.params) || {})) {
+    if (k === 'primitive' || k === 'ids') continue;
+    args[k] = v;
+  }
+  const sampling = (obj && obj.sampling) || {};
+  const c = emptyChain({}, {
+    primitive: prim,
+    args,
+    sampling: { method: sampling.method || 'surface', density: sampling.density, jitter: sampling.jitter, seed: sampling.seed },
+  });
+  c.virtual = true;
+  return c;
 }
 
 /** 给新修改器生成一个不撞的 id */
