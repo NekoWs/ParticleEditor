@@ -1457,11 +1457,15 @@ function worldPerPixel() {
 export function enterPrimitiveCreate(objId, primitive, opts = {}) {
   const obj = getObject(objId);
   if (!obj) return false;
-  pushUndo();               // 一次操作 = 一步撤销（含「新建」与「拖出来的尺寸」）
+  // 这里**不推撤销快照**：整个「新建 + 拖尺寸」在用户心里是一步，而物体本身是命令栈里的一条
+  // 「新建物体」——再推一份快照会让第一次 Ctrl+Z 只是「变小/回到默认尺寸」，第二次才删物体
+  // （用户报的）。所以尺寸改动直接写、不进撤销栈：一次 Ctrl+Z 就把新物体整个撤掉。
+  // 取消（Esc）要还原参数，用这份**内存快照**（不进撤销栈）就够了。
   const press = (opts.clientX != null && opts.clientY != null) ? groundPointAt(opts.clientX, opts.clientY) : null;
   // 拖动期间**把物体的点云藏起来**，只画线框（见 `scene/create-preview.js`）：
   // 用户报的「选底面时就已经是一个有体积的方盒」在点云上尤其明显。确认/取消时还原。
   const wasVisible = obj.visible !== false;
+  const prevSnapshot = { params: { ...obj.params }, pos: obj.transform && Array.isArray(obj.transform.pos) ? obj.transform.pos.slice() : null };
   obj.visible = false;
   invalidateObjectPreview();
   modal = {
@@ -1469,6 +1473,7 @@ export function enterPrimitiveCreate(objId, primitive, opts = {}) {
     phase: 'base', anchor: press, base: null, height: MIN_SIZE, startY: 0,
     pressX: opts.clientX, pressY: opts.clientY,
     prevVisible: wasVisible,
+    prev: prevSnapshot,
     // 进场先给一句「该做什么」：没有提示时用户看到物体已经在那儿了，
     // 就会以为「点了菜单就直接建好了」——两相交互等于白做（用户报过这个）。
     __hint: 'hud.createBase',
@@ -1619,7 +1624,6 @@ export function advancePrimitiveCreate(clientX, clientY) {
   if (!moved) {
     const base = tidyBase(baseFromGroundPoints(m.anchor, m.anchor), 1);
     writePrimitive(m, base, 1);
-    // 快照统一在 confirmModal 里丢（见那里的注释）：一次 Ctrl+Z 就把整个新物体撤掉
     confirmModal();
     return;
   }
@@ -2208,6 +2212,27 @@ export function updateViewRotate(clientX, clientY) {
 export function cancelModal() {
   if (!modal) return;
   const m = modal;
+  // 新建模态的取消：它没进撤销栈，所以**不能**弹栈（会弹掉别人的快照）。
+  // 用进场时记的那份内存快照还原参数/位置就够了，几何上等于「什么都没发生」。
+  if (m.type === 'primitive-create') {
+    const obj = getObject(m.objId);
+    if (obj && m.prev) {
+      obj.params = { ...m.prev.params };
+      if (obj.transform && m.prev.pos) obj.transform.pos = m.prev.pos.slice();
+      invalidateObject(m.objId);
+      invalidateObjectPreview();
+      rebuildPoints();
+    }
+    endPrimitiveCreate(m);
+    modal = null;
+    controls.enabled = true;
+    resetWorldAxisState();
+    hideModalHud();
+    hideAngleDial();
+    updateGizmoFrame();
+    setGizmoHover(null, null, null, false);
+    return;
+  }
   if (m.type === 'mesh-knife') setKnifePreview([]);   // 折线预览是覆盖层画的，模态结束必须收掉
   endPrimitiveCreate(m);                              // 新建模态：还原物体可见性 + 收起线框
   modeSyncGuard = true;   // restore() 会改选中 → 可能发模式通知，别把自己收掉
@@ -2237,9 +2262,6 @@ export function confirmModal() {
   // 一次都没调过参数的算子模态：进模态时推的快照与当前状态一模一样，留着会让
   // 第一次 Ctrl+Z「什么都没发生」（与「点一下建图元」那条路同源的坑）。
   if (m && (m.type === 'mesh-op' || m.type === 'mesh-loopcut' || m.type === 'mesh-knife') && !m.applied) popUndo();
-  // 新建图元：进模态时推的那份快照是多余的（记的就是刚建好的物体），留着会让第一次 Ctrl+Z
-  // 只是「变小/回到默认尺寸」、第二次才把物体撤掉（用户报的）。丢掉它 → 一次撤销整个没了。
-  if (m && m.type === 'primitive-create') popUndo();
   endPrimitiveCreate(m);   // 新建模态：还原物体可见性 + 收起线框
   if (m && m.type === 'mesh-knife') setKnifePreview([]);   // 切完把预览线收掉
   modal = null;
