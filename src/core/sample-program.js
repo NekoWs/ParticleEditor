@@ -15,6 +15,7 @@
 
 import { hash01, hashSalt, HASH_LANES } from './rand.js';
 import { edgeTable } from './mesh-assets.js';
+import { boundsOf } from './geometry-primitives.js';
 
 // 用途 lane（沿用 emit-compile 的约定：salt = i*8 + lane）
 export const SAMPLE_LANES = {
@@ -22,6 +23,9 @@ export const SAMPLE_LANES = {
   u: 2,        // 重心坐标 u
   v: 3,        // 重心坐标 v
   edge: 4,     // 棱采样：每点的轻微抖动（棱本身由「序号 → 长度」均匀定位，不需要随机选）
+  vx: 5,       // 体素：格点抖动的三个分量
+  vy: 6,
+  vz: 7,
 };
 
 // 顶点坐标在程序里以 1/64 格为单位的整数存储（与 compile.js 的 QUANT 同口径）。
@@ -201,6 +205,231 @@ export function sampleFromEdgeTables(T, seed, jitter) {
 /** 索引化 hash 棱采样（编辑器侧入口；`sampling.js` 的 edge 分支走这里） */
 export function sampleEdgesIndexed(geo, density, seed, jitter) {
   return sampleFromEdgeTables(edgeSampleTables(geo, density), seed, jitter);
+}
+
+// —— 顶点采样（§19）：最简单的一条，点就是顶点本身 ——
+//
+// 既然顶点表本来就要写进程序（表面/棱采样都写），顶点采样**没有理由烘坐标**：
+// 直接把顶点表读出来 spawn 即可。写进程序的数据量与表面采样完全相同。
+
+/** 顶点采样的「表」：就是顶点表本身 */
+export function vertexSampleTables(geo) {
+  return { count: geo ? geo.vertexCount : 0, verts: geo ? geo.positions : new Float32Array(0) };
+}
+
+/** 从顶点表取点（编辑器侧；与 `vertexSamplerSource` 生成的程序逐字对应） */
+export function sampleFromVertexTable(T) {
+  const out = new Float32Array(T.count * 3);
+  for (let i = 0; i < T.count * 3; i++) out[i] = T.verts[i];
+  return { positions: out, count: T.count, method: 'vertex', area: 0, exact: true };
+}
+
+/** 索引化顶点采样（编辑器侧入口） */
+export function sampleVerticesIndexed(geo) {
+  return sampleFromVertexTable(vertexSampleTables(geo));
+}
+
+/**
+ * 生成「在游戏内现算这些顶点」的 pdraw 脚本。
+ * 只有顶点表（3·顶点数 个整数），没有任何逐点坐标。
+ */
+export function vertexSamplerSource(T) {
+  const q = VERT_QUANT;
+  const consts = [intArray('st_p', Array.from(T.verts, v => Math.round(v * q)))];
+  const body = [
+    `let st_x = st_p[i * 3] / ${q}`,
+    `let st_y = st_p[i * 3 + 1] / ${q}`,
+    `let st_z = st_p[i * 3 + 2] / ${q}`,
+  ];
+  return { consts, body, count: T.count, tableNumbers: T.verts.length };
+}
+
+// —— 体素填充（§19）：格点 + 闭式内外判定 ——
+//
+// 与表面/棱采样的区别：点数不是「按面积/长度算」出来的，而是**格点数**，
+// 每个格点还得判一次内外。所以程序里是三重循环 + 一个 if：
+// 只有判定为「在里面」（或壳层）的格点才 spawn。
+//
+// 三个必须两端一致的地方：
+//   1. 遍历顺序（iz → iy → ix）——顺序变了，`i` 就没意义，hash 抖动也会错位；
+//   2. 抖动只用索引化 hash（不能用 mulberry32，播放端没有位运算符，§19.1）；
+//   3. 内外判定用同一套闭式条件（下面的 `insideExpr`）。
+//
+// 只有能写出闭式判定的图元才走程序化（盒/球/柱/锥/环）；网格与曲线退化成包围盒填充，
+// 那条路只能烘坐标——面板与状态表里如实标注。
+
+/** 体素采样的格点表：包围盒 + 每轴格数 + 间距 */
+export function voxelSampleTables(geo, density) {
+  const b = boundsOf(geo);
+  const d = Math.max(0.0001, Number(density) || 8);
+  const spacing = 1 / d;
+  const n = [0, 1, 2].map(c => Math.max(1, Math.floor((b.max[c] - b.min[c]) / spacing) + 1));
+  return {
+    min: [b.min[0], b.min[1], b.min[2]],
+    max: [b.max[0], b.max[1], b.max[2]],
+    n,
+    spacing,
+    count: n[0] * n[1] * n[2],
+    verts: geo.positions,
+  };
+}
+
+/** 线性格点序号 → 三个分量下标（与 `sampleFromVoxelTables` 的遍历顺序一致） */
+function voxelIndex(T, k) {
+  const ix = k % T.n[0];
+  const iy = Math.floor(k / T.n[0]) % T.n[1];
+  const iz = Math.floor(k / (T.n[0] * T.n[1]));
+  return [ix, iy, iz];
+}
+
+/**
+ * 闭式内外判定（编辑器侧）。与生成程序里的条件**逐字对应**。
+ * 返回 null 表示这个图元没有闭式判定（网格/曲线）。
+ */
+export function voxelInsideTest(primitive, params) {
+  if (!params) return null;
+  if (primitive === 'box') {
+    const hx = params.width / 2, hy = params.height / 2, hz = params.depth / 2;
+    return (x, y, z) => Math.abs(x) <= hx && Math.abs(y) <= hy && Math.abs(z) <= hz;
+  }
+  if (primitive === 'uvSphere' || primitive === 'icoSphere') {
+    const r2 = params.radius * params.radius;
+    return (x, y, z) => x * x + y * y + z * z <= r2;
+  }
+  if (primitive === 'cylinder') {
+    const hy = params.height / 2;
+    const r2 = params.radius * params.radius;
+    return (x, y, z) => Math.abs(y) <= hy && x * x + z * z <= r2;
+  }
+  if (primitive === 'cone') {
+    const hy = params.height / 2;
+    const r = params.radius, h = params.height;
+    return (x, y, z) => {
+      if (y < -hy || y > hy) return false;
+      const f = (y + hy) / h;
+      const rr = r * (1 - f);
+      return x * x + z * z <= rr * rr;
+    };
+  }
+  if (primitive === 'torus') {
+    const R = params.radius, t = params.tube;
+    return (x, y, z) => {
+      const q = Math.sqrt(x * x + z * z) - R;
+      return q * q + y * y <= t * t;
+    };
+  }
+  return null;
+}
+
+/**
+ * 闭式判定 → 生成程序里的**条件表达式**（只用四则、比较与 `sqrt`/`abs`）。
+ * 与 `voxelInsideTest` 必须逐字对应——两边不一致就会出现「预览有、游戏里没有」的点。
+ */
+export function voxelInsideExpr(primitive, params) {
+  if (!params) return null;
+  const F3 = (v) => F(v);
+  if (primitive === 'box') {
+    return `(abs(st_x) <= ${F3(params.width / 2)} && abs(st_y) <= ${F3(params.height / 2)} && abs(st_z) <= ${F3(params.depth / 2)})`;
+  }
+  if (primitive === 'uvSphere' || primitive === 'icoSphere') {
+    const r2 = params.radius * params.radius;
+    return `(st_x * st_x + st_y * st_y + st_z * st_z <= ${F3(r2)})`;
+  }
+  if (primitive === 'cylinder') {
+    const hy = params.height / 2, r2 = params.radius * params.radius;
+    return `(abs(st_y) <= ${F3(hy)} && st_x * st_x + st_z * st_z <= ${F3(r2)})`;
+  }
+  if (primitive === 'cone') {
+    const hy = params.height / 2, r = params.radius, h = params.height;
+    // 与 JS 版同序：先判高度，再算半径比例，最后比平方（先平方后比，避免开方误差）
+    return `(abs(st_y) <= ${F3(hy)} && st_x * st_x + st_z * st_z <= ${F3(r * r)} * (1 - (st_y + ${F3(hy)}) / ${F3(h)}) * (1 - (st_y + ${F3(hy)}) / ${F3(h)}))`;
+  }
+  if (primitive === 'torus') {
+    const R = params.radius, t = params.tube;
+    return `((sqrt(st_x * st_x + st_z * st_z) - ${F3(R)}) * (sqrt(st_x * st_x + st_z * st_z) - ${F3(R)}) + st_y * st_y <= ${F3(t * t)})`;
+  }
+  return null;
+}
+
+/**
+ * 从格点表算出点（编辑器侧；与 `voxelSamplerSource` 逐字对应）。
+ * `shellOnly` 时再判一次六个方向的邻居——与程序里那六个条件同序。
+ */
+export function sampleFromVoxelTables(T, opts = {}) {
+  const seed = (Number(opts.seed) | 0) || 0;
+  const inside = opts.inside || null;
+  const shellOnly = !!opts.shellOnly;
+  const sp = T.spacing;
+  const out = [];
+  for (let k = 0; k < T.count; k++) {
+    const [ix, iy, iz] = voxelIndex(T, k);
+    const jx = (hash01(seed, hashSalt(k, SAMPLE_LANES.vx)) - 0.5) * sp * 0.9;
+    const jy = (hash01(seed, hashSalt(k, SAMPLE_LANES.vy)) - 0.5) * sp * 0.9;
+    const jz = (hash01(seed, hashSalt(k, SAMPLE_LANES.vz)) - 0.5) * sp * 0.9;
+    const x = Math.min(T.max[0], T.min[0] + ix * sp + jx);
+    const y = Math.min(T.max[1], T.min[1] + iy * sp + jy);
+    const z = Math.min(T.max[2], T.min[2] + iz * sp + jz);
+    if (inside && !inside(x, y, z)) continue;
+    if (shellOnly && inside) {
+      const near = sp * 1.01;
+      const onShell =
+        !inside(x + near, y, z) || !inside(x - near, y, z) ||
+        !inside(x, y + near, z) || !inside(x, y - near, z) ||
+        !inside(x, y, z + near) || !inside(x, y, z - near);
+      if (!onShell) continue;
+    }
+    out.push(x, y, z);
+  }
+  return { positions: Float32Array.from(out), count: out.length / 3, method: 'voxel', area: 0, exact: !!inside };
+}
+
+/** 体素填充（编辑器侧入口） */
+export function sampleVoxelIndexed(geo, density, opts = {}) {
+  return sampleFromVoxelTables(voxelSampleTables(geo, density), opts);
+}
+
+/**
+ * 生成「在游戏内现算这些格点」的 pdraw 脚本。
+ *
+ * 与表面/棱采样不同的地方：**不是每个 i 都产一个点**——格点要先过内外判定。
+ * 所以这里除了 `body`（算坐标）还返回 `cond`（该不该 spawn 的条件），
+ * 由 `compile.js` 把 spawn 块包进 `if (cond) { … }`。
+ *
+ * 写进程序的只有包围盒/格数/间距与判定表达式（十几个数），与点数无关。
+ */
+export function voxelSamplerSource(T, opts = {}) {
+  const seed = (Number(opts.seed) | 0) || 0;
+  const insideExpr = opts.insideExpr || null;
+  const shellOnly = !!opts.shellOnly;
+  const sp = T.spacing;
+  const L = SAMPLE_LANES;
+  // 抖动、遍历顺序必须和 `sampleFromVoxelTables` 一致：k = (iz·n1 + iy)·n0 + ix
+  const body = [
+    `let st_ix = st_k % ${T.n[0]}`,
+    `let st_iy = floor(st_k / ${T.n[0]}) % ${T.n[1]}`,
+    `let st_iz = floor(st_k / ${T.n[0] * T.n[1]})`,
+    `let st_x = min(${F(T.max[0])}, ${F(T.min[0])} + st_ix * ${F(sp)} + (hash(${seed}, st_k * ${HASH_LANES} + ${L.vx}) - 0.5) * ${F(sp * 0.9)})`,
+    `let st_y = min(${F(T.max[1])}, ${F(T.min[1])} + st_iy * ${F(sp)} + (hash(${seed}, st_k * ${HASH_LANES} + ${L.vy}) - 0.5) * ${F(sp * 0.9)})`,
+    `let st_z = min(${F(T.max[2])}, ${F(T.min[2])} + st_iz * ${F(sp)} + (hash(${seed}, st_k * ${HASH_LANES} + ${L.vz}) - 0.5) * ${F(sp * 0.9)})`,
+  ];
+  if (!insideExpr) {
+    // 没有闭式判定（网格/曲线）：退化成包围盒填充。调用方据此把 exact 标成 false。
+    return { consts: [], body, cond: null, count: T.count, exact: false, tableNumbers: 0 };
+  }
+  let cond = insideExpr;
+  if (shellOnly) {
+    // 六个方向只要有一个邻居在外面就算壳层。表达式是**文本替换**出来的
+    // （脚本语言不能把条件当值传递），所以每个方向都要把坐标整体换一遍。
+    const near = F(sp * 1.01);
+    const shift = (dx, dy, dz) => insideExpr
+      .replace(/st_x/g, `(st_x + ${dx})`)
+      .replace(/st_y/g, `(st_y + ${dy})`)
+      .replace(/st_z/g, `(st_z + ${dz})`);
+    cond = `(${insideExpr} && (!${shift(near, 0, 0)} || !${shift(-near, 0, 0)}`
+      + ` || !${shift(0, near, 0)} || !${shift(0, -near, 0)}`
+      + ` || !${shift(0, 0, near)} || !${shift(0, 0, -near)}))`;
+  }
+  return { consts: [], body, cond, count: T.count, exact: true, tableNumbers: 0 };
 }
 
 // —— 生成程序 ——

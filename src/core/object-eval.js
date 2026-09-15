@@ -176,7 +176,12 @@ export function evalObject(obj, opts = {}) {
       seed: s.seed,
       jitter: s.jitter,
       shellOnly: s.shellOnly === true,
-      insideTest: obj.type === 'mesh' ? insideTestFor(obj.params.primitive, obj.params) : undefined,
+      // 体素的精确内外判定只对**内置图元**成立：挂了网格资产的物体，它的体积
+      // 不是 `params.primitive` 那个图元的体积（拿盒子的判定去填一个模型是错的）。
+      // 资产网格的体素填充退化成「包围盒填充」，面板会如实标 exact=false。
+      insideTest: (obj.type === 'mesh' && !obj.meshAsset)
+        ? insideTestFor(obj.params.primitive, obj.params)
+        : undefined,
       limit: opts.limit == null ? MAX_SAMPLE_POINTS : opts.limit,
     });
     sample = out;

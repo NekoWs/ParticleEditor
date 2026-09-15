@@ -143,14 +143,19 @@ export function estimateObject(obj, opts = {}) {
     } : {}),
   };
 
-  // —— 没有图、几何是内置图元或导入的网格、且是表面/棱采样：走**程序化**编译 ——
-  // 只把顶点/三角形/面积（或棱表/长度）表写进程序，点在游戏内现算。这是 §19 的兑现点：
-  // 程序体积与点数无关（5 万点与 96 点一样大），而不是把坐标烘成数组。
+  // —— 没有图、几何是内置图元或导入的网格、且是表面/棱/顶点/体素采样：走**程序化**编译 ——
+  // 只把顶点/三角形/面积（或棱表/长度、格点参数）表写进程序，点在游戏内现算。
+  // 这是 §19 的兑现点：程序体积与点数无关（5 万点与 96 点一样大），而不是把坐标烘成数组。
+  // 体素另外要求图元有**闭式内外判定**（网格/曲线没有，会由编译器报明确原因）。
   const s = obj.sampling || {};
+  const PROCEDURAL_METHODS = new Set(['surface', 'edge', 'vertex', 'voxel']);
   const canProcedural = !hasGraph(obj)
     && obj.type === 'mesh'
     && typeof desc.buildMesh !== 'function'
-    && (s.method == null || s.method === 'surface' || s.method === 'edge' || s.method === '')
+    && (s.method == null || s.method === '' || PROCEDURAL_METHODS.has(s.method))
+    // 体素要闭式内外判定，而判定只对**内置图元**成立：挂了网格资产时物体体积不是
+    // `params.primitive` 那个图元的体积（拿盒子的判定去填一个模型是错的）→ 退回烘焙。
+    && !(s.method === 'voxel' && obj.meshAsset)
     && geo;
   if (canProcedural) {
     const pr = compileProceduralSample(obj, geo, {

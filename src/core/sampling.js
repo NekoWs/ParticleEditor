@@ -9,7 +9,7 @@
 
 import { mulberry32 } from './fastmath.js';
 import { triangleArea, boundsOf } from './geometry-primitives.js';
-import { sampleSurfaceIndexed, sampleEdgesIndexed } from './sample-program.js';
+import { sampleSurfaceIndexed, sampleEdgesIndexed, sampleVoxelIndexed } from './sample-program.js';
 import { edgeTable } from './mesh-assets.js';
 
 // `edge`：沿网格的**棱**布点（正二十面体棱线那类效果）。它不是新几何，只是换个布点位置，
@@ -157,42 +157,17 @@ function sampleVertex(geo) {
 }
 
 // —— 体素填充 ——
-// 在包围盒里按 1/density 的间距布格点，用调用方给的 insideTest 判定内外。
-// 没有精确判定时退化成「包围盒填充」并标记 exact=false，让面板能如实提示。
+// **算法实现在 sample-program.js**（`sampleVoxelIndexed`）：那边同时持有「JS 版」与
+// 「生成程序版」（格点表 + 闭式内外判定的表达式），共用公式与常量。
+//
+// 早先这里用 mulberry32 抖动，而生成程序只能用索引化 hash（播放端没有位运算符，§19.1）——
+// 两边对不上。体素是最后一条改成共用的路：至此四种采样方式的预览与导出都是同一套公式。
 function sampleVoxel(geo, density, seed, opts) {
-  const b = boundsOf(geo);
-  const spacing = 1 / density;
-  const rnd = mulberry32(seed);
-  const out = [];
-  const inside = typeof opts.insideTest === 'function' ? opts.insideTest : null;
-  const shellOnly = !!opts.shellOnly;
-  const n = [0, 1, 2].map(c => Math.max(1, Math.floor((b.max[c] - b.min[c]) / spacing) + 1));
-
-  for (let iz = 0; iz < n[2]; iz++) {
-    for (let iy = 0; iy < n[1]; iy++) {
-      for (let ix = 0; ix < n[0]; ix++) {
-        // 抖动限制在格内，避免点越出包围盒
-        const jx = (rnd() - 0.5) * spacing * 0.9;
-        const jy = (rnd() - 0.5) * spacing * 0.9;
-        const jz = (rnd() - 0.5) * spacing * 0.9;
-        const x = Math.min(b.max[0], b.min[0] + ix * spacing + jx);
-        const y = Math.min(b.max[1], b.min[1] + iy * spacing + jy);
-        const z = Math.min(b.max[2], b.min[2] + iz * spacing + jz);
-        if (inside && !inside(x, y, z)) continue;
-        if (shellOnly && inside) {
-          // 六个方向只要有一个邻居在外面，就当成壳层保留
-          const near = spacing * 1.01;
-          const onShell =
-            !inside(x + near, y, z) || !inside(x - near, y, z) ||
-            !inside(x, y + near, z) || !inside(x, y - near, z) ||
-            !inside(x, y, z + near) || !inside(x, y, z - near);
-          if (!onShell) continue;
-        }
-        out.push(x, y, z);
-      }
-    }
-  }
-  return { positions: new Float32Array(out), count: out.length / 3, area: 0, exact: !!inside };
+  return sampleVoxelIndexed(geo, density, {
+    seed,
+    inside: typeof opts.insideTest === 'function' ? opts.insideTest : null,
+    shellOnly: !!opts.shellOnly,
+  });
 }
 
 // —— 精确内部判定（按图元类型）——

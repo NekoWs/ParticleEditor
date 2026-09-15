@@ -12,7 +12,13 @@
 // 坐标以 1/QUANT 格为单位的整数写进脚本，运行时除以 QUANT（2 的幂，除法精确）。
 
 import { coerceParams } from './geometry-primitives.js';
-import { surfaceSampleTables, surfaceSamplerSource, edgeSampleTables, edgeSamplerSource, VERT_QUANT } from './sample-program.js';
+import {
+  surfaceSampleTables, surfaceSamplerSource,
+  edgeSampleTables, edgeSamplerSource,
+  vertexSampleTables, vertexSamplerSource,
+  voxelSampleTables, voxelSamplerSource, voxelInsideExpr,
+  VERT_QUANT,
+} from './sample-program.js';
 
 export const PREFIX = 'qp_';
 export const QUANT = 64;              // 坐标量化精度：1/64 格 ≈ 1.6cm，最大误差半个步长
@@ -272,15 +278,28 @@ export function compileProceduralSample(obj, geo, opts = {}) {
   const seed = (Number(opts.seed) | 0) || 0;
   const method = (obj.sampling && obj.sampling.method) || 'surface';
   const wantEdge = method === 'edge';
+  const wantVertex = method === 'vertex';
+  const wantVoxel = method === 'voxel';
   // 棱采样默认不抖：棱线特效要的是干净的一条线（面板默认也是 0）
   const jitter = opts.jitter == null ? (wantEdge ? 0 : 0.5) : opts.jitter;
   const maxParticles = opts.maxParticles == null ? MAX_PARTICLES : opts.maxParticles;
 
+  // 体素：格点 + 闭式内外判定。判定表达式由图元参数生成（两边共用同一个生成器）。
+  const insideExpr = wantVoxel ? voxelInsideExpr(obj.params.primitive, obj.params) : null;
+  const shellOnly = !!(obj.sampling && obj.sampling.shellOnly);
+  if (wantVoxel && !insideExpr) {
+    // 网格 / 曲线没有闭式判定：程序化这条路走不通。**不要**悄悄烘坐标——
+    // 由调用方（export-objects）决定退回烘焙，并把原因报给用户。
+    return { ok: false, reason: '这个图元没有闭式内外判定，体素填充只能烘焙', stats: { particles: 0, procedural: true } };
+  }
+
   // 表与循环体都来自 `sample-program.js`：那份模块同时持有 JS 版与程序版，
   // 两边共用公式与常量，所以「预览 = 导出 = 游戏内」是结构上的事实（§19）。
-  const gen = wantEdge
-    ? edgeSamplerSource(edgeSampleTables(geo, density), { seed, jitter })
-    : surfaceSamplerSource(surfaceSampleTables(geo, density), { seed, jitter });
+  let gen;
+  if (wantVoxel) gen = voxelSamplerSource(voxelSampleTables(geo, density), { seed, insideExpr, shellOnly });
+  else if (wantVertex) gen = vertexSamplerSource(vertexSampleTables(geo));
+  else if (wantEdge) gen = edgeSamplerSource(edgeSampleTables(geo, density), { seed, jitter });
+  else gen = surfaceSamplerSource(surfaceSampleTables(geo, density), { seed, jitter });
   const count = gen.count;
   if (count === 0) return { ok: false, reason: '采样结果为空（物体没有任何点）' };
   if (count > maxParticles) {
@@ -290,6 +309,8 @@ export function compileProceduralSample(obj, geo, opts = {}) {
       stats: { particles: count, procedural: true },
     };
   }
+  // 体素的「点数」是格点上限，真实点数取决于判定——预算按上限报，宁可保守
+  const head = wantVoxel ? `${count} 格点` : `${count} 点`;
 
   const color = opts.color || [1, 1, 1, 1];
   const scale = opts.scale == null ? 1 : opts.scale;
@@ -297,27 +318,35 @@ export function compileProceduralSample(obj, geo, opts = {}) {
   const light = Math.max(0, Math.min(15, Math.round(opts.light || 0)));
   const life = opts.life == null ? -1 : Math.round(opts.life);
 
+  const METHOD_LABEL = { edge: '棱', vertex: '顶点', voxel: '体素', surface: '表面' };
   const lines = [];
   lines.push('// 由编辑器编译生成：改物体参数后请重新导出，不要手改');
-  lines.push(`// ${obj.id} ${obj.name || ''}｜图元 ${obj.params.primitive}｜程序化${wantEdge ? '棱' : '表面'}采样 density=${density}｜${count} 点`);
-  lines.push(wantEdge
-    ? '// 棱表与顶点表的大小只与几何有关（与点数无关）；每个点由 hash 现算，不烘坐标'
-    : '// 顶点与三角形表的大小只与几何有关（与点数无关）；每个点由 hash 现算，不烘坐标');
+  lines.push(`// ${obj.id} ${obj.name || ''}｜图元 ${obj.params.primitive}｜程序化${METHOD_LABEL[method] || '表面'}采样 density=${density}｜${head}`);
+  lines.push('// 数据表的大小只与几何有关（与点数无关）；每个点由 hash 现算，不烘坐标');
   for (const cst of gen.consts) lines.push(cst);
   lines.push('');
   lines.push('func setup() {');
-  lines.push('  let i = 0');
-  lines.push(`  while (i < ${count}) {`);
-  lines.push('    let p = this.spawn({');
-  lines.push(`      color: [${numLit(color[0])}, ${numLit(color[1])}, ${numLit(color[2])}, ${numLit(color[3])}],`);
-  lines.push(`      scale: ${numLit(scale)},`);
-  lines.push(`      glow: ${glow ? 'true' : 'false'},`);
-  lines.push(`      light: ${light},`);
-  lines.push(`      life: ${life}`);
-  lines.push('    })');
-  for (const b of gen.body) lines.push('    ' + b);
-  lines.push('    p.position = [st_x, st_y, st_z]');
-  lines.push('    i = i + 1');
+  lines.push(wantVoxel ? '  let st_k = 0' : '  let i = 0');
+  lines.push(`  while (${wantVoxel ? 'st_k' : 'i'} < ${count}) {`);
+  // 体素的结构与其它三种**不同**：先算候选格点的坐标（`gen.body`），
+  // 判内外通过后才 spawn。顺序写反的话条件里引用 `st_x` 会报
+  // 「unknown variable 'st_x'」（测试抓到的）。
+  if (gen.cond) {
+    for (const b of gen.body) lines.push('    ' + b);
+    lines.push(`    if (${gen.cond}) {`);
+  }
+  const ind = gen.cond ? '      ' : '    ';
+  lines.push(`${ind}let p = this.spawn({`);
+  lines.push(`${ind}  color: [${numLit(color[0])}, ${numLit(color[1])}, ${numLit(color[2])}, ${numLit(color[3])}],`);
+  lines.push(`${ind}  scale: ${numLit(scale)},`);
+  lines.push(`${ind}  glow: ${glow ? 'true' : 'false'},`);
+  lines.push(`${ind}  light: ${light},`);
+  lines.push(`${ind}  life: ${life}`);
+  lines.push(`${ind}})`);
+  if (!gen.cond) for (const b of gen.body) lines.push(ind + b);
+  lines.push(`${ind}p.position = [st_x, st_y, st_z]`);
+  if (gen.cond) lines.push('    }');
+  lines.push(`    ${wantVoxel ? 'st_k = st_k + 1' : 'i = i + 1'}`);
   lines.push('  }');
   lines.push('}');
 
