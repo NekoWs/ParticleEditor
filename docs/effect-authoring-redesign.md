@@ -81,7 +81,11 @@ project
 **已经能直接用（不要重写）**
 - `core/emit-compile.js`：发射器 + 行为 → 播放端脚本（固定两段 `setup()`/`process()`，
   禁用 `random()`，随机走 `hash(seed, salt)`）。**已被跨仓夹具 `behavior-drift` 逐帧验证**。
-- `core/curves.js`：`const/keys/smooth/sine` 四种曲线 + 求值；现在只挂在发射器/行为的数值参数上。
+- `core/curves.js`：`const/keys/smooth/sine` 四种曲线 + 求值。**据实修正（勘察后）**：编译链里唯一认曲线的
+  入口是**行为参数的 `num()`**（`emit-compile.js:373` 附近）；发射器自身参数（含排布参数）走 `F()`，
+  而 `F()` 对非数字返回 `'0'` ⇒ 把曲线塞进 `emit.*` 会**静默变成 0**。所以效果级的「层曲线」
+  目前只允许落在行为参数上，导出骨架对 `emit.*` 曲线**显式报错**
+  （`CURVE_CAPABLE_EMIT_KEYS` 白名单，阶段 2 扩编译链后再填）。
 - 贴图管线：`state.textures` + 图集打包（`scene.js`）+ flipbook（static/fill/animated）已在跑。
 - `core/mesh-assets.js`：OBJ 解析、Int16 量化、棱表——第 10 种排布要用（**必须留下**）。
 - 时间轴轨道机制（`drawTimeline` / 轨道数据结构）——改造成「效果块 + 关键帧」。

@@ -37,12 +37,24 @@ export function flatEmitterOf(layer, effect) {
   return out;
 }
 
-// 层的曲线：曲线挂在发射器/行为的**数值参数**上（§3），所以 target 写 'emit.<参数名>'
+// 曲线目前**只**能挂在行为的数值参数上：emit-compile 里唯一认曲线的入口是行为参数解析
+// （`resolveNum`，emit-compile.js:373 附近的 num()），而发射器自身参数（含排布参数）走 `F()`
+// ——`F()` 对非数字返回 '0'，也就是说把曲线塞进 `emit.*` 会**静默变成 0**。
+// 因此这里显式拒绝，而不是让它烂在导出的脚本里（硬规则 7）。
+// 阶段 2 给编译链加上发射器参数曲线后，把允许的键填进这个白名单即可。
+export const CURVE_CAPABLE_EMIT_KEYS = new Set([]);
+
+// 层的曲线：target 写 'emit.<参数名>'（发射器参数曲线，待编译链支持）或由行为参数自带曲线。
 export function applyCurves(flat, curves, path, issues) {
   for (const c of curves || []) {
-    const m = /^emit\.([A-Za-z0-9_]+)$/.exec(c.target || '');
+    const target = String(c.target || '');
+    const m = /^emit\.([A-Za-z0-9_]+)$/.exec(target);
     if (!m || flat[m[1]] === undefined) {
-      issues.push({ path: path + '.curves', code: 'curve-target-unknown', level: 'error', detail: c.target });
+      issues.push({ path: path + '.curves', code: 'curve-target-unknown', level: 'error', detail: target });
+      continue;
+    }
+    if (!CURVE_CAPABLE_EMIT_KEYS.has(m[1])) {
+      issues.push({ path: path + '.curves', code: 'curve-target-unsupported', level: 'error', detail: target });
       continue;
     }
     flat[m[1]] = c.curve;
