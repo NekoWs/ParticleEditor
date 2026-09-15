@@ -178,7 +178,7 @@ export function updateGizmo() {
       } else if (isEditableMode() && meshEditSelectionPivot()) {
         // 编辑模式：网格元素选中 → gizmo 落在选中元素的重心（见 meshEditSelectionPivot 的注释）
         c = meshEditSelectionPivot();
-      } else if (isEditableMode() && selectedPointCount() > 0) {
+            } else if (isEditableMode() && selectedPointCount() > 0) {
         // 编辑模式：gizmo 落在**选中控制点的重心**上（Blender 的中位点）。
         // 落在物体原点上会让箭头离正在改的点很远，拖起来没有手感。
         const obj = modeTarget();
@@ -192,6 +192,10 @@ export function updateGizmo() {
           }
           if (n > 0) c = [sx / n, sy / n, sz / n];
         }
+      } else if (isEditableMode()) {
+        // 编辑模式但**没选中任何元素/控制点**：不显示 gizmo（用户要求）。
+        // 这一条必须排在两个「有选中」的分支之后——否则它会把它们全挡住（编辑模式永远不显示）。
+        // 也不能落到下面「物体原点」那条：箭头悬在物体中心，看着像选中了什么东西。
       } else if (!state.selected.size && state.selectedObject) {
         // v18 物体选中（且没有粒子选择）：gizmo 落在物体原点上。
         // 不这么做的话，用图元搭出来的场景里 gizmo 会藏起来——而物体模式下
@@ -244,11 +248,20 @@ function setRingTubeWidths(ringTube, viewTube) {
 // 每帧调用：恒定屏幕大小 + 白环正对相机 + 轴环半圆环可见性（alpha 渐变防突变）
 // 拖拽某个环时：隐藏其他圆环与视图环，选中环整环显示
 export function updateGizmoFrame() {
+  // 编辑模式下**显隐与位置都在这里对一次**：点选/取消元素只改选择域，不一定触发 updateGizmo，
+  // 而 updateGizmo 那一侧又会因为「当时没有选中」把 gizmo 藏起来——只在那儿判显隐会导致
+  // 「选中元素后 gizmo 不回来」（走查 §13.5-42/43 抓到的）。有选中就显示并跟到重心，没有就藏。
+  if (isEditableMode()) {
+    const ep = meshEditSelectionPivot();
+    const usable = TRANSFORM_TOOLS.includes(state.tool) && !document.body.classList.contains('puzzle-mode');
+    if (ep && usable) {
+      gizmoGroup.position.set(ep[0], ep[1], ep[2]);
+      gizmoGroup.visible = true;
+    } else if (!ep && selectedPointCount() === 0) {
+      gizmoGroup.visible = false;
+    }
+  }
   if (!gizmoGroup.visible) return;
-  // 编辑模式下 gizmo 跟着**选中元素**走：点选元素只改选择域、不一定触发 updateGizmo，
-  // 所以每帧对一次重心（没选中时只是几次数组长度判断，开销可忽略）。
-  const ep = meshEditSelectionPivot();
-  if (ep) gizmoGroup.position.set(ep[0], ep[1], ep[2]);
   const c = gizmoGroup.position;
   // 恒定屏幕大小：用「沿视线方向的深度」补偿，抵消透视下 gizmo 偏离
   // 屏幕中心时的误差，使缩放/移动视角时 gizmo 屏幕尺寸真正不变。

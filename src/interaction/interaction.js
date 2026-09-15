@@ -45,7 +45,7 @@ import { showAngleDial, updateAngleDial, hideAngleDial, updateAngleDialFrame } f
 import { baseFromGroundPoints, primitiveShapeKind, primitiveFromDrag, tidyBase, MIN_SIZE, growsByHeight, secondPhaseStart } from '../core/create-primitive.js';
 // 交互式新建的线框预览（拖动期间物体的点云是隐藏的，屏幕上只有这几根线）
 import { showCreatePreview, hideCreatePreview } from '../scene/create-preview.js';
-import { getObject } from '../core/objects.js';
+import { getObject, listObjects } from '../core/objects.js';
 import { objectWorldMatrix as worldMatrixOf } from '../scene/object-matrix.js';
 import { invalidateObjectPreview } from '../scene/render.js';
 
@@ -3438,6 +3438,34 @@ export function applyBoxSelection() {
   }
   const x0 = Math.min(boxSel.x0, boxSel.x1) - rect.left, y0 = Math.min(boxSel.y0, boxSel.y1) - rect.top;
   const x1 = Math.max(boxSel.x0, boxSel.x1) - rect.left, y1 = Math.max(boxSel.y0, boxSel.y1) - rect.top;
+
+  // v18 物体模型：框选也要能选中**物体**。早先这里只遍历 state.particles 与文字粒子，
+  // 用物体搭出来的场景里拖框「什么都选不中」（用户报的「框选工具无法选中」）。
+  // 判据：物体世界点云里落在框内的采样点最多者被选中；点云抽样，几万个点也不卡。
+  if (!isEditableMode()) {
+    let bestId = null, bestHits = 0;
+    for (const obj of listObjects()) {
+      if (!obj || obj.visible === false || obj.locked) continue;
+      const pts = objectWorldPoints(obj, { timeMs: state.time });
+      if (!pts || !pts.count) continue;
+      const step = Math.max(1, Math.floor(pts.count / 400));
+      let hits = 0;
+      for (let i = 0; i < pts.count; i += step) {
+        const s = projectToScreen(pts.positions[i * 3], pts.positions[i * 3 + 1], pts.positions[i * 3 + 2]);
+        if (s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1) hits++;
+      }
+      if (hits > bestHits) { bestHits = hits; bestId = obj.id; }
+    }
+    if (bestId) {
+      state.selectedObject = bestId;
+      state.selected.clear();
+      state.selectedGroup = null; state.selectedFunction = null;
+      state.selectedCamera = null; state.selectedText = null; state.selectedAudio = null;
+      rebuildPoints();
+      syncSelectionClasses();
+      return;
+    }
+  }
   const sel = new Set();
   const derivedFx = new Set();
   const textHits = new Map(); // 文字对象 id → 框内成员数

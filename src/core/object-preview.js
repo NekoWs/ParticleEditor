@@ -239,12 +239,15 @@ export function collectObjectPreview(opts = {}) {
     buffers.sizes[i * 3 + 1] = s;
     buffers.sizes[i * 3 + 2] = 1;
   }
-  // 编辑模式着色：目标物体的点画成控制点色、选中的点高亮、其余物体压暗。
-  // 逐点写色而不是给整个 InstancedMesh 换材质——否则「目标亮、其它暗」只能二选一。
+  // 编辑模式着色：**只压暗、不改色**。目标物体用自己的外观色 + 更低的不透明度，
+  // 其余物体更暗；真正选中的控制点仍给白色高亮（那是「选中」信号，不是整块换色）。
+  //
+  // ⚠️ 这里原来把目标物体的每个点写成橙色 `[1, 0.72, 0.25]`——于是「一进编辑模式整块粒子都变橙」
+  // （用户反复报的）。用户的要求是「不要改成橙色，就按原样压暗」，所以改成原色 × 半透明。
   if (edit) {
     const c = buffers.colors;
-    const dim = [color[0], color[1], color[2], color[3] * 0.22];
-    const ctl = [1, 0.72, 0.25, 1];
+    const dim = [color[0], color[1], color[2], color[3] * 0.2];
+    const ctl = [color[0], color[1], color[2], color[3] * 0.5];
     const sel = [1, 1, 1, 1];
     const selected = edit.selected;
     for (let i = 0; i < count; i++) {
