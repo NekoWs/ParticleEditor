@@ -12,7 +12,16 @@ export const gizmoCanvas = document.getElementById('axis-gizmo');
 export const gizmoCtx = gizmoCanvas.getContext('2d');
 
 export const GIZMO_SIZE = 112;
-gizmoCanvas.width = GIZMO_SIZE; gizmoCanvas.height = GIZMO_SIZE;
+// **背板分辨率**：至少按 2× 超采样（高分屏再按 DPR 加码，上限 3×）。
+// 只设 width/height = 112 时浏览器把 112 像素的画布拉伸到 CSS 尺寸上，系统缩放（125%/150%）
+// 或高分屏下整块 gizmo 就是糊的（用户报的「很糊，不像 Blender 一样清晰」）；
+// 而 DPR=1 的机器上 1× 也偏糊（细描边被抗锯齿抹平），所以下限取 2×。
+// 逻辑坐标仍是 112（绘制代码一行不用改），只是背板加密 + 每帧 setTransform 缩回来。
+const GIZMO_DPR = Math.min(3, Math.max(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1));
+gizmoCanvas.width = Math.round(GIZMO_SIZE * GIZMO_DPR);
+gizmoCanvas.height = Math.round(GIZMO_SIZE * GIZMO_DPR);
+gizmoCanvas.style.width = GIZMO_SIZE + 'px';
+gizmoCanvas.style.height = GIZMO_SIZE + 'px';
 export const GIZMO_CENTER = GIZMO_SIZE / 2;
 export const SPHERE_R = 33;        // 球面半径（轴球中心到球心）
 export const BALL_R = 10;          // 轴球半径
@@ -74,6 +83,9 @@ export function depthAlpha(z) {
 export function drawAxisGizmo() {
   const c = gizmoCtx;
   const cx = GIZMO_CENTER, cy = GIZMO_CENTER;
+  // 每帧先按 DPR 把坐标系缩回「逻辑 112」（画布背板是 112×DPR）——不清这一下，
+  // 第二帧起会按 DPR² 累计放大（见文件头的 GIZMO_DPR 注释）。
+  c.setTransform(GIZMO_DPR, 0, 0, GIZMO_DPR, 0, 0);
   c.clearRect(0, 0, GIZMO_SIZE, GIZMO_SIZE);
 
   // 悬停高亮圆（覆盖 gizmo，底层）：前景色半透明，两种主题下都与球面形成对比

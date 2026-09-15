@@ -36,6 +36,9 @@ import { initTitleBar } from './ui/titlebar.js';
 import { initPresetPanel, refreshPresetPanel } from './ui/preset-panel.js';
 import { initGuide, maybeAutoStartTour } from './ui/guide.js';
 import { initModeBar, refreshModeBar } from './ui/mode-bar.js';
+import { isEditableMode } from './core/modes.js';
+/** 编辑模式下点云的透明度倍数（见 animate 里的注释） */
+const EDIT_MODE_DIM = 0.22;
 import { initModalHud } from './ui/modal-hud.js';
 import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
 import { updateAngleDialFrame } from './scene/angle-dial.js';
@@ -674,6 +677,14 @@ export function animate(now) {
   }
   pointsMaterial.uniforms.uTime.value = performance.now() / 1000;
   selectedMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
+  // 编辑模式：把粒子云整体压透明度（用户要求「进入编辑模式后把物体的粒子部分全部降低透明度」）。
+  // 点云不透明时会把编辑覆盖层（顶点/边/选中面）完全盖住——压到 0.22 之后线框才看得见，
+  // 这也和 Blender 一致（进入编辑模式后其它物体变暗、被编辑的物体用网格线框表示）。
+  {
+    const dim = isEditableMode() ? EDIT_MODE_DIM : 1;
+    pointsMaterial.uniforms.uEditDim.value = dim;
+    selectedMaterial.uniforms.uEditDim.value = dim;
+  }
   // 物体预览：签名没变时是空操作，物体改动/导入/撤销后才真正重建缓冲
   rebuildObjectPreview();
   // 选中物体的橙色描边：键没变时只是一次字符串比较（§13.1.6）

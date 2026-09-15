@@ -214,7 +214,7 @@ export function makeParticleQuadGeometry() {
 }
 
 export const pointsMaterial = new THREE.ShaderMaterial({
-  uniforms: { uMap: { value: makeSquareTexture() }, uOpacity: { value: 1.0 }, uTime: { value: 0.0 } },
+  uniforms: { uMap: { value: makeSquareTexture() }, uOpacity: { value: 1.0 }, uTime: { value: 0.0 }, uEditDim: { value: 1.0 } },
   vertexShader: `
     attribute vec4 aColor;
     attribute vec3 aSize;
@@ -259,6 +259,7 @@ export const pointsMaterial = new THREE.ShaderMaterial({
   fragmentShader: `
     uniform sampler2D uMap;
     uniform float uOpacity;
+    uniform float uEditDim;
     uniform float uTime;
     varying vec4 vColor;
     varying vec2 vUv;
@@ -271,7 +272,7 @@ export const pointsMaterial = new THREE.ShaderMaterial({
       // 四边形 uv 即粒子内坐标（0..1），无需再按 vAspect 裁剪非正方形点精灵。
       vec2 uvLocal = vUv;
       if (vUVMode < 0.5) {
-        gl_FragColor = vec4(vColor.rgb, vColor.a) * uOpacity;
+        gl_FragColor = vec4(vColor.rgb, vColor.a) * uOpacity * uEditDim;
       } else {
         vec2 start = vUVScale.xy;              // 贴图像素坐标（自顶向下）
         if (vUVMode > 2.5) {
@@ -292,7 +293,7 @@ export const pointsMaterial = new THREE.ShaderMaterial({
         // vUV.xy=(u0,v0顶)、vUV.zw=(u1,v1底)：直接 mix，v 自顶向下，与 atlas 的 v=0=顶 一致
         vec2 atlasCoord = mix(vUV.xy, vUV.zw, coef);
         vec4 tex = texture2D(uMap, atlasCoord);
-        gl_FragColor = vec4(vColor.rgb, vColor.a) * tex * uOpacity;
+        gl_FragColor = vec4(vColor.rgb, vColor.a) * tex * uOpacity * uEditDim;
       }
       // 全透明像素直接丢弃：discard 的片元不写深度，
       // 否则 transparent+depthWrite 会让贴图的透明区域遮挡其后的粒子（透明部分看起来不透明）
@@ -372,7 +373,7 @@ export function rebuildAtlas() {
 // 选中描边（方形边框，中心透明露出粒子本色）。描边色按粒子实际显示颜色（实例色 × 贴图）的
 // Rec.709 亮度取反：亮粒子配黑边、暗粒子配白边，保证描边与粒子边缘始终有足够对比度。
 export const selectedMaterial = new THREE.ShaderMaterial({
-  uniforms: { uMap: { value: makeRingTexture() }, uAtlas: { value: makeSquareTexture() }, uOpacity: { value: 1.0 }, uTime: { value: 0.0 } },
+  uniforms: { uMap: { value: makeRingTexture() }, uAtlas: { value: makeSquareTexture() }, uOpacity: { value: 1.0 }, uTime: { value: 0.0 }, uEditDim: { value: 1.0 } },
   vertexShader: `
     attribute vec3 aSize;
     attribute vec3 aPosition;
@@ -416,6 +417,7 @@ export const selectedMaterial = new THREE.ShaderMaterial({
     uniform sampler2D uMap;
     uniform sampler2D uAtlas;
     uniform float uOpacity;
+    uniform float uEditDim;
     varying vec2 vUv;
     varying vec4 vColor;
     varying vec4 vUV;
