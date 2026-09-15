@@ -1021,6 +1021,12 @@ function emitterHintRow(body, obj) {
     hint.textContent = s;
   }
   body.appendChild(hint);
+  // 说清楚「上面那个点数」与「视口里那堆点」是两回事：
+  // 发射器只参与**导出**（游戏里铺点），视口预览画的仍是几何采样点。
+  // 不写这一句的话，用户会看到两个点数、两套形状，却没有任何线索解释为什么（用户报过这个）。
+  const note = el('p', 'hint');
+  note.textContent = t('obj.emitterPreviewNote');
+  body.appendChild(note);
 }
 
 function emitterModeRow(body, obj) {
