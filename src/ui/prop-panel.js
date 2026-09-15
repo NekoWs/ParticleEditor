@@ -1238,7 +1238,7 @@ function buildObjectSection(body, objRaw) {
       objectSelectRow(sampBody, obj, 'method', 'obj.param.method', desc.samplers, 'obj.sample.');
     }
     objectParamControl(sampBody, obj, 'density', { def: 8, min: 0.5, max: 64, step: 0.5 });
-    objectParamControl(sampBody, obj, 'jitter', { def: 0.5, min: 0, max: 1, step: 0.05 });
+    objectParamControl(sampBody, obj, 'jitter', { def: 1, min: 0, max: 1, step: 0.05 });
     objectParamControl(sampBody, obj, 'seed', { def: 0, min: -2147483648, max: 2147483647, step: 1, int: true });
   }
 

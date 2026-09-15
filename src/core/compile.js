@@ -281,7 +281,7 @@ export function compileProceduralSample(obj, geo, opts = {}) {
   const wantVertex = method === 'vertex';
   const wantVoxel = method === 'voxel';
   // 棱采样默认不抖：棱线特效要的是干净的一条线（面板默认也是 0）
-  const jitter = opts.jitter == null ? (wantEdge ? 0 : 0.5) : opts.jitter;
+  const jitter = opts.jitter == null ? (wantEdge ? 0 : 1) : opts.jitter;
   const maxParticles = opts.maxParticles == null ? MAX_PARTICLES : opts.maxParticles;
 
   // 体素：格点 + 闭式内外判定。判定表达式由图元参数生成（两边共用同一个生成器）。

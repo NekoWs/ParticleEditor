@@ -484,7 +484,9 @@ export function surfaceSamplerSource(T, opts = {}) {
   const q = VERT_QUANT;
 
   const consts = [
-    intArray('st_p', Array.from(T.verts, v => Math.round(v * q))),
+    // `|| 0` 把 -0 归一成 0：量化表里出现 -0 时，解码回来是 +0，
+    // 往返自检会用 Object.is 报「expected +0 to be -0」（数值没错，但比较不等）
+    intArray('st_p', Array.from(T.verts, v => Math.round(v * q) || 0)),
     intArray('st_tri', T.tri),
     intArray('st_cum', T.cum.map(v => Number(v.toPrecision(8)))),
   ];
@@ -536,7 +538,9 @@ export function edgeSamplerSource(T, opts = {}) {
   const exact = (v) => String(Number(v.toPrecision(17)));
 
   const consts = [
-    intArray('st_p', Array.from(T.verts, v => Math.round(v * q))),
+    // `|| 0` 把 -0 归一成 0：量化表里出现 -0 时，解码回来是 +0，
+    // 往返自检会用 Object.is 报「expected +0 to be -0」（数值没错，但比较不等）
+    intArray('st_p', Array.from(T.verts, v => Math.round(v * q) || 0)),
     intArray('st_ea', T.ea),
     intArray('st_eb', T.eb),
     intArray('st_cum', T.cum.map(exact)),
