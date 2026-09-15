@@ -3,14 +3,15 @@
 // 设计出处：docs/effect-authoring-redesign.md §2（一个效果导出成若干函数对象，每层一个）、
 // §5.3（容器是纯二进制、没有未知字段容忍）、§6 硬规则 7（**绝不允许静默降级**）。
 //
-// 本阶段的边界（阶段 2 会扩到贴图与加法混合）：
+// 本阶段的边界：
 // - 发射器层：排布 + 发射参数 + 行为 + 曲线 → `core/emit-compile.js` 编译成播放端脚本。
 //   「效果块」的 start/duration 直接映射成函数对象的 st/duration（容器里每个函数对象自带这两个字段，
 //   所以层在时间轴上的时间**不需要新字段**，见 §5.3 第 5 条）。
 // - 脚本层：source 原样进容器（它本来就是 pdraw 脚本），空 source 直接报错。
-// - **表达不了的东西一律抛结构化错误**：加法混合（播放端还没有 additive 管线）、层的贴图 uv
-//   （容器 uv 字段要接 serializeUV）、mesh 排布（未实现）。宁可导出失败并说清原因，
-//   也不允许少导出一层还生成一个看起来正常的文件。
+// - **加法混合已可导出**：走函数对象 flags 的空闲位 bit7（`pdrawc.js` 编码/解码），不新增字节、
+//   不动容器版本号；播放端要新增 additive 管线才看得到效果，所以这里给 **warn** 提示而不是挡导出。
+// - **仍然表达不了的一律抛结构化错误并且不产出文件**：层的贴图 uv（容器 uv 字段要接 serializeUV）、
+//   mesh 排布（未实现）。宁可导出失败并说清原因，也不允许少导出一层还生成一个看起来正常的文件。
 
 import { compileEmitter } from './emit-compile.js';
 import { blockingIssues, validateProject } from './effect-model.js';
@@ -26,6 +27,9 @@ export class EffectExportError extends Error {
 }
 
 const LAYER_LABEL = (layer, i) => 'layers[' + i + ']' + (layer && layer.name ? '（' + layer.name + '）' : '');
+
+// 数一数 error 级问题（warn 不参与「这层能不能产出」的判定）
+const errorsOf = (issues) => issues.reduce((n, i) => n + (i.level === 'error' ? 1 : 0), 0);
 
 // 层的发射器模型 → emit-compile 认的扁平形状。
 // 顺序有讲究，与 emitters.js 的 defaultEmitter 一致：先发射参数，再让排布参数覆盖（grid 的 cols/rows 等）。
@@ -71,7 +75,7 @@ export function compileEffectLayers(effect) {
   layers.forEach((layer, i) => {
     const path = 'effects[' + effect.id + '].' + LAYER_LABEL(layer, i);
     if (layer.enabled === false) return;   // 关掉的层不导出（这是明确的用户意图，不是静默降级）
-    const issuesBefore = issues.length;
+    const errorsBefore = errorsOf(issues);
     if (layer.kind === 'script') {
       const source = String(layer.source || '');
       if (!source.trim()) {
@@ -83,8 +87,10 @@ export function compileEffectLayers(effect) {
       return;
     }
     // 发射器层：先拦「现在的容器表达不了」的字段
-    if (layer.blend && layer.blend !== 'normal') {
-      issues.push({ path: path + '.blend', code: 'blend-not-expressible', level: 'error', detail: layer.blend });
+    if (layer.blend === 'additive') {
+      // 容器能表达（函数对象 flags bit7，见 pdrawc.js），但**播放端要新增 additive 管线**才看得到效果。
+      // 这不是「导出失败」，而是「需要较新的播放端」——所以是 warn，让 UI 如实提示，不挡导出。
+      issues.push({ path: path + '.blend', code: 'blend-additive-needs-player', level: 'warn', detail: 'additive' });
     }
     if (layer.uv && layer.uv.texture) {
       issues.push({ path: path + '.uv.texture', code: 'uv-not-expressible', level: 'error', detail: layer.uv.texture });
@@ -99,15 +105,17 @@ export function compileEffectLayers(effect) {
       issues.push({ path, code: 'emit-compile-failed', level: 'error', detail: (r && r.reason) || '未知原因' });
       return;
     }
-    // 这一层有任何一个「表达不了」的问题，就整层不产出：导出入口会因为这个 issue 抛错，
-    // 但内部也不能留下一个半成品函数对象（否则「少导出一层还生成文件」正是硬规则 7 禁止的）。
-    if (issues.length > issuesBefore) return;
+    // 这一层有任何一个 **error 级**问题就不产出：导出入口会因此抛错，内部也不能留下半成品函数对象
+    // （「少导出一层还生成文件」正是硬规则 7 禁止的）。注意只算 error——warn（例如 additive 需要
+    // 较新播放端）不该把层丢掉。
+    if (errorsOf(issues) > errorsBefore) return;
     functions.push(functionObjectOf(effect, layer, i, r.source));
   });
   return { functions, issues };
 }
 
-// 函数对象字段与 io.js 的 serializeFunction 保持一致（测试里会用 parseFunction 反解校验）
+// 函数对象字段与 io.js 的 serializeFunction 保持一致（测试里会用 parseFunction 反解校验）。
+// blend 走容器 flags bit7（pdrawc.js 的编码/解码），播放端据此选加法管线。
 function functionObjectOf(effect, layer, i, source) {
   return {
     id: effect.id + ':' + i,
@@ -118,6 +126,7 @@ function functionObjectOf(effect, layer, i, source) {
     vars: {},
     duration: effect.duration,
     st: effect.start || 0,
+    blend: layer.blend === 'additive' ? 'additive' : 'normal',
   };
 }
 
@@ -147,17 +156,32 @@ export async function exportEffectAsPdrawc(effect, opts = {}) {
   return exportProjectAsPdrawc(project, opts);
 }
 
-export async function exportProjectAsPdrawc(project, opts = {}) {
-  const key = opts.key;
-  if (!key || !key.private) throw new Error('导出需要签名密钥（state.key）');
-  const issues = blockingIssues(validateProject(project));
+// 编译 + 收集问题（含 warn，给 UI 提示用），不抛异常、不产出字节
+export function collectExportIssues(project) {
+  const issues = validateProject(project).slice();
   const functions = [];
-  for (const effect of project.effects || []) {
-    // 空效果（没有层）不算错误：它就是一个什么都不生成的效果块
+  for (const effect of (project && project.effects) || []) {
     const r = compileEffectLayers(effect);
     issues.push(...r.issues);
     functions.push(...r.functions);
   }
-  if (issues.length) throw new EffectExportError(issues);
+  // 同一处问题可能被校验与编译各报一次，按 path+code 去重（UI 不该显示两遍同样的话）
+  const seen = new Set();
+  const deduped = [];
+  for (const i of issues) {
+    const k = i.path + '|' + i.code;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    deduped.push(i);
+  }
+  return { issues: deduped, functions };
+}
+
+export async function exportProjectAsPdrawc(project, opts = {}) {
+  const key = opts.key;
+  if (!key || !key.private) throw new Error('导出需要签名密钥（state.key）');
+  const { issues, functions } = collectExportIssues(project);
+  const blocking = blockingIssues(issues);
+  if (blocking.length) throw new EffectExportError(blocking);
   return buildPdrawc(exportStateOf(functions, key), () => null);
 }

@@ -296,8 +296,12 @@ function encodeBody(state, texPngOf) {
     const frameSync = !!fx.frameSync;
     const spinLocal = fx.spinSpace === 'local';
     const rotLocal = fx.rotSpace === 'local';
+    // bit7 = 加法混合（阶段 2 新增）。选空闲位而不是升版本号：不新增字节、不动 VERSION，
+    // 没更新的播放端读到这一位只会当普通混合渲染（不会拒文件）——安全降级方向是「少一点光」，
+    // 而不是「整包拒绝」。读取端见 decodePdrawc 的 flags & 128。
+    const additive = fx.blend === 'additive';
     // bit3（旧 funcs 字符串）自 v12 起不再有数据，规范里读取端也直接跳过，这里不再写入
-    w.u8((hasEnt ? 1 : 0) | (hasUV ? 2 : 0) | (fastMath ? 4 : 0) | (spinLocal ? 16 : 0) | (rotLocal ? 32 : 0) | (frameSync ? 64 : 0));
+    w.u8((hasEnt ? 1 : 0) | (hasUV ? 2 : 0) | (fastMath ? 4 : 0) | (spinLocal ? 16 : 0) | (rotLocal ? 32 : 0) | (frameSync ? 64 : 0) | (additive ? 128 : 0));
     if (hasEnt) writeEnt(w, fx.ent);
     if (hasUV) writeUV(w, fx.uv, texIndex.get(fx.uv.texture));
     const vars = Object.entries(fx.vars || {});
@@ -619,6 +623,7 @@ export async function decodePdrawc(bytes) {
     const spinLocal = !!(flags & 16);
     const rotLocal = !!(flags & 32);
     const frameSync = !!(flags & 64);
+    const blend = (flags & 128) ? 'additive' : 'normal';   // bit7：阶段 2 新增的混合模式
     const funcs = ''; // v12 起 funcs 已并入 source
     const varCount = br.varint();
     const vars = [];
@@ -628,7 +633,7 @@ export async function decodePdrawc(bytes) {
       const kf = readKf(br);
       vars.push({ name, base, kf });
     }
-    functions.push({ center, source, funcs, seed, duration, st, ent, uv, vars, fastMath, spinLocal, rotLocal, frameSync });
+    functions.push({ center, source, funcs, seed, duration, st, ent, uv, vars, fastMath, spinLocal, rotLocal, frameSync, blend });
   }
 
   const camCount = br.varint();
