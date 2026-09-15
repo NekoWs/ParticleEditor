@@ -26,6 +26,9 @@ import { PLACEMENTS, PLACEMENT_PARAMS, EMITTER_PARAMS, BEHAVIORS, defaultEmitter
 import { estimateObject } from '../core/export-objects.js';
 import { isCurve, curveValueAt } from '../core/curves.js';
 import { makeCurveBtn } from './curve-editor.js';
+import { graphNodesOfKind, getGraphNode } from '../core/graph-nodes.js';
+import { registerBuiltinGraphNodes } from '../core/graph-builtins.js';
+import { emptyChain, readChain, insertModifier, removeModifier, moveModifier, nextModifierId, chainSummary } from '../core/graph-chain.js';
 
 const FONT_CUSTOM = '__custom__';
 
@@ -805,6 +808,12 @@ function buildObjectSection(body, obj) {
     objectParamControl(body, obj, 'seed', { def: 0, min: -2147483648, max: 2147483647, step: 1, int: true });
   }
 
+  // 修改器栈（阶段 2）：单链图的 UI 视图。**与发射器互不影响**——
+  // 它作用在「点云怎么生成」这一段，发射器管的是「点怎么动」那一段，
+  // 物体同时有图和发射器是完全正常的（§4.2 的字段表里两者并列）。
+  // 早先把修改器栈塞在「没有发射器时」的分支里，于是开了发射器的物体根本看不到它（踩过）。
+  if (canSample) buildModifierSection(body, obj);
+
   // 发射器 + 行为（Phase 1）：不走几何采样，改用「排布铺点 + 行为逐帧改」
   if (canSample) buildEmitterSection(body, obj);
 
@@ -1088,8 +1097,192 @@ function buildEmitterSection(body, obj) {
   emitterHintRow(body, obj);
 }
 
-function emitterParamControl(body, obj, key, def) {
+// —— 修改器栈（设计 §5.1：线性修改器栈是单链图的 UI） ——
+//
+// 面板显示为一列可排序的修改器，底层是物体的 `graph`。加/删/换序都会**重接连线**，
+// 然后把新图写回物体（走命令，可撤销）。换序必须真的改连线——
+// 只改数组的话，界面上显示的顺序与实际求值的顺序会不一致（两种效果不同，界面却看不出来）。
+function buildModifierSection(body, obj) {
+  const sec = el('div', 'pp-section');
+  const head = el('div', 'pp-section-head');
+  head.textContent = t('obj.sec.modifiers');
+  sec.appendChild(head);
+  body.appendChild(sec);
+
+  // 没有图时先造一条空链（源 → 采样 → 输出），否则没有东西可编辑
+  let graph = obj.graph;
+  if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) {
+    const c = emptyChain();
+    applyCommand(cmdSetObjectField(obj.id, { graph: c.graph }, { name: 'graph.init', coalesce: false }));
+    graph = c.graph;
+  }
+
+  const chain = readChain(graph);
+  if (!chain.chainOk) {
+    // 分叉/断链的图不改写、只提示：猜一个顺序出来比不显示更糟
+    const warn = el('p', 'hint warn');
+    warn.textContent = t('obj.chain.broken') + (chain.reason ? '：' + chain.reason : '');
+    body.appendChild(warn);
+    return;
+  }
+
+  const writeGraph = (next, name) => {
+    applyCommand(cmdSetObjectField(obj.id, { graph: next }, { name, coalesce: false }));
+  };
+
+  // 链的一行摘要（与测试同一口径）
+  const sum = el('p', 'hint');
+  sum.textContent = chainSummary(chain);
+  body.appendChild(sum);
+
+  const list = chain.modifiers;
+  for (let i = 0; i < list.length; i++) {
+    modifierRow(body, obj, chain, list[i], i, list.length, writeGraph);
+  }
+
+  // 新增修改器
+  const addRow = el('div', 'prow');
+  const addHead = el('div', 'prow-head');
+  const addLab = el('span', 'prow-label');
+  addLab.textContent = t('obj.modAdd');
+  addHead.appendChild(addLab);
+  addRow.appendChild(addHead);
+  const addSel = el('select', 'pp-select');
+  for (const def of graphNodesOfKind('modify')) {
+    const o = document.createElement('option');
+    o.value = def.id;
+    o.textContent = nodeLabelText(def);
+    addSel.appendChild(o);
+  }
+  const addBtn = el('button', 'pp-mini');
+  addBtn.type = 'button';
+  addBtn.textContent = '+';
+  addBtn.title = t('obj.modAdd');
+  addBtn.addEventListener('click', () => {
+    const r = insertModifier(chain, addSel.value, nextModifierId(graph, addSel.value));
+    if (!r.ok) return;
+    writeGraph(r.graph, 'modifier.add');
+    refreshAfterObjectEdit();
+    refreshPropPanel();
+  });
+  addRow.appendChild(addSel);
+  addRow.appendChild(addBtn);
+  body.appendChild(addRow);
+
+  // 程序化 / 烘焙 + 预算：把体积代价摆在明面上（§19 的待办之一）
+  const est = estimateObject(obj);
+  const hint = el('p', 'hint');
+  if (!est.ok) {
+    hint.textContent = t('obj.budgetTitle') + ' ' + (est.reason || '');
+    hint.classList.add('warn');
+  } else {
+    let s = tf('obj.count', est.particles);
+    if (est.chars) s += ' · ' + tf('obj.scriptChars', est.chars);
+    s += ' · ' + t(est.procedural ? 'obj.proc.on' : 'obj.proc.baked');
+    hint.textContent = s;
+    if (!est.procedural) hint.classList.add('warn');
+  }
+  body.appendChild(hint);
+}
+
+function nodeLabelText(def) {
+  const key = def.label || def.id;
+  const s = t(key);
+  return s === key ? key.replace(/^node\./, '') : s;
+}
+
+function modifierRow(body, obj, chain, node, index, total, writeGraph) {
+  const def = getGraphNode(node.type);
+  const row = el('div', 'prow pp-bhv');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = nodeLabelText(def || { id: node.type, label: node.type });
+  head.appendChild(lab);
+
+  const mkBtn = (txt, titleKey, fn, disabled) => {
+    const b = el('button', 'pp-mini');
+    b.type = 'button';
+    b.textContent = txt;
+    b.title = t(titleKey);
+    b.disabled = !!disabled;
+    b.addEventListener('click', () => {
+      const r = fn();
+      if (r && r.ok) {
+        writeGraph(r.graph, 'modifier.edit');
+        refreshAfterObjectEdit();
+        refreshPropPanel();
+      }
+    });
+    return b;
+  };
+  head.appendChild(mkBtn('↑', 'obj.bhvUp', () => moveModifier(chain, node.id, -1), index === 0));
+  head.appendChild(mkBtn('↓', 'obj.bhvDown', () => moveModifier(chain, node.id, 1), index >= total - 1));
+  head.appendChild(mkBtn('✕', 'obj.bhvRemove', () => removeModifier(chain, node.id), false));
+  row.appendChild(head);
+  body.appendChild(row);
+
+  // 参数：改完要把参数写回**图里那个节点**（不是物体参数）
+  for (const [key, pdef] of Object.entries((def && def.params) || {})) {
+    modifierParamControl(body, obj, chain, node, key, pdef);
+  }
+}
+
+function modifierParamControl(body, obj, chain, node, key, pdef) {
   const row = el('div', 'prow');
+  const head = el('div', 'prow-head');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t('obj.param.' + key);
+  head.appendChild(lab);
+  row.appendChild(head);
+
+  const commit = (value) => {
+    const next = {
+      ...chain.graph,
+      nodes: chain.graph.nodes.map(n => (n.id === node.id
+        ? { ...n, params: { ...n.params, [key]: value } }
+        : n)),
+    };
+    applyCommand(cmdSetObjectField(obj.id, { graph: next }, { name: 'modifier.param' }));
+    refreshAfterObjectEdit();
+  };
+
+  const wrap = el('div', 'vec3');
+  const seg = el('div', 'vec3-seg');
+  const cur = (node.params || {})[key];
+  if (pdef.type === 'enum') {
+    const sel = el('select', 'pp-select');
+    for (const opt of pdef.options || []) {
+      const o = document.createElement('option');
+      o.value = opt;
+      o.textContent = opt;
+      if (opt === cur) o.selected = true;
+      sel.appendChild(o);
+    }
+    sel.addEventListener('change', () => commit(sel.value));
+    seg.appendChild(sel);
+  } else {
+    const inp = el('input', 'pp-num');
+    inp.type = 'number';
+    if (pdef.min != null) inp.min = String(pdef.min);
+    if (pdef.max != null) inp.max = String(pdef.max);
+    if (pdef.step != null) inp.step = String(pdef.step);
+    inp.value = String(cur == null ? pdef.def : cur);
+    inp.addEventListener('input', () => {
+      const v = Number(inp.value);
+      if (!Number.isFinite(v)) return;
+      let n = pdef.int ? Math.round(v) : v;
+      if (pdef.min != null) n = Math.max(pdef.min, n);
+      if (pdef.max != null) n = Math.min(pdef.max, n);
+      commit(n);
+    });
+    seg.appendChild(inp);
+  }
+  wrap.appendChild(seg);
+  row.appendChild(wrap);
+  body.appendChild(row);
+}
+
+function emitterParamControl(body, obj, key, def) {  const row = el('div', 'prow');
   const head = el('div', 'prow-head');
   const lab = el('span', 'prow-label');
   lab.textContent = t('obj.param.' + key);
