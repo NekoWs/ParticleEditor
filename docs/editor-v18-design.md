@@ -1435,6 +1435,13 @@ Blender 的答案有三条，都照抄：
   ②魔数一致；③**格式版本一致**（改一个必须改另一个）；④**内建名单逐个相同**（各 53 个，「只用现有
   内建」这条硬约束的真凭据）；⑤body 段顺序一致（读端按固定顺序解析，顺序错=读不了）。
   播放端不在本机时（CI/换机器）**跳过而不是失败**——绝不制造假红灯。
+- **播放端本地验证配方（第 42 轮实测，已跑通）**：JDK 用 `C:\Program Files\Zulu\zulu-25`
+  （系统默认 `java` 是 21，**必须改 `JAVA_HOME`**），在播放端目录执行
+  `gradlew.bat --offline cleanTest test --tests "work.nekow.particledrawing.ScriptRuntime*"`
+  ——**完全离线可跑**（NeoForge 依赖已在本地缓存）。实测结果：`ScriptRuntimeConformanceTest` **34 项 / 0 失败**，
+  `ScriptRuntimeExpressionTest` **6 项 / 0 失败**（`build/test-results/test/*.xml`）。
+  注意 `--offline` 下若不加 `cleanTest`，Gradle 会报 `:test UP-TO-DATE` 而**不真的跑**（差点据此误判）。
+  这条配方是播放端一切改动（Phase 5 / §10.5.2 A1–A5）能被验证的前提。
 - 另一个**明确不属于阻塞、只是没做**的点：`.glb` 导入、法线/UV、把网格资产接进图的几何源节点。用户已确认
   **导入相关延后，先保证编辑器自身完整**；图那条路现在只支持内置图元，报错文案也写明了「导入网格要等 Phase 3」。
 
