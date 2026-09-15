@@ -926,11 +926,26 @@ export function pickMeshElement(clientX, clientY, maxPx = 10) {
   const px = clientX - rect.left, py = clientY - rect.top;
   const proj = (i) => projectToScreen(world[i * 3], world[i * 3 + 1], world[i * 3 + 2]);
 
+  // —— 遮挡判定（用户要求：Blender 会根据物体遮挡决定选中的顶点）——
+  //
+  // 射线打到的**第一个网格表面**就是「看得见的那层」：比它更远的顶点都在背面，
+  // 屏幕投影再近也不该被选中（否则点一下会把背面的点也选上）。
+  // 这里只算一次（每次拾取一次），代价可以忽略；打不到表面（点在物体外）就退化成「都可见」。
+  const camPos = camera.position;
+  const ray = screenRay(clientX, clientY);
+  const surf = rayHitTriangles(meshEditWorldTriangles(obj), ray.origin, ray.dir);
+  const distToCam = (i) => Math.hypot(world[i * 3] - camPos.x, world[i * 3 + 1] - camPos.y, world[i * 3 + 2] - camPos.z);
+  // 容差按**屏幕尺度**给：拾取允许 10px 的偏差，那么「比表面远一两个像素」的顶点要算可见，
+  // 否则在斜视角下点角上的顶点会因为命中点落在相邻面上而被误判成被遮挡（0.25×网格尺度约合十几像素）。
+  const occEps = Math.max(0.02, meshScaleHintOf(m) * 0.25);
+  const occluded = (i) => !!surf && distToCam(i) > surf.distance + occEps;
+
   if (mode === 'vertex') {
     let best = null, bestD = maxPx;
     for (let i = 0; i < world.length / 3; i++) {
       const p = proj(i);
       if (p.z < -1 || p.z > 1) continue;         // 相机背后/裁剪面外
+      if (occluded(i)) continue;                 // 被表面挡住的背面顶点：不选（见上面的注释）
       const d = Math.hypot(px - p.x, py - p.y);
       if (d < bestD) { bestD = d; best = i; }
     }
@@ -942,18 +957,21 @@ export function pickMeshElement(clientX, clientY, maxPx = 10) {
     for (const e of meshEdges(m)) {
       const a = proj(e.a), b = proj(e.b);
       if (a.z < -1 || a.z > 1 || b.z < -1 || b.z > 1) continue;
+      if (occluded(e.a) && occluded(e.b)) continue;   // 两端都在背面：这条边看不见
       const d = distToSegment(px, py, a.x, a.y, b.x, b.y);
       if (d < bestD) { bestD = d; best = e.key; }
     }
     return best == null ? null : { mode, id: best };
   }
 
-  // 面：屏幕坐标下做点在多边形内判定；多个命中时取平均深度最小（最靠前）的那个
+  // 面：屏幕坐标下做点在多边形内判定；多个命中时取平均深度最小（最靠前）的那个。
+  // 背面（被表面挡住）的面直接跳过——否则点正面会把背面的面选上，与顶点同一条规则。
   let best = null, bestDepth = Infinity;
   m.faces.forEach((f, fi) => {
     const poly = f.map((v) => proj(v));
     if (poly.some((p) => p.z < -1 || p.z > 1)) return;
     if (!pointInPolygon(px, py, poly)) return;
+    if (f.every((v) => occluded(v))) return;
     const depth = poly.reduce((s, p) => s + p.z, 0) / poly.length;
     if (depth < bestDepth) { bestDepth = depth; best = fi; }
   });
