@@ -5,7 +5,7 @@ import { PARTICLE_SIZE_FACTOR, DEG2RAD, state, functionIndexCache, getFunction }
 import { points, selectedPoints, previewPoints, objectPoints, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
 import { cameraPoseAt } from '../core/cameras.js';
 import { objectsInHierarchyOrder } from '../core/objects.js';
-import { evalObject } from '../core/object-eval.js';
+import { evalObject, paramFingerprint } from '../core/object-eval.js';
 import { collectObjectPreview, objectWorldPoints } from '../core/object-preview.js';
 import { getMode, getEditTargetId, isEditableMode, selectionVersionOf, selectedPointList } from '../core/modes.js';
 import { quantizePreviewTime } from '../core/emitter-preview.js';
@@ -604,11 +604,19 @@ export function objectPreviewSignature() {
   rows.push('m:' + getMode(), 'et:' + (getEditTargetId() || '-'), 'sv:' + selectionVersionOf(),
     't:' + quantizePreviewTime(state.time));
   for (const o of objectsInHierarchyOrder()) {
+    // 用**参数指纹**而不是「点数」判「采样变了没」：点数相同但位置不同的改动很常见
+    // （换种子、改抖动、棱等长时改密度），只比点数会让视口停在旧点云上。
+    // 指纹已经涵盖 params/sampling/seed/jitter/图/钉子/缩放/发射器/预览时刻。
     const ev = evalObject(o, { timeMs: state.time });
     rows.push(o.id, o.visible === false ? '0' : '1',
       o.parent || '-',
       o.transform ? o.transform.pos.join(',') + '|' + o.transform.rot.join(',') + '|' + o.transform.scl.join(',') : '-',
-      ev && ev.sample ? ev.sample.count : -1);
+      // **外观与网格引用不在求值指纹里**（外观不影响采样、网格引用影响几何但走的是资产表），
+      // 而它们都影响**画出来的样子**：不进签名就会出现「改颜色视口不动、换网格形状不变」
+      // （数值全对、屏幕没变——这类缺陷最难发现）。
+      o.meshAsset || '-',
+      o.look ? JSON.stringify(o.look) : '-',
+      paramFingerprint(o, { timeMs: state.time }));
   }
   return rows.join(';');
 }
