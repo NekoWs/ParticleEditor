@@ -134,7 +134,7 @@ export function registerBuiltinGraphNodes() {
     params: {
       method: { def: 'surface', type: 'enum', options: SAMPLE_METHODS },
       density: num(8, 1, 512, 1),
-      jitter: num(0.5, 0, 1, 0.05),
+      jitter: num(0, 0, 1, 0.05),   // 0 = 规则格点（与物体级默认一致）
       seed: num(0, -2147483648, 2147483647, 1, { int: true }),
     },
     eval: (inputs, params) => {

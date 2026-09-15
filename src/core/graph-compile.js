@@ -251,7 +251,8 @@ function compileNode(node, state, consts, body) {
   if (node.type === 'sample.surface') {
     if (!state.geo) return { ok: false, reason: `${node.id} 的上游没有可用几何` };
     const density = Math.max(0.0001, Number(P.density) || 8);
-    const jitter = Math.min(1, Math.max(0, P.jitter == null ? 0.5 : Number(P.jitter)));
+    // 缺省与物体级默认一致（0 = 规则格点），见 §4.5
+    const jitter = Math.min(1, Math.max(0, P.jitter == null ? 0 : Number(P.jitter)));
     const seed = (P.seed | 0) || state.seed;
     const T = surfaceSampleTables(state.geo, density);
     if (!T.count) return { ok: false, reason: `${node.id} 采样结果为空` };
