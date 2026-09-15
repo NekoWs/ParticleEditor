@@ -417,9 +417,16 @@ function editModeContextItems() {
       action: () => runMeshOp(target, 'loopCut'),
     },
     {
+      // 切割两条路：**交互式折线**（Blender 的 K：在网格上点几下画切线，回车切开）是主入口，
+      // 「沿视线投影平面」那条一步切完的旧路保留成第二项（选中元素的重心 + 视线方向定平面）。
       label: t('mesh.op.knife'),
-      disabled: selectedElementCount() === 0,
+      disabled: !target,
       action: () => runMeshOp(target, 'knife'),
+    },
+    {
+      label: t('mesh.op.knifePlane'),
+      disabled: selectedElementCount() === 0,
+      action: () => runMeshOp(target, 'knifePlane'),
     },
     null,
     {
@@ -470,20 +477,20 @@ function runMeshOp(obj, op) {
   const faces = selectedFaceList();
   const edges = selectedEdgeList();
   const verts = selectedVertList();
-  // 参数算子：交给交互层开模态（动态 import 打断 object-actions ↔ interaction 的静态环）
-  if (op === 'extrude' || op === 'inset' || op === 'bevel' || op === 'loopCut') {
-    const needSel = (op === 'extrude' || op === 'inset') ? faces.length : (op === 'loopCut' ? edges.length === 1 : (edges.length || verts.length));
+  // 参数算子 + 交互式切割：交给交互层开模态（动态 import 打断 object-actions ↔ interaction 的静态环）
+  if (op === 'extrude' || op === 'inset' || op === 'bevel' || op === 'loopCut' || op === 'knife') {
+    const needSel = (op === 'extrude' || op === 'inset') ? faces.length : (op === 'loopCut' ? edges.length === 1 : (op === 'knife' ? true : (edges.length || verts.length)));
     if (!needSel) return;
-    const fn = op === 'loopCut' ? 'enterMeshLoopCut' : 'enterMeshOp';
+    const fn = op === 'loopCut' ? 'enterMeshLoopCut' : (op === 'knife' ? 'enterMeshKnife' : 'enterMeshOp');
     void import('../interaction/interaction.js')
-      .then(m => m[fn](op === 'loopCut' ? {} : op))
+      .then(m => m[fn](op === 'loopCut' || op === 'knife' ? {} : op))
       .catch(() => { /* 交互层不可用时什么都不做（不留下半截状态） */ });
     return;
   }
   let res = null;
   let selectWhat = null;
   try {
-    if (op === 'knife') { res = knifeByViewPlane(obj, mesh); }
+    if (op === 'knifePlane') { res = knifeByViewPlane(obj, mesh); }
     else if (op === 'subdivide') { res = subdivideFaces(mesh, faces); selectWhat = { mode: 'face', ids: res.newFaces }; }
     else if (op === 'merge') { res = mergeVertices(mesh, verts); }
     else if (op === 'dissolve') { res = dissolveEdges(mesh, edges); }

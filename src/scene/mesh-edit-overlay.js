@@ -54,13 +54,17 @@ export const meshEditVertsSel = new THREE.Points(new THREE.BufferGeometry(), ver
 export const meshEditEdges = new THREE.LineSegments(new THREE.BufferGeometry(), edgeMat);
 export const meshEditEdgesSel = new THREE.LineSegments(new THREE.BufferGeometry(), edgeSelMat);
 export const meshEditFacesSel = new THREE.Mesh(new THREE.BufferGeometry(), faceSelMat);
+// 切割折线的预览线（画在网格表面上；depthTest 关掉，免得被网格自己挡住）
+const knifeMat = new THREE.LineBasicMaterial({ color: paletteNum('orange'), depthTest: false });
+export const meshEditKnife = new THREE.Line(new THREE.BufferGeometry(), knifeMat);
 
-for (const o of [meshEditVerts, meshEditVertsSel, meshEditEdges, meshEditEdgesSel, meshEditFacesSel]) {
+for (const o of [meshEditVerts, meshEditVertsSel, meshEditEdges, meshEditEdgesSel, meshEditFacesSel, meshEditKnife]) {
   o.frustumCulled = false;             // 顶点在世界坐标里，包围球每帧变，交给它算不如不算
   o.renderOrder = MESH_EDIT_RENDER_ORDER;
   meshEditGroup.add(o);
 }
 meshEditFacesSel.renderOrder = MESH_EDIT_RENDER_ORDER - 1;
+meshEditKnife.renderOrder = MESH_EDIT_RENDER_ORDER + 1;   // 压在顶点/边之上，看得见切线
 
 onPaletteChange(() => {
   setMatColor(vertMat, paletteNum('text'));
@@ -68,7 +72,27 @@ onPaletteChange(() => {
   setMatColor(edgeMat, paletteNum('muted'));
   setMatColor(edgeSelMat, paletteNum('orange'));
   setMatColor(faceSelMat, paletteNum('orange'));
+  setMatColor(knifeMat, paletteNum('orange'));
 });
+
+/**
+ * 切割折线的预览：传世界空间的点列（几个点画几段），空数组 = 藏起来。
+ * 这里**不做任何判定**，只负责画——取点与切割在 `interaction.js` / `core/mesh.js`，
+ * 与「覆盖层只画、判定在 core」的既有分工一致。
+ */
+export function setKnifePreview(points) {
+  const pts = points || [];
+  if (pts.length < 1) { meshEditKnife.visible = false; return; }
+  const arr = new Float32Array(pts.length * 3);
+  for (let i = 0; i < pts.length; i++) {
+    arr[i * 3] = pts[i][0]; arr[i * 3 + 1] = pts[i][1]; arr[i * 3 + 2] = pts[i][2];
+  }
+  // 只有一个点画不出线，但要让用户看到「第一个点已经落下了」→ 补一个极短线段
+  const data = pts.length === 1 ? new Float32Array([...arr, ...arr]) : arr;
+  meshEditKnife.geometry.setAttribute('position', new THREE.BufferAttribute(data, 3));
+  meshEditKnife.geometry.computeBoundingSphere();
+  meshEditKnife.visible = true;
+}
 
 /** 当前该被覆盖层表示的物体：编辑类模式 + 目标物体 + 它真有可编辑网格 */
 export function meshEditTarget() {
@@ -114,7 +138,7 @@ function setPositions(geo, arr) {
 let lastKey = null;
 
 /** 纯测试用：把缓存与可见性复位 */
-export function _resetMeshEditOverlay() { lastKey = null; meshEditGroup.visible = false; }
+export function _resetMeshEditOverlay() { lastKey = null; meshEditGroup.visible = false; setKnifePreview([]); }
 
 /**
  * 每帧调用：键没变就只做一次字符串比较（与选中描边同一套做法）。

@@ -63,3 +63,56 @@ export function elementsInRect(mesh, screenXY, rect, mode) {
 export function isClickBox(rect, threshold = 3) {
   return (rect.x1 - rect.x0) < threshold && (rect.y1 - rect.y0) < threshold;
 }
+
+/**
+ * 射线 × 三角形表求交，取**最近**的一个（切割折线在网格表面取点用）。
+ *
+ * Möller–Trumbore：不建 three 对象、不做矩阵求逆，纯算术，所以能裸测。
+ * `tris` 是世界空间的**顶点坐标扁平表** + 下标三元组（与 `mesh-edit-overlay.js` 的
+ * `meshEditWorldTriangles()` 同一形状），这样调用方不必自己拼几何。
+ *
+ * @param {{positions:ArrayLike<number>, indices:number[]}} world 世界空间三角形表
+ * @param {number[]} origin 射线起点（世界）
+ * @param {number[]} dir 射线方向（世界，不必归一化）
+ * @param {number} eps 面积为零的三角形会被跳过（退化面不参与求交）
+ * @returns {{point:number[], distance:number, face:number, triangle:number}|null}
+ */
+export function rayHitTriangles(world, origin, dir, eps = 1e-12) {
+  if (!world || !world.positions || !world.indices || !world.indices.length) return null;
+  const len = Math.hypot(dir[0], dir[1], dir[2]);
+  if (!(len > eps)) return null;
+  const dx = dir[0] / len, dy = dir[1] / len, dz = dir[2] / len;
+  const pos = world.positions;
+  let best = null;
+  for (let t = 0; t + 2 < world.indices.length; t += 3) {
+    const ia = world.indices[t], ib = world.indices[t + 1], ic = world.indices[t + 2];
+    const ax = pos[ia * 3], ay = pos[ia * 3 + 1], az = pos[ia * 3 + 2];
+    const bx = pos[ib * 3], by = pos[ib * 3 + 1], bz = pos[ib * 3 + 2];
+    const cx = pos[ic * 3], cy = pos[ic * 3 + 1], cz = pos[ic * 3 + 2];
+    const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+    const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+    // p = dir × e2
+    const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+    const det = e1x * px + e1y * py + e1z * pz;
+    if (Math.abs(det) < eps) continue;                       // 射线与三角形平行 / 退化面
+    const inv = 1 / det;
+    const tx = origin[0] - ax, ty = origin[1] - ay, tz = origin[2] - az;
+    const u = (tx * px + ty * py + tz * pz) * inv;
+    if (u < 0 || u > 1) continue;
+    // q = t × e1
+    const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+    const v = (dx * qx + dy * qy + dz * qz) * inv;
+    if (v < 0 || u + v > 1) continue;
+    const dist = (e2x * qx + e2y * qy + e2z * qz) * inv;
+    if (dist <= 0) continue;                                 // 在射线背后
+    if (!best || dist < best.distance) {
+      best = {
+        point: [origin[0] + dx * dist, origin[1] + dy * dist, origin[2] + dz * dist],
+        distance: dist,
+        face: world.faceOfTri ? world.faceOfTri[t / 3] : -1,
+        triangle: t / 3,
+      };
+    }
+  }
+  return best;
+}

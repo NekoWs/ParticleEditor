@@ -28,9 +28,11 @@ import { setCreateTool } from '../ui/tool-list.js';
 import { PRIMITIVES } from '../core/geometry-primitives.js';
 import { onModeChanged, getMode, isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget, selectedPointList, selectPointRange, getElementMode, setElementMode, selectElement, selectElements, deselectElements, clearElementSelection, selectedVertList, selectedEdgeList, selectedFaceList, selectedElementCount } from '../core/modes.js';
 import { editableMeshOfObject, setEditableMeshDirect, ensureEditableMesh } from '../core/edit-mesh-ops.js';
+// 覆盖层：切割折线的预览线（interaction 本来就引 scene 层，静态 import 安全）
+import { setKnifePreview, meshEditWorldTriangles } from '../scene/mesh-edit-overlay.js';
 import { moveVertsByWorldDelta, scaleVerts, rotateVerts } from '../core/mesh-edit-math.js';
-import { elementsInRect, isClickBox, normalizeRect } from '../core/mesh-edit-select.js';
-import { meshEdges, cloneMesh, extrudeFaces, insetFaces, bevelEdges, bevelVertices, loopCut } from '../core/mesh.js';
+import { elementsInRect, isClickBox, normalizeRect, rayHitTriangles } from '../core/mesh-edit-select.js';
+import { meshEdges, cloneMesh, extrudeFaces, insetFaces, bevelEdges, bevelVertices, loopCut, knifeByPolyline } from '../core/mesh.js';
 import { meshEditTarget, meshEditWorldPositions } from '../scene/mesh-edit-overlay.js';
 import { objectWorldPoints } from '../core/object-preview.js';
 import { setPins } from '../core/point-pins.js';
@@ -344,6 +346,7 @@ export function hudKindOf(type) {
   if (type === 'primitive-create') return 'size';   // 交互式新建：读数是尺寸
   // 算子参数模态：挤出的读数是世界位移（'move'），环切是 0..1 的比例（'ratio'，显示成百分比）
   if (type === 'mesh-op') return 'move';
+  if (type === 'mesh-knife') return 'move';   // 切割折线：读数位置显示引导句（点数）
   if (type === 'mesh-loopcut') return 'ratio';
   if (type.includes('rotate')) return 'rotate';
   if (type.includes('scale')) return 'scale';
@@ -425,6 +428,7 @@ function norm3(v) {
  *   - `Backspace` 删字符，删空回到鼠标控制；`回车` 应用并结束；`Esc` 取消整次操作。
  */
 export function handleModalNumericKey(ev) {
+  if (modal && modal.type === 'mesh-knife') return;   // 折线取点用左键，数字键在这里没有意义
   const m = modal;
   if (!m) return;
   const kind = hudKindOf(m.type);
@@ -454,6 +458,7 @@ export function handleModalNumericKey(ev) {
 
 /** 把当前输入态的值写进数据（走对应的 update*，它们会读 `m.__typed`） */
 export function applyTypedModalValue() {
+  if (modal && modal.type === 'mesh-knife') return;   // 同上：别落到别的分支去
   const m = modal;
   if (!m) return;
   const kind = hudKindOf(m.type);
@@ -1302,6 +1307,7 @@ function dropModal() {
   const m = modal;
   if (!m) return;
   if ((m.type === 'mesh-op' || m.type === 'mesh-loopcut') && !m.applied) popUndo();
+  if (m.type === 'mesh-knife') setKnifePreview([]);
   modal = null;
   controls.enabled = true;
   resetWorldAxisState();
@@ -1318,6 +1324,85 @@ onModeChanged(() => {
   if (modeSyncGuard || !modal) return;
   if (/^(mesh|pt)-/.test(modal.type)) dropModal();
 });
+
+// —— 切割：交互式折线（§7.1.3.6）——
+//
+// Blender 的 `K` 切割是「在网格上点几下画一条切线，回车切开」。这里同样：每个左键点在
+// **网格表面**求交取点（`rayHitTriangles`，世界空间）、预览线实时画出来、`Backspace` 退一点、
+// 回车切割、`Esc`/右键取消。点的是表面点而不是屏幕点——否则切线会悬在空中、
+// `knifeByPolyline` 拿到的点不在网格上（它内部按「折线段 + 视线方向」构平面切）。
+
+/** 相机 → 屏幕点的世界射线（`{origin, dir}` 都是普通数组，方便交给纯函数） */
+function screenRay(clientX, clientY) {
+  screenToNdc(clientX, clientY);
+  raycaster.setFromCamera(pointer, camera);
+  const o = raycaster.ray.origin, d = raycaster.ray.direction;
+  return { origin: [o.x, o.y, o.z], dir: [d.x, d.y, d.z] };
+}
+
+export function enterMeshKnife(opts = {}) {
+  const obj = meshEditTarget();
+  if (!obj) return false;
+  const mesh = editableMeshOfObject(obj);
+  if (!mesh) return false;
+  pushUndo();
+  modal = {
+    type: 'mesh-knife', objId: obj.id,
+    base: cloneMesh(mesh),
+    // 世界空间三角形表：取点用（物体没动，整段模态里有效）
+    world: meshEditWorldTriangles(obj),
+    points: [],          // 世界空间
+    applied: false,
+    __hudTextKey: 'hud.opKnife',
+    __hudUnitKey: null,
+    __hint: 'hud.knifeHint',
+  };
+  controls.enabled = false;
+  afterModalStart();
+  setKnifePreview([]);
+  return true;
+}
+
+/** 左键：在网格表面取一个点（取不到就什么都不做，不猜屏幕点） */
+export function addKnifePoint(clientX, clientY) {
+  const m = modal;
+  if (!m || m.type !== 'mesh-knife') return false;
+  const ray = screenRay(clientX, clientY);
+  const hit = rayHitTriangles(m.world, ray.origin, ray.dir);
+  if (!hit) return false;
+  const last = m.points[m.points.length - 1];
+  // 同一个位置连点两下不该产生零长度折线段（那会让 knifeByPolyline 拿不到方向）
+  if (last && Math.hypot(hit.point[0] - last[0], hit.point[1] - last[1], hit.point[2] - last[2]) < 1e-6) return false;
+  m.points.push(hit.point);
+  setKnifePreview(m.points);
+  pushModalHud('move', m.points.length, m);
+  return true;
+}
+
+export function undoKnifePoint() {
+  const m = modal;
+  if (!m || m.type !== 'mesh-knife' || !m.points.length) return false;
+  m.points.pop();
+  setKnifePreview(m.points);
+  return true;
+}
+
+/** 回车：按折线真的切。点少于 2 个时什么都不做（一条线都画不出来） */
+function applyMeshKnifeModal() {
+  const m = modal;
+  if (!m || m.type !== 'mesh-knife') return false;
+  if (m.points.length < 2) return false;
+  const obj = getObject(m.objId);
+  if (!obj) return false;
+  // 折线点是世界空间；网格是局部的 —— 与其它模态同一套换算（`worldPointToLocal`）
+  const local = m.points.map(p => worldPointToLocal(obj, p));
+  const res = knifeByPolyline(m.base, local);
+  if (!res || !res.mesh) return false;
+  m.applied = true;
+  setEditableMeshDirect(m.objId, res.mesh);
+  rebuildPoints();
+  return true;
+}
 
 // —— 交互式新建图元（§7.3：拖动定底面 → 拉高 → 确认） ——
 //
@@ -2055,6 +2140,8 @@ export function updateViewRotate(clientX, clientY) {
 
 export function cancelModal() {
   if (!modal) return;
+  const m = modal;
+  if (m.type === 'mesh-knife') setKnifePreview([]);   // 折线预览是覆盖层画的，模态结束必须收掉
   modeSyncGuard = true;   // restore() 会改选中 → 可能发模式通知，别把自己收掉
   modal = null;
   controls.enabled = true;
@@ -2081,7 +2168,8 @@ export function confirmModal() {
   }
   // 一次都没调过参数的算子模态：进模态时推的快照与当前状态一模一样，留着会让
   // 第一次 Ctrl+Z「什么都没发生」（与「点一下建图元」那条路同源的坑）。
-  if (m && (m.type === 'mesh-op' || m.type === 'mesh-loopcut') && !m.applied) popUndo();
+  if (m && (m.type === 'mesh-op' || m.type === 'mesh-loopcut' || m.type === 'mesh-knife') && !m.applied) popUndo();
+  if (m && m.type === 'mesh-knife') setKnifePreview([]);   // 切完把预览线收掉
   modal = null;
   modeSyncGuard = false;
   controls.enabled = true;
@@ -2747,6 +2835,8 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
     else confirmModal();
     return;
   }
+  // 切割折线：左键 = 在网格表面加一个点（不能走下面的「按下即确认」）
+  if (modal && modal.type === 'mesh-knife') { addKnifePoint(ev.clientX, ev.clientY); return; }
   if (modal) { confirmModal(); return; }
   // 锁定摄像机时不做点选/框选/工具操作
   if (cameraViewLocked()) return;
@@ -3079,7 +3169,8 @@ window.addEventListener('keydown', (ev) => {
   if (k === 'escape' && !modal && cancelPrimitiveTool()) { ev.preventDefault(); return; }
   if (modal) {
     if (k === 'escape') cancelModal();
-    else if (k === 'enter') confirmModal();
+    else if (k === 'enter') { if (modal.type === 'mesh-knife') applyMeshKnifeModal(); confirmModal(); }
+    else if (k === 'backspace' && modal.type === 'mesh-knife') undoKnifePoint();
     else if (k === 'backspace') handleModalNumericKey(ev);
     else if (/^[0-9]$/.test(ev.key) || ev.key === '-' || ev.key === '.' || ev.key === ',') handleModalNumericKey(ev);
     else if (k === 'x' || k === 'y' || k === 'z') {
