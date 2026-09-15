@@ -1446,6 +1446,17 @@ Blender 的答案有三条，都照抄：
   它会由「预期失败」变成「意外通过」而报错，那时改成普通断言即可。
   注：编辑器自己的 JS 运行时是**宽松**的（自定义字段还能当便签），所以这类分岔编辑器自证永远发现不了
   ——这正是跨仓比对的第二个战果（第一个是 `hash32` 的 64 位运算）。
+- **行为里的 `this.delta` 在播放端不可用（第 47 轮，跨仓比对的第三个战果，尚未修）**：给夹具加
+  「时间表」（跑 setup/tick/process，两端按同一张表驱动）后加了一份 `behavior-drift`（发射器 + drift 行为），
+  播放端立刻抛 `ScriptException: this.delta is not available here`。根因：播放端**有意**不再把 delta 暴露给
+  脚本（`ScriptRuntime.kt:148` 注释「帧毫秒增量（内部调度保留字段；脚本语言不再将其暴露给 process）」，
+  `ctxRead` 里 spawn 模型只给 `time/animTime/duration/particles`），而编辑器的 `spin`/`drift` 行为生成的是
+  `this.delta`（`emit-compile.js` 的 `p.position.x + x * this.delta / 1000`）→ **带这两类行为的物体在游戏里会抛**。
+  按硬约束（「播放端零改动」）该改的是编辑器 codegen：改成用 `this.time` 的差算 dt（或由程序自己记上次时间）。
+  **边界**：本轮先把这份夹具**撤下**（连同它的 `behavior-drift.txt`），避免留一个红灯；夹具格式里的
+  `-----STEPS-----` 段与两端的时间表驱动已经实现并保留（修好后把用例移回来即可），
+  `known-gaps.txt` 机制也已就位（播放端跳过缺口夹具但**打印原因**，不许静默跳过）。
+  实测收尾：编辑器 986 通过 / 80 文件；播放端 101 项 / 18 类 / 0 失败；跨仓 9 份夹具逐点一致。
 - **A2（通用参数容器）已在播放端落地（第 46 轮）**：`applySpawnConfig` 里未知键不再抛
   `unknown spawn config field`，而是作为粒子的**命名标量**存进 `fields`，脚本里 `p.键名` 读写
   （`uv` 本来就是这么做的，现在推广到任意键）。配套改了一处播放端契约测试：
