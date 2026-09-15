@@ -145,6 +145,7 @@ export function insertLibraryItemUI(itemId, version) {
     if (srcRow.behaviors) live.behaviors = JSON.parse(JSON.stringify(srcRow.behaviors));
     if (srcRow.graph) live.graph = JSON.parse(JSON.stringify(srcRow.graph));
     if (srcRow.pins) live.pins = JSON.parse(JSON.stringify(srcRow.pins));
+    if (srcRow.editMesh) live.editMesh = JSON.parse(JSON.stringify(srcRow.editMesh));
     if (meshAsset) live.meshAsset = meshAsset;
     invalidateObject(created.id);
   }

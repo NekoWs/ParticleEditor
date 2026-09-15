@@ -1148,3 +1148,49 @@ export function deserializeMesh(data) {
   if (!faces.length) return null;
   return { positions, faces };
 }
+
+// —— 与物体字段 `obj.editMesh` 的对接（object-eval 用；这一层仍然只依赖本文件） ——
+
+/** 量化数据 → 三角形几何结果的缓存。键是**那次写入的那个对象**（见 meshRevision 的说明）。 */
+const _emGeom = new WeakMap();
+
+/**
+ * `obj.editMesh`（量化形式）→ 采样/导出链路认识的 `{positions, indices, ...}`。
+ * 坏数据返回 null（调用方当作「没有可编辑网格」，退回图元参数那条路）。
+ * 同一个数据对象只转换一次（求值缓存之外再加一层，避免面板每帧重建时反复反量化）。
+ */
+export function editableGeometryOf(data) {
+  if (!data) return null;
+  if (_emGeom.has(data)) return _emGeom.get(data);
+  const m = deserializeMesh(data);
+  const geo = m ? meshToTriangles(m) : null;
+  _emGeom.set(data, geo);
+  return geo;
+}
+
+/** 同一份数据 → 同一份网格对象（供选择域用；与 editableGeometryOf 同源） */
+export function editableMeshOf(data) {
+  if (!data) return null;
+  const m = deserializeMesh(data);
+  return m;
+}
+
+/**
+ * 网格数据的**修订号**：同一份数据 → 同一个号，新的数据对象 → 新的号。
+ *
+ * 为什么需要它：求值缓存键（`paramFingerprint`）必须能看出「顶点改了」，
+ * 而把整份顶点表拼进字符串会让键变成几百 KB（每个物体一次）。
+ *
+ * ⚠️ **前提：写入必须是新对象**，不能就地改同一份数据。`cmdSetObjectField` 走
+ * `cloneVal` 写的是新对象、`serializeObjects` 也深拷贝，所以这条成立；
+ * 自己写代码时也要遵守（就地改会让修订号不变 → 预览停在旧几何上）。
+ * 顶点数/面数也进指纹（作为一道便宜的保险）。
+ */
+const _emRev = new WeakMap();
+let _emRevSeq = 0;
+export function meshRevision(data) {
+  if (!data) return 0;
+  let r = _emRev.get(data);
+  if (r === undefined) { r = ++_emRevSeq; _emRev.set(data, r); }
+  return r;
+}

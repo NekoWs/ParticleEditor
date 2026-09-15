@@ -248,11 +248,14 @@ export function cmdRemoveObject(id) {
           id: row.id, name: row.name, params: row.params,
           parent: getObject(row.parent) ? row.parent : null,
         });
-        // 覆盖回去，保证与删除前逐字段一致
+        // 覆盖回去，保证与删除前逐字段一致。
+        // ⚠️ 这是**显式字段清单**：漏一个字段就是「撤销之后那个字段没了」。
+        // 加物体级字段时这里必须同步（早先已经漏过 look/meshAsset/pins）。
         Object.assign(dup, {
           visible: row.visible, locked: row.locked, name: row.name,
           nameMeta: row.nameMeta, instanceOf: row.instanceOf, overrides: row.overrides,
           sampling: row.sampling, emitter: row.emitter, behaviors: row.behaviors, graph: row.graph,
+          look: row.look, pins: row.pins, meshAsset: row.meshAsset, editMesh: row.editMesh,
         });
         if (row.transform) dup.transform = row.transform;
         // 最后统一修正父级：重建期间父级可能还没到位

@@ -16,6 +16,7 @@ import { coercePins, hasPins, applyPinsToPositions } from './point-pins.js';
 import { evalEmitterPreview, quantizePreviewTime } from './emitter-preview.js';
 import { findMeshAsset } from './mesh-registry.js';
 import { assetGeometry } from './mesh-assets.js';
+import { editableGeometryOf, meshRevision } from './mesh.js';
 
 // 每个物体的求值结果：{ geometry, sample, meshError, truncated }
 const cache = new Map();
@@ -34,11 +35,15 @@ export function paramFingerprint(obj, opts = {}) {
   // 缩放也要进指纹：采样密度按缩放折算（见下方 densityScale），改了缩放点数就变——
   // 不进指纹的话缓存会一直返回旧采样（「缩放了但点数没变」）。
   const scl = obj.transform && Array.isArray(obj.transform.scl) ? obj.transform.scl : null;
+  // 可编辑网格也要进指纹，否则「在编辑模式里挪了顶点，视口与面板都不动」。
+  // 不拼整份顶点表（那会让键变成几百 KB）：用网格数据的修订号 + 规模。
+  const em = obj.editMesh;
   return JSON.stringify([
     obj.type, obj.params, s.method, s.density, s.seed, s.jitter, s.shellOnly === true,
     scl,
     obj.graph && obj.graph.nodes && obj.graph.nodes.length ? obj.graph : null,
     pins.idx.length ? pins : null,
+    em ? ['em', meshRevision(em), em.n, em.f ? em.f.length : 0] : null,
     obj.emitter || null,
     obj.emitter ? (obj.behaviors || []) : null,
     obj.emitter && opts.timeMs != null ? quantizePreviewTime(opts.timeMs) : null,
@@ -154,9 +159,14 @@ export function evalObject(obj, opts = {}) {
   const sclMag = Math.cbrt(Math.abs(Number(sclRaw[0]) || 0) * Math.abs(Number(sclRaw[1]) || 0) * Math.abs(Number(sclRaw[2]) || 0));
   const densityScale = Number.isFinite(sclMag) && sclMag > 1e-6 ? sclMag : 1;
   try {
-    // 网格资产优先于内置图元：物体挂了资产就用资产那套几何（§4.4），
-    // `params.primitive` 只是「没挂资产时用什么图元」的退路。
-    if (obj.type === 'mesh' && obj.meshAsset) {
+    // **可编辑网格最优先**（§7.1.3）：一旦在编辑模式里动过顶点，物体的几何就由那份网格决定，
+    // 图元参数 / 网格资产 / 节点图都退为「历史」（Blender 里编辑过的立方体也不再是一个「参数化方块」）。
+    const em = editableGeometryOf(obj.editMesh);
+    if (em) {
+      geometry = em;
+    } else if (obj.type === 'mesh' && obj.meshAsset) {
+      // 网格资产优先于内置图元：物体挂了资产就用资产那套几何（§4.4），
+      // `params.primitive` 只是「没挂资产时用什么图元」的退路。
       const asset = findMeshAsset(obj.meshAsset);
       const g = assetGeometry(asset);
       if (!g) meshError = `网格资产不存在或已损坏：${obj.meshAsset}`;

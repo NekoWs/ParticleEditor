@@ -40,6 +40,20 @@ let editTargetId = null;
 // 编辑模式下选中的控制点（点云下标）。物体模式下无意义。
 const selectedPoints = new Set();
 
+// —— 可编辑网格的**元素选择域**（§7.1.3）——
+//
+// 与上面的 `selectedPoints` 是**两套不同的下标**，绝不能混：
+//   - `selectedPoints` 索引的是**采样出来的点云**（求值产物，与 `obj.pins` 配套）；
+//   - 这里的三个集合索引的是 `obj.editMesh` 里的**顶点 / 边 / 面**（用户能编辑的拓扑）。
+// 一个网格物体的采样点有几百个、顶点只有 8 个，混用会选中完全不相干的东西。
+//
+// 元素模式（顶点/边/面）对齐 Blender 的 `1`/`2`/`3`。
+export const ELEMENT_MODES = ['vertex', 'edge', 'face'];
+const selectedMeshVerts = new Set();
+const selectedMeshEdges = new Set();     // 边键 `"a:b"`（与 mesh.js 的 edgeKey 同格式）
+const selectedMeshFaces = new Set();     // 面下标
+let elementMode = 'vertex';
+
 // 模式变化订阅者。UI（模式下拉、视口提示、结构树徽标）靠它刷新，
 // 而不是各自去轮询 `getMode()`——那样在切换时机上迟早不一致。
 const listeners = new Set();
@@ -107,6 +121,73 @@ export function modeLabel(mode = currentMode) {
   return t(meta ? meta.label : mode);
 }
 
+// —— 网格元素选择域 ——
+
+/** 当前元素模式（'vertex' | 'edge' | 'face'） */
+export function getElementMode() { return elementMode; }
+
+/** 切换元素模式（`1`/`2`/`3`）。切模式**清空选择**：另一类元素的下标/边键在这里没有意义。 */
+export function setElementMode(mode) {
+  if (!ELEMENT_MODES.includes(mode) || mode === elementMode) return false;
+  elementMode = mode;
+  selectedMeshVerts.clear();
+  selectedMeshEdges.clear();
+  selectedMeshFaces.clear();
+  notifyModeChanged({ pointsChanged: true, elementMode: mode });
+  return true;
+}
+
+export function selectedVertList() { return [...selectedMeshVerts]; }
+export function selectedEdgeList() { return [...selectedMeshEdges]; }
+export function selectedFaceList() { return [...selectedMeshFaces]; }
+export function selectedVertCount() { return selectedMeshVerts.size; }
+export function selectedEdgeCount() { return selectedMeshEdges.size; }
+export function selectedFaceCount() { return selectedMeshFaces.size; }
+/** 当前元素模式下选中的元素个数（面板/状态行用） */
+export function selectedElementCount() {
+  if (elementMode === 'edge') return selectedMeshEdges.size;
+  if (elementMode === 'face') return selectedMeshFaces.size;
+  return selectedMeshVerts.size;
+}
+export function isVertSelected(i) { return selectedMeshVerts.has(i | 0); }
+export function isEdgeSelected(k) { return selectedMeshEdges.has(k); }
+export function isFaceSelected(i) { return selectedMeshFaces.has(i | 0); }
+
+/**
+ * 选中一个元素。`additive` = Shift 加选（切换），否则替换整个选择。
+ * 只动**当前元素模式**对应的那一类；其余两类保持为空（切模式时已清）。
+ */
+export function selectElement(id, additive = false) {
+  const set = elementMode === 'edge' ? selectedMeshEdges : elementMode === 'face' ? selectedMeshFaces : selectedMeshVerts;
+  const key = elementMode === 'edge' ? String(id) : (id | 0);
+  if (!additive) {
+    // 替换：只清当前这一类
+    set.clear();
+    set.add(key);
+  } else if (set.has(key)) {
+    set.delete(key);
+  } else {
+    set.add(key);
+  }
+  notifyModeChanged({ pointsChanged: true });
+}
+
+/** 批量选中（框选 / `A` 全选用）。`additive` = 追加而不是替换。 */
+export function selectElements(ids, additive = false) {
+  const set = elementMode === 'edge' ? selectedMeshEdges : elementMode === 'face' ? selectedMeshFaces : selectedMeshVerts;
+  if (!additive) set.clear();
+  for (const id of ids || []) set.add(elementMode === 'edge' ? String(id) : (id | 0));
+  notifyModeChanged({ pointsChanged: true });
+}
+
+export function clearElementSelection() {
+  if (!selectedMeshVerts.size && !selectedMeshEdges.size && !selectedMeshFaces.size) return;
+  selectedMeshVerts.clear();
+  selectedMeshEdges.clear();
+  selectedMeshFaces.clear();
+  notifyModeChanged({ pointsChanged: true });
+}
+
 /**
  * 把 `canEnterMode`/`setMode` 的拒绝结果翻成人话。
  * 拒绝原因在 `modes.js` 里只以 **i18n 键 + 参数** 的形式产生，
@@ -171,6 +252,8 @@ export function setMode(mode) {
   // 条件，其实只有「任何一次跨模式切换」这一个判据，反而容易漏。
   if (prev !== mode) {
     selectedPoints.clear();
+    // 元素选择与点选择同理：它属于「某个物体的某个元素」，跨模式切换就不成立
+    clearElementSelectionSilently();
     // 进入编辑类模式时锁定目标；回到物体模式时解锁
     editTargetId = isEditableMode(mode) ? state.selectedObject : null;
     notifyModeChanged({ changed: true });
@@ -204,6 +287,7 @@ export function onSelectionChanged() {
     // 换物体：重新锁到新目标并清空点选择
     editTargetId = target.id;
     selectedPoints.clear();
+    clearElementSelectionSilently();
     notifyModeChanged({ retargeted: true });
     return { mode: currentMode, changed: true };
   }
@@ -227,7 +311,16 @@ export function resetModes() {
   currentMode = 'object';
   editTargetId = null;
   selectedPoints.clear();
+  clearElementSelectionSilently();
+  elementMode = 'vertex';
   notifyModeChanged({ reset: true });
+}
+
+/** 清空元素选择但**不发通知**（供已经在发通知的路径内部使用，避免一次切换发两次） */
+function clearElementSelectionSilently() {
+  selectedMeshVerts.clear();
+  selectedMeshEdges.clear();
+  selectedMeshFaces.clear();
 }
 
 /** 纯测试用：退订全部订阅者 */

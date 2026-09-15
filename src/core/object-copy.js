@@ -83,6 +83,7 @@ export function copyObjectSubtree(id, opts = {}) {
         if (row.graph) live.graph = clone(row.graph);
         if (row.pins) live.pins = clone(row.pins);
         if (row.meshAsset) live.meshAsset = row.meshAsset;
+        if (row.editMesh) live.editMesh = clone(row.editMesh);
         live.visible = row.visible !== false;
         live.locked = !!row.locked;
         // 阵列位移只加在**本体**上：子物体跟着父级走，再加一次会翻倍

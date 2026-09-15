@@ -56,6 +56,11 @@ export function blankObject(id, type, params, name) {
     emitter: null,
     behaviors: [],
     graph: { nodes: [], edges: [], output: null },
+    // 可编辑网格（§7.1.3）：**一旦进入编辑模式动过顶点**，物体的几何就由这份网格决定，
+    // 原来的图元参数退为只读（与 Blender 里「立方体就是一个网格」一致）。
+    // 放在物体顶层而不是 `params` 里：`validateParams` 会把 `params` 里不认识的键当错误拒绝。
+    // 值为 `null`（还没编辑过）或 `mesh.serializeMesh()` 的量化形式。
+    editMesh: null,
   };
 }
 
@@ -323,6 +328,9 @@ export function duplicateObject(id, opts = {}) {
   copy.look = deepCopy(src.look);
   if (src.meshAsset) copy.meshAsset = src.meshAsset;
   if (src.pins && src.pins.idx && src.pins.idx.length) copy.pins = deepCopy(src.pins);
+  // 可编辑网格也要深拷贝：浅拷贝会让副本与原件共用同一份顶点/面表——
+  // 「改副本的顶点，原件跟着变」（与 look/graph/pins 是同一类坑，见上面那条注释）。
+  if (src.editMesh) copy.editMesh = deepCopy(src.editMesh);
   copy.instanceOf = src.instanceOf;
   copy.overrides = deepCopy(src.overrides) || {};
   return copy;
@@ -351,7 +359,8 @@ export function resolveInstance(obj) {
   const ov = obj.overrides || {};
   const merged = { ...def, ...obj, instanceOf: obj.instanceOf, defId: def.id, defName: def.name || '' };
   const OBJ_FIELDS = ['params', 'look', 'sampling', 'graph'];
-  const WHOLE_FIELDS = ['behaviors', 'emitter', 'meshAsset', 'pins'];
+  // 可编辑网格属于「整体替换」：顶点表没法逐键合并
+  const WHOLE_FIELDS = ['behaviors', 'emitter', 'meshAsset', 'pins', 'editMesh'];
   for (const f of OBJ_FIELDS) {
     const a = def[f];
     const b = ov[f];
@@ -410,6 +419,7 @@ export function serializeObjects(nameSeq) {
       // 也让「这个物体到底有没有钉过点」看不出来。
       if (o.meshAsset) row.meshAsset = o.meshAsset;
       if (o.pins && o.pins.idx && o.pins.idx.length) row.pins = deepCopy(o.pins);
+      if (o.editMesh) row.editMesh = deepCopy(o.editMesh);
       if (o.name) row.name = o.name;
       else if (o.nameMeta) row.nameMeta = { ...o.nameMeta };
       return row;
@@ -452,6 +462,7 @@ export function loadObjects(payload) {
     if (row.look) obj.look = { ...obj.look, ...row.look };
     if (row.meshAsset) obj.meshAsset = row.meshAsset;
     if (row.pins) obj.pins = row.pins;
+    if (row.editMesh) obj.editMesh = row.editMesh;
     if (row.emitter) obj.emitter = row.emitter;
     if (Array.isArray(row.behaviors)) obj.behaviors = row.behaviors;
     if (row.graph) obj.graph = row.graph;
