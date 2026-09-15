@@ -193,6 +193,9 @@ export const state = {
   selectedObject: null,  // 在结构树/时间轴选中的物体 id
   // 网格资产（§4.4）：导入的模型，物体可以引用它当形状。量化后的坐标随工程存
   meshAssets: [],
+  // 资产库（§9）：本工程导入/制作的库条目。**随工程存**（内联语义）——
+  // 这样「把物体拖进库里」不需要额外文件就能在别的工程里用。
+  assetLib: { v: 1, name: '资产库', author: '', items: [] },
   tlEnabled: {},         // 下拉时间轴启用集：对象键（'p0' | 'g:名' | 'f:fx0' | 'c:cam1' | 't:txt1'）→ [prop...]
 };
 
@@ -240,6 +243,8 @@ export function clearObjectState() {
   // 网格资产（§4.4）：也是工程级数据，清空工程时一起丢
   if (Array.isArray(state.meshAssets)) state.meshAssets.length = 0;
   else state.meshAssets = [];
+  // 资产库同理（§9）
+  state.assetLib = { v: 1, name: '资产库', author: '', items: [] };
   state.tlEnabled = {};
   state.selected.clear(); state.selectedGroup = null; state.selectedFunction = null;
   state.expandedParticles.clear(); state.expandedProps.clear();

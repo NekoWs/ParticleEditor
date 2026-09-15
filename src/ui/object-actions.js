@@ -9,8 +9,12 @@ import { t, tf } from '../core/i18n.js';
 import { state } from '../core/constants.js';
 import { listObjectTypes, getObjectType } from '../core/object-registry.js';
 import { PRIMITIVES } from '../core/geometry-primitives.js';
-import { objectsInHierarchyOrder, objectDisplayName, getObject, createObject } from '../core/objects.js';
+import { objectsInHierarchyOrder, objectDisplayName, getObject, createObject, serializeObjects } from '../core/objects.js';
 import { applyCommand, cmdCreateObject, cmdRemoveObject, cmdRenameObject, cmdSetParent } from '../state/commands.js';
+import { serializeMeshAssets, findMeshAsset, addSerializedMeshAsset } from '../core/mesh-registry.js';
+import {
+  makeLibraryItem, checkRequirements, libraryIndex, compareVersions,
+} from '../core/asset-library.js';
 import { rebuildPoints } from '../core/animation.js';
 import { invalidateObject } from '../core/object-eval.js';
 import { invalidateObjectPreview } from '../scene/render.js';
@@ -55,8 +59,102 @@ export function createObjectUI(type, opts = {}) {
   return created;
 }
 
-export function deleteObjectUI(id, confirmFn) {
-  const obj = getObject(id);
+/**
+ * 把一个物体打包成资产库条目（§9）。物体的完整描述 + 它引用的网格资产内容一起进条目，
+ * 所以条目**自包含**：插进别的工程就能用，不需要额外文件。
+ *
+ * @param {string} objId
+ * @param {{id?:string, version?:string, name?:string}} [meta]
+ * @returns {{ok:boolean, item?:object, reason?:string}}
+ */
+export function packObjectAsLibraryItem(objId, meta = {}) {
+  const obj = getObject(objId);
+  if (!obj) return { ok: false, reason: '物体不存在' };
+  // 单行序列化：库条目是一个物体，不该把整个场景带进去
+  const all = serializeObjects().rows;
+  const row = all.find(r => r.id === objId);
+  if (!row) return { ok: false, reason: '物体数据不完整' };
+  // 它引用的网格资产（当前只可能是直接引用；图里的几何源节点以后也要一起带上）
+  const meshes = [];
+  if (obj.meshAsset) {
+    const a = findMeshAsset(obj.meshAsset);
+    if (a) meshes.push(serializeMeshAssets().find(m => m.id === a.id) || { id: a.id, name: a.name, data: a.data, vertices: a.vertices, triangles: a.triangles });
+  }
+  const built = makeLibraryItem(row, { ...meta, name: meta.name || objectDisplayName(obj), meshes });
+  if (!built.ok) return built;
+  // 条目 id 已存在同版本时明确拒绝（否则库里会有两条一模一样的，用户以为坏掉了）
+  const dup = (state.assetLib.items || []).find(x => x.id === built.item.id && x.version === built.item.version);
+  if (dup) return { ok: false, reason: tf('lib.dupItem', built.item.id, built.item.version) };
+  state.assetLib.items.push(built.item);
+  return { ok: true, item: built.item };
+}
+
+/**
+ * 把库条目插进场景：新建一个物体（新 id、不挂父级），并把条目里的网格资产补进本工程。
+ * 走命令栈，所以「插入」是可撤销的一步。
+ *
+ * @param {string} itemId
+ * @param {string} [version] 不传则用库里该 id 的最新版本
+ * @returns {{ok:boolean, obj?:object, reason?:string}}
+ */
+export function insertLibraryItemUI(itemId, version) {
+  const it = findLibraryItem(state.assetLib, itemId, version);
+  if (!it) return { ok: false, reason: '找不到这个库条目' };
+  // 依赖校验：缺依赖就明确拒绝（不静默插进来一个缺一半的东西）
+  const chk = checkRequirements(it, libraryIndex(state.assetLib));
+  if (!chk.ok) {
+    const names = [...chk.missing.map(m => m.id), ...chk.mismatched.map(m => `${m.id}(需要 ${m.version}，现有 ${m.have})`)];
+    return { ok: false, reason: tf('lib.missingDeps', names.join('、')) };
+  }
+  // 先补网格资产：条目里的资产 id 可能与本工程已有冲突，冲突时**另起一个 id**，
+  // 免得把本工程正在用的资产内容覆盖掉（覆盖了别的物体就跟着变了）。
+  const remap = new Map();
+  for (const m of it.meshes || []) {
+    if (!m || !m.id || !m.data) continue;
+    const have = findMeshAsset(m.id);
+    if (have && JSON.stringify(have.data) === JSON.stringify(m.data)) continue;   // 完全一样，直接复用
+    let id = m.id;
+    if (have) {
+      id = m.id + '-' + Math.random().toString(36).slice(2, 6);
+    }
+    addSerializedMeshAsset(m, { id });
+    remap.set(m.id, id);
+  }
+  const srcRow = it.obj || {};
+  const meshAsset = srcRow.meshAsset ? (remap.get(srcRow.meshAsset) || srcRow.meshAsset) : null;
+  const created = applyCommand(cmdCreateObject(srcRow.type, {
+    params: srcRow.params,
+    pos: defaultSpawnPos(),
+    name: srcRow.name,
+  }));
+  if (!created) return { ok: false, reason: '插入失败（物体类型未注册？）' };
+  // 其余字段在命令之外补齐（它们都是纯数据，且这里刚建好、没有别的引用）
+  const live = getObject(created.id);
+  if (live) {
+    if (srcRow.sampling) live.sampling = { ...srcRow.sampling };
+    if (srcRow.look) live.look = { ...srcRow.look, color: (srcRow.look.color || []).slice() };
+    if (srcRow.transform) live.transform = { ...live.transform, ...srcRow.transform };
+    if (srcRow.emitter) live.emitter = JSON.parse(JSON.stringify(srcRow.emitter));
+    if (srcRow.behaviors) live.behaviors = JSON.parse(JSON.stringify(srcRow.behaviors));
+    if (srcRow.graph) live.graph = JSON.parse(JSON.stringify(srcRow.graph));
+    if (srcRow.pins) live.pins = JSON.parse(JSON.stringify(srcRow.pins));
+    if (meshAsset) live.meshAsset = meshAsset;
+    invalidateObject(created.id);
+  }
+  state.selectedObject = created.id;
+  afterObjectChange();
+  return { ok: true, obj: created };
+}
+
+/** 在库里找条目：给了版本就精确匹配，否则取该 id 的最高版本 */
+export function findLibraryItem(lib, id, version) {
+  const items = ((lib && lib.items) || []).filter(x => x.id === id);
+  if (!items.length) return null;
+  if (version) return items.find(x => x.version === version) || null;
+  return items.slice().sort((a, b) => compareVersions(b.version, a.version))[0];
+}
+
+export function deleteObjectUI(id, confirmFn) {  const obj = getObject(id);
   if (!obj) return;
   const doomed = [id, ...descendantsOf(id)];
   const doDelete = () => {

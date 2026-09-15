@@ -132,7 +132,7 @@ export var LANGS = {
     
     'tree.edit': '编辑',
     'tree.hint': '提示', 'tree.selectParticlesFirst': '请先选中粒子', 'tree.derivedNoGroup': '派生粒子不可建立普通组',
-    'tree.empty': '暂无粒子，请使用右侧工具绘制',
+    'tree.empty': '还没有物体。用工具栏的「添加物体」建一个——粒子由物体的采样或发射器产生（绘制工具已删除）',
     'tree.deleteParticle': '删除粒子', 'tree.addKfHint': '添加关键帧（当前时间）',
     'tree.memberCount': '{0} 成员', 'tree.deleteGroup': '删除组及其粒子',
     'objectTree.root.particles': '粒子', 'objectTree.root.texts': '文字对象',
@@ -329,7 +329,19 @@ export var LANGS = {
     'obj.meshAsset.failed': '导入失败',
     'obj.sec.shape': '形状', 'obj.sec.sampling': '采样', 'obj.sec.transform': '变换',
     'obj.sec.look': '外观',
-    'obj.emitterPreviewNote': '上面的点数与视口预览都来自发射器铺出来的点（跑的就是导出的那段程序，'
+    // —— 资产库（§9）——
+    'menu.libExport': '导出资产库…', 'menu.libImport': '导入资产库…',
+    'lib.title': '资产库', 'lib.summary': '共 {0} 条',
+    'lib.emptyHint': '还没有资产。选中一个物体后用「文件 → 导出资产库」，或「导入资产库」载入别人的库。',
+    'lib.insert': '插入到场景', 'lib.remove': '从库里删除',
+    'lib.insertFailed': '插入失败', 'lib.dupItem': '库里已经有 {0} {1} 了（同样的 id + 版本）',
+    'lib.missingDeps': '依赖不满足：{0}',
+    'lib.outdated': '这个 id 的最新版本是 {0}',
+    'lib.imported': '已导入 {0} 条（新增 {1}、更新 {2}、已存在 {3}）',
+    'lib.importFailed': '导入失败', 'lib.importDeps': '有 {0} 条依赖不满足：{1}',
+    'lib.exported': '已导出 {0} 条资产',
+    'lib.nothingToExport': '资产库是空的：先选中物体导出，或先导入别人的库',
+    'lib.tagEmitter': '发射器', 'lib.tagGraph': '图', 'lib.tagMesh': '{0} 顶点网格',    'obj.emitterPreviewNote': '上面的点数与视口预览都来自发射器铺出来的点（跑的就是导出的那段程序，'
       + '所以与游戏内一致）。预览跟着时间轴播放头走：拖时间轴就能看到效果演进。',
     'obj.param.primitive': '图元',
     'obj.primitive.box': '立方体', 'obj.primitive.plane': '平面', 'obj.primitive.uvSphere': '球体',
@@ -853,7 +865,7 @@ export var LANGS = {
     
     'tree.edit': 'Edit',
     'tree.hint': 'Notice', 'tree.selectParticlesFirst': 'Please select particles first', 'tree.derivedNoGroup': 'Derived particles cannot form a regular group',
-    'tree.empty': 'No particles yet. Use the tools on the right to draw.',
+    'tree.empty': 'No objects yet. Use Add object in the toolbar — particles come from an object\u2019s sampling or emitter (the drawing tools are gone).',
     
     'tree.deleteParticle': 'Delete Particle', 'tree.addKfHint': 'Add keyframe (at current time)',
     'tree.memberCount': '{0} members', 'tree.deleteGroup': 'Delete Group and Its Particles',
@@ -1069,7 +1081,19 @@ export var LANGS = {
     // —— Emitter & behaviors (Phase 1) ——
     'obj.sec.emitter': 'Emitter', 'obj.sec.behaviors': 'Behaviors',
     'obj.sec.look': 'Appearance',
-    'obj.emitterPreviewNote': 'The count above and the viewport both come from the emitter (it runs the same program '
+    // —— Asset library (§9) ——
+    'menu.libExport': 'Export asset library…', 'menu.libImport': 'Import asset library…',
+    'lib.title': 'Asset library', 'lib.summary': '{0} item(s)',
+    'lib.emptyHint': 'No assets yet. Select an object and use File → Export asset library, or import someone else\u2019s library.',
+    'lib.insert': 'Insert into scene', 'lib.remove': 'Remove from library',
+    'lib.insertFailed': 'Insert failed', 'lib.dupItem': 'The library already has {0} {1} (same id + version)',
+    'lib.missingDeps': 'Unsatisfied dependencies: {0}',
+    'lib.outdated': 'Newest version of this id is {0}',
+    'lib.imported': 'Imported {0} item(s) (added {1}, updated {2}, existing {3})',
+    'lib.importFailed': 'Import failed', 'lib.importDeps': '{0} item(s) have unsatisfied dependencies: {1}',
+    'lib.exported': 'Exported {0} asset(s)',
+    'lib.nothingToExport': 'The asset library is empty: pack an object first, or import a library',
+    'lib.tagEmitter': 'emitter', 'lib.tagGraph': 'graph', 'lib.tagMesh': '{0}-vertex mesh',    'obj.emitterPreviewNote': 'The count above and the viewport both come from the emitter (it runs the same program '
       + 'as the export, so it matches in-game). The preview follows the timeline playhead: scrub it to watch the effect evolve.',
     'obj.param.useEmitter': 'Generate with emitter', 'obj.param.placement': 'Placement',
     'obj.place.grid': 'Grid', 'obj.place.line': 'Line', 'obj.place.ring': 'Ring',

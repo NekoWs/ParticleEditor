@@ -37,6 +37,9 @@
           <button id="btn-saveas" class="dd-item"><span data-i18n="menu.saveAs">另存为…</span></button>
           <button id="btn-export" class="dd-item"><span data-i18n="menu.exportAnim">导出动画…</span></button>
           <div class="dd-sep"></div>
+          <button id="btn-lib-export" class="dd-item"><span data-i18n="menu.libExport">导出资产库…</span></button>
+          <button id="btn-lib-import" class="dd-item"><span data-i18n="menu.libImport">导入资产库…</span></button>
+          <div class="dd-sep"></div>
           <button id="btn-clear" class="dd-item danger"><span data-i18n="menu.clear">清空</span></button>
         </div>
       </div>
@@ -237,6 +240,7 @@
   </div>
 
   <input id="file-import" type="file" accept=".pdraw,.json" hidden />
+  <input id="file-import-lib" type="file" accept=".pdrawlib,.json" hidden />
   <input id="import-file" type="file" hidden />
   <div class="drawer-backdrop" id="drawer-backdrop"></div>
   <script type="module" src="/src/main.js"></script>

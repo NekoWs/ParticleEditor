@@ -17,6 +17,7 @@ import { buildPdrawc } from '../core/pdrawc.js';
 import { serializeObjects, loadObjects } from '../core/objects.js';
 import { registerBuiltinTypes } from '../core/object-types.js';
 import { serializeMeshAssets, loadMeshAssets } from '../core/mesh-registry.js';
+import { LIB_VERSION, parseLibrary, serializeLibrary, mergeLibrary, checkRequirements, libraryIndex } from '../core/asset-library.js';
 import { buildObjectFunctions } from '../core/export-objects.js';
 import { resetModes } from '../core/modes.js';
 import * as tauriBridge from './tauri-bridge.js';
@@ -396,6 +397,10 @@ export function exportProject() {
   // 网格资产（v18，§4.4）：量化后的坐标随工程走。物体只记 `meshAsset` 这个 id。
   const meshes = serializeMeshAssets();
   if (meshes.length) result.meshes = meshes;
+  // 资产库（§9）：条目随工程走（内联语义）。空库不写，免得每个工程都多一段。
+  if (state.assetLib && state.assetLib.items && state.assetLib.items.length) {
+    result.lib = serializeLibrary(state.assetLib);
+  }
   // 物体的生成程序要和函数对象一起进 .pdraw：播放端只认 functions section，
   // 物体本身只有编辑器看得懂。两边都写，编辑器打开时用 objs 重建、不用这些产物。
   const built = buildObjectFunctions();
@@ -478,6 +483,10 @@ export async function importProject(obj) {
   // 网格资产要在物体之前/之后都行（物体只存 id），但必须在**求值之前**就位——
   // 于是放在这里：`loadObjects` 之后紧接着装资产，第一次重建预览时就能取到几何。
   loadMeshAssets(obj.meshes || []);
+  // 资产库（§9）：随工程走（内联语义）。缺字段时给空库，别让旧文件把 state 弄成 undefined。
+  const libParsed = obj.lib ? parseLibrary(obj.lib) : { ok: true, lib: { v: LIB_VERSION, name: '资产库', author: '', items: [] } };
+  if (libParsed.ok) state.assetLib = libParsed.lib;
+  else console.warn('工程里的资产库无法解析，已置空：' + libParsed.reason);
   state.selectedObject = null;
   // 模式是编辑器 UI 状态，不写进 .pdraw（§7.1）：打开/新建工程一律回到物体模式。
   // 放在这里而不是靠「反正没选中就进不了编辑模式」——选中会在导入后被别处恢复。
@@ -545,6 +554,48 @@ function downloadBlob(data, mime, filename) {
 
 export function download(json, filename) {
   downloadBlob(json, 'application/json', filename);
+}
+
+// —— 资产库文件（§9）：`.pdrawlib` ——
+//
+// 一个库文件可以只装**选中的物体**（导出时问一句），也可以整库导出。
+// 文件名默认取库名，符号全部换成 `-`（文件名不该因为库名里有空格就各种转义）。
+
+/** 导出资产库：items 为空时返回 null（调用方提示「库里还没有条目」） */
+export function exportLibraryFile({ items, name, author } = {}) {
+  const lib = state.assetLib || { v: LIB_VERSION, name: '资产库', author: '', items: [] };
+  const picked = Array.isArray(items) && items.length
+    ? { ...lib, items: lib.items.filter(it => items.some(x => x.id === it.id && x.version === it.version)) }
+    : lib;
+  if (!picked.items.length) return null;
+  const data = JSON.stringify(serializeLibrary(picked), null, 1);
+  const base = (name || picked.name || 'library').replace(/[^\w.-]+/g, '-').slice(0, 48) || 'library';
+  downloadBlob(data, 'application/json', base + '.pdrawlib');
+  return { bytes: data.length, count: picked.items.length };
+}
+
+/**
+ * 导入资产库文件：解析 → 依赖校验（对本工程已有的条目）→ 合并。
+ * @returns {{ok:boolean, reason?:string, merged?:object, lib?:object}}
+ */
+export function importLibraryFile(text) {
+  const parsed = parseLibrary(text);
+  if (!parsed.ok) return { ok: false, reason: parsed.reason };
+  if (!state.assetLib || !Array.isArray(state.assetLib.items)) {
+    state.assetLib = { v: LIB_VERSION, name: parsed.lib.name, author: parsed.lib.author, items: [] };
+  }
+  const merged = mergeLibrary(state.assetLib, parsed.lib);
+  // 依赖校验放在**合并之后**：库内互相依赖（A 依赖 B）时，B 也在这一批里就不该报缺。
+  const idx = libraryIndex(state.assetLib);
+  const problems = [];
+  for (const it of parsed.lib.items) {
+    const chk = checkRequirements(it, idx);
+    if (!chk.ok) {
+      for (const m of chk.missing) problems.push({ id: it.id, need: m.id, range: m.version, kind: 'missing' });
+      for (const m of chk.mismatched) problems.push({ id: it.id, need: m.id, range: m.version, have: m.have, kind: 'version' });
+    }
+  }
+  return { ok: true, merged, lib: parsed.lib, problems };
 }
 
 // 从 File 对象载入（文件选择与拖拽打开）

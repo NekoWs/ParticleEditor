@@ -20,6 +20,8 @@ import { typeLabelKey } from '../core/object-types.js';
 import { coercePins } from '../core/point-pins.js';
 import { listMeshAssets, findMeshAsset, removeMeshAsset, importObjAsset } from '../core/mesh-registry.js';
 import { assetSummary } from '../core/mesh-assets.js';
+import { compareVersions, itemStats } from '../core/asset-library.js';
+import { insertLibraryItemUI } from './object-actions.js';
 import { PRIMITIVE_PARAMS, PRIMITIVES } from '../core/geometry-primitives.js';
 import { SAMPLE_METHODS } from '../core/sampling.js';
 import { objectStats, invalidateObject } from '../core/object-eval.js';
@@ -1799,6 +1801,70 @@ function refreshTimelineTreeSoon() {
   }, 120);
 }
 
+// —— 资产库（§9）：工程级 ——
+//
+// 只在「没选中物体」时出现（那时面板本来就是空的）。每行一个条目：名字 + 版本 + 规模，
+// 右边三个动作：插入（新物体）、更新（把物体换成这个版本）、删除（从库里移除）。
+// **版本差异要显式提示**：同一个 id 有多个版本时，面板要能看出「哪个是新的」。
+function buildAssetLibrarySection(panel) {
+  const lib = state.assetLib || { items: [] };
+  const items = Array.isArray(lib.items) ? lib.items : [];
+  const body = section(panel, 'asset-lib', 'lib.title', { open: items.length > 0 });
+  const head = el('p', 'hint');
+  head.textContent = tf('lib.summary', items.length);
+  body.appendChild(head);
+  if (!items.length) {
+    const empty = el('p', 'hint');
+    empty.textContent = t('lib.emptyHint');
+    body.appendChild(empty);
+    return;
+  }
+  // 同一 id 的最高版本：用来标「有更新」
+  const newest = new Map();
+  for (const it of items) {
+    const cur = newest.get(it.id);
+    if (!cur || compareVersions(it.version, cur) > 0) newest.set(it.id, it.version);
+  }
+  for (const it of items) {
+    const row = el('div', 'prow pp-lib-item');
+    const h = el('div', 'prow-head');
+    const lab = el('span', 'prow-label');
+    const st = itemStats(it);
+    const bits = [it.name, it.version];
+    if (st.hasEmitter) bits.push(t('lib.tagEmitter'));
+    if (st.hasGraph) bits.push(t('lib.tagGraph'));
+    if (st.meshVerts) bits.push(tf('lib.tagMesh', st.meshVerts));
+    lab.textContent = bits.join(' · ');
+    if (newest.get(it.id) !== it.version) {
+      lab.classList.add('pp-lib-old');
+      lab.title = tf('lib.outdated', newest.get(it.id));
+    }
+    h.appendChild(lab);
+    row.appendChild(h);
+    const ins = el('button', 'pp-mini');
+    ins.type = 'button';
+    ins.textContent = '＋';
+    ins.title = t('lib.insert');
+    ins.addEventListener('click', () => {
+      const r = insertLibraryItemUI(it.id, it.version);
+      if (!r.ok) void modalAlert(t('lib.insertFailed'), r.reason || '');
+      refreshPropPanel();
+    });
+    row.appendChild(ins);
+    const del = el('button', 'pp-mini');
+    del.type = 'button';
+    del.textContent = '✕';
+    del.title = t('lib.remove');
+    del.addEventListener('click', () => {
+      const i = state.assetLib.items.indexOf(it);
+      if (i >= 0) state.assetLib.items.splice(i, 1);
+      refreshPropPanel();
+    });
+    row.appendChild(del);
+    body.appendChild(row);
+  }
+}
+
 // —— 面板装配 ——
 function rebuildPropPanel(panel) {
   // 节点注册表必须在这里确保就绪：面板要用它取节点标签、枚举「新增修改器」的候选项、
@@ -1811,6 +1877,9 @@ function rebuildPropPanel(panel) {
     const hint = el('p', 'hint');
     hint.textContent = t('propPanel.noSelection');
     panel.appendChild(hint);
+    // 没选中物体时是**工程级**信息的位置：资产库（§9）就该在这里——
+    // 它是跨物体、跨工程的东西，挂在某个物体下面会让人以为「只属于这个物体」。
+    buildAssetLibrarySection(panel);
     panel.dataset.kind = 'none';
     panel.dataset.key = '';
     return;

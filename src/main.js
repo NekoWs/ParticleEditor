@@ -2,12 +2,12 @@
 // 并处理工作区拖拽缩放、文件拖放打开、页面关闭前的未保存提示。本文件最后加载，
 // 可以直接调用前面脚本定义的全局函数。
 
-import { t, applyI18nDom, setLanguage } from './core/i18n.js';
+import { t, tf, applyI18nDom, setLanguage } from './core/i18n.js';
 import { setTheme, getTheme, applyThemeDom } from './core/theme.js';
 import { hasCoarsePointer } from './core/device.js';
 import { state, FUNCTION_PRESETS, updateTopbarTitle, clearObjectState } from './core/constants.js';
 import { setShiftHeld, setCtrlHeld } from './interaction/input-state.js';
-import { showAboutModal, hexToRgba, rgbaGradientCss } from './ui/ui.js';
+import { showAboutModal, hexToRgba, rgbaGradientCss, modalAlert } from './ui/ui.js';
 import { easeInOut } from './core/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
 import { customSelect, refreshCustomSelect } from './ui/select.js';
@@ -39,7 +39,7 @@ import { initModeBar, refreshModeBar } from './ui/mode-bar.js';
 import { initModalHud } from './ui/modal-hud.js';
 import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
 import { updateAngleDialFrame } from './scene/angle-dial.js';
-import { newFile, openFile, saveFile, saveFileAs, exportAnimation, loadFile, confirmDiscardChanges, ensureProjectKey } from './io/io.js';
+import { newFile, openFile, saveFile, saveFileAs, exportAnimation, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
 import { registerBuiltinTypes } from './core/object-types.js';
 import { setObjectStore } from './core/objects.js';
 import { rebuildObjectPreview } from './scene/render.js';
@@ -349,6 +349,36 @@ export function initUI() {
   document.getElementById('btn-save').addEventListener('click', () => { closeMenus(); void saveFile(); });
   document.getElementById('btn-saveas').addEventListener('click', () => { closeMenus(); void saveFileAs(); });
   document.getElementById('btn-export').addEventListener('click', () => { closeMenus(); void exportAnimation(); });
+
+  // 资产库（§9）：导出当前库 / 导入别人的库
+  document.getElementById('btn-lib-export').addEventListener('click', () => {
+    closeMenus();
+    const r = exportLibraryFile({});
+    void modalAlert(t('menu.libExport').replace('…', ''),
+      r ? tf('lib.exported', r.count) : t('lib.nothingToExport'));
+  });
+  document.getElementById('btn-lib-import').addEventListener('click', () => {
+    closeMenus();
+    document.getElementById('file-import-lib').click();
+  });
+  document.getElementById('file-import-lib').addEventListener('change', (ev) => {
+    const f = ev.target.files[0];
+    ev.target.value = '';
+    if (!f) return;
+    void f.text().then((text) => {
+      const r = importLibraryFile(text);
+      if (!r.ok) { void modalAlert(t('lib.importFailed'), r.reason || ''); return; }
+      const m = r.merged;
+      let msg = tf('lib.imported', r.lib.items.length, m.added.length, m.updated.length, m.same.length);
+      if (r.problems.length) {
+        // 依赖不满足**明确报出来**（不静默降级）：缺谁、要什么范围都写清楚
+        msg += '\n' + tf('lib.importDeps', r.problems.length,
+          r.problems.map(p => `${p.need} ${p.range}${p.have ? `（现有 ${p.have}）` : ''}`).join('、'));
+      }
+      void modalAlert(t('menu.libImport').replace('…', ''), msg);
+      void import('./ui/prop-panel.js').then(mod => mod.refreshPropPanel()).catch(() => {});
+    });
+  });
   document.getElementById('btn-clear').addEventListener('click', () => { closeMenus(); clearAll(); });
   document.getElementById('btn-undo').addEventListener('click', () => { closeMenus(); undo(); refreshPresetPanel(); refreshObjectTree(true); });
   document.getElementById('btn-redo').addEventListener('click', () => { closeMenus(); redo(); refreshPresetPanel(); refreshObjectTree(true); });

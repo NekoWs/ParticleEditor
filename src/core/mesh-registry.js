@@ -31,6 +31,28 @@ export function addMeshAsset(name, geo, opts = {}) {
 }
 
 /**
+ * 直接登记一条**已序列化**的资产（量化数据在手、没有几何）。
+ * 库条目插入时走这里：条目里存的就是量化数据，没必要先造一份几何再覆盖。
+ * @param {object} row {id, name, source, vertices, triangles, vo, data}
+ * @param {{id?:string}} [opts] `id` 用于冲突时另起一个 id
+ */
+export function addSerializedMeshAsset(row, opts = {}) {
+  const id = String(opts.id || row.id);
+  const asset = {
+    id,
+    name: String(row.name || id).slice(0, 64),
+    source: row.source || 'lib',
+    vertices: Number(row.vertices) || (row.data && row.data.count) || 0,
+    triangles: Number(row.triangles) || 0,
+    vertexOnly: row.vo === 1,
+    data: row.data,
+    geo: null,
+  };
+  listMeshAssets().push(asset);
+  return asset;
+}
+
+/**
  * 导入一段 `.obj` 文本并登记成资产。
  * @returns {{ok:boolean, asset?:object, reason?:string, vertexOnly?:boolean}}
  */
