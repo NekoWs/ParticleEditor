@@ -30,8 +30,12 @@ const cache = new Map();
 export function paramFingerprint(obj, opts = {}) {
   const s = obj.sampling || {};
   const pins = coercePins(obj.pins);
+  // 缩放也要进指纹：采样密度按缩放折算（见下方 densityScale），改了缩放点数就变——
+  // 不进指纹的话缓存会一直返回旧采样（「缩放了但点数没变」）。
+  const scl = obj.transform && Array.isArray(obj.transform.scl) ? obj.transform.scl : null;
   return JSON.stringify([
     obj.type, obj.params, s.method, s.density, s.seed, s.jitter, s.shellOnly === true,
+    scl,
     obj.graph && obj.graph.nodes && obj.graph.nodes.length ? obj.graph : null,
     pins.idx.length ? pins : null,
     obj.emitter || null,
@@ -136,6 +140,15 @@ export function evalObject(obj, opts = {}) {
 
   let geometry = null;
   let meshError = null;
+  // 采样密度是「每单位长度/面积的点数」，而导出会把 transform.scl **烘进顶点表**
+  // （见 export-objects 的 applyObjectTransform），于是导出按世界尺寸采样。
+  // 预览这边采的是局部几何，密度不折算就会出现「预览 330 点、游戏里 990 点」——
+  // 同一个物体两个点数，正是这份文档一直在消灭的那种分岔。
+  // 折算方式：局部密度 = 设定密度 × 缩放量级（几何小了，要更多「每局部单位」的点）。
+  // 均匀缩放时这是精确的；各向异性缩放取三轴几何平均，是个近似（导出仍然精确）。
+  const sclRaw = obj.transform && Array.isArray(obj.transform.scl) ? obj.transform.scl : [1, 1, 1];
+  const sclMag = Math.cbrt(Math.abs(Number(sclRaw[0]) || 0) * Math.abs(Number(sclRaw[1]) || 0) * Math.abs(Number(sclRaw[2]) || 0));
+  const densityScale = Number.isFinite(sclMag) && sclMag > 1e-6 ? sclMag : 1;
   try {
     // 网格资产优先于内置图元：物体挂了资产就用资产那套几何（§4.4），
     // `params.primitive` 只是「没挂资产时用什么图元」的退路。
@@ -159,7 +172,7 @@ export function evalObject(obj, opts = {}) {
     const s = obj.sampling || {};
     const out = sampleGeometry(geometry, {
       method: s.method,
-      density: s.density,
+      density: (Number(s.density) || 8) * densityScale,
       seed: s.seed,
       jitter: s.jitter,
       shellOnly: s.shellOnly === true,

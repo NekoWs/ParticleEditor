@@ -812,6 +812,19 @@ function commitObjectParam(obj, key, value) {
   refreshAfterObjectEdit();
 }
 
+// 采样参数住在 `obj.sampling`，形状参数住在 `obj.params`。
+// 读的时候必须跟着走一遍这个路由——早先统一读 `obj.params[key]`，于是面板对采样参数
+// **永远显示默认值**（示例物体的密度是 10.46，面板上写着 8），改过之后也不刷新。
+const SAMPLE_PARAM_KEYS = new Set(['method', 'density', 'jitter', 'seed']);
+
+function readObjectParam(obj, key, def) {
+  if (SAMPLE_PARAM_KEYS.has(key)) {
+    const s = obj.sampling || {};
+    return s[key] != null ? s[key] : def.def;
+  }
+  return obj.params[key] != null ? obj.params[key] : def.def;
+}
+
 function objectParamControl(body, obj, key, def) {
   const row = el('div', 'prow');
   const head = el('div', 'prow-head');
@@ -828,7 +841,7 @@ function objectParamControl(body, obj, key, def) {
   if (typeof def.def === 'boolean') {
     const cb = el('input', 'pp-check');
     cb.type = 'checkbox';
-    cb.checked = obj.params[key] === true;
+    cb.checked = readObjectParam(obj, key, def) === true;
     cb.addEventListener('change', () => commit(cb.checked));
     seg.appendChild(cb);
   } else {
@@ -838,7 +851,7 @@ function objectParamControl(body, obj, key, def) {
     if (def.min != null) inp.min = String(def.min);
     if (def.max != null) inp.max = String(def.max);
     if (def.step != null) inp.step = String(def.step);
-    inp.value = String(obj.params[key] ?? def.def);
+    inp.value = String(readObjectParam(obj, key, def));
     inp.addEventListener('input', () => {
       const v = Number(inp.value);
       if (!Number.isFinite(v)) return;
