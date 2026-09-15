@@ -42,7 +42,6 @@ export var LANGS = {
     'tool.scale': '缩放', 'tool.transform': '变换',
     'tool.addDisabledInEdit': '编辑模式下不能添加物体',
     // 添加菜单选中图元后进入「创建工具」：此时**还没有物体**，状态行要说清楚下一步做什么
-    'tool.createHint': '拖动创建 {0}（点一下=默认尺寸，Esc 取消）',
     'tool.createCancel': '点击取消',
     
     
@@ -56,12 +55,11 @@ export var LANGS = {
     'fx.addPresetTitle': '按预设新建函数对象', 'fx.noSelection': '选中一个函数对象以编辑属性',
     'fx.exprError': '表达式错误', 'fx.center': '中心点 ',
     
-    'fx.duration': '时长（秒） ', 'fx.codeBlock': '公式代码块', 'fx.puzzle': '🧩 拼图',
-    'fx.seed': '随机种子 ',
+    'fx.duration': '时长（秒） ', 'fx.codeBlock': '公式代码块', 'fx.seed': '随机种子 ',
     'fx.fastMath': '快速数学近似',
     'fx.frameSync': '帧级同步',
     'fx.frameSyncHint': '关闭＝播放器按 game tick 同步派生粒子，与普通粒子一致（约 50ms 渲染延迟）；开启＝每渲染帧精确同步，无延迟（与编辑器预览一致）',
-    'fx.puzzleHint': '以拼图形式编辑代码段', 'fx.varList': '变量列表', 'fx.addVar': '新建变量',
+    'fx.varList': '变量列表', 'fx.addVar': '新建变量',
     
     
     'fx.varNameError': '变量名错误', 'fx.varNameReserved': '变量名 {0} 是属性保留字',
@@ -178,7 +176,7 @@ export var LANGS = {
     // —— 帮助 / 引导 / 教程 ——
     'menu.help': '帮助',
     'tab.guide': '教程',
-    'guide.menuTour': '开始引导', 'guide.menuPanel': '打开教程', 'guide.menuExample': '打开示例工程…', 'guide.menuReset': '重置引导进度',
+    'guide.menuTour': '开始引导', 'guide.menuPanel': '打开教程', 'guide.menuReset': '重置引导进度',
     'guide.resetMsg': '重置后下次启动会重新自动弹出引导，教程的已读标记也会清掉。继续？',
     'guide.resetDone': '已重置。',
     'guide.step': '第 {0} 步', 'guide.subStep': '第 {0} 步（{1}/{2}）',
@@ -213,7 +211,6 @@ export var LANGS = {
     'guide.pending': '这一章还没写，先把前面的看完。',
     'guide.tbl.prop': '属性', 'guide.tbl.comps': '分量', 'guide.tbl.range': '默认值', 'guide.tbl.desc': '说明',
     'guide.videoWatch': '看视频讲解', 'guide.videoSlot': '视频讲解（待补）',
-    'guide.examplesTitle': '打开示例工程', 'guide.exampleFail': '示例工程加载失败，检查 public/examples/ 下的文件是否齐全。',
     'guide.ch.quickstart': '快速开始', 'guide.ch.traps': '隐藏规则与常见陷阱', 'guide.ch.timeline': '时间轴与关键帧',
     'guide.ch.objects': '对象与层级', 'guide.ch.look': '让画面好看', 'guide.ch.extras': '文字、音频与摄像机',
     'guide.ch.props': '附录：属性速查表',
@@ -309,12 +306,6 @@ export var LANGS = {
     'guide.ex.onset': '起音强度', 'guide.ex.onset.desc': '当前时刻的起音（瞬态）强度，0 到 1，适合当鼓点触发器。',
     'guide.ex.centroid': '频谱质心', 'guide.ex.centroid.desc': '当前时刻的频谱质心，反映音色明暗，0 到 1。',
     'guide.ex.rolloff': '频谱滚降', 'guide.ex.rolloff.desc': '当前时刻的高频滚降点，0 到 1。',
-    'guide.ex.spiral.name': '球面螺旋', 'guide.ex.spiral.desc': '沿球面盘旋上升的点阵，看 setup 里怎么用循环算位置。',
-    'guide.ex.icosa.name': '二十面体框架', 'guide.ex.icosa.desc': '用脚本算出正二十面体的棱，再沿棱撒点。',
-    'guide.ex.spectrum.name': '频谱波', 'guide.ex.spectrum.desc': '一排粒子按正弦波起伏，最简单的波形入门。',
-    'guide.ex.rgbcube.name': 'RGB 立方体', 'guide.ex.rgbcube.desc': '把粒子坐标直接映射成颜色，展示位置与颜色的关系。',
-    'guide.ex.wavegrid.name': '波浪网格', 'guide.ex.wavegrid.desc': '平面上成片的粒子做起伏，适合看波形参数的影响。',
-    'guide.ex.fireworks.name': '烟花', 'guide.ex.fireworks.desc': '带随机方向的爆散与寿命衰减，看 spawn 与 kill 的用法。',
     // —— 缓动编辑器 ——
     'easing.editTitle': '编辑缓动函数', 'easing.presets': '预设…',
     'easing.none': '无缓动',
@@ -549,15 +540,6 @@ export var LANGS = {
     
     
     
-    'err.assignCount': '赋值数量不匹配', 'err.assignCount2': '赋值数量不匹配: {0}',
-    'err.unknownExprNode': '未知表达式节点: {0}', 'err.unknownStmt': '未知语句块: {0}',
-    'err.exprNeed': '表达式缺少 {0} : {1}', 'err.exprEnd': '表达式意外结束',
-    'err.funcNoParen': '函数缺少括号: {0}', 'err.unexpectedTok': '意外符号: {0}',
-    'err.exprExtra': '表达式有多余内容: {0}', 'err.stmtMissingEq': '语句缺少 = : {0}',
-    'err.stmtNeedParen': '语句缺少括号', 'err.stmtNeedBrace': '语句缺少花括号',
-    'err.unknownPack': '无法识别的打包赋值: {0}', 'err.unknownUnpack': '无法识别的向量拆包: {0}',
-    'err.glowBinary': '发光赋值只能是 0 或 1: {0}',
-    
     // —— 脚本语言错误（script-lang，运行时与解析）——
     'err.script.unterminatedBlockComment': '未闭合的块注释', 'err.script.unterminatedString': '未闭合的字符串字面量',
     'err.script.unexpectedChar': '非法字符 \'{0}\'',
@@ -674,116 +656,13 @@ export var LANGS = {
     'err.script.lookAtUp': 'lookAt 的 up 与视线方向平行',
     'err.script.exprNotNumber': '表达式结果必须是数字，实际是 {0}',
     // —— 拼图 UI ——
-    'blk.title': '拼图代码块', 'blk.palette': '积木面板', 'blk.scene': '场景', 'blk.code': '代码',
-    
-    'blk.openFailTitle': '无法用拼图打开', 'blk.parseFail': '代码解析失败\n{0}\n\n请先在文本视图修正代码。',
-    
-    'blk.start': '每帧 process', 'blk.tick': '每刻 tick', 'blk.setup': '初始化', 'blk.fragment': '碎片',
-    'blk.addParam': '添加参数', 'blk.funcParam': '函数参数 {0}',
-    'blk.varHasKf': '{0}（有关键帧，由时间轴驱动）',
-    'blk.attrRefHint': '拖入表达式以引用属性 {0}',
-    
-    'blk.glowOn': '发光:开', 'blk.glowOff': '发光:关', 'blk.colorPicker': '取色器', 'blk.customFunc': '自定义函数',
-    'blk.chain': '算式', 'blk.chainDesc': '动态算式（可追加项）',
-    'blk.chaincall': '方法链', 'blk.chaincall.desc': '链式调用（对象依次调用方法）',
-    'blk.constNum': '常量数值', 'blk.var': '变量', 'blk.op': '运算符',
-    'blk.comp': '.分量', 'blk.compDesc': '取向量的 x/y/z 分量', 'blk.neg': '取负',
-    'blk.ternaryDesc': '三元运算（条件 ? 真值 : 假值）', 'blk.notDesc': '逻辑非',
-    'blk.arrayDesc': '数组字面量', 'blk.indexDesc': '数组下标访问', 'blk.methodDesc': '数组方法调用',
-    'blk.method.push.desc': '向数组末尾追加一个元素',
-    'blk.method.insert.desc': '在指定下标处插入一个元素',
-    'blk.method.remove.desc': '删除指定下标的元素',
-    'blk.method.slice.desc': '截取从起始下标开始的若干元素',
-    'blk.method.size.desc': '获取数组长度',
-    'blk.method.find.desc': '查找元素并返回其下标',
-    'blk.method.includes.desc': '判断数组是否包含某元素',
-    'blk.method.sort.desc': '对数组元素排序',
-    'blk.method.unique.desc': '对数组元素去重',
-    'blk.method.reverse.desc': '反转数组元素顺序',
-    'blk.piInfo': '圆周率 π ≈ 3.14159', 'blk.eInfo': '自然常数 E ≈ 2.71828',
-    // —— 拼图：类型 / 内置变量 / 调色板 / 运算符 / 参数 ——
-    'blk.type.scalar': '数字', 'blk.type.vec': '向量', 'blk.type.mat': '矩阵', 'blk.type.any': '任意',
-    'blk.stmt.if': '如果', 'blk.stmt.while': '当循环', 'blk.stmt.for': '计数循环', 'blk.stmt.do': '直到循环', 'blk.stmt.func': '函数', 'blk.stmt.global': '全局变量', 'blk.stmt.const': '常量', 'blk.stmt.static': '静态变量', 'blk.stmt.break': '跳出循环', 'blk.stmt.continue': '继续循环', 'blk.stmt.return': '返回', 'blk.stmt.else': '否则', 'blk.stmt.else_if': '否则如果', 'blk.stmt.else.desc': '为如果块添加否则分支', 'blk.stmt.else_if.desc': '为如果块添加否则如果分支', 'blk.stmt.setup.desc': '对象初始化时执行一次', 'blk.stmt.tick.desc': '每 50ms 执行一次', 'blk.stmt.process.desc': '每个渲染帧执行一次', 'blk.stmt.func.desc': '定义顶层函数（可递归，供 setup/tick/process 调用）', 'blk.repeatTimes': '次',
-    'blk.var.t': '当前时间（毫秒）',
-    'blk.var.time': '当前时间（this.time）',
-    'blk.var.duration': '动画总时长（this.duration）', 'blk.var.particles': '当前函数对象的粒子列表（this.particles）',
-    'blk.pal.start': '起始块', 'blk.pal.funcs': '自定义函数', 'blk.pal.color': '颜色', 'blk.pal.logic': '逻辑', 'blk.pal.math': '数学',
-    'blk.pal.vec': '向量', 'blk.pal.mat': '矩阵', 'blk.pal.var': '变量', 'blk.pal.const': '常量',
-    'blk.pal.props': '属性', 'blk.pal.array': '数组',
+    'blk.colorPicker': '取色器', // —— 拼图：类型 / 内置变量 / 调色板 / 运算符 / 参数 ——
     // —— 拼图：合并块下拉 ——
-    'blk.dd.trig': '三角函数', 'blk.dd.trig.desc': '正弦 / 余弦 / 正切等三角函数',
-    'blk.dd.numeric': '数值操作', 'blk.dd.numeric.desc': '开方 / 绝对值 / 取整 / 对数等数值操作',
-    'blk.dd.clamp': '限制', 'blk.dd.clamp.desc': '取最小值 / 最大值 / 限制在区间内',
-    'blk.dd.array': '数组操作', 'blk.dd.array.desc': '追加 / 插入 / 删除 / 查找 / 排序等数组操作',
-    'blk.dd.context': '上下文', 'blk.dd.context.desc': '粒子序号 / 时间 / 寿命等只读上下文值',
-    'blk.externalVars': '外部变量',
-    'blk.bool.true': '真', 'blk.bool.false': '假',
     // —— 拼图：上下文短显示名 ——
-    'blk.ctx.time': '时间',
-    'blk.ctx.duration': '总时长', 'blk.ctx.particles': '粒子列表',
-    
     // —— 拼图：数组方法短显示名 ——
-    'blk.method.push.label': '追加', 'blk.method.insert.label': '插入', 'blk.method.remove.label': '删除',
-    'blk.method.slice.label': '截取', 'blk.method.size.label': '长度', 'blk.method.find.label': '查找',
-    'blk.method.includes.label': '包含', 'blk.method.sort.label': '排序', 'blk.method.unique.label': '去重',
-    'blk.method.reverse.label': '反转',
-    'blk.method.push.phrase': '追加内容', 'blk.method.insert.phrase': '插入内容', 'blk.method.remove.phrase': '删除',
-    'blk.method.slice.phrase': '截取', 'blk.method.size.phrase': '长度', 'blk.method.find.phrase': '查找',
-    'blk.method.includes.phrase': '包含', 'blk.method.sort.phrase': '排序', 'blk.method.unique.phrase': '去重',
-    'blk.method.reverse.phrase': '反转', 'blk.arg.array': '数组',
-    'blk.op.add': '加', 'blk.op.sub': '减', 'blk.op.mul': '乘', 'blk.op.div': '除', 'blk.op.mod': '取余', 'blk.op.pow': '幂',
-    'blk.op.eq': '等于', 'blk.op.ne': '不等于', 'blk.op.lt': '小于', 'blk.op.le': '小于等于', 'blk.op.gt': '大于', 'blk.op.ge': '大于等于', 'blk.op.and': '且', 'blk.op.or': '或',
-    'blk.arg.angle': '角度', 'blk.arg.value': '值', 'blk.arg.base': '底数', 'blk.arg.exp': '指数',
-    'blk.arg.lo': '下界', 'blk.arg.hi': '上界', 'blk.arg.edge': '边界', 'blk.arg.mod': '模',
-    'blk.arg.seed': '种子', 'blk.arg.salt': '盐', 'blk.arg.obj': '对象',
-    'blk.slot.scale': '缩放', 'blk.slot.light': '光照',
     // —— 拼图：语句块 ——
-    'blk.stmt.pos.label': '位置', 'blk.stmt.pos.desc': '设置 p.position = [x, y, z]',
-    'blk.stmt.pos_vec.label': '位置', 'blk.stmt.pos_vec.desc': '用向量设置 p.position',
-    'blk.stmt.vel.label': '速度', 'blk.stmt.vel.desc': '设置 p.velocity = [vx, vy, vz]',
-    'blk.stmt.vel_vec.label': '速度', 'blk.stmt.vel_vec.desc': '用向量设置 p.velocity',
-    'blk.stmt.col.label': '颜色', 'blk.stmt.col.desc': '设置 p.color = [r, g, b, a]',
-    'blk.stmt.scl.label': '缩放', 'blk.stmt.scl.desc': '设置 p.scale',
-    'blk.stmt.glow.label': '发光', 'blk.stmt.glow.desc': '设置 p.glow',
-    'blk.stmt.light.label': '光照等级', 'blk.stmt.light.desc': '设置 p.light',
-    'blk.stmt.attr.label': '设置属性', 'blk.stmt.attr.desc': '设置 p 的分量（position.x/color.r/…）',
-    'blk.stmt.set.label': '临时变量', 'blk.stmt.set.desc': '定义临时变量并赋值',
-    'blk.stmt.for_of.label': '对每个粒子', 'blk.stmt.for_of.desc': 'for (const p of this.particles)：遍历当前函数对象的粒子',
-    'blk.stmt.spawn.label': '生成粒子', 'blk.stmt.spawn.desc': 'p = this.spawn()：生成一个粒子并取得句柄',
-    'blk.stmt.comment.label': '注释', 'blk.stmt.comment.desc': '添加注释（不执行）',
-    'blk.stmt.repeat.label': '重复执行', 'blk.stmt.repeat.desc': '无限重复执行内部积木',
-    'blk.stmt.repeat_n.label': '重复执行', 'blk.stmt.repeat_n.desc': '重复执行内部积木指定次数',
-    'blk.stmt.repeat_until.label': '重复执行直到', 'blk.stmt.repeat_until.desc': '重复执行直到条件为真',
-    'blk.stmt.when.label': '条件匹配', 'blk.stmt.when.desc': 'when(x) { ... }：按值匹配执行分支',
-    'blk.stmt.destructure.label': '对象解构', 'blk.stmt.destructure.desc': 'let { a, b } = ...：从对象提取键',
-    'blk.stmt.repeat_fn.label': '重复执行', 'blk.stmt.repeat_fn.desc': 'repeat(n) { ... }：重复 n 次并传入下标',
     // —— 拼图：函数说明 ——
-    'blk.func.sin.desc': '正弦函数', 'blk.func.cos.desc': '余弦函数', 'blk.func.tan.desc': '正切函数',
-    'blk.func.asin.desc': '反正弦函数', 'blk.func.acos.desc': '反余弦函数', 'blk.func.atan.desc': '反正切函数',
-    'blk.func.atan2.desc': '反正切函数', 'blk.func.sqrt.desc': '平方根', 'blk.func.abs.desc': '绝对值',
-    'blk.func.sign.desc': '符号函数（正 1 / 负 -1 / 零 0）', 'blk.func.exp.desc': '指数函数 e^x',
-    'blk.func.log.desc': '自然对数（与 ln 相同，没有以 10 为底的对数）', 'blk.func.ln.desc': '以 e 为底的自然对数',
-    'blk.func.floor.desc': '向下取整', 'blk.func.ceil.desc': '向上取整', 'blk.func.round.desc': '四舍五入',
-    'blk.func.fract.desc': '取小数部分', 'blk.func.pow.desc': '幂运算',
-    'blk.func.min.desc': '取两者较小值', 'blk.func.max.desc': '取两者较大值',
-    'blk.func.clamp.desc': '把值限制在区间内',
-    'blk.func.step.desc': '阶跃（x≥边界返回 1，否则 0）', 'blk.func.smoothstep.desc': '平滑阶跃插值',
-    'blk.func.mod.desc': '取模（GLSL 语义）', 'blk.func.random.desc': '随机数（0 到 1 之间）',
-    'blk.func.rand.desc': '固定伪随机（同一种子恒返回相同的 [0,1) 值）',
-    'blk.func.vec.desc': '由分量构造向量', 'blk.func.mat3.desc': '由 3 个行向量构造矩阵', 'blk.func.mat4.desc': '由 4 个行向量构造矩阵',
-    
-    'blk.func.norm.desc': '索引归一化 a/(max(b-1,1))',
-    
-    
-    
-    'blk.func.hash.desc': '确定性哈希（seed 与 salt 混合成 [0,1)）',
-    'blk.func.color.desc': '构造颜色（r,g,b,a，0..1）',
-    
-    
-    
-    
-    'blk.func.phases.desc': '按阶段阈值生成时间阶段',
-  },
+    },
   en: {
     // —— 通用 ——
     'common.ok': 'OK', 'common.cancel': 'Cancel', 'common.delete': 'Delete', 'common.rename': 'Rename',
@@ -824,7 +703,6 @@ export var LANGS = {
     'tool.select': 'Box Select', 'tool.move': 'Move', 'tool.rotate': 'Rotate',
     'tool.scale': 'Scale', 'tool.transform': 'Transform',
     'tool.addDisabledInEdit': 'Cannot add objects in edit mode',
-    'tool.createHint': 'Drag to create {0} (click = default size, Esc cancels)',
     'tool.createCancel': 'click to cancel',
     
     
@@ -838,12 +716,11 @@ export var LANGS = {
     'fx.addPresetTitle': 'Create function object from preset', 'fx.noSelection': 'Select a function object to edit its properties',
     'fx.exprError': 'Expression Error', 'fx.center': 'Center ',
     
-    'fx.duration': 'Duration (s) ', 'fx.codeBlock': 'Code Block', 'fx.puzzle': '🧩 Puzzle',
-    'fx.seed': 'Seed ',
+    'fx.duration': 'Duration (s) ', 'fx.codeBlock': 'Code Block', 'fx.seed': 'Seed ',
     'fx.fastMath': 'Fast math approximation',
     'fx.frameSync': 'Frame sync',
     'fx.frameSyncHint': 'Off = sync derived particles on game tick, consistent with regular particles (~50ms render lag); On = exact per-frame sync, no lag (matches editor preview)',
-    'fx.puzzleHint': 'Edit code as puzzle blocks', 'fx.varList': 'Variables', 'fx.addVar': 'Add variable',
+    'fx.varList': 'Variables', 'fx.addVar': 'Add variable',
     
     
     'fx.varNameError': 'Invalid Variable Name', 'fx.varNameReserved': 'Variable name {0} is a reserved attribute name',
@@ -963,7 +840,7 @@ export var LANGS = {
     // —— Help / tour / tutorial ——
     'menu.help': 'Help',
     'tab.guide': 'Tutorial',
-    'guide.menuTour': 'Start Tour', 'guide.menuPanel': 'Open Tutorial', 'guide.menuExample': 'Open Example Project…', 'guide.menuReset': 'Reset Guide Progress',
+    'guide.menuTour': 'Start Tour', 'guide.menuPanel': 'Open Tutorial', 'guide.menuReset': 'Reset Guide Progress',
     'guide.resetMsg': 'After resetting, the tour will pop up again on next launch and the tutorial read marks will be cleared. Continue?',
     'guide.resetDone': 'Reset done.',
     'guide.step': 'Step {0}', 'guide.subStep': 'Step {0} ({1}/{2})',
@@ -998,7 +875,6 @@ export var LANGS = {
     'guide.pending': 'This chapter is not written yet — start with the earlier ones.',
     'guide.tbl.prop': 'Property', 'guide.tbl.comps': 'Components', 'guide.tbl.range': 'Default', 'guide.tbl.desc': 'Notes',
     'guide.videoWatch': 'Watch the video', 'guide.videoSlot': 'Video walkthrough (coming soon)',
-    'guide.examplesTitle': 'Open Example Project', 'guide.exampleFail': 'Could not load the example project — check that the files under public/examples/ are present.',
     'guide.ch.quickstart': 'Quick Start', 'guide.ch.traps': 'Hidden Rules and Traps', 'guide.ch.timeline': 'Timeline and Keyframes',
     'guide.ch.objects': 'Objects and Hierarchy', 'guide.ch.look': 'Making It Look Good', 'guide.ch.extras': 'Text, Audio and Cameras',
     'guide.ch.props': 'Appendix: Property Reference',
@@ -1094,12 +970,6 @@ export var LANGS = {
     'guide.ex.onset': 'Onset', 'guide.ex.onset.desc': 'Transient strength at the current time, 0 to 1 — handy as a drum trigger.',
     'guide.ex.centroid': 'Centroid', 'guide.ex.centroid.desc': 'Spectral centroid at the current time, describing brightness, 0 to 1.',
     'guide.ex.rolloff': 'Rolloff', 'guide.ex.rolloff.desc': 'Spectral rolloff at the current time, 0 to 1.',
-    'guide.ex.spiral.name': 'Spherical Spiral', 'guide.ex.spiral.desc': 'A dot grid spiralling up a sphere; see how setup computes positions in a loop.',
-    'guide.ex.icosa.name': 'Icosahedron Frame', 'guide.ex.icosa.desc': 'Computes the edges of an icosahedron in script, then scatters points along them.',
-    'guide.ex.spectrum.name': 'Spectrum Wave', 'guide.ex.spectrum.desc': 'A line of particles riding a sine wave — the simplest wave example.',
-    'guide.ex.rgbcube.name': 'RGB Cube', 'guide.ex.rgbcube.desc': 'Maps particle coordinates straight to colour, showing how the two relate.',
-    'guide.ex.wavegrid.name': 'Wave Grid', 'guide.ex.wavegrid.desc': 'A full grid of particles undulating in a plane; good for seeing what the wave parameters do.',
-    'guide.ex.fireworks.name': 'Fireworks', 'guide.ex.fireworks.desc': 'Random bursts with life decay; shows spawn and kill in practice.',
     // —— 缓动编辑器 ——
     'easing.editTitle': 'Edit Easing', 'easing.presets': 'Presets…',
     'easing.none': 'None',
@@ -1329,15 +1199,6 @@ export var LANGS = {
     
     
     
-    'err.assignCount': 'assignment count mismatch', 'err.assignCount2': 'assignment count mismatch: {0}',
-    'err.unknownExprNode': 'unknown expression node: {0}', 'err.unknownStmt': 'unknown statement block: {0}',
-    'err.exprNeed': 'expression missing {0} : {1}', 'err.exprEnd': 'unexpected end of expression',
-    'err.funcNoParen': 'function missing parentheses: {0}', 'err.unexpectedTok': 'unexpected token: {0}',
-    'err.exprExtra': 'extra content in expression: {0}', 'err.stmtMissingEq': 'statement missing = : {0}',
-    'err.stmtNeedParen': 'statement missing parenthesis', 'err.stmtNeedBrace': 'statement missing brace',
-    'err.unknownPack': 'unrecognized packed assignment: {0}', 'err.unknownUnpack': 'unrecognized vector unpack: {0}',
-    'err.glowBinary': 'glow assignment must be 0 or 1: {0}',
-    
     // —— 脚本语言错误（script-lang，运行时与解析）——
     'err.script.unterminatedBlockComment': 'Unterminated block comment', 'err.script.unterminatedString': 'Unterminated string literal',
     'err.script.unexpectedChar': "Unexpected character '{0}'",
@@ -1454,114 +1315,11 @@ export var LANGS = {
     'err.script.lookAtUp': 'lookAt up is parallel to view direction',
     'err.script.exprNotNumber': 'Expression must evaluate to a number, got {0}',
     // —— 拼图 UI ——
-    'blk.title': 'Puzzle Code Blocks', 'blk.palette': 'Blocks', 'blk.scene': 'Scene', 'blk.code': 'Code',
-    
-    'blk.openFailTitle': 'Cannot Open in Puzzle View', 'blk.parseFail': 'Failed to parse code\n{0}\n\nPlease fix the code in text view first.',
-    
-    'blk.start': 'Process', 'blk.tick': 'Tick', 'blk.setup': 'Init', 'blk.fragment': 'Fragment',
-    'blk.addParam': 'Add parameter', 'blk.funcParam': 'Function parameter {0}',
-    'blk.varHasKf': '{0} (has keyframes, driven by the timeline)',
-    'blk.attrRefHint': 'Drop an expression to reference property {0}',
-    
-    'blk.glowOn': 'Glow: On', 'blk.glowOff': 'Glow: Off', 'blk.colorPicker': 'Color Picker', 'blk.customFunc': 'Custom function',
-    'blk.chain': 'Expression', 'blk.chainDesc': 'Dynamic expression (appendable)',
-    'blk.chaincall': 'Method chain', 'blk.chaincall.desc': 'Chained method calls',
-    'blk.constNum': 'Constant number', 'blk.var': 'Variable', 'blk.op': 'Operator',
-    'blk.comp': '.Component', 'blk.compDesc': 'Take x/y/z component of a vector', 'blk.neg': 'Negate',
-    'blk.ternaryDesc': 'Ternary (cond ? then : else)', 'blk.notDesc': 'Logical NOT',
-    'blk.arrayDesc': 'Array literal', 'blk.indexDesc': 'Array indexing', 'blk.methodDesc': 'Array method call',
-    'blk.method.push.desc': 'Append an element to the end of the array',
-    'blk.method.insert.desc': 'Insert an element at the given index',
-    'blk.method.remove.desc': 'Remove the element at the given index',
-    'blk.method.slice.desc': 'Take a number of elements starting at an index',
-    'blk.method.size.desc': 'Get the array length',
-    'blk.method.find.desc': 'Find an element and return its index',
-    'blk.method.includes.desc': 'Check whether the array contains an element',
-    'blk.method.sort.desc': 'Sort the array elements',
-    'blk.method.unique.desc': 'Remove duplicate array elements',
-    'blk.method.reverse.desc': 'Reverse the order of array elements',
-    'blk.piInfo': 'Pi π ≈ 3.14159', 'blk.eInfo': 'Euler\'s number E ≈ 2.71828',
-    // —— 拼图：类型 / 内置变量 / 调色板 / 运算符 / 参数 ——
-    'blk.type.scalar': 'Number', 'blk.type.vec': 'Vector', 'blk.type.mat': 'Matrix', 'blk.type.any': 'Any',
-    'blk.stmt.if': 'If', 'blk.stmt.while': 'While', 'blk.stmt.for': 'For', 'blk.stmt.do': 'Do-while', 'blk.stmt.func': 'Function', 'blk.stmt.global': 'Global', 'blk.stmt.const': 'Constant', 'blk.stmt.static': 'Static', 'blk.stmt.break': 'Break', 'blk.stmt.continue': 'Continue', 'blk.stmt.return': 'Return', 'blk.stmt.else': 'Else', 'blk.stmt.else_if': 'Else If', 'blk.stmt.else.desc': 'Add an else branch to an if block', 'blk.stmt.else_if.desc': 'Add an else-if branch to an if block', 'blk.stmt.setup.desc': 'Runs once during object init', 'blk.stmt.tick.desc': 'Runs once every 50ms', 'blk.stmt.process.desc': 'Runs once per rendered frame', 'blk.stmt.func.desc': 'Defines a top-level function (recursive, callable from setup/tick/process)', 'blk.repeatTimes': 'times',
-    'blk.var.t': 'Current time (ms)',
-    'blk.var.time': 'Current time (this.time)',
-    'blk.var.duration': 'Total animation duration (this.duration)', 'blk.var.particles': 'Particle list of this function object (this.particles)',
-    'blk.pal.start': 'Hat Blocks', 'blk.pal.funcs': 'Functions', 'blk.pal.color': 'Color', 'blk.pal.logic': 'Logic', 'blk.pal.math': 'Math',
-    'blk.pal.vec': 'Vector', 'blk.pal.mat': 'Matrix', 'blk.pal.var': 'Variable', 'blk.pal.const': 'Constants',
-    'blk.pal.props': 'Properties', 'blk.pal.array': 'Array',
+    'blk.colorPicker': 'Color Picker', // —— 拼图：类型 / 内置变量 / 调色板 / 运算符 / 参数 ——
     // —— 拼图：合并块下拉 ——
-    'blk.dd.trig': 'Trigonometry', 'blk.dd.trig.desc': 'Sin / cos / tan and inverse trig functions',
-    'blk.dd.numeric': 'Numeric', 'blk.dd.numeric.desc': 'Root, absolute value, rounding, logarithms and more',
-    'blk.dd.clamp': 'Clamp', 'blk.dd.clamp.desc': 'Minimum, maximum or clamp into a range',
-    'blk.dd.array': 'Array Operations', 'blk.dd.array.desc': 'Append, insert, remove, find, sort and more array operations',
-    'blk.dd.context': 'Context', 'blk.dd.context.desc': 'Read-only context values such as particle index, time and life',
-    'blk.externalVars': 'External Variables',
-    'blk.bool.true': 'True', 'blk.bool.false': 'False',
     // —— 拼图：上下文短显示名 ——
-    'blk.ctx.time': 'Time',
-    'blk.ctx.duration': 'Duration', 'blk.ctx.particles': 'Particles',
-    
     // —— 拼图：数组方法短显示名 ——
-    'blk.method.push.label': 'Push', 'blk.method.insert.label': 'Insert', 'blk.method.remove.label': 'Remove',
-    'blk.method.slice.label': 'Slice', 'blk.method.size.label': 'Size', 'blk.method.find.label': 'Find',
-    'blk.method.includes.label': 'Includes', 'blk.method.sort.label': 'Sort', 'blk.method.unique.label': 'Unique',
-    'blk.method.reverse.label': 'Reverse',
-    'blk.method.push.phrase': 'Append', 'blk.method.insert.phrase': 'Insert', 'blk.method.remove.phrase': 'Remove',
-    'blk.method.slice.phrase': 'Slice', 'blk.method.size.phrase': 'Length', 'blk.method.find.phrase': 'Find',
-    'blk.method.includes.phrase': 'Includes', 'blk.method.sort.phrase': 'Sort', 'blk.method.unique.phrase': 'Unique',
-    'blk.method.reverse.phrase': 'Reverse', 'blk.arg.array': 'Array',
-    'blk.op.add': 'Add', 'blk.op.sub': 'Subtract', 'blk.op.mul': 'Multiply', 'blk.op.div': 'Divide', 'blk.op.mod': 'Modulo', 'blk.op.pow': 'Power',
-    'blk.op.eq': 'Equal', 'blk.op.ne': 'Not equal', 'blk.op.lt': 'Less than', 'blk.op.le': 'Less or equal', 'blk.op.gt': 'Greater than', 'blk.op.ge': 'Greater or equal', 'blk.op.and': 'And', 'blk.op.or': 'Or',
-    'blk.arg.angle': 'Angle', 'blk.arg.value': 'Value', 'blk.arg.base': 'Base', 'blk.arg.exp': 'Exponent',
-    'blk.arg.lo': 'Lower bound', 'blk.arg.hi': 'Upper bound', 'blk.arg.edge': 'Edge', 'blk.arg.mod': 'Modulus',
-    'blk.arg.seed': 'Seed', 'blk.arg.salt': 'Salt', 'blk.arg.obj': 'Object',
-    'blk.slot.scale': 'Scale', 'blk.slot.light': 'Light',
     // —— 拼图：语句块 ——
-    'blk.stmt.pos.label': 'Position', 'blk.stmt.pos.desc': 'Set p.position = [x, y, z]',
-    'blk.stmt.pos_vec.label': 'Position', 'blk.stmt.pos_vec.desc': 'Set p.position from a vector',
-    'blk.stmt.vel.label': 'Velocity', 'blk.stmt.vel.desc': 'Set p.velocity = [vx, vy, vz]',
-    'blk.stmt.vel_vec.label': 'Velocity', 'blk.stmt.vel_vec.desc': 'Set p.velocity from a vector',
-    'blk.stmt.col.label': 'Color', 'blk.stmt.col.desc': 'Set p.color = [r, g, b, a]',
-    'blk.stmt.scl.label': 'Scale', 'blk.stmt.scl.desc': 'Set p.scale',
-    'blk.stmt.glow.label': 'Glow', 'blk.stmt.glow.desc': 'Toggle p.glow',
-    'blk.stmt.light.label': 'Light Level', 'blk.stmt.light.desc': 'Set p.light',
-    'blk.stmt.attr.label': 'Set Property', 'blk.stmt.attr.desc': 'Set a particle component (position.x/color.r/…)',
-    'blk.stmt.set.label': 'Local Variable', 'blk.stmt.set.desc': 'Define a local variable and assign',
-    'blk.stmt.for_of.label': 'For each particle', 'blk.stmt.for_of.desc': 'for (const p of this.particles): iterate particles of this function object',
-    'blk.stmt.spawn.label': 'Spawn particle', 'blk.stmt.spawn.desc': 'p = this.spawn(): spawn a particle and get its handle',
-    'blk.stmt.comment.label': 'Comment', 'blk.stmt.comment.desc': 'Add a comment (not executed)',
-    'blk.stmt.repeat.label': 'Repeat', 'blk.stmt.repeat.desc': 'Repeat the blocks inside forever',
-    'blk.stmt.repeat_n.label': 'Repeat', 'blk.stmt.repeat_n.desc': 'Repeat the blocks inside a number of times',
-    'blk.stmt.repeat_until.label': 'Repeat Until', 'blk.stmt.repeat_until.desc': 'Repeat the blocks inside until the condition is true',
-    'blk.stmt.when.label': 'Match', 'blk.stmt.when.desc': 'when(x) { ... }: match a value and run a branch',
-    'blk.stmt.destructure.label': 'Object Destructure', 'blk.stmt.destructure.desc': 'let { a, b } = ...: extract keys from an object',
-    'blk.stmt.repeat_fn.label': 'Repeat', 'blk.stmt.repeat_fn.desc': 'repeat(n) { ... }: repeat n times, passing the index',
     // —— 拼图：函数说明 ——
-    'blk.func.sin.desc': 'Sine function', 'blk.func.cos.desc': 'Cosine function', 'blk.func.tan.desc': 'Tangent function',
-    'blk.func.asin.desc': 'Arcsine function', 'blk.func.acos.desc': 'Arccosine function', 'blk.func.atan.desc': 'Arctangent function',
-    'blk.func.atan2.desc': 'Arctangent function', 'blk.func.sqrt.desc': 'Square root', 'blk.func.abs.desc': 'Absolute value',
-    'blk.func.sign.desc': 'Sign function (1 / -1 / 0)', 'blk.func.exp.desc': 'Exponential e^x',
-    'blk.func.log.desc': 'Natural logarithm (same as ln; there is no base-10 log)', 'blk.func.ln.desc': 'Natural logarithm',
-    'blk.func.floor.desc': 'Round down', 'blk.func.ceil.desc': 'Round up', 'blk.func.round.desc': 'Round to nearest',
-    'blk.func.fract.desc': 'Fractional part', 'blk.func.pow.desc': 'Power',
-    'blk.func.min.desc': 'Minimum of two values', 'blk.func.max.desc': 'Maximum of two values',
-    'blk.func.clamp.desc': 'Clamp value to a range',
-    'blk.func.step.desc': 'Step (returns 1 when x ≥ edge, else 0)', 'blk.func.smoothstep.desc': 'Smoothstep interpolation',
-    'blk.func.mod.desc': 'Modulo (GLSL semantics)', 'blk.func.random.desc': 'Random number (0 to 1)',
-    'blk.func.rand.desc': 'Deterministic pseudo-random (same seed returns the same [0,1) value)',
-    'blk.func.vec.desc': 'Construct vector from components', 'blk.func.mat3.desc': 'Construct matrix from 3 row vectors', 'blk.func.mat4.desc': 'Construct matrix from 4 row vectors',
-    
-    'blk.func.norm.desc': 'Index normalization a/(max(b-1,1))',
-    
-    
-    
-    'blk.func.hash.desc': 'Deterministic hash (mixes seed and salt into [0,1))',
-    'blk.func.color.desc': 'Construct a color (r,g,b,a, 0..1)',
-    
-    
-    
-    
-    'blk.func.phases.desc': 'Derive time phases from thresholds',
-  },
+    },
 };

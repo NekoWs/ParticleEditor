@@ -23,7 +23,7 @@ export function t(key) {
   return key;
 }
 
-// 带占位符的翻译：tf('alert.text', a, b) → 替换 {0} {1}
+// 带占位符的翻译：tf(键, a, b) → 替换 {0} {1}（键不加引号写在这里，避免被 i18n 键扫描误当成真键）
 export function tf(key) {
   let s = t(key);
   for (let i = 1; i < arguments.length; i++) {
