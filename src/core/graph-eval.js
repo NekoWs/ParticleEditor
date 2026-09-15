@@ -246,6 +246,20 @@ export function evalGraph(graph, opts = {}) {
 
 function emptyCloud() { return { positions: new Float32Array(0), count: 0, attrs: {} }; }
 
+/**
+ * 输出节点的参数（缩放/寿命/自发光/光照）。
+ * 它是「发射设置」，由图的使用方（导出、统计）应用，不是节点求值的一部分。
+ * 图里没接输出节点时给空对象，调用方用自己的默认值。
+ */
+export function outputParams(graph) {
+  const nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : [];
+  const id = graph && graph.output;
+  const node = nodes.find(n => n.id === id) || (nodes.length ? nodes[nodes.length - 1] : null);
+  if (!node) return { params: {}, found: false };
+  if (node.type !== 'output.particles') return { params: {}, found: false };
+  return { params: normalizeNodeParams(node.type, node.params), found: true };
+}
+
 /** 从输出节点沿反向边收集所有上游节点（含自己） */
 function collectUpstream(nodes, edges, outId) {
   const incoming = new Map();

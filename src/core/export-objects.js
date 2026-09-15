@@ -9,7 +9,8 @@
 
 import { listObjects } from './objects.js';
 import { getObjectType } from './object-registry.js';
-import { evalObject } from './object-eval.js';
+import { evalObject, hasGraph } from './object-eval.js';
+import { outputParams } from './graph-eval.js';
 import { compileMeshObject, MAX_PARTICLES, MAX_INSTRUCTIONS } from './compile.js';
 import { compileEmitter } from './emit-compile.js';
 import { coerceEmitter, emitterCount } from './emitters.js';
@@ -70,8 +71,17 @@ export function estimateObject(obj, opts = {}) {
   if (!ev.sample || ev.sample.count === 0) {
     return { ok: false, reason: '采样结果为空', particles: 0, instructions: 0, chars: 0 };
   }
+  // 图的输出节点上挂着「发射设置」（缩放/寿命/自发光/光照）：它们不是节点求值的一部分，
+  // 要在这里交给编译器当默认值，否则用户在输出节点上调的寿命在游戏内等于没设。
+  const outP = hasGraph(obj) ? outputParams(obj.graph) : { params: {}, found: false };
   const r = compileMeshObject(obj, ev.geometry, ev.sample, {
     maxParticles: opts.maxParticles == null ? BUDGET.maxParticles : opts.maxParticles,
+    ...(outP.found ? {
+      scale: outP.params.scale,
+      life: outP.params.life,
+      glow: outP.params.glow,
+      light: outP.params.light,
+    } : {}),
   });
   if (!r.ok) return { ok: false, reason: r.reason, particles: ev.sample.count, instructions: 0, chars: 0 };
   return {

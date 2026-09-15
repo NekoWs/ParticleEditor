@@ -90,11 +90,33 @@ function emitIntArray(name, values, perLine = 32) {
   return `const ${name} = [\n${parts.join(',\n')}\n]`;
 }
 
+// 逐点属性数组的变量名（与坐标用同一套前缀，一眼能看出都是编译产物）
+function at(name) { return `qa_${name}`; }
+
+/**
+ * spawn 配置里某一项该写什么：有逐点数组就用数组取值，否则写常量。
+ * @param {object} slots  emitAttr 的结果表
+ * @param {string} name   属性名
+ * @param {string} fallback 既没有数组也没有算出值时的字面量
+ * @param {boolean} [asBool] glow 专用：读的是 0/1 整数，要写成比较式才是布尔
+ */
+function attrRef(slots, name, fallback, asBool = false) {
+  const s = slots && slots[name];
+  if (!s) return fallback;
+  if (!s.array) {
+    if (s.use == null) return fallback;
+    if (asBool) return s.use > 0.5 ? 'true' : 'false';
+    return numLit(s.use);
+  }
+  const ref = `${at(name)}[i] / ${s.array.q}`;
+  return asBool ? `(${ref}) > 0.5` : ref;
+}
+
 /**
  * 编译一个 mesh 物体为生成程序。
  * @param {object} obj 物体（需有 params.primitive 与 sampling）
  * @param {object} geo 已生成的几何（调用方负责，避免重复生成）
- * @param {object} sample sampleGeometry 的结果
+ * @param {object} sample sampleGeometry 的结果；`sample.attrs` 里的逐点属性会被一并编译
  * @param {object} [opts] { maxParticles, color, scale, glow, light, life }
  * @returns {{ok:boolean, source?:string, reason?:string, stats?:object}}
  */
@@ -117,13 +139,63 @@ export function compileMeshObject(obj, geo, sample, opts = {}) {
   const light = Math.max(0, Math.min(15, Math.round(opts.light || 0)));
   const life = opts.life == null ? -1 : Math.round(opts.life);
 
+  // —— 逐点属性 ——
+  // 节点图可以给每个点不同的缩放/颜色/寿命（`setAttr`、`ramp`、`colorGradient`…）。
+  // 这些属性**必须编译进程序**：只把坐标烘进去的话，图里调好的大小与配色在游戏内会全丢，
+  // 而预览里看得见——那是最容易骗过自己的那类缺陷（导出的源里写着 scale: 1）。
+  //
+  // 只在「确实有逐点差异」时才写数组：整批同值的属性留在 spawn 的标量参数里，
+  // 免得为一条常量白白多写 n 个数。
+  const A = sample.attrs || {};
+  // 每个属性最终有两种可能：写数组（逐点不同）或写常量（整批同值/只有默认）。
+  // 注意常量也要用**算出来的那个值**，不能用 opts 的默认值——否则「整批 scale=4」
+  // 会被写成 scale: 1，图里调好的尺寸在游戏内就丢了（导出的源里看不出来，最难查）。
+  const emitAttr = (name, defValue, o = {}) => {
+    const src = A[name];
+    const comps = o.comps || 1;
+    if (!src || src.length !== count * comps) return { name, use: defValue, array: null };
+    let anyDiff = false;
+    for (let i = 0; i < src.length; i++) {
+      if (Math.abs(src[i] - src[0]) > 1e-6) { anyDiff = true; break; }
+    }
+    if (!anyDiff) return { name, use: src[0], array: null };
+    const q = o.quant || 1;
+    const arr = new Array(src.length);
+    for (let i = 0; i < src.length; i++) {
+      let v = src[i];
+      if (!Number.isFinite(v)) v = defValue;
+      if (o.clamp01) v = Math.max(0, Math.min(1, v));
+      arr[i] = Math.round(v * q);
+    }
+    return { name, use: defValue, array: { name, arr, q, comps } };
+  };
+
+  const attrSlots = {
+    scale: emitAttr('scale', scale, { quant: 1000 }),
+    glow: emitAttr('glow', glow ? 1 : 0, { quant: 1 }),
+    light: emitAttr('light', light, { quant: 1 }),
+    life: emitAttr('life', life, { quant: 1 }),
+    color: emitAttr('color', null, { comps: 3, quant: 1000, clamp01: true }),
+  };
+  const arrays = Object.values(attrSlots).map(s => s.array).filter(Boolean);
+  const literal = (name, fallbackText) => {
+    const s = attrSlots[name];
+    if (s.array) return null;
+    if (s.use == null) return fallbackText;
+    return numLit(s.use);
+  };
+
   const lines = [];
   lines.push('// 由编辑器几何体编译生成：改物体参数后请重新导出，不要手改');
   lines.push(`// ${obj.id} ${obj.name || ''}｜图元 ${obj.params.primitive}｜采样 ${sample.method}@${obj.sampling.density}｜${count} 点`);
   lines.push(`// 坐标以 1/${QUANT} 格为单位的整数存储，运行时除以 ${QUANT}`);
+  for (const a of arrays) {
+    lines.push(`// ${a.name} 逐点存储，运行时除以 ${a.q}`);
+  }
   lines.push(emitIntArray(c('X'), q.X));
   lines.push(emitIntArray(c('Y'), q.Y));
   lines.push(emitIntArray(c('Z'), q.Z));
+  for (const a of arrays) lines.push(emitIntArray(at(a.name), a.arr));
   lines.push('');
   lines.push('func setup() {');
   lines.push('  let i = 0');
@@ -131,11 +203,17 @@ export function compileMeshObject(obj, geo, sample, opts = {}) {
   // 注意：脚本语言的解析器**不接受字面量的尾随逗号**，对象字面量（`{a:1,}`）与
   // 数组字面量（`[a,]`）都会报错。播放端是同一个解析器，不要指望它放宽。
   lines.push('    let p = this.spawn({');
-  lines.push(`      color: [${numLit(color[0])}, ${numLit(color[1])}, ${numLit(color[2])}, ${numLit(color[3])}],`);
-  lines.push(`      scale: ${numLit(scale)},`);
-  lines.push(`      glow: ${glow ? 'true' : 'false'},`);
-  lines.push(`      light: ${light},`);
-  lines.push(`      life: ${life}`);
+  const colorArr = attrSlots.color.array;
+  if (colorArr) {
+    lines.push(`      color: [${at('color')}[i * 3] / ${colorArr.q}, ${at('color')}[i * 3 + 1] / ${colorArr.q}, ${at('color')}[i * 3 + 2] / ${colorArr.q}, 1],`);
+  } else {
+    const cc = attrSlots.color.use;
+    lines.push(`      color: [${numLit(cc == null ? color[0] : cc)}, ${numLit(cc == null ? color[1] : cc)}, ${numLit(cc == null ? color[2] : cc)}, ${numLit(cc == null ? color[3] : 1)}],`);
+  }
+  lines.push(`      scale: ${attrRef(attrSlots, 'scale', numLit(scale))},`);
+  lines.push(`      glow: ${attrRef(attrSlots, 'glow', glow ? 'true' : 'false', true)},`);
+  lines.push(`      light: ${attrRef(attrSlots, 'light', String(light))},`);
+  lines.push(`      life: ${attrRef(attrSlots, 'life', String(life))}`);
   lines.push('    })');
   lines.push('    p.position = [');
   lines.push(`      ${c('X')}[i] / ${QUANT},`);
