@@ -16,6 +16,7 @@ import { generateKeyPair, KEY_ALG, base64ToBytes, bytesToBase64 } from '../core/
 import { buildPdrawc } from '../core/pdrawc.js';
 import { LIB_VERSION, parseLibrary, serializeLibrary, mergeLibrary, checkRequirements, libraryIndex } from '../core/asset-library.js';
 import { resetModes } from '../core/modes.js';
+import { exportEffectAsPdrawc, collectExportIssues } from '../core/effect-export.js';
 import { PROJECT_VERSION, normalizeEffect, defaultTimeline } from '../core/effect-model.js';
 import { checkProjectVersion, parseProjectDoc } from '../core/project-format.js';
 import * as tauriBridge from './tauri-bridge.js';
@@ -741,6 +742,50 @@ export async function exportAnimation() {
     keepHandle: false,
     markSaved: false,
   });
+}
+
+// 导出**单条效果**（共识 10 的第二种粒度）：一个文件就是一条效果，给人分享用。
+// 与「整个工程导成一个 .pdrawc」走同一条编译/签名链，只是效果列表只放这一条。
+// 边界与硬规则：表达不了的字段会抛结构化错误（不产出文件）；用了加法混合这类
+// 「需要较新播放端」的东西会在导出后**如实提示**，而不是默默导出让人到游戏里才发现。
+export async function exportEffectFile(effectId) {
+  const hasKey = await ensureProjectKey();
+  if (!hasKey) {
+    await modalAlert(t('alert.exportFailed'), t('alert.cryptoUnsupported'));
+    return { ok: false, code: 'no-key' };
+  }
+  const list = state.effects || [];
+  const fx = list.find(e => e && e.id === effectId) || list[0];
+  if (!fx) {
+    await modalAlert(t('alert.exportFailed'), t('eff.export.noEffect'));
+    return { ok: false, code: 'no-effect' };
+  }
+  const project = { effects: [fx], timeline: { blocks: [] }, textures: [], meshes: [] };
+  const warns = collectExportIssues(project, { textures: state.textures }).issues
+    .filter(i => i.level === 'warn');
+  let bytes;
+  try {
+    bytes = await exportEffectAsPdrawc(fx, { key: state.key, textures: state.textures });
+  } catch (e) {
+    const lines = (e.issues || []).map(i => '· ' + i.path + ' → ' + i.code + (i.detail ? '（' + i.detail + '）' : ''));
+    await modalAlert(t('alert.exportFailed'), (e.message || String(e)) + (lines.length ? '\n' + lines.join('\n') : ''));
+    return { ok: false, code: e.name === 'EffectExportError' ? 'issues' : 'build-failed', issues: e.issues || [] };
+  }
+  if (warns.length > 0) {
+    const lines = warns.map(i => (i.code === 'blend-additive-needs-player'
+      ? t('eff.export.blendAdditive')
+      : i.code + '：' + i.path));
+    await modalAlert(t('eff.export.warnTitle'), lines.join('\n'));
+  }
+  await writeWithPicker(bytes, {
+    suggestedName: (fx.name || 'effect') + '.pdrawc',
+    description: t('filePicker.playback'),
+    mime: 'application/octet-stream',
+    ext: '.pdrawc',
+    keepHandle: false,
+    markSaved: false,
+  });
+  return { ok: true, bytes: bytes.length, warnings: warns.length };
 }
 
 // 新建/预设新建共用的工程重置：清空对象、命名、重置句柄/循环、补密钥。

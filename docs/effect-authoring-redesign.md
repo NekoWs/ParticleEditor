@@ -229,9 +229,17 @@ object 系列 6 个中可独立删除的部分、`state/commands.js`、`core/exp
   效果列表（点选/删除/高亮）、常用参数滑块 ≤12 个 + 「高级」折叠；参数改动立刻写回模型并刷新预览。
   面板注册为工作区的 `effects` 面板（图标在右栏、可停靠可浮动）。文案走 `eff.*` / `tpl.*` 键，
   `missingLabels(LANGS)` 断言「面板要用的标签一个都不缺」——**界面不许露出裸键名**（K3 也断言了这条）
-- ⬜ 还差：时间轴效果块（拖起始/拉长度）、预览侧加法混合与近景淡出、走查再加两条
-  （拖时间轴真的改动画 / 导出单效果带贴图与混合字段）、以及播放端 additive 管线
-  （§5.3 第 2 条，那一小步在播放端仓库里）
+- ✅ 单效果导出（共识 10 的第二种粒度）：`io.exportEffectFile` + 面板按钮「导出此效果」；面板还能选贴图与
+  混合模式（不然「内置贴图」「加法混合」在 UI 上不可达）。用了 additive 会在导出后**提示需要较新播放端**
+  （§5.3 第 6 条 b）。走查 K4 是真实点击路径：选贴图 → 切加法 → 导出 → 产物以 PDC1 开头且非空；
+  字段级证据（PNG 内嵌、additive 位、uv 字段）在 node 侧 `test/effect-export.test.js`。
+- ⬜ 还差：时间轴效果块（拖起始/拉长度）、预览侧加法混合与近景淡出、播放端 additive 管线
+  （§5.3 第 2 条，在播放端仓库里）。
+- ⚠️ **未解疑点（如实记录，不在走查里假装通过）**：浏览器里 `decodePdrawc` 会抛
+  `TypeError: Failed to fetch`，而 node 里同一个函数对同一份字节完全正常（`effect-export.test.js`
+  解的就是同一条导出路径）。因此 K4 只断言到容器头与长度，不做页内解码。怀疑与 pdrawc 的
+  raw-deflate 解压路径（`DecompressionStream`）在 dev server 下的行为有关，需要单独排查——
+  它影响的是「编辑器能否读回自己导出的 .pdrawc」，不影响导出与播放。
 
 **验收**（四项门禁 + 一条真实路径）：
 - `npx vitest run` / `npm run build` / `node test/zz-walkthrough.mjs` / `node test/zz-ui-shots.mjs` 全绿；

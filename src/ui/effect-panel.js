@@ -17,18 +17,23 @@ import {
 
 let host = null;
 let onChange = null;      // main.js 注入：刷新预览
+let onExport = null;      // main.js 注入：导出这条效果
 let bound = false;
 
 export function initEffectPanel(opts = {}) {
   host = document.getElementById('pane-effects');
   if (!host) return;
   if (opts.onChange) onChange = opts.onChange;
+  if (opts.onExport) onExport = opts.onExport;
   bound = true;
   refreshEffectPanel();
 }
 
 /** 设置改动回调（main.js 用来刷新视口预览与标题） */
 export function setEffectPanelChangeHandler(fn) { onChange = fn; }
+
+/** 设置导出回调（main.js 接 io 的 exportEffectFile） */
+export function setEffectPanelExportHandler(fn) { onExport = fn; }
 
 function changed() {
   setDirty(true);
@@ -116,6 +121,44 @@ function writerFor(layer, def) {
   return (v) => { layer.emit[def.key] = v; };
 }
 
+// 层级的两个「不是参数」的字段：贴图与混合模式。
+// 它们不进参数模式表（是层的字段而不是数值参数），但用户必须能从面板改到——
+// 否则「内置程序贴图」「加法混合」这两块能力在 UI 上就是不可达的。
+function renderLayerFields(box, layer) {
+  const texNames = Object.keys(state.textures || {});
+  const mkRow = (labelKey, options, current, write) => {
+    const row = document.createElement('label');
+    row.className = 'eff-row';
+    row.dataset.field = labelKey;
+    const name = document.createElement('span');
+    name.className = 'eff-label';
+    name.textContent = t(labelKey);
+    row.appendChild(name);
+    const sel = document.createElement('select');
+    for (const o of options) {
+      const op = document.createElement('option');
+      op.value = o.value;
+      op.textContent = o.label;
+      if (o.value === current) op.selected = true;
+      sel.appendChild(op);
+    }
+    sel.addEventListener('change', () => { write(sel.value); changed(); });
+    row.appendChild(sel);
+    return row;
+  };
+
+  const texOptions = [{ value: '', label: t('eff.panel.none') }]
+    .concat(texNames.map(n => ({ value: n, label: n })));
+  box.appendChild(mkRow('eff.panel.texture', texOptions, layer.uv ? layer.uv.texture : '', (v) => {
+    layer.uv = { ...(layer.uv || { mode: 'static', cols: 1, rows: 1, fps: 12 }), texture: v };
+  }));
+
+  box.appendChild(mkRow('eff.panel.blend', [
+    { value: 'normal', label: t('eff.blend.normal') },
+    { value: 'additive', label: t('eff.blend.additive') },
+  ], layer.blend || 'normal', (v) => { layer.blend = v; }));
+}
+
 function renderParams(box, fx) {
   const layer = (fx.layers || []).find(l => l && l.kind === 'emitter');
   if (!layer) {
@@ -125,6 +168,7 @@ function renderParams(box, fx) {
     box.appendChild(p);
     return;
   }
+  renderLayerFields(box, layer);
   const { common, advanced } = layerParamGroups(layer);
   const cur = (def) => (def.group === 'placement' ? layer.placement.params[def.key] : layer.emit[def.key]);
 
@@ -249,6 +293,19 @@ export function refreshEffectPanel() {
     head.textContent = fx.name;
     wrap.appendChild(head);
     renderParams(wrap, fx);
+
+    // 导出这一条效果（共识 10 的第二种粒度）。回调由 main.js 注入，面板不直接碰 io——
+    // 面板只管画与点，导出/弹窗/写盘都是外部的责任。
+    const bar = document.createElement('div');
+    bar.className = 'eff-export-bar';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'eff-tpl';
+    btn.id = 'btn-effect-export';
+    btn.textContent = t('eff.export.button');
+    btn.addEventListener('click', () => { if (typeof onExport === 'function') onExport(fx.id); });
+    bar.appendChild(btn);
+    wrap.appendChild(bar);
   }
   host.appendChild(wrap);
 }

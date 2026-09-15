@@ -35,12 +35,12 @@ import { initGuide, maybeAutoStartTour } from './ui/guide.js';
 import { initModeBar, refreshModeBar } from './ui/mode-bar.js';
 import { initModalHud } from './ui/modal-hud.js';
 import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
-import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler } from './ui/effect-panel.js';
+import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelExportHandler } from './ui/effect-panel.js';
 import { updateAngleDialFrame } from './scene/angle-dial.js';
 import { setPreviewBuffers, clearPreview } from './scene/render.js';
 import { previewEffectCached } from './core/effect-preview.js';
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './core/effect-actions.js';
-import { newFile, openFile, saveFile, saveFileAs, exportAnimation, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
+import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
 import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
 import { getCamera, DEFAULT_CAMERA_ID } from './core/constants.js';
@@ -394,6 +394,7 @@ export function initUI() {
   // 效果面板（阶段 2 的正面入口）：插入模板/改参数/删效果之后立刻刷新预览——
   // 预览是唯一的反馈，等下一次重绘再更新会让人以为「改了没反应」
   setEffectPanelChangeHandler(() => { refreshEffectPreview(); });
+  setEffectPanelExportHandler((id) => { void exportEffectFile(id); });
   initEffectPanel({ onChange: () => { refreshEffectPreview(); } });
 
   // 工具条：五个工具**平铺**在工具条上（§13.1.3）。选中动作统一走 selectTool，
@@ -747,6 +748,20 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
         select: (id) => { selectEffect(state, id); return refreshEffectPreview(); },
         active: () => activeEffect(state),
         list: () => state.effects,
+        // 走查用：导出当前效果并**在页面内解码**核对（不弹文件框），证明产物真的带上了
+        // 贴图与混合字段——「生成了一个文件」不算证据。
+        exportSummary: async () => {
+          try {
+            const fx = activeEffect(state);
+            if (!fx) return { ok: false, error: 'no-effect' };
+            const mod = await import('./core/effect-export.js');
+            const bytes = await mod.exportEffectAsPdrawc(fx, { key: state.key, textures: state.textures });
+            // 只负责产出字节：解码交给调用方（走查页面自己 import pdrawc 解码）
+            return { ok: true, len: bytes.length, magic: String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]), version: bytes[4] };
+          } catch (e) {
+            return { ok: false, error: String((e && e.message) || e) };
+          }
+        },
       },
       preview: {
         refresh: () => refreshEffectPreview(),
