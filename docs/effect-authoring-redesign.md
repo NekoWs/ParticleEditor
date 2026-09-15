@@ -197,6 +197,17 @@ project
 **阶段 2 明确不做**：多层编辑 UI（先只做单层到两层）、曲线预设、行为勾选式重构、排布预览缩略图、
 效果包 `.pdpack`、脚本层接回、性能优化（阶段 3/4/5 与「未定」行）。
 
+**阶段 2 进度（滚动更新）**
+- ✅ 内置程序贴图库 `src/core/procedural-textures.js`（6 种，纯计算、RGB 恒白/形状在 alpha、确定性）
+- ✅ 导出骨架 `src/core/effect-export.js`（层 → 函数对象、效果块 → st/duration、解码 + 验签、
+  表达不了就报错不产出）
+- ✅ 加法混合进容器（函数对象 flags bit7，`pdrawc.js` 编码/解码；播放端只需注册 additive 管线）
+- ✅ 内置模板「魔法阵 / 护盾」`src/core/effect-templates.js`（参数 8 / 7 个，模板产出的就是普通效果）
+- ✅ 参数模式 `src/core/effect-params.js`（常用/高级分层、常用区 ≤12、曲线可用性与编译链事实一致）
+- ⬜ 还差：层贴图 uv 进导出（`uv-not-expressible` 转正，接 `serializeUV`）、编辑器预览的加法混合与
+  近景淡出、效果参数面板 + 模板一键插入（用上面的模式表渲染）、时间轴效果块、三条真实路径走查项、
+  以及播放端 additive 管线（§5.3 第 2 条，那一小步在播放端仓库里）
+
 **验收**（四项门禁 + 一条真实路径）：
 - `npx vitest run` / `npm run build` / `node test/zz-walkthrough.mjs` / `node test/zz-ui-shots.mjs` 全绿；
 - **走查必须新增至少 3 条真实路径断言**：① 点模板插入 → 时间轴出现块且画布有粒子（断言粒子数 > 0）；
