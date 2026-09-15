@@ -5,6 +5,7 @@
 // 面板重建只在选中对象/启用集/语言变化时进行；文字样式与其他非轨道字段在刷新时轻量回显。
 
 import { t, tf, LANG } from '../core/i18n.js';
+import { getMode } from '../core/modes.js';
 import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../core/constants.js';
 import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../core/animation.js';
 import { currentSelected, selectedGroupName } from '../interaction/interaction.js';
@@ -1309,6 +1310,42 @@ function buildObjectSection(body, objRaw) {
   }
   if (info.textContent) idBlock.appendChild(info);
 
+  // 雕刻笔刷参数（§7.1 雕刻模式）：**只在该模式下出现**——别的模式下调它没有意义，
+  // 面板只显示当前上下文用得上的（Blender 的头部工具栏也是这个做法）。
+  if (getMode() === 'sculpt') {
+    const brush = state.brush || {};
+    const brushRow = el('div', 'prow');
+    const brushHead = el('div', 'prow-head');
+    const brushLab = el('span', 'prow-label');
+    brushLab.textContent = t('prop.brush');
+    brushHead.appendChild(brushLab);
+    brushRow.appendChild(brushHead);
+    body.appendChild(brushRow);
+    const numRow = (labelKey, key, min, max, step) => {
+      const row = el('div', 'prow');
+      const head = el('div', 'prow-head');
+      const lab = el('span', 'prow-label');
+      lab.textContent = t(labelKey);
+      head.appendChild(lab);
+      row.appendChild(head);
+      const inp = document.createElement('input');
+      inp.type = 'range';
+      inp.min = String(min); inp.max = String(max); inp.step = String(step);
+      inp.className = 'pp-brush-range';
+      inp.value = String(brush[key]);
+      const out = el('span', 'pp-brush-num');
+      out.textContent = String(brush[key]);
+      inp.addEventListener('input', () => {
+        state.brush[key] = Number(inp.value);
+        out.textContent = String(state.brush[key]);
+      });
+      row.appendChild(inp);
+      row.appendChild(out);
+      body.appendChild(row);
+    };
+    numRow('prop.brushRadius', 'radiusPx', 8, 300, 2);
+    numRow('prop.brushStrength', 'strength', 0.05, 1, 0.05);
+  }
   // 手动改过的控制点（编辑模式 G/R/S 的产物）：把它们摆出来，并且给一个一键清除。
   // 不显示的话，用户会疑惑「形状怎么和我设的参数不一样」——钉子表是隐形的数据。
   const pinned = coercePins(obj.pins).idx.length;
@@ -1329,8 +1366,7 @@ function buildObjectSection(body, objRaw) {
       refreshPropPanel();
     });
     pinRow.appendChild(clearBtn);
-    body.appendChild(pinRow);
-  }
+    body.appendChild(pinRow);  }
 }
 
 // —— 发射器 + 行为（Phase 1）——
