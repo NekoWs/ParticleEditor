@@ -4,12 +4,12 @@
 import * as THREE from 'three';
 import { t } from '../core/i18n.js';
 import { hasTouch, addLongPress } from '../core/device.js';
-import { state, getParticle, getFunction, getCamera, isDerivedParticle, RAD2DEG, ROT_SNAP, DEG2RAD, nextGroupName, DEFAULT_CAMERA_ID } from '../core/constants.js';
+import { state, getParticle, getFunction, getCamera, isDerivedParticle, RAD2DEG, DEG2RAD, nextGroupName, DEFAULT_CAMERA_ID } from '../core/constants.js';
 import { shiftHeld } from './input-state.js';
 import { camera, renderer, controls, raycaster, pointer, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, AXIS_RING_COLORS, GIZMO_FACE_DEFS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, resetWorldAxisState, focalLengthPx, setMatColor } from '../scene/scene.js';
 import { currentVisual, componentValueAt, rebuildPoints, setPreview, clearPreview, rotVectorAt, spinVectorAt, orbitCenterAt, trackValueAt, findTrackByPr, groupScaleAt, spinMatrix, mat3VecArray, applyLocalSpinRotation, applyLocalSpinRotationVec, applyLocalOrbitRotation, applyLocalOrbitRotationVec, eulerNearPrevDeg, ownerSpinSpace, ownerRotSpace } from '../core/animation.js';
 import { screenToNdc, planePointAt, worldToUV, viewToWorld, computeShapePositions, snapGrid, snapValue, pickParticleAt, particleAt, projectToScreen, distToSegment, selectionCentroid, updateGizmo, updateGizmoFrame, pickPointInCloud } from './gizmo.js';
-import { ownerCurrentCentroid, ownerCentroidValue, deleteGroup, createGroup } from '../ui/tree.js';
+import { ownerCurrentCentroid, deleteGroup, createGroup } from '../ui/tree.js';
 import { refreshFunctionPanel } from '../ui/panels.js';
 import { refreshTimelineTree, syncSelectionClasses } from '../ui/timeline-tree.js';
 import { editRotationVector, editScaleVector, editOwnerPosMove, editValueAtPlayheadInner, editParticles, addParticle, autoGroup, removeGroupAndTracks } from '../core/edit.js';
@@ -25,6 +25,12 @@ import { buildTextObject } from '../core/text-objects.js';
 import { requestToggleEditMode } from '../ui/mode-bar.js';
 import { isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget } from '../core/modes.js';
 import { objectWorldPoints } from '../core/object-preview.js';
+import { snapHeld } from './input-state.js';
+import { hudSpec, snapScale } from '../core/modal-hud.js';
+import { showModalHud, updateModalHud, hideModalHud } from '../ui/modal-hud.js';
+import { getObject } from '../core/objects.js';
+import { invalidateObject } from '../core/object-eval.js';
+import { invalidateObjectPreview } from '../scene/render.js';
 
 export let drag = null;
 export let modal = null;
@@ -293,6 +299,219 @@ export function enterScale(clientX) {
 
 export const AXIS_VECTORS = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] };
 export const AXIS_INDEX = { X: 0, Y: 1, Z: 2 };
+
+// —— 模态操作 HUD（§13.1.1）——
+// 拖动期间每次 update* 都推一次读数，绘制交给 ui/modal-hud.js。
+// 分工的理由：模态算子里已经有「camera/fx/group/粒子」四种分支，再混进绘制逻辑，
+// 出问题时分不清是「拽错了」还是「画错了」。
+
+/** 模态类型 → HUD 类型。四类模态的命名都以 move/scale/rotate 收尾，按名判即可 */
+export function hudKindOf(type) {
+  if (!type) return null;
+  if (type.includes('rotate')) return 'rotate';
+  if (type.includes('scale')) return 'scale';
+  if (type.includes('grab')) return 'move';
+  return null;
+}
+
+/** 轴向约束的标签：轴名字母，面移动器给面名（'YZ' 等）。
+ *  只认 `axisKey`，**不能**回退到 `m.axis`——那是单位向量，写成读数会变成
+ *  「绕 0.577,0.577,0.577 轴旋转」（走查抓到过）。没有约束就不显示轴向。 */
+function modalAxisLabel(m) {
+  return m.axisKey || m.face || null;
+}
+
+/**
+ * 枢轴在**客户端坐标**下的位置（HUD 是 fixed 定位，所以用 client 坐标最稳，
+ * 拼图模式把 #viewport 搬进浮窗时也不用改）。投影落在视锥外就退回鼠标位置——
+ * 枢轴在相机背后时 HUD 不能跑到屏幕角落去。
+ */
+function pivotClientPoint(centroid) {
+  if (centroid) {
+    const p = projectToScreen(centroid[0], centroid[1], centroid[2]);
+    if (p.z >= -1 && p.z <= 1) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      return { x: rect.left + p.x, y: rect.top + p.y };
+    }
+  }
+  return { x: lastMouse.x, y: lastMouse.y };
+}
+
+/**
+ * 推一次 HUD。`value` 的含义按类型分：移动 = 世界位移（有轴约束时取该轴分量）、
+ * 旋转 = 度数、缩放 = 倍数。
+ * 返回 `hudSpec` 结果，让调用方**用吸附后的值去写数据**——读数与实际写入必须是同一个数，
+ * 否则 HUD 会「说 4 却挪了 3.7」，比不显示更糟。
+ */
+export function pushModalHud(kind, value, m) {
+  const spec = hudSpec(kind, {
+    value,
+    mods: { ctrl: snapHeld(), shift: shiftHeld },
+    axis: modalAxisLabel(m || modal || {}),
+  });
+  updateModalHud(pivotClientPoint((m || modal || {}).centroid), spec);
+  return spec;
+}
+
+/** 模态开始：立刻显示 HUD（按下去还没动时也要看得见盘和读数） */
+function afterModalStart() {
+  const kind = hudKindOf(modal && modal.type);
+  if (!kind) return;
+  showModalHud(kind);
+  pushModalHud(kind, kind === 'scale' ? 1 : 0, modal);
+}
+
+/**
+ * 旋转模态中途换约束轴（`X`/`Y`/`Z`）。
+ * 换轴必须**重取起点角**：`updateRotate` 算的是「当前指针角 - 起点角」，起点角属于旧轴的
+ * 平面，不重取的话角度会从一个大跳变开始累加。
+ * 平面法线一律用规范世界轴（哪怕模态本身在局部空间旋转）——用户按 X 要的是「绕世界 X」，
+ * 局部空间的换算在写回时由 `axisKey` 负责。
+ */
+function setRotateAxisKey(m, axisKey) {
+  const { axArr, u, v } = rotationBasis(axisKey, AXIS_VECTORS[axisKey]);
+  m.axis = axArr;
+  m.axisKey = axisKey;
+  m.axisIndex = AXIS_INDEX[axisKey] ?? 1;
+  m.u = u;
+  m.v = v;
+  const p = rayOnAxisPlane(lastMouse.x, lastMouse.y, axArr, m.centroid);
+  m.startAngle = p ? angleInBasis(p, m.centroid, u, v) : 0;
+}
+
+// —— 物体级模态变换（§7.1 物体模式的 G/R/S）——
+//
+// 为什么单独一套而不是复用上面那套：上面那套改的是**粒子/函数对象/组/摄像机**（旧模型），
+// 物体模式下要改的是 `obj.transform`。两者的数据落点、枢轴、可用轴都不同，
+// 硬塞进同一个分支只会让「到底改了谁」变得难查。HUD 是共用的（`pushModalHud`）。
+//
+// 枢轴用**物体自己的原点**（`transform.pos`）：与 Blender 单选一个物体、轴心点默认
+// 「中位点」的行为一致；因此旋转/缩放不改 `pos`，只改 `rot`/`scl`。
+//
+// 撤销走**快照栈**（`pushUndo()` 一次 + 拖动期间直接写），与其它模态算子一致：
+// 一次拖动 = 一步撤销、`Esc` 能原样退回。属性面板那条路走的是命令栈（§12），
+// 两套栈的合一是既有的迁移工作（见文档 §18 的待办），这里不混用。
+
+/** 当前是否该走「物体级」模态：物体模式、选中了物体，且没有更具体的旧模型选择。
+ *  编辑类模式下**一律返回 null**——那时 `G/R/S` 该改的是控制点，不是物体（§7.1）。 */
+export function objectTransformTarget() {
+  if (isEditableMode()) return null;
+  if (!state.selectedObject) return null;
+  if (state.selected.size || state.selectedFunction || state.selectedGroup) return null;
+  if (state.selectedCamera || state.selectedText || state.selectedAudio) return null;
+  const obj = getObject(state.selectedObject);
+  if (!obj || !obj.transform || obj.locked) return null;
+  return obj;
+}
+
+// 物体变换改了要同时作废两处缓存：求值（预览点）+ 视口预览签名
+function afterObjectTransform() {
+  invalidateObject(state.selectedObject);
+  invalidateObjectPreview();
+  rebuildPoints();
+}
+
+function writeObjectTransform(objId, patch) {
+  const obj = getObject(objId);
+  if (!obj || !obj.transform) return;
+  for (const k of Object.keys(patch)) {
+    const v = patch[k];
+    obj.transform[k] = Array.isArray(v) ? v.slice() : v;
+  }
+  afterObjectTransform();
+}
+
+export function enterObjectGrab(clientX, clientY, axis, face) {
+  const obj = objectTransformTarget();
+  if (!obj) return false;
+  pushUndo();
+  modal = {
+    type: 'obj-grab', objId: obj.id,
+    startPos: obj.transform.pos.slice(), centroid: obj.transform.pos.slice(),
+    axis: axis || null, axisKey: axis || null, face: face || null,
+  };
+  setDragAxisHighlight();
+  controls.enabled = false;
+  afterModalStart();
+  return true;
+}
+
+export function enterObjectRotate(clientX, clientY, axisKey) {
+  const obj = objectTransformTarget();
+  if (!obj) return false;
+  pushUndo();
+  const c = obj.transform.pos.slice();
+  const key = axisKey || null;
+  // 不给轴就绕视线轴（Blender 的 R 默认绕屏幕法线方向）
+  const axisWorld = key ? AXIS_VECTORS[key] : viewAxisOf(c);
+  const { axArr, u, v } = rotationBasis(key || 'Z', axisWorld);
+  const p0 = rayOnAxisPlane(clientX, clientY, axArr, c);
+  modal = {
+    type: 'obj-rotate', objId: obj.id, centroid: c,
+    startRot: obj.transform.rot.slice(),
+    axis: axArr, axisKey: key, axisIndex: key ? (AXIS_INDEX[key] ?? 1) : 0,
+    u, v, startAngle: p0 ? angleInBasis(p0, c, u, v) : 0,
+  };
+  controls.enabled = false;
+  afterModalStart();
+  return true;
+}
+
+export function enterObjectScale(clientX) {
+  const obj = objectTransformTarget();
+  if (!obj) return false;
+  pushUndo();
+  modal = {
+    type: 'obj-scale', objId: obj.id, centroid: obj.transform.pos.slice(),
+    startScl: obj.transform.scl.slice(), startClient: { x: clientX },
+  };
+  controls.enabled = false;
+  afterModalStart();
+  return true;
+}
+
+export function updateObjectGrab(clientX, clientY) {
+  const m = modal;
+  if (!m || m.type !== 'obj-grab') return;
+  if (!getObject(m.objId)) return;
+  const delta = grabDelta(clientX, clientY, m);
+  if (!delta) return;
+  const axisVec = m.axis ? AXIS_VECTORS[m.axis] : null;
+  const shown = axisVec
+    ? delta[0] * axisVec[0] + delta[1] * axisVec[1] + delta[2] * axisVec[2]
+    : Math.hypot(delta[0], delta[1], delta[2]);
+  const spec = pushModalHud('move', shown, m);
+  const k = spec.snapped && shown !== 0 ? spec.value / shown : 1;
+  writeObjectTransform(m.objId, {
+    pos: [m.startPos[0] + delta[0] * k, m.startPos[1] + delta[1] * k, m.startPos[2] + delta[2] * k],
+  });
+}
+
+export function updateObjectRotate(clientX, clientY) {
+  const m = modal;
+  if (!m || m.type !== 'obj-rotate') return;
+  if (!getObject(m.objId)) return;
+  const p1 = rayOnAxisPlane(clientX, clientY, m.axis, m.centroid);
+  if (!p1) return;
+  const rawDeg = (angleInBasis(p1, m.centroid, m.u, m.v) - m.startAngle) * RAD2DEG;
+  const spec = pushModalHud('rotate', rawDeg, m);
+  writeObjectTransform(m.objId, { rot: applyWorldRotation(m.startRot, m.axis, spec.value * DEG2RAD) });
+}
+
+export function updateObjectScale(clientX) {
+  const m = modal;
+  if (!m || m.type !== 'obj-scale') return;
+  if (!getObject(m.objId)) return;
+  let factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
+  factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
+  pushModalHud('scale', factor, m);
+  // 轴约束：只缩该轴（其余保持起始值），与 Blender 的 S + X 一致
+  const scl = m.startScl.map((v, i) => {
+    if (m.axisKey && AXIS_INDEX[m.axisKey] !== i) return v;
+    return Math.max(0.001, v * factor);
+  });
+  writeObjectTransform(m.objId, { scl });
+}
 
 // 将鼠标射线与「过质心、法线为旋转轴」的平面求交，返回交点（世界坐标）
 export function rayOnAxisPlane(clientX, clientY, axisVec, centroid) {
@@ -566,8 +785,10 @@ export function updateViewRotate(clientX, clientY) {
   else if (delta < -Math.PI) delta += Math.PI * 2;
   m.lastAngle = cur;
   m.angle += delta;
-  let angle = -m.angle; // 绕「对象→相机」轴，负角度使对象与拖拽方向一致（顺时针拖 → 顺时针转）
-  if (shiftHeld) angle = Math.round(angle * RAD2DEG / ROT_SNAP) * ROT_SNAP * DEG2RAD;
+  const rawDeg = -m.angle * RAD2DEG; // 绕「对象→相机」轴，负角度使对象与拖拽方向一致（顺时针拖 → 顺时针转）
+  // Ctrl → 整数度；HUD 显示的度数就是实际写入的度数
+  const spec = pushModalHud('rotate', rawDeg, m);
+  const angle = spec.value * DEG2RAD;
   const a = m.lookAxis;
   const prop = (m.rotMode === 'spin' && m.type !== 'view-rotate') ? 'spin' : 'rot';
   if (m.type === 'camera-view-rotate') {
@@ -614,6 +835,7 @@ export function cancelModal() {
   modal = null;
   controls.enabled = true;
   resetWorldAxisState();
+  hideModalHud();
   if (undoStack.length > 0) restore(undoStack.pop());
   updateGizmoFrame(); // 恢复圆环/视图环显示
   setGizmoHover(null, null, null, false); // 恢复拖拽高亮为基色
@@ -623,6 +845,7 @@ export function confirmModal() {
   modal = null;
   controls.enabled = true;
   resetWorldAxisState();
+  hideModalHud();
   updateGizmoFrame();
   setGizmoHover(null, null, null, false); // 恢复拖拽高亮为基色
 }
@@ -669,52 +892,50 @@ export function updateGrab(clientX, clientY) {
   const fxMode = m.type === 'fx-grab';
   const delta = grabDelta(clientX, clientY, m);
   if (!delta) return;
+  // 吸附发生在**位移**上（不是每个粒子的绝对坐标）：这样 HUD 上的读数就是真正写进去的数，
+  // 而且多选时所有点位移一致（Blender 的 Ctrl 拖动也是这个语义）。
+  const axisVec = m.axis ? AXIS_VECTORS[m.axis] : null;
+  const shown = axisVec
+    ? delta[0] * axisVec[0] + delta[1] * axisVec[1] + delta[2] * axisVec[2]
+    : Math.hypot(delta[0], delta[1], delta[2]);
+  const spec = pushModalHud('move', shown, m);
+  const k = spec.snapped && shown !== 0 ? spec.value / shown : 1;
+  const d = [delta[0] * k, delta[1] * k, delta[2] * k];
   if (m.type === 'camera-grab') {
     const t = Math.round(state.time);
     ['x', 'y', 'z'].forEach((comp, i) => {
-      const v = shiftHeld ? snapValue(m.startPos[i] + delta[i]) : m.startPos[i] + delta[i];
-      editValueAtPlayheadInner('c:' + m.camId, 'pos', comp, v, t);
+      editValueAtPlayheadInner('c:' + m.camId, 'pos', comp, m.startPos[i] + d[i], t);
     });
     rebuildPoints();
     refreshTimelineTree();
     return;
   }
   if (fxMode) {
-    const fx = getFunction(m.fxId);
-    const d = m.startDelta || [0, 0, 0];
-    let nd = [d[0] + delta[0], d[1] + delta[1], d[2] + delta[2]];
-    // Shift：绝对位置吸附到世界网格（center + 增量 → snap → 减 center）
-    if (shiftHeld && fx) nd = nd.map((v, i) => snapValue(fx.center[i] + v) - fx.center[i]);
+    const base = m.startDelta || [0, 0, 0];
+    const nd = [base[0] + d[0], base[1] + d[1], base[2] + d[2]];
     // prevDelta = 上一次写入的增量：editOwnerPosMove 拿差值做增量平移，
     // 传 startDelta 会让累计位移被反复叠加（轻微拖动即飞出）。
-    const prev = m.prevDelta || d;
+    const prev = m.prevDelta || base;
     editOwnerPosMove('f:' + m.fxId, nd, prev);
     m.prevDelta = nd.slice();
   } else if (m.groupName) {
-    const d = m.startDelta || [0, 0, 0];
-    let nd = [d[0] + delta[0], d[1] + delta[1], d[2] + delta[2]];
-    if (shiftHeld) {
-      const base = ownerCentroidValue(m.groupName, 'pos');
-      nd = nd.map((v, i) => snapValue(base[i] + v) - base[i]);
-    }
-    const prev = m.prevDelta || d;
+    const base = m.startDelta || [0, 0, 0];
+    const nd = [base[0] + d[0], base[1] + d[1], base[2] + d[2]];
+    const prev = m.prevDelta || base;
     editOwnerPosMove(m.groupName, nd, prev);
     m.prevDelta = nd.slice();
   } else {
-    // 粒子：Shift 时把每个粒子的绝对位置吸附到世界网格
-    editParticles([...m.origins].map(([id, orig]) => {
-      const nx = shiftHeld ? snapValue(orig[0] + delta[0]) : orig[0] + delta[0];
-      const ny = shiftHeld ? snapValue(orig[1] + delta[1]) : orig[1] + delta[1];
-      const nz = shiftHeld ? snapValue(orig[2] + delta[2]) : orig[2] + delta[2];
-      return [id, [nx, ny, nz]];
-    }), 'pos');
+    editParticles([...m.origins].map(([id, orig]) => [id, [orig[0] + d[0], orig[1] + d[1], orig[2] + d[2]]]), 'pos');
   }
 }
 
 export function updateScale(clientX) {
   const m = modal;
   if (!m || (m.type !== 'scale' && m.type !== 'fx-scale')) return;
-  const factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
+  let factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
+  // 吸附作用在**倍数**上：HUD 显示的倍数就是写进去的倍数
+  factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
+  pushModalHud('scale', factor, m);
   if (m.type === 'fx-scale') {
     const s = Math.max(0.02, m.startScale * factor);
     editScaleVector('f:' + m.fxId, [s, s, s]);
@@ -734,8 +955,10 @@ export function updateRotate(clientX, clientY) {
   if (!m || (m.type !== 'rotate' && m.type !== 'group-rotate' && m.type !== 'fx-rotate' && m.type !== 'camera-rotate')) return;
   const p1 = rayOnAxisPlane(clientX, clientY, m.axis, m.centroid);
   if (!p1) return;
-  let angle = angleInBasis(p1, m.centroid, m.u, m.v) - m.startAngle;
-  if (shiftHeld) angle = Math.round(angle * RAD2DEG / ROT_SNAP) * ROT_SNAP * DEG2RAD;
+  const rawDeg = (angleInBasis(p1, m.centroid, m.u, m.v) - m.startAngle) * RAD2DEG;
+  // Ctrl → 整数度（用户要求的语义）；HUD 与写入共用这一个值
+  const spec = pushModalHud('rotate', rawDeg, m);
+  const angle = spec.value * DEG2RAD;
   const prop = (m.rotMode === 'spin' && m.type !== 'rotate') ? 'spin' : 'rot'; // 普通粒子只有公转
   if (m.type === 'camera-rotate') {
     // 摄像机公转：写 rot 轨道（局部=绕自身朝向轴合成；世界=对应分量累加）
@@ -1153,14 +1376,16 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
 
   if (['select', 'move', 'rotate'].includes(state.tool)) {
     const derived = selectionHasDerived() && !state.selectedFunction;
+    // 有物体选中且没有更具体的旧模型选择时，本轮变换作用在**物体**上（§7.1 物体模式）
+    const objTarget = objectTransformTarget();
     let handled = false;
     // 移动控制器：仅在移动工具下命中轴箭头 / 面移动器
     if (state.tool === 'move') {
       const axis = derived ? null : hitGizmoAxis(ev.clientX, ev.clientY);
-      if (axis) { enterGrab(ev.clientX, ev.clientY, axis, null); handled = true; }
-      else {
-        const face = derived ? null : hitGizmoFace(ev.clientX, ev.clientY);
-        if (face) { enterGrab(ev.clientX, ev.clientY, null, face); handled = true; }
+      const face = (axis || derived) ? null : hitGizmoFace(ev.clientX, ev.clientY);
+      if (axis || face) {
+        if (objTarget) handled = enterObjectGrab(ev.clientX, ev.clientY, axis, face);
+        else { enterGrab(ev.clientX, ev.clientY, axis, face); handled = true; }
       }
     }
     // 旋转控制器：仅旋转工具下命中；白圈（外圈）与轴环（内圈）就近判定，避免互相误命中
@@ -1168,11 +1393,15 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
       const viewDist = derived ? Infinity : viewRingDistance(ev.clientX, ev.clientY);
       const ring = derived ? null : ringHitInfo(ev.clientX, ev.clientY);
       if (viewDist < 15 && (!ring || viewDist <= ring.dist)) {
-        enterViewRotate(ev.clientX, ev.clientY); handled = true;
+        if (objTarget) handled = enterObjectRotate(ev.clientX, ev.clientY, null);
+        else { enterViewRotate(ev.clientX, ev.clientY); handled = true; }
       } else if (ring && ring.dist < 15) {
-        enterRotate(ev.clientX, ev.clientY, ring.axis); handled = true;
+        if (objTarget) handled = enterObjectRotate(ev.clientX, ev.clientY, ring.axis);
+        else { enterRotate(ev.clientX, ev.clientY, ring.axis); handled = true; }
       }
     }
+    // 模态开始了就立刻亮 HUD（角度盘/读数），不等第一次 pointermove
+    if (handled && modal) afterModalStart();
     // 点选粒子
     if (!handled) {
       const idx = pickParticleAt(ev.clientX, ev.clientY);
@@ -1266,8 +1495,11 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
 
   if (modal) {
     if (modal.type === 'grab' || modal.type === 'fx-grab' || modal.type === 'camera-grab') updateGrab(ev.clientX, ev.clientY);
+    else if (modal.type === 'obj-grab') updateObjectGrab(ev.clientX, ev.clientY);
     else if (modal.type === 'scale' || modal.type === 'fx-scale') updateScale(ev.clientX);
+    else if (modal.type === 'obj-scale') updateObjectScale(ev.clientX);
     else if (modal.type === 'rotate' || modal.type === 'group-rotate' || modal.type === 'fx-rotate' || modal.type === 'camera-rotate') updateRotate(ev.clientX, ev.clientY);
+    else if (modal.type === 'obj-rotate') updateObjectRotate(ev.clientX, ev.clientY);
     else if (modal.type === 'view-rotate' || modal.type === 'group-view-rotate' || modal.type === 'fx-view-rotate' || modal.type === 'camera-view-rotate') updateViewRotate(ev.clientX, ev.clientY);
     return;
   }
@@ -1432,10 +1664,23 @@ window.addEventListener('keydown', (ev) => {
   if (modal) {
     if (k === 'escape') cancelModal();
     else if (k === 'enter') confirmModal();
-    else if ((modal.type === 'grab' || modal.type === 'fx-grab' || modal.type === 'camera-grab') && (k === 'x' || k === 'y' || k === 'z')) {
-      modal.axis = modal.axis === k.toUpperCase() ? null : k.toUpperCase();
-      if (modal.axis) modal.face = null; // 切换为单轴约束时放弃面移动
-      setDragAxisHighlight();
+    else if (k === 'x' || k === 'y' || k === 'z') {
+      // 轴向约束：Blender 里再按一次同一个轴就解除（自由变换）
+      const axisKey = k.toUpperCase();
+      const kind = hudKindOf(modal.type);
+      if (kind === 'rotate' && !modal.view) {
+        setRotateAxisKey(modal, axisKey);
+        pushModalHud('rotate', 0, modal); // 轴向标签与表盘立刻跟上
+      } else if (kind === 'scale') {
+        modal.axisKey = modal.axisKey === axisKey ? null : axisKey;
+        pushModalHud('scale', 1, modal);
+      } else if (kind === 'move') {
+        modal.axis = modal.axis === axisKey ? null : axisKey;
+        if (modal.axis) modal.face = null; // 切换为单轴约束时放弃面移动
+        modal.axisKey = modal.axis;
+        setDragAxisHighlight();
+        pushModalHud('move', 0, modal);
+      }
     }
     return;
   }
@@ -1447,19 +1692,38 @@ window.addEventListener('keydown', (ev) => {
     if (k === 'escape') { clearPointSelection(); return; }
     return;
   }
-  if (k === 'r' && state.tool === 'rotate') {
-    state.rotMode = 'orbit'; // 按住 R 期间为公转
+  // Blender 式算子入口（§13.2 键位表）：G 移动 / R 旋转 / S 缩放。
+  // 公转-自转切换让位给 `Shift+R`（旧语义是单独的 R，与「R = 旋转算子」冲突）。
+  if (k === 'r' && ev.shiftKey && state.tool === 'rotate') {
+    state.rotMode = 'orbit'; // 按住 Shift+R 期间为公转
     updateGizmo();
     return;
   }
-  if (k === 's') enterScale(lastMouse.x);
-  else if (k === 'delete') deleteSelected();
+  if (k === 'g') {
+    if (objectTransformTarget()) enterObjectGrab(lastMouse.x, lastMouse.y, null, null);
+    else enterGrab(lastMouse.x, lastMouse.y, null, null);
+    afterModalStart();
+    return;
+  }
+  if (k === 'r') {
+    if (objectTransformTarget()) enterObjectRotate(lastMouse.x, lastMouse.y, null);
+    else enterViewRotate(lastMouse.x, lastMouse.y);
+    afterModalStart();
+    return;
+  }
+  if (k === 's') {
+    if (objectTransformTarget()) enterObjectScale(lastMouse.x);
+    else enterScale(lastMouse.x);
+    afterModalStart();
+    return;
+  }
+  if (k === 'delete') deleteSelected();
   else if (k === 'escape') { state.selected.clear(); state.selectedGroup = null; state.selectedFunction = null; state.selectedCamera = null; rebuildPoints(); syncSelectionClasses(); }
 });
 
 window.addEventListener('keyup', (ev) => {
   if (ev.key.toLowerCase() === 'r') {
-    state.rotMode = 'spin'; // 松开 R 恢复自转
+    state.rotMode = 'spin'; // 松开 R（或 Shift+R）恢复自转
     if (state.tool === 'rotate') updateGizmo();
   }
 });

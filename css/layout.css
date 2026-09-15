@@ -270,6 +270,70 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 .mode-status.warn { color: var(--danger); }
 .mode-item .dd-check { margin-left: auto; }
 
+/* ---- 模态操作 HUD（§13.1.1）----
+   两层：抬头一行句子（跟着视口宽度截断），枢轴旁的角度盘 + 数值徽标。
+   全部 pointer-events:none——HUD 抢走鼠标事件会直接打断正在进行的拖动。 */
+.modal-readout {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+}
+.modal-readout[hidden] { display: none; }
+.mr-main { color: var(--accent); font-weight: var(--fw-strong); }
+.mr-hints { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+/* 锚点本身零尺寸、定位在枢轴上，子元素各自相对它摆位——
+   这样角度盘**正中**枢轴（而不是「盘 + 徽标」整块居中，那会让盘偏上）。 */
+.modal-hud {
+  position: fixed;
+  left: 0; top: 0;
+  width: 0; height: 0;
+  z-index: 40;
+  pointer-events: none;
+  color: var(--text);
+}
+.modal-hud[hidden] { display: none; }
+.mh-dial {
+  position: absolute;
+  left: 0; top: 0;
+  transform: translate(-50%, -50%);
+  display: block;
+  overflow: visible;
+}
+/* 非旋转模态不画盘，只留数值徽标（居中在枢轴上） */
+.modal-hud:not(.has-dial) .mh-dial { display: none; }
+.mh-tick { stroke: var(--muted); }
+.mh-tick.major { stroke-width: 1.6; }
+.mh-tick.minor { stroke-width: 1; opacity: 0.55; }
+.mh-label { fill: var(--muted); font-size: 10px; }
+.mh-arc { fill: none; stroke: var(--accent); stroke-width: 2; }
+.mh-needle { stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
+.mh-hub { fill: var(--accent); }
+/* 数值徽标：有盘时挂在盘下沿（top 由 JS 按圆盘半径写入），无盘时就在枢轴上 */
+.mh-value {
+  position: absolute;
+  left: 0;
+  transform: translate(-50%, -50%);
+  padding: 1px var(--sp-3);
+  background: var(--panel-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.modal-hud.has-dial .mh-value { transform: translateX(-50%); }
+/* 吸附生效时整体换成橙色：一眼看出「现在是整数值/整格」 */
+.modal-hud.snapped .mh-value { border-color: var(--orange); color: var(--orange); }
+.modal-hud.snapped .mh-needle,
+.modal-hud.snapped .mh-arc { stroke: var(--orange); }
+
 .cam-tabs {
   flex: none;
   display: flex;

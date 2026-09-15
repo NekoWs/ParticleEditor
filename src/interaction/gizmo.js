@@ -12,6 +12,7 @@ import { currentVisual, orbitCenterAt, spinVectorAt } from '../core/animation.js
 import { paletteNum } from '../core/palette.js';
 import { ownerCurrentCentroid } from '../ui/tree.js';
 import { cameraPoseAt, camOrientationQuaternion } from '../core/cameras.js';
+import { getObject } from '../core/objects.js';
 export function snapValue(v) {
   return Math.round(v / SNAP_STEP) * SNAP_STEP;
 }
@@ -129,6 +130,12 @@ export function updateGizmo() {
         // 派生粒子选中：gizmo 显示在所属函数对象中心
         const fxId = derivedFxIdFromSelection();
         if (fxId) c = fxCurrentPos(fxId, state.time);
+      } else if (!state.selected.size && state.selectedObject) {
+        // v18 物体选中（且没有粒子选择）：gizmo 落在物体原点上。
+        // 不这么做的话，用图元搭出来的场景里 gizmo 会藏起来——而物体模式下
+        // 拖 gizmo 正是最直接的变换入口（§7.1）。
+        const obj = getObject(state.selectedObject);
+        if (obj && obj.transform && !obj.locked) c = obj.transform.pos.slice();
       } else c = selectionCentroid();
     }
   }

@@ -1,0 +1,208 @@
+// 模态操作的 HUD：吸附规则 + 角度盘几何（设计依据 docs/editor-v18-design.md §13.1.1）。
+//
+// 为什么要单独一层：`interaction.js` 里的模态算子已经很长（grab/scale/rotate 各有
+// camera/fx/group/粒子四种分支），如果 HUD 的绘制与吸附规则也塞进去，会同时出现
+// 「拽得对不对」和「画得对不对」两类问题，查起来互相干扰。
+// 所以这里只做**纯计算**：
+//   - 吸附：Ctrl 吸附到整数度/步长，Ctrl+Shift 更粗/更细；
+//   - 圆盘几何：刻度线、指针、角度弧；
+//   - 读数规格：操作名 + 轴向 + 数值 + 单位 + 是否已吸附。
+// DOM 那一层（`src/ui/modal-hud.js`）只负责把这里算出来的东西塞进 SVG。
+//
+// 角度约定：**0° = 正上方，顺时针为正**。这是「量角器」的约定，不是数学坐标系的约定——
+// 圆盘是给人读数的，读数的方向感应该和秒针一致。
+
+// —— 吸附步长 ——
+// 数值来源与理由：
+//   - 角度 1°：用户要求「Ctrl 吸附整数度数」；Ctrl+Shift 用 15° 便于转大角度。
+//   - 位置 1 个世界单位：与 `constants.js` 的 `SNAP_STEP` 同义（栅格吸附）。
+//   - 缩放 0.1（Ctrl）/ 0.01（Ctrl+Shift）：缩放读数是倍数，0.1 的台阶正好是「一成」。
+export const SNAP_ROT_DEG = 1;
+export const SNAP_ROT_COARSE_DEG = 15;
+export const SNAP_MOVE_STEP = 1;
+export const SNAP_MOVE_FINE_STEP = 0.1;
+export const SNAP_SCALE_STEP = 0.1;
+export const SNAP_SCALE_FINE_STEP = 0.01;
+
+// 圆盘几何常量（像素）。刻度分主次：主刻度每 15° 且更长，次刻度每 5°。
+// 只给四个正方向（0/90/180/270）写度数：每个主刻度都写会挤成一圈数字，
+// 而「当前转了多少度」由盘心的数值徽标和抬头读数负责（Blender 也是只有刻度没有数字）。
+export const DIAL_RADIUS = 68;
+export const DIAL_TICK_MAJOR = 12;
+export const DIAL_TICK_MINOR = 6;
+export const DIAL_MAJOR_EVERY = 15;
+export const DIAL_MINOR_EVERY = 5;
+export const DIAL_LABEL_EVERY = 90;
+
+/** 吸附开关：Ctrl 起作用；Shift 与 Ctrl 同时按 = 更细/更粗的那一档 */
+export function snapModifier(mods = {}) {
+  const ctrl = !!mods.ctrl;
+  return { active: ctrl, fine: ctrl && !!mods.shift };
+}
+
+/** 把角度（度）吸附到步长。返回 { value, snapped } */
+export function snapAngle(deg, mods = {}) {
+  const { active, fine } = snapModifier(mods);
+  if (!active) return { value: deg, snapped: false };
+  const step = fine ? SNAP_ROT_COARSE_DEG : SNAP_ROT_DEG;
+  return { value: Math.round(deg / step) * step, snapped: true };
+}
+
+/** 把距离（世界单位）吸附到步长 */
+export function snapDistance(v, mods = {}) {
+  const { active, fine } = snapModifier(mods);
+  if (!active) return { value: v, snapped: false };
+  const step = fine ? SNAP_MOVE_FINE_STEP : SNAP_MOVE_STEP;
+  return { value: Math.round(v / step) * step, snapped: true };
+}
+
+/** 把缩放倍数吸附到步长（下限 0.01，避免吸附到 0 或负数） */
+export function snapScale(v, mods = {}) {
+  const { active, fine } = snapModifier(mods);
+  if (!active) return { value: v, snapped: false };
+  const step = fine ? SNAP_SCALE_FINE_STEP : SNAP_SCALE_STEP;
+  return { value: Math.max(step, Math.round(v / step) * step), snapped: true };
+}
+
+/**
+ * 把角度折到 (-180, 180]，用于读数显示。
+ * 圆盘上的指针可以转多圈，但读数只显示等价角——「370°」和「10°」对用户是同一件事。
+ */
+export function normalizeDeg(deg) {
+  let d = deg % 360;
+  if (d > 180) d -= 360;
+  else if (d <= -180) d += 360;
+  // -0 会打印成 "-0°"，统一成 0
+  return d === 0 ? 0 : d;
+}
+
+/** 角度 → 圆盘平面上的点（0° 正上方，顺时针为正） */
+export function dialPoint(deg, radius, cx = 0, cy = 0) {
+  const rad = (deg - 90) * Math.PI / 180;
+  return { x: cx + Math.cos(rad) * radius, y: cy + Math.sin(rad) * radius };
+}
+
+/**
+ * 圆盘的刻度线。返回 `[{ deg, major, x1, y1, x2, y2 }]`，坐标以圆心为原点
+ * （外层用 `<g transform="translate(cx,cy)">` 摆位，不必给每根线加圆心）。
+ */
+export function dialTicks(opts = {}) {
+  const radius = opts.radius == null ? DIAL_RADIUS : opts.radius;
+  const majorEvery = opts.majorEvery == null ? DIAL_MAJOR_EVERY : opts.majorEvery;
+  const minorEvery = opts.minorEvery == null ? DIAL_MINOR_EVERY : opts.minorEvery;
+  const majorLen = opts.majorLen == null ? DIAL_TICK_MAJOR : opts.majorLen;
+  const minorLen = opts.minorLen == null ? DIAL_TICK_MINOR : opts.minorLen;
+  const out = [];
+  if (!(minorEvery > 0)) return out;
+  for (let deg = 0; deg < 360; deg += minorEvery) {
+    const major = deg % majorEvery === 0;
+    const len = major ? majorLen : minorLen;
+    const a = dialPoint(deg, radius);
+    const b = dialPoint(deg, radius - len);
+    out.push({ deg, major, x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+  }
+  return out;
+}
+
+/** 圆盘上要写度数的刻度位置（只给四个正方向，避免一圈数字挤在一起） */
+export function dialLabels(opts = {}) {
+  const radius = opts.radius == null ? DIAL_RADIUS : opts.radius;
+  const every = opts.labelEvery == null ? DIAL_LABEL_EVERY : opts.labelEvery;
+  const inset = opts.inset == null ? DIAL_TICK_MAJOR + 9 : opts.inset;
+  const out = [];
+  if (!(every > 0)) return out;
+  for (let deg = 0; deg < 360; deg += every) {
+    const p = dialPoint(deg, radius - inset);
+    out.push({ deg, text: String(deg), x: p.x, y: p.y });
+  }
+  return out;
+}
+
+/**
+ * 从 `fromDeg` 到 `toDeg` 的角度弧（SVG path）。**总是走短弧**。
+ *
+ * 为什么不按实际转过的方向画长弧：表盘的读数是等价角（转 270° 与转 -90° 的读数
+ * 是一样的位置），指针画在等价角上。弧要是走长弧，它的终点就与指针分家了——
+ * 一条绕了四分之三圈的弧配一个指着 -90° 的针，看起来像画错了。
+ * 所以弧和针**共用同一个等价角**，永远一致。这也是 `large-arc-flag` 恒为 0 的原因。
+ */
+export function dialArcPath(fromDeg, toDeg, radius) {
+  const sweepDeg = normalizeDeg(toDeg - fromDeg);
+  if (Math.abs(sweepDeg) < 1e-6) return '';
+  const a = dialPoint(fromDeg, radius);
+  const b = dialPoint(toDeg, radius);
+  // SVG 的 y 轴向下，所以「顺时针为正」对应 sweep-flag = 1
+  const sweep = sweepDeg > 0 ? 1 : 0;
+  return `M ${f(a.x)} ${f(a.y)} A ${f(radius)} ${f(radius)} 0 0 ${sweep} ${f(b.x)} ${f(b.y)}`;
+}
+
+function f(v) { return Number(v.toFixed(3)); }
+
+/** 指针：从圆心到角度处的一段线（略缩进圆心，避免与中心点重叠） */
+export function dialNeedle(deg, radius, inner = 8) {
+  const a = dialPoint(deg, inner);
+  const b = dialPoint(deg, radius - DIAL_TICK_MAJOR);
+  return { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+}
+
+// —— 读数规格 ——
+// 返回结构化结果（i18n 键 + 参数），由 UI 层翻译——和 `modes.js` 的拒绝原因同一套做法。
+
+/** 数值的小数位：吸附时给整数（读数要稳定），自由拖动时给 1–3 位 */
+function digitsFor(kind, snapped) {
+  if (kind === 'rotate') return snapped ? 0 : 1;
+  if (kind === 'scale') return snapped ? 2 : 3;
+  return snapped ? 0 : 3;
+}
+
+export function formatValue(kind, value, snapped) {
+  const d = digitsFor(kind, snapped);
+  let s = value.toFixed(d);
+  // "-0" / "-0.00" 看着像 bug，统一成 0
+  if (/^-0(\.0+)?$/.test(s)) s = s.slice(1);
+  return s;
+}
+
+/**
+ * 一次 HUD 更新的完整规格。
+ *
+ * 圆盘读数是「累计转了多少度」的表盘读数：指针停在 `value`，弧从 0° 画到 `value`。
+ * 不画「起点在屏幕上的实际朝向」——那样在绕世界 X 轴旋转时（屏幕上的投影是椭圆）
+ * 反而会让人以为指针位置等于物体朝向。表盘 = 量角器，读数 = 角度，仅此而已。
+ *
+ * @param {'move'|'rotate'|'scale'} kind
+ * @param {object} p { value, mods, axis, radius }
+ * @returns {{kind, axis, snapped, value, valueText, unitKey, textKey, textArgs, dial?}}
+ */
+export function hudSpec(kind, p = {}) {
+  const mods = p.mods || {};
+  const axis = p.axis || null;
+  const raw = Number(p.value) || 0;
+  const radius = p.radius == null ? DIAL_RADIUS : p.radius;
+  let value, snapped;
+  if (kind === 'rotate') ({ value, snapped } = snapAngle(raw, mods));
+  else if (kind === 'scale') ({ value, snapped } = snapScale(raw, mods));
+  else ({ value, snapped } = snapDistance(raw, mods));
+
+  const valueText = formatValue(kind, value, snapped);
+  const spec = {
+    kind,
+    axis,
+    snapped,
+    value,
+    valueText,
+    unitKey: kind === 'rotate' ? 'hud.unitDeg' : (kind === 'scale' ? 'hud.unitTimes' : 'hud.unitWorld'),
+    textKey: axis ? 'hud.' + kind + 'Axis' : 'hud.' + kind,
+    textArgs: axis ? [axis, valueText] : [valueText],
+  };
+  if (kind === 'rotate') {
+    spec.dial = {
+      radius,
+      ticks: dialTicks({ radius }),
+      labels: dialLabels({ radius }),
+      needle: dialNeedle(value, radius),
+      arc: dialArcPath(0, value, radius - DIAL_TICK_MAJOR - 6),
+    };
+  }
+  return spec;
+}

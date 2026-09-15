@@ -6,7 +6,7 @@ import { t, applyI18nDom, setLanguage } from './core/i18n.js';
 import { setTheme, getTheme, applyThemeDom } from './core/theme.js';
 import { hasCoarsePointer } from './core/device.js';
 import { state, FUNCTION_PRESETS, updateTopbarTitle, clearObjectState } from './core/constants.js';
-import { setShiftHeld } from './interaction/input-state.js';
+import { setShiftHeld, setCtrlHeld } from './interaction/input-state.js';
 import { showAboutModal, hexToRgba, rgbaGradientCss } from './ui/ui.js';
 import { easeInOut } from './core/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
@@ -36,6 +36,7 @@ import { initTitleBar } from './ui/titlebar.js';
 import { initPresetPanel, refreshPresetPanel } from './ui/preset-panel.js';
 import { initGuide, maybeAutoStartTour } from './ui/guide.js';
 import { initModeBar, refreshModeBar } from './ui/mode-bar.js';
+import { initModalHud } from './ui/modal-hud.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, loadFile, confirmDiscardChanges, ensureProjectKey } from './io/io.js';
 import { registerBuiltinTypes } from './core/object-types.js';
 import { setObjectStore } from './core/objects.js';
@@ -84,8 +85,11 @@ export function togglePlay() {
 
 window.addEventListener('keydown', (e) => { if (e.key === 'Shift') setShiftHeld(true); });
 window.addEventListener('keyup', (e) => { if (e.key === 'Shift') setShiftHeld(false); });
-window.addEventListener('keydown', (e) => { if (e.key === 'Control') document.body.classList.add('ctrl-held'); });
-window.addEventListener('keyup', (e) => { if (e.key === 'Control') document.body.classList.remove('ctrl-held'); });
+window.addEventListener('keydown', (e) => { if (e.key === 'Control') { setCtrlHeld(true); document.body.classList.add('ctrl-held'); } });
+window.addEventListener('keyup', (e) => { if (e.key === 'Control') { setCtrlHeld(false); document.body.classList.remove('ctrl-held'); } });
+// 切到别的窗口/失焦时按键状态会「卡住」（收不到 keyup），必须显式清掉，
+// 否则回到编辑器后模态操作会一直处于吸附状态。
+window.addEventListener('blur', () => { setShiftHeld(false); setCtrlHeld(false); document.body.classList.remove('ctrl-held'); });
 
 // 数字输入框滚轮：步进至少 0.1（不再 0.01 微调），按 min/max 钳制并触发 input/change 提交。
 window.addEventListener('wheel', (ev) => {
@@ -369,6 +373,8 @@ export function initUI() {
   refreshCameraTabs();
   // 操作模式条（§7.1）：视口抬头显示当前模式，Tab 切换。
   initModeBar();
+  // 模态操作 HUD（§13.1.1）：角度盘 + 读数，节点在第一次拖拽时按需建
+  initModalHud();
 
   // 选项卡切换、停靠与分窗由 workspace.js 管理（initWorkspace 在 initUI 之前运行）。
 

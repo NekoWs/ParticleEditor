@@ -368,6 +368,15 @@ export var LANGS = {
     'mode.noGeometry': '{0} 没有可编辑的几何',
     'mode.editing': '正在编辑 {0}',
     'mode.points': '已选 {0} 个点',
+    // —— 模态操作 HUD（§13.1.1）——
+    'hud.move': '移动 {0}', 'hud.moveAxis': '沿 {0} 移动 {1}',
+    'hud.rotate': '旋转 {0}°', 'hud.rotateAxis': '绕 {0} 轴旋转 {1}°',
+    'hud.scale': '缩放 {0}', 'hud.scaleAxis': '沿 {0} 轴缩放 {1}×',
+    'hud.unitDeg': '°', 'hud.unitWorld': ' 格', 'hud.unitTimes': '×',
+    'hud.hintAxis': 'X/Y/Z 约束轴',
+    'hud.hintSnap': 'Ctrl 吸附',
+    'hud.hintConfirm': '回车/左键确认',
+    'hud.hintCancel': '右键/Esc 取消',
     // —— 时序曲线编辑器 ——
     'curve.editTitle': '时序曲线：让这个参数随时间变化',
     'curve.hint': '拖关键帧改时间与取值；双击删掉一个；类型里可换成常量或正弦',
@@ -1066,6 +1075,15 @@ export var LANGS = {
     'mode.noGeometry': '{0} has no editable geometry',
     'mode.editing': 'Editing {0}',
     'mode.points': '{0} points selected',
+    // —— Modal operation HUD (§13.1.1) ——
+    'hud.move': 'Move {0}', 'hud.moveAxis': 'Move {1} along {0}',
+    'hud.rotate': 'Rotate {0}°', 'hud.rotateAxis': 'Rotate {1}° around {0}',
+    'hud.scale': 'Scale {0}', 'hud.scaleAxis': 'Scale {1}× along {0}',
+    'hud.unitDeg': '°', 'hud.unitWorld': ' u', 'hud.unitTimes': '×',
+    'hud.hintAxis': 'X/Y/Z constrain',
+    'hud.hintSnap': 'Ctrl snap',
+    'hud.hintConfirm': 'Enter/click to confirm',
+    'hud.hintCancel': 'RMB/Esc to cancel',
     // —— Time curve editor ——
     'curve.editTitle': 'Time curve: make this parameter change over time',
     'curve.hint': 'Drag keyframes to change time and value; double-click removes one; switch type for constant or sine',
