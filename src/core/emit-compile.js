@@ -179,6 +179,7 @@ function emitPlacement(em, n) {
       v: `(${PZ} / ${F(em.spanZ)} + 0.5)`,
       w: '0',
       pos: (u, v) => [`(${F(em.spanX)} * (${u} - 0.5))`, '0', `(${F(em.spanZ)} * (${v} - 0.5))`],
+      rawPos: (u, v) => [`(${F(em.spanX)} * (${u} - 0.5))`, '0', `(${F(em.spanZ)} * (${v} - 0.5))`],
     };
   }
 
@@ -193,6 +194,7 @@ function emitPlacement(em, n) {
       u: `(${PX} / ${F(em.length)} + 0.5)`,
       v: '0', w: '0',
       pos: (u) => [`(${F(em.length)} * (${u} - 0.5))`, '0', '0'],
+      rawPos: (u) => [`(${F(em.length)} * (${u} - 0.5))`, '0', '0'],
     };
   }
 
@@ -209,11 +211,16 @@ function emitPlacement(em, n) {
         F(em.y),
         `(${F(em.radius)} * cos(6.2831853 * ${u}))`,
       ],
+      rawPos: (u) => [
+        `(${F(em.radius)} * sin(6.2831853 * ${u}))`,
+        F(em.y),
+        `(${F(em.radius)} * cos(6.2831853 * ${u}))`,
+      ],
     };
   }
 
   if (em.placement === 'point') {
-    return { lines, pre, u: '0', v: '0', w: '0', pos: () => ['0', '0', '0'] };
+    return { lines, pre, u: '0', v: '0', w: '0', pos: () => ['0', '0', '0'], rawPos: () => ['0', '0', '0'] };
   }
 
   // disc / sphere / cube / volume：用 hash(seed, i) 做**确定性**分布。
@@ -234,6 +241,7 @@ function emitPlacement(em, n) {
       v: `(atan2(${PZ}, ${PX}) / 6.2831853)`,
       w: '0',
       pos: (u, v) => [`(${u} * cos(${v}))`, '0', `(${u} * sin(${v}))`],
+      rawPos: (u, v) => [`(${u} * cos(${v}))`, '0', `(${u} * sin(${v}))`],
     };
   }
 
@@ -274,6 +282,7 @@ function emitPlacement(em, n) {
       v: `(${PY} / max(1e-6, ${F(em.radius)}))`,
       w: `(atan2(${PZ}, ${PX}) / 6.2831853)`,
       pos: (u, v, w) => [`(${u} * cos(${w}))`, `(${F(em.radius)} * ${v})`, `(${u} * sin(${w}))`],
+      rawPos: (u, v, w) => [`(${u} * cos(${w}))`, `(${F(em.radius)} * ${v})`, `(${u} * sin(${w}))`],
     };
   }
 
@@ -313,6 +322,7 @@ function emitPlacement(em, n) {
     v: `(${PY} / ${F(em.size)} + 0.5)`,
     w: `(${PZ} / ${F(em.size)} + 0.5)`,
     pos: (u, v, w) => [u, v, w],
+    rawPos: (u, v, w) => [u, v, w],
   };
 }
 
@@ -442,12 +452,11 @@ function emitBehavior(bhv, ctx) {
   }
 
   if (bhv.type === 'spray') {
-    // 从「批次中心」向外迸发：方向 = 粒子初始位置相对批心的方向。
+    // 从「批次中心」向外迸发。方向优先取粒子自定义字段 `dx/dy/dz`（发射器在 spawn 时
+    // 就写好的**基础方向**，与粒子当前所在位置无关），没有才退回「位置相对批心」。
     //
-    // 批心**不**存进粒子自定义字段再读回来：脚本语言没有 `===`，而读自定义字段的
-    // 空值判断若写成 `p.bx === undefined` 会在**解析阶段**失败（`unexpected token '='`）。
-    // 所以批心由 ctx.center() 用逐粒子序号 `p.ix` 现算：同一个 ix 在 setup 与 process
-    // 里得到同一个批心，不需要任何持久状态。
+    // 为什么要显式存方向：bursts 模式下晚爆的批次在 setup 时只是「睡在批心的小点」，
+    // 位置已经被挪到批心上了，靠位置反推方向会全部失效（都从原点往外）。
     //
     // maxR 的判据用参数原值（曲线参数在这里只能拿到表达式，不能当数字用）
     const rawMaxR = typeof p.maxR === 'number' ? p.maxR : 0;
@@ -460,10 +469,11 @@ function emitBehavior(bhv, ctx) {
     put(`let ${cx} = ${cxe}`);
     put(`let ${cy} = ${cye}`);
     put(`let ${cz} = ${cze}`);
-    // 方向种子来自初始位置（setup/tick 里随机铺在球面上），三轴各给一点随机扰动
-    put(`let ${dx} = (p.position.x - ${cx}) * (1 + ${spread} * ${srand('jx')})`);
-    put(`let ${dy} = (p.position.y - ${cy}) * (1 + ${spread} * ${srand('jy')})`);
-    put(`let ${dz} = (p.position.z - ${cz}) * (1 + ${spread} * ${srand('jz')})`);
+    // 有基础方向就用它（再按 spread 各轴扰动），否则按「位置相对批心」现算
+    const jx = srand('jx'), jy = srand('jy'), jz = srand('jz');
+    put(`let ${dx} = (p.dx == undefined ? p.position.x - ${cx} : p.dx) * (1 + ${spread} * ${jx})`);
+    put(`let ${dy} = (p.dy == undefined ? p.position.y - ${cy} : p.dy) * (1 + ${spread} * ${jy})`);
+    put(`let ${dz} = (p.dz == undefined ? p.position.z - ${cz} : p.dz) * (1 + ${spread} * ${jz})`);
     put(`let ${dl} = max(1e-6, sqrt(${dx} * ${dx} + ${dy} * ${dy} + ${dz} * ${dz}))`);
     // 速度随时间衰减：k(t) = speed · max(0, 1 − damp·t秒)。`damp` 是「每秒衰减多少比例」，
     // 1.0 表示 1 秒内降到 0。
@@ -560,20 +570,24 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
   // 爆发批次靠 `i` 的初值偏移区分（第 bt 批的 i 从 bt·burstCount 开始），
   // 于是同一个 i 在 setup 与 tick 里得到同一套随机值。
   // 「批次号」表达式：bursts 模式下按席位分组（每 burstCount 个一批），其余模式只有一个批次。
-  // 批心与 spray 行为都用它算——**不用**随机桶，否则同一批的粒子会散到不同批心上去。
-  const batchExpr = mode === 'bursts'
-    ? `floor((p.ix == undefined ? 0 : p.ix) / ${burstCount})`
-    : '0';
+  //
+  // **索引变量由调用方给**：setup 里循环序号是 `i`、process 里是 `p.ix`。
+  // 写死成 p.ix 会让 setup 里出现「还不存在的 p」（`unknown variable 'p'`）。
+  const batchOf = (idxExpr) => (mode === 'bursts'
+    ? `floor((${idxExpr} == undefined ? 0 : ${idxExpr}) / ${burstCount})`
+    : '0');
   // 批心：让同一批的粒子围绕一个「批心」散开，而不是全部从原点炸开。
   // 方向用黄金角螺旋，避免同向堆叠。
   const burstR = (em.placement === 'sphere' || em.placement === 'ring') ? Number(em.radius) || 0 : 0;
-  const centerExprs = burstR > 0
-    ? [
-      `(cos(${batchExpr} * 2.3999632) * ${F(burstR)})`,
+  const centerOf = (idxExpr) => {
+    if (!(burstR > 0)) return ['0', '0', '0'];
+    const b = batchOf(idxExpr);
+    return [
+      `(cos(${b} * 2.3999632) * ${F(burstR)})`,
       '0',
-      `(sin(${batchExpr} * 2.3999632) * ${F(burstR)})`,
-    ]
-    : ['0', '0', '0'];
+      `(sin(${b} * 2.3999632) * ${F(burstR)})`,
+    ];
+  };
 
   const jitScale = Number(em.scaleJitter) || 0;
   const jitLife = Number(em.lifeJitter) || 0;
@@ -583,12 +597,17 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
   const hasRand = jitScale > 0 || jitLife > 0 || jitPos > 0 || spd > 0;
 
   // 一个粒子该怎么 spawn。随机值一律由序号 `i` 决定，setup 与 tick 共用同一段。
-  const spawnBlock = (indent) => {
+  // `opts.restScaleExpr`：用给定的表达式当缩放（bursts 的「睡着」席位要压成 0）；
+  // `opts.sleepCenter`：位置落到批心上（等 tick 再展开）。
+  const spawnBlock = (indent, opts = {}) => {
     const out = [];
     const p = ' '.repeat(indent);
     out.push(`${p}this.spawn({`);
     const posExprs = pl.pos('u', 'v', 'w');
-    if (jitPos > 0) {
+    if (opts.sleepCenter) {
+      const c = centerOf('i');
+      out.push(`${p}  position: [${c[0]}, ${c[1]}, ${c[2]}],`);
+    } else if (jitPos > 0) {
       // 初始位置抖动：沿随机单位方向偏移最多 jitter 格（球面/环排布上就是「有厚度」）
       const dir = emitDir(hashAt(em.seed, LANE.theta), hashAt(em.seed, LANE.phi), hashAt(em.seed, LANE.r));
       const rr = `(${F(jitPos)} * ${hashAt(em.seed, LANE.jx)}${em.placement === 'sphere' || em.placement === 'ring' ? ` * (${hashAt(em.seed, LANE.jy)} * 2 - 1)` : ''})`;
@@ -597,11 +616,20 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
       out.push(`${p}  position: [${posExprs[0]}, ${posExprs[1]}, ${posExprs[2]}],`);
     }
     if (spd > 0) {
+      // 初速：与基础方向同源，只是多乘一个带随机的速度大小
       const dir = emitDir(hashAt(em.seed, LANE.theta), hashAt(em.seed, LANE.phi), hashAt(em.seed, LANE.r));
       const mag = randomizeExpr(F(spd), jitSpd, hashAt(em.seed, LANE.jx));
       out.push(`${p}  velocity: [${dir[0]} * ${mag}, ${dir[1]} * ${mag}, ${dir[2]} * ${mag}],`);
     }
-    out.push(`${p}  ix: i,`);    out.push(`${p}  scale: ${randomizeExpr(F(em.scale), jitScale, hashAt(em.seed, LANE.scale))},`);
+    // 基础方向：spray 用它决定往外炸的方向。存下来而不是靠位置反推，
+    // 因为 bursts 模式下晚爆的批次会先「睡在批心」，位置信息已经被覆盖。
+    {
+      const dir = emitDir(hashAt(em.seed, LANE.theta), hashAt(em.seed, LANE.phi), hashAt(em.seed, LANE.r));
+      out.push(`${p}  dx: ${dir[0]}, dy: ${dir[1]}, dz: ${dir[2]},`);
+    }
+    out.push(`${p}  ix: i,`);
+    const scaleExpr = opts.restScaleExpr || randomizeExpr(F(em.scale), jitScale, hashAt(em.seed, LANE.scale));
+    out.push(`${p}  scale: ${scaleExpr},`);
     out.push(`${p}  glow: ${em.glow ? 'true' : 'false'},`);
     out.push(`${p}  light: ${em.light},`);
     out.push(`${p}  life: ${randomizeExpr(String(em.life), jitLife, hashAt(em.seed, LANE.life))}`);
@@ -613,11 +641,20 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
     lines.push('');
     lines.push('func setup() {');
     lines.push('  let i = 0');
-    // bursts 模式也要先把全部席位铺好：`tick` 只负责「点亮」某批（把它的粒子挪回批心），
+    // bursts 模式也要先把全部席位铺好：`tick` 只负责「点亮」某批。
     // 席位总数 = burstCount × 批数，与另外两种模式一样，界面上报的粒子数就是真实上界。
     lines.push(`  while (i < ${n}) {`);
     for (const l of pl.lines) lines.push('    ' + l);
-    for (const l of spawnBlock(4)) lines.push(l);
+    if (mode === 'bursts') {
+      // 还没到时间的批次先「睡」在批心上：位置归到批心、缩放归零（看不见）。
+      // 不这么做的话，t=0 时全部席位的球面都会显形，画面上一开始就挂着一大团没炸的东西。
+      // 第 0 批不该睡，所以判据是 `i >= burstCount`（第 0 批的 ix 落在 [0, burstCount)）。
+      lines.push(`    let asleep = i >= ${burstCount}`);
+      lines.push(`    let rest = asleep ? 0 : ${randomizeExpr(F(em.scale), jitScale, hashAt(em.seed, LANE.scale))}`);
+      for (const l of spawnBlock(4, { restScaleExpr: 'rest', sleepCenter: true })) lines.push(l);
+    } else {
+      for (const l of spawnBlock(4)) lines.push(l);
+    }
     lines.push('    i = i + 1');
     lines.push('  }');
     lines.push('}');
@@ -626,7 +663,7 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
   // —— bursts：tick 里按时间片爆发 ——
   //
   // **只重定位、不新增**：`setup` 已经把全部席位铺好了（burstCount × 批数），tick 只是把
-  // 「本批」那 64 个粒子挪回批心、重置速度。tick 里再 `this.spawn()` 会让粒子数越跑越多，
+  // 「本批」的粒子挪到批心、恢复缩放。tick 里再 `this.spawn()` 会让粒子数越跑越多，
   // 直接冲破 §17.3 的峰值存活粒子预算——粒子池是有限资源，爆发要复用席位。
   //
   // 批次超出批数（粒子池不够）时用 `want % bursts` 回绕：宁可复用第 0 批，也不能取消引用。
@@ -644,12 +681,18 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
     // 重新按排布算一遍位置：`emitPlacement` 的语句用循环序号 `i`，这里喂进粒子自己的 ix
     lines.push('        let i = p.ix');
     for (const l of pl.lines) lines.push('        ' + l);
-    const posExprs = pl.pos('u', 'v', 'w');
+    // 位置表达式要用**纯几何**版本（pl.rawPos）：pl.pos() 生成的是「从 p.position 反推 u/v/w」
+    // 那种写法，只在行为（process 的循环体内）成立——放到 tick 的外层循环里会得到
+    // `unknown variable 'p'`（`p` 那时还没绑定）。
+    const posExprs = pl.rawPos ? pl.rawPos('u', 'v', 'w') : pl.pos('u', 'v', 'w');
     // 批心在这里就地加上：setup 里落位时是纯排布位置，tick 里要挪到「这一批的批心」上。
     // 批心与 spray 行为里的算法同源（黄金角螺旋 × 半径），所以方向与视觉对得上。
-    lines.push(`        p.position = [${posExprs[0]} + ${centerExprs[0]}, ${posExprs[1]} + ${centerExprs[1]}, ${posExprs[2]} + ${centerExprs[2]}]`);
-    // 速度清零：由 spray 行为按新位置重新起速。不在这里直接给方向，
-    // 免得同一件事有两处真源（行为参数改了、tick 里的硬编码就对不上）。
+    const c = centerOf('i');
+    lines.push(`        p.position = [${posExprs[0]} + ${c[0]}, ${posExprs[1]} + ${c[1]}, ${posExprs[2]} + ${c[2]}]`);
+    // 恢复缩放（睡着的席位在 setup 里被压成 0），速度清零交给 spray 重新起速。
+    // 这里的随机要用 `i`（tick 里 `let i = p.ix` 已经接上了），不能用 `p.ix`——
+    // 这条语句在 `for (const p …)` 之外，`p` 不存在（`unknown variable 'p'`）。
+    lines.push(`        p.scale = ${em.scale} * ${jitScale > 0 ? `(1 + ${F(jitScale)} * (${hashAt(em.seed, LANE.scale, 'i')} - 0.5) * 2)` : '1'}`);
     lines.push('        p.velocity = [0, 0, 0]');;
     lines.push('      }');
     lines.push('    }');
@@ -690,7 +733,7 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
       // （见 docs/script-lang-spec.md §7）。
       idx: 'p.ix == undefined ? 0 : p.ix',
       // 批心表达式（spray 用）：按逐粒子序号现算，不依赖任何持久状态
-      center: () => centerExprs,
+      center: () => centerOf('p.ix'),
       name: (base) => {
         if (!used.has(base)) { used.add(base); return base; }
         let i = 2;
