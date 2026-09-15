@@ -5,7 +5,8 @@
 // 面板重建只在选中对象/启用集/语言变化时进行；文字样式与其他非轨道字段在刷新时轻量回显。
 
 import { t, tf, LANG } from '../core/i18n.js';
-import { getMode } from '../core/modes.js';
+import { getMode, isEditableMode, getElementMode, setElementMode, selectedElementCount, selectionVersionOf, onModeChanged } from '../core/modes.js';
+import { editableMeshStats, clearEditableMesh } from '../core/edit-mesh-ops.js';
 import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../core/constants.js';
 import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../core/animation.js';
 import { currentSelected, selectedGroupName } from '../interaction/interaction.js';
@@ -28,7 +29,7 @@ import { SAMPLE_METHODS } from '../core/sampling.js';
 import { objectStats, invalidateObject } from '../core/object-eval.js';
 import { invalidateObjectPreview } from '../scene/render.js';
 import { getObject, objectDisplayName, listObjects, instanceDefinition } from '../core/objects.js';
-import { applyCommand, reversible, cmdSetParams, cmdSetTransform, cmdRenameObject, cmdSetObjectField } from '../state/commands.js';
+import { applyCommand, reversible, cmdSetParams, cmdSetTransform, cmdRenameObject, cmdSetObjectField, onCommand } from '../state/commands.js';
 import { PLACEMENTS, PLACEMENT_PARAMS, EMITTER_PARAMS, BEHAVIORS, defaultEmitter, defaultBehavior } from '../core/emitters.js';
 import { estimateObject } from '../core/export-objects.js';
 import { isCurve, curveValueAt } from '../core/curves.js';
@@ -1254,12 +1255,75 @@ function buildInstanceSection(body, obj) {
   defBody.appendChild(note);
 }
 
+// —— 网格编辑分区（编辑模式 + 有可编辑网格时）——
+// 只放三样东西：元素模式（与 1/2/3 同源）、规模与选中数、一条出口（回到参数化）。
+// 算子入口放在**右键菜单**里（与 Blender 的上下文菜单一致），面板不重复摆一排按钮。
+function buildMeshEditSection(body, obj) {
+  const secBody = section(body, 'mesh-edit', 'mesh.sec', { open: true });
+  const stats = editableMeshStats(obj);
+  if (!stats) return;
+
+  const info = el('p', 'hint');
+  info.textContent = tf('mesh.stats', stats.vertices, stats.edges, stats.faces);
+  secBody.appendChild(info);
+
+  // 元素模式：三个按钮，当前那个高亮（点一下 = 按 1/2/3）
+  const modeRow = el('div', 'prow pp-row-head');
+  const modeLab = el('span', 'prow-label');
+  modeLab.textContent = t('mesh.elementMode');
+  modeRow.appendChild(modeLab);
+  const icons = rowIcons(modeRow);
+  const mode = getElementMode();
+  for (const m of ['vertex', 'edge', 'face']) {
+    const b = el('button', 'pp-mini');
+    b.type = 'button';
+    b.textContent = t('mode.el.' + m);
+    b.title = t('mode.el.' + m);
+    b.classList.toggle('active', mode === m);
+    b.addEventListener('click', () => { setElementMode(m); refreshPropPanel(); });
+    icons.appendChild(b);
+  }
+  secBody.appendChild(modeRow);
+
+  // 选中数
+  const selRow = el('div', 'prow pp-row-head');
+  const selLab = el('span', 'prow-label');
+  const n = selectedElementCount();
+  selLab.textContent = n > 0 ? tf('mesh.selectedN', n, t('mode.el.' + mode)) : t('mesh.selectedNone');
+  selRow.appendChild(selLab);
+  secBody.appendChild(selRow);
+
+  const hint = el('p', 'hint');
+  hint.textContent = t('mesh.hint');
+  secBody.appendChild(hint);
+
+  // 出口：回到参数化（丢网格编辑）。可撤销，所以不怕点错。
+  const backRow = el('div', 'prow pp-row-head');
+  const backLab = el('span', 'prow-label');
+  backLab.textContent = t('mesh.backToParams');
+  backRow.appendChild(backLab);
+  const back = el('button', 'pp-mini');
+  back.type = 'button';
+  back.textContent = '↺';
+  back.title = t('mesh.backToParams');
+  back.addEventListener('click', () => {
+    clearEditableMesh(obj.id);
+    afterObjectChange();
+    refreshPropPanel();
+  });
+  rowIcons(backRow).appendChild(back);
+  secBody.appendChild(backRow);
+}
 function buildObjectSection(body, objRaw) {
   // 实例（§4.3）：形状/采样/外观/图都在定义上，实例自己的字段是空的。
   // 所以**不给可编辑行**——给了也没用（写进去的字段会被解析时覆盖掉，
   // 「改了没反应」正是这份文档反复要消灭的那类缺陷）。
   // 这里只给：我是谁、我跟着谁、我现在多大，以及「断开链接」这条出口。
   if (objRaw.instanceOf) { buildInstanceSection(body, objRaw); return; }
+  // 编辑模式 + 这个物体已经有可编辑网格 → 头顶插一个「网格编辑」分区（§7.1.3.4）：
+  // 元素模式切换（与 1/2/3 同一件事）、规模统计、选中数、回到参数化。
+  // 放进「物体」标签里（它属于这个物体，不是工程级的东西）。
+  if (isEditableMode() && objRaw.editMesh) buildMeshEditSection(body, objRaw);
   const obj = objRaw;
   const desc = getObjectType(obj.type);
 
@@ -2175,11 +2239,18 @@ function propPanelSig() {
   const o = propPanelTarget();
   if (!o) return 'none';
   let s = o.kind + ':' + o.key + ';L:' + LANG + ';E:' + enabledPropsOf(o.key || '').join(',');
+  // **模式与元素选择也要进签名**：面板里的「网格编辑」分区只在编辑模式下出现，
+  // 而它的内容（元素模式 / 选中数 / 规模）跟着元素选择变。不进签名就会出现
+  // 「按 Tab 进了编辑模式，面板上什么都没多」——签名没变 → 不重建（第 62 轮实测抓到的）。
+  s += ';M:' + getMode() + ';EM:' + getElementMode() + ';ES:' + selectedElementCount()
+    + ';EV:' + selectionVersionOf();
   if (o.kind === 'object') {
     // 参数、采样、发射器与行为都进签名：改了才重建表单
     // （名字/变换走轻量回显，不重建以免打断输入）
     s += ';T:' + o.obj.type + ';P:' + JSON.stringify(o.obj.params) + ';S:' + JSON.stringify(o.obj.sampling)
-      + ';E:' + JSON.stringify(o.obj.emitter) + ';B:' + JSON.stringify(o.obj.behaviors);
+      + ';E:' + JSON.stringify(o.obj.emitter) + ';B:' + JSON.stringify(o.obj.behaviors)
+      // 可编辑网格的**存在与否**与规模也进签名（顶点数变了 → 「网格编辑」分区的统计要跟着变）
+      + ';EMesh:' + (o.obj.editMesh ? (o.obj.editMesh.n + '/' + o.obj.editMesh.f.length) : '-');
   }
   if (o.kind === 'particle') {
     const ids = [...state.selected];
@@ -2344,7 +2415,23 @@ function COMP_LABELS_INDEX(comp) {
   return { x: 0, y: 1, z: 2, r: 0, g: 1, b: 2, a: 3 }[comp] || 0;
 }
 
-// 主入口（render.js 每帧调用）
+// —— 面板重建的触发源 ——
+//
+// 面板**不是**每帧重建的：`updatePropPanel` 只在 `writePointBuffers(full)` 里被调用
+// （也就是「结构变了、要重写粒子缓冲」的时候）。所以凡是「让面板内容该变、但没重写缓冲」
+// 的动作都得自己喊一声，否则面板会停在旧内容上。这类动作有两个来源：
+//
+//   1. 模式与元素选择（`onModeChanged`）：按 Tab 进编辑模式要长出「网格编辑」分区，
+//      切 1/2/3 与点选元素要更新「已选 N 个」——它们都不动粒子缓冲。
+//   2. 任何可撤销命令（`onCommand`）：进编辑模式时**烘盘**（`editMesh` 写进物体）
+//      发生在模式通知**之后**，光订阅模式那一侧会漏掉它——第 62 轮实测：
+//      按 Tab 进了编辑模式、网格也烘好了，面板上却没有「网格编辑」分区。
+//
+// 两个订阅都只调 `updatePropPanel`（签名没变就不重建），所以开销 = 一次签名比较。
+onModeChanged(() => updatePropPanel());
+onCommand(() => updatePropPanel());
+
+// 主入口（render.js 里 writePointBuffers 调用）
 export function updatePropPanel() {
   const panel = document.getElementById('prop-panel');
   if (!panel) return;

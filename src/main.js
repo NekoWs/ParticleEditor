@@ -44,6 +44,7 @@ import { registerBuiltinTypes } from './core/object-types.js';
 import { setObjectStore } from './core/objects.js';
 import { rebuildObjectPreview } from './scene/render.js';
 import { updateSelectionOutline } from './scene/selection-outline.js';
+import { updateMeshEditOverlay } from './scene/mesh-edit-overlay.js';
 import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
 import { getCamera, DEFAULT_CAMERA_ID } from './core/constants.js';
@@ -407,6 +408,9 @@ export function initUI() {
   refreshCameraTabs();
   // 操作模式条（§7.1）：视口抬头显示当前模式，Tab 切换。
   initModeBar();
+  // 网格算子要用「当前视线方向」当切割平面的法线。它只有 interaction.js 那边有 camera，
+  // 所以由那边注入（避免 object-actions 为了一个方向去静态引 scene.js）。
+  void import('./interaction/interaction.js').then(m => m.wireMeshOpViews && m.wireMeshOpViews()).catch(() => {});
   // 模态操作 HUD（§13.1.1）：角度盘 + 读数，节点在第一次拖拽时按需建
   initModalHud();
 
@@ -667,6 +671,8 @@ export function animate(now) {
   rebuildObjectPreview();
   // 选中物体的橙色描边：键没变时只是一次字符串比较（§13.1.6）
   updateSelectionOutline();
+  // 编辑模式的网格覆盖层：把顶点/边/面画出来（§7.1.3.3），键没变时同样是空操作
+  updateMeshEditOverlay();
   // 摄像机可视化：每帧按当前 time 求姿态并更新线框（位置/朝向/视锥张角/高亮）
   updateCameraWidgets(state.time);
   renderer.render(scene, camera);
@@ -706,6 +712,37 @@ window.addEventListener('beforeunload', (ev) => {
 
 // Tauri 桌面端原生关窗不触发 beforeunload，交给桥接层做同样的未保存拦截。
 import('./io/tauri-bridge.js').then(m => m.installCloseGuard()).catch(() => {});
+
+// —— 开发期调试桥（只有 dev 构建会挂）——
+//
+// 真实路径验证（CDP 脚本 / test/zz-walkthrough.mjs）需要读到**应用自己那一份**模块实例。
+// 但 Vite 在文件被改动后会给模块 URL 追加 `?t=`：探针里写 `import('/src/core/modes.js')`
+// 会拿到**第二份**实例（两份模式状态、两份键盘监听 → 按一次 Tab 切两次，现象是
+// 「按了 Tab 却没进编辑模式」「面板里没有网格编辑分区」）。这类假失败已经骗过一次，
+// 根治办法就是让探针从这里取模块，而不是自己 import。
+//
+// 动态 import 在 main.js 里发出，URL 由 Vite 自己重写，因此拿到的一定是应用那份。
+// 生产构建里 `import.meta.env.DEV` 为假，这段整块被摇掉，不会把内部模块暴露给页面。
+// （构建时会为此打印几条 `INEFFECTIVE_DYNAMIC_IMPORT` 警告——这些模块本来就在主包里，
+//   这里要的只是「同一个实例」，不是代码分割，属预期噪声。）
+if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
+  void Promise.all([
+    import('./core/modes.js'),
+    import('./core/objects.js'),
+    import('./core/constants.js'),
+    import('./core/edit-mesh-ops.js'),
+    import('./scene/scene.js'),
+    import('./scene/mesh-edit-overlay.js'),
+    import('./scene/selection-outline.js'),
+    import('./interaction/interaction.js'),
+    import('./interaction/gizmo.js'),
+    import('./ui/prop-panel.js'),
+    import('./ui/object-actions.js'),
+    import('./state/undo.js'),
+  ]).then(([modes, objects, constants, ops, sceneMod, overlay, outline, inter, gizmo, pp, acts, undoMod]) => {
+    window.__pe = { modes, objects, state: constants.state, ops, scene: sceneMod, overlay, outline, inter, gizmo, pp, acts, undo: undoMod };
+  }).catch((e) => { console.warn('[dev-bridge] 调试桥挂载失败', e); });
+}
 
 // 拖拽文件到窗口即可打开
 (function setupDragDrop() {

@@ -24,6 +24,18 @@ import {
 import { rebuildPoints } from '../core/animation.js';
 import { invalidateObject } from '../core/object-eval.js';
 import { invalidateObjectPreview } from '../scene/render.js';
+import {
+  editableMeshOfObject, writeEditableMesh, clearEditableMesh,
+} from '../core/edit-mesh-ops.js';
+import {
+  extrudeFaces, insetFaces, bevelEdges, bevelVertices, loopCut, knifeByPlane, subdivideFaces,
+  mergeVertices, dissolveEdges, flipFaces, deleteFaces, faceNormal,
+} from '../core/mesh.js';
+import {
+  getElementMode, setElementMode, selectedFaceList, selectedEdgeList, selectedVertList,
+  selectedElementCount, clearElementSelection, selectElements,
+} from '../core/modes.js';
+import { modalAlert } from './ui.js';
 import { showContextMenu } from './tree.js';
 import { refreshTimelineTree } from './timeline-tree.js';
 import { getEditTargetId, onSelectionChanged, onObjectRemoved } from '../core/modes.js';
@@ -334,28 +346,205 @@ export function showViewportContextMenu(x, y) {
   showContextMenu(x, y, items);
 }
 
-// 编辑模式下的右键菜单：目前只有「选择」一类操作。挤出/内插/倒角/环切/切割这些
-// **算子**要等可编辑网格（Phase 3 的网格编辑）落地后才有意义，见 docs 的 §7.1.3。
+/**
+ * 编辑模式下的右键菜单（§7.1.3）：元素模式切换 + 网格算子 + 选择。
+ *
+ * 算子清单就是用户点名要的那几个：挤出 / 内插面 / 倒角 / 环切 / 切割，
+ * 外加 Blender 里最常用的几个基础编辑（细分 / 合并顶点 / 删除面 / 溶解边 / 翻转面）。
+ *
+ * **每个算子都只作用于当前选中元素**，而且**该元素模式不适用时置灰并给出原因**
+ * （比如「挤出」需要面模式）——不做「点了没反应」那种半接入状态。
+ */
 function editModeContextItems() {
   const target = getEditTargetId() != null ? getObject(getEditTargetId()) : null;
   const pinned = target && target.pins && target.pins.idx ? target.pins.idx.length : 0;
+  const mesh = target ? editableMeshOfObject(target) : null;
+  if (!mesh) {
+    // 还没有可编辑网格（点云/摄像机）：保留原来的控制点菜单
+    return [
+      { label: t('menu.selectAll'), action: () => import('../interaction/interaction.js').then(m => m.editSelectAll()).catch(() => {}) },
+      { label: t('ctx.selectNone'), action: () => import('../core/modes.js').then(m => m.clearPointSelection()).catch(() => {}) },
+      null,
+      {
+        label: tf('obj.pinsCount', pinned),
+        disabled: pinned === 0,
+        action: () => {
+          if (!target) return;
+          applyCommand(cmdSetObjectField(target.id, { pins: null }, { name: 'pins.clear', coalesce: false }));
+          invalidateObject(target.id);
+          invalidateObjectPreview();
+          rebuildPoints();
+        },
+      },
+    ];
+  }
+
+  const mode = getElementMode();
+  const faceSel = selectedFaceList();
+  const edgeSel = selectedEdgeList();
+  const vertSel = selectedVertList();
   return [
-    { label: t('menu.selectAll'), action: () => import('../interaction/interaction.js').then(m => m.editSelectAll()).catch(() => {}) },
-    { label: t('ctx.selectNone'), action: () => import('../core/modes.js').then(m => m.clearPointSelection()).catch(() => {}) },
+    {
+      header: t('mesh.elementMode'),
+      // 元素模式：1/2/3 与这里的三个单选项是同一件事
+    },
+    { label: (mode === 'vertex' ? '● ' : '○ ') + t('mode.el.vertex'), action: () => setElementMode('vertex') },
+    { label: (mode === 'edge' ? '● ' : '○ ') + t('mode.el.edge'), action: () => setElementMode('edge') },
+    { label: (mode === 'face' ? '● ' : '○ ') + t('mode.el.face'), action: () => setElementMode('face') },
+    null,
+    { label: t('menu.selectAll'), action: () => import('../interaction/interaction.js').then(m => m.meshSelectAll()).catch(() => {}) },
+    { label: t('ctx.selectNone'), action: () => clearElementSelection() },
+    null,
+    { header: t('mesh.ops') },
+    {
+      label: t('mesh.op.extrude'),
+      disabled: mode !== 'face' || faceSel.length === 0,
+      action: () => runMeshOp(target, 'extrude'),
+    },
+    {
+      label: t('mesh.op.inset'),
+      disabled: mode !== 'face' || faceSel.length === 0,
+      action: () => runMeshOp(target, 'inset'),
+    },
+    {
+      label: t('mesh.op.bevel'),
+      disabled: (mode === 'face') || (mode === 'vertex' ? vertSel.length === 0 : edgeSel.length === 0),
+      action: () => runMeshOp(target, 'bevel'),
+    },
+    {
+      label: t('mesh.op.loopCut'),
+      disabled: mode !== 'edge' || edgeSel.length === 0,
+      action: () => runMeshOp(target, 'loopCut'),
+    },
+    {
+      label: t('mesh.op.knife'),
+      disabled: selectedElementCount() === 0,
+      action: () => runMeshOp(target, 'knife'),
+    },
     null,
     {
-      label: tf('obj.pinsCount', pinned),
-      disabled: pinned === 0,
-      action: () => {
-        if (!target) return;
-        applyCommand(cmdSetObjectField(target.id, { pins: null }, { name: 'pins.clear', coalesce: false }));
-        invalidateObject(target.id);
-        invalidateObjectPreview();
-        rebuildPoints();
-      },
+      label: t('mesh.op.subdivide'),
+      disabled: mode !== 'face' || faceSel.length === 0,
+      action: () => runMeshOp(target, 'subdivide'),
     },
+    {
+      label: t('mesh.op.merge'),
+      disabled: mode !== 'vertex' || vertSel.length < 2,
+      action: () => runMeshOp(target, 'merge'),
+    },
+    {
+      label: t('mesh.op.dissolve'),
+      disabled: mode !== 'edge' || edgeSel.length === 0,
+      action: () => runMeshOp(target, 'dissolve'),
+    },
+    {
+      label: t('mesh.op.flip'),
+      disabled: mode !== 'face' || faceSel.length === 0,
+      action: () => runMeshOp(target, 'flip'),
+    },
+    {
+      label: t('mesh.op.deleteFaces'),
+      disabled: mode !== 'face' || faceSel.length === 0,
+      danger: true,
+      action: () => runMeshOp(target, 'deleteFaces'),
+    },
+    null,
+    { label: t('mesh.backToParams'), danger: true, action: () => { if (target) { clearEditableMesh(target.id); afterObjectChange(); } } },
   ];
 }
+
+/**
+ * 跑一个网格算子（菜单入口）。每个算子都：读网格 → 应用 → **一步可撤销地写回** →
+ * 把新生成的面/点选中（Blender 的算子也是这个行为）。
+ */
+function runMeshOp(obj, op) {
+  const mesh = editableMeshOfObject(obj);
+  if (!mesh) return;
+  const mode = getElementMode();
+  const faces = selectedFaceList();
+  const edges = selectedEdgeList();
+  const verts = selectedVertList();
+  let res = null;
+  let selectWhat = null;
+  try {
+    if (op === 'extrude') { res = extrudeFaces(mesh, faces, { delta: extrudeDelta(obj, mesh, faces) }); selectWhat = { mode: 'face', ids: res.newFaces }; }
+    else if (op === 'inset') { res = insetFaces(mesh, faces, { amount: insetAmount(obj, mesh, faces) }); selectWhat = { mode: 'face', ids: res.newFaces }; }
+    else if (op === 'bevel') {
+      if (mode === 'vertex') res = bevelVertices(mesh, verts, { amount: bevelAmount(obj, mesh) });
+      else { res = bevelEdges(mesh, edges, { amount: bevelAmount(obj, mesh) }); }
+    } else if (op === 'loopCut') { res = loopCut(mesh, edges[0], 0.5); }
+    else if (op === 'knife') { res = knifeByViewPlane(obj, mesh); }
+    else if (op === 'subdivide') { res = subdivideFaces(mesh, faces); selectWhat = { mode: 'face', ids: res.newFaces }; }
+    else if (op === 'merge') { res = mergeVertices(mesh, verts); }
+    else if (op === 'dissolve') { res = dissolveEdges(mesh, edges); }
+    else if (op === 'flip') { res = flipFaces(mesh, faces); }
+    else if (op === 'deleteFaces') { res = deleteFaces(mesh, faces); }
+  } catch (e) {
+    void modalAlert(t('mesh.opFailed'), String(e && e.message || e));
+    return;
+  }
+  if (!res || !res.mesh) return;
+  writeEditableMesh(obj.id, res.mesh, { name: 'mesh.' + op, coalesce: false });
+  if (selectWhat) { setElementMode(selectWhat.mode); selectElements(selectWhat.ids); }
+  afterObjectChange();
+}
+
+/** 挤出的默认位移：沿**选中面的平均法线**外移「边长的 1/4」——不弹参数框，直接给一个看得见的量 */
+function extrudeDelta(obj, mesh, faces) {
+  const n = faces.length ? faceNormal(mesh, mesh.faces[faces[0]]) : [0, 1, 0];
+  const scale = meshScaleHint(mesh);
+  return n.map(v => v * scale);
+}
+/** 内插量的默认值：最小边的 1/4 左右 */
+function insetAmount(obj, mesh, faces) {
+  return Math.max(1e-3, meshScaleHint(mesh) * 0.25);
+}
+function bevelAmount(obj, mesh) { return Math.max(1e-3, meshScaleHint(mesh) * 0.2); }
+/** 网格尺度提示：包围盒最长边的 1/4（默认算子的量级都按它给，避免在大小物体上量级失衡） */
+function meshScaleHint(mesh) {
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    const x = mesh.positions[i], y = mesh.positions[i + 1], z = mesh.positions[i + 2];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 1;
+  return span * 0.25;
+}
+
+/** 切割：用「过选中元素重心、法线为视线方向」的平面切（= Blender 的投影切割内核）。
+ *  视线方向要从 interaction.js 取（那里有 camera），所以走动态 import。 */
+function knifeByViewPlane(obj, mesh) {
+  // 重心：用选中元素涉及的顶点（顶点 / 边 / 面三种模式都能算）
+  const pts = selectedElementCentroidLocal(obj, mesh);
+  const plane = { origin: pts, normal: viewDirNormal() };
+  return knifeByPlane(mesh, plane);
+}
+
+/** 选中元素在**局部**空间的近似重心（切割平面过它） */
+function selectedElementCentroidLocal(obj, mesh) {
+  const mode = getElementMode();
+  const idx = new Set();
+  if (mode === 'face') for (const fi of selectedFaceList()) { const f = mesh.faces[fi]; if (f) for (const v of f) idx.add(v); }
+  else if (mode === 'edge') for (const k of selectedEdgeList()) { const [a, b] = k.split(':').map(Number); idx.add(a); idx.add(b); }
+  else for (const v of selectedVertList()) idx.add(v);
+  if (!idx.size) {
+    // 没选中任何元素时用网格中心（切割仍然有意义：把整个网格切开）
+    let c = [0, 0, 0];
+    for (let i = 0; i < mesh.positions.length; i += 3) { c[0] += mesh.positions[i]; c[1] += mesh.positions[i + 1]; c[2] += mesh.positions[i + 2]; }
+    const n = mesh.positions.length / 3 || 1;
+    return c.map(v => v / n);
+  }
+  const c = [0, 0, 0];
+  for (const v of idx) { c[0] += mesh.positions[v * 3]; c[1] += mesh.positions[v * 3 + 1]; c[2] += mesh.positions[v * 3 + 2]; }
+  return c.map(x => x / idx.size);
+}
+
+let _viewDir = null;   // 由 interaction.js 注入（避免 object-actions 直接拉 scene.js）
+/** interaction.js 在初始化时把「当前视线方向」的取法注入进来 */
+export function setViewDirProvider(fn) { _viewDir = fn; }
+function viewDirNormal() { return _viewDir ? _viewDir() : [0, 1, 0]; }
 
 function arraySubmenu(x, y, id) {
   const axes = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] };

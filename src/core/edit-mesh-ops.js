@@ -102,3 +102,20 @@ export function editableTriangles(obj) {
   const m = editableMeshOfObject(obj);
   return m ? meshToTriangles(m) : null;
 }
+
+/**
+ * **直接**写回（不推命令）：供「已经 `pushUndo()` 过一次的模态拖动」用。
+ *
+ * 模态算子的撤销约定是「进入时快照一次 + 拖动期间直接写」= 一次拖动一步撤销
+ * （`interaction.js` 里 `pt-grab`/`pt-rotate`/`pt-scale` 就是这么做的）。
+ * 拖动期间再走命令栈会让一次拖动产生几十条命令、撤销要按几十次。
+ *
+ * ⚠️ 调用方必须先 `pushUndo()`，否则这次改动撤不回来。
+ */
+export function setEditableMeshDirect(objId, mesh) {
+  const obj = getObject(objId);
+  if (!obj) return false;
+  obj.editMesh = serializeMesh(mesh);   // 新对象（修订号才会变，见 meshRevision）
+  invalidateObject(objId);
+  return true;
+}

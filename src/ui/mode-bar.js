@@ -14,9 +14,10 @@
 import { t, tf } from '../core/i18n.js';
 import {
   MODES, getMode, setMode, toggleEditMode, isEditableMode, modeTarget, modeLabel,
-  refusalText, onModeChanged, selectedPointCount,
+  refusalText, onModeChanged, selectedPointCount, selectedElementCount, getElementMode,
 } from '../core/modes.js';
 import { objectDisplayName } from '../core/objects.js';
+import { ensureEditableMesh } from '../core/edit-mesh-ops.js';
 
 let host = null;
 let nameEl = null;
@@ -27,8 +28,12 @@ export function modeStatusText() {
   const target = modeTarget();
   if (!isEditableMode()) return '';
   if (!target) return '';
-  const n = selectedPointCount();
   const base = tf('mode.editing', objectDisplayName(target));
+  // 编辑模式下两种「选中」都要报：网格元素（顶点/边/面）与点云控制点。
+  // 报错一个都会让用户以为选择没生效（它们是两套下标，见 modes.js 的注释）。
+  const el = selectedElementCount();
+  if (el > 0) return base + ' · ' + tf('mode.elements', el, t('mode.el.' + getElementMode()));
+  const n = selectedPointCount();
   return n > 0 ? base + ' · ' + tf('mode.points', n) : base;
 }
 
@@ -86,19 +91,39 @@ function flashHint(text) {
 
 /**
  * 切换模式并给出提示。UI（Tab 键、下拉项）都走这里。
+ *
+ * 进入「编辑模式」时会**把这时的几何烘成可编辑网格**（`ensureEditableMesh`，一步可撤销）：
+ * 编辑模式要有「顶点」可点，而参数化的图元没有持久顶点。烘的是当前真正画出来的几何，
+ * 所以进编辑模式不会悄悄换掉用户看到的东西；没有几何产物的物体（点云/摄像机）明确拒绝。
+ *
  * @returns {boolean} 是否真的切了
  */
 export function requestMode(mode) {
   const r = setMode(mode);
   if (!r.ok) { flashHint(refusalText(r)); return false; }
+  if (mode === 'edit') bakeForEditing();
   refreshModeBar();
+  return true;
+}
+
+/** 进编辑模式前的烘盘。失败时只提示一行——不把用户留在「进得去但什么都不能点」的状态里。 */
+function bakeForEditing() {
+  const target = modeTarget();
+  if (!target) return false;
+  const r = ensureEditableMesh(target.id);
+  if (!r.ok) {
+    flashHint(t(r.reason === 'no-geometry' ? 'mode.noGeometryToEdit' : 'mode.bakeFailed'));
+    return false;
+  }
   return true;
 }
 
 /** `Tab`：物体模式 ↔ 编辑模式；无选中时什么都不做，只给一行提示 */
 export function requestToggleEditMode() {
+  const willEdit = getMode() !== 'edit';
   const r = toggleEditMode();
   if (!r.ok) { flashHint(refusalText(r)); return false; }
+  if (willEdit) bakeForEditing();
   refreshModeBar();
   return true;
 }

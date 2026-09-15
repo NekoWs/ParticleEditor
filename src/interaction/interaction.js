@@ -24,7 +24,11 @@ import { paletteNum } from '../core/palette.js';
 import { createCameraAt, camOrientationQuaternion, cameraPoseAt } from '../core/cameras.js';
 import { buildTextObject } from '../core/text-objects.js';
 import { requestToggleEditMode } from '../ui/mode-bar.js';
-import { getMode, isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget, selectedPointList, selectPointRange } from '../core/modes.js';
+import { getMode, isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget, selectedPointList, selectPointRange, getElementMode, setElementMode, selectElement, selectElements, clearElementSelection, selectedVertList, selectedEdgeList, selectedFaceList, selectedElementCount } from '../core/modes.js';
+import { editableMeshOfObject, setEditableMeshDirect, ensureEditableMesh } from '../core/edit-mesh-ops.js';
+import { moveVertsByWorldDelta, scaleVerts, rotateVerts } from '../core/mesh-edit-math.js';
+import { meshEdges } from '../core/mesh.js';
+import { meshEditTarget, meshEditWorldPositions } from '../scene/mesh-edit-overlay.js';
 import { objectWorldPoints } from '../core/object-preview.js';
 import { setPins } from '../core/point-pins.js';
 import { sculptOffsets } from '../core/sculpt.js';
@@ -829,6 +833,263 @@ export function updatePointScale(clientX, clientY) {
     c[1] + (m.pts[j][1] - c[1]) * factor,
     c[2] + (m.pts[j][2] - c[2]) * factor,
   ]]));
+}
+
+// —— 编辑模式：**网格元素**的点选与 G/R/S（§7.1.3.3）——
+//
+// 与上面那套「点云控制点」（`pt-*`，写 `obj.pins`）并列，但作用对象是 `obj.editMesh` 的
+// **顶点/边/面**。两者是两套下标（见 modes.js 的注释），所以入口先判「有没有可编辑网格」：
+// 有就整块走网格这条线（连点选也是），没有才回落到点云控制点。
+
+/** 当前选择涉及哪些顶点（顶点模式直接给；边模式取两端；面模式取面的所有顶点） */
+function affectedMeshVerts(m, sel) {
+  const out = new Set();
+  if (sel.mode === 'face') {
+    for (const fi of sel.faces) { const f = m.faces[fi]; if (f) for (const v of f) out.add(v); }
+  } else if (sel.mode === 'edge') {
+    for (const k of sel.edges) { const [a, b] = k.split(':').map(Number); out.add(a); out.add(b); }
+  } else {
+    for (const v of sel.verts) out.add(v);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/** 当前元素选择（读 modes.js 的三套集合） */
+function currentMeshSelection() {
+  return { mode: getElementMode(), verts: selectedVertList(), edges: selectedEdgeList(), faces: selectedFaceList() };
+}
+
+/** 编辑目标 + 网格 + 选中元素涉及的顶点（拿不到就返回 null） */
+function meshEditContext() {
+  const obj = meshEditTarget();
+  if (!obj) return null;
+  const m = editableMeshOfObject(obj);
+  if (!m) return null;
+  const idx = affectedMeshVerts(m, currentMeshSelection());
+  if (!idx.length) return null;
+  const pts = idx.map((i) => [m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]]);
+  const c = [0, 0, 0];
+  for (const p of pts) { c[0] += p[0]; c[1] += p[1]; c[2] += p[2]; }
+  return { obj, mesh: m, idx, pts, centroid: c.map(v => v / pts.length) };
+}
+
+/** 选中元素在世界空间的枢轴（gizmo 与角度盘都落在这里） */
+function meshSelectionWorldCentroid(ctx) {
+  const w = meshEditWorldPositions(ctx.obj);
+  if (!w) return [0, 0, 0];
+  const c = [0, 0, 0];
+  for (const i of ctx.idx) { c[0] += w[i * 3]; c[1] += w[i * 3 + 1]; c[2] += w[i * 3 + 2]; }
+  return c.map(v => v / ctx.idx.length);
+}
+
+/**
+ * 编辑模式的左键：按当前元素模式拾取最近的元素。
+ * 顶点 = 屏幕最近的投影点；边 = 点到线段的屏幕距离；面 = 屏幕落在多边形内（取最近的一个）。
+ * 都没命中就清空选择（Shift 保留）。
+ */
+export function pickMeshElement(clientX, clientY, maxPx = 10) {
+  const obj = meshEditTarget();
+  if (!obj) return null;
+  const m = editableMeshOfObject(obj);
+  const world = meshEditWorldPositions(obj);
+  if (!m || !world) return null;
+  const mode = getElementMode();
+  const rect = renderer.domElement.getBoundingClientRect();
+  const px = clientX - rect.left, py = clientY - rect.top;
+  const proj = (i) => projectToScreen(world[i * 3], world[i * 3 + 1], world[i * 3 + 2]);
+
+  if (mode === 'vertex') {
+    let best = null, bestD = maxPx;
+    for (let i = 0; i < world.length / 3; i++) {
+      const p = proj(i);
+      if (p.z < -1 || p.z > 1) continue;         // 相机背后/裁剪面外
+      const d = Math.hypot(px - p.x, py - p.y);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best == null ? null : { mode, id: best };
+  }
+
+  if (mode === 'edge') {
+    let best = null, bestD = maxPx;
+    for (const e of meshEdges(m)) {
+      const a = proj(e.a), b = proj(e.b);
+      if (a.z < -1 || a.z > 1 || b.z < -1 || b.z > 1) continue;
+      const d = distToSegment(px, py, a.x, a.y, b.x, b.y);
+      if (d < bestD) { bestD = d; best = e.key; }
+    }
+    return best == null ? null : { mode, id: best };
+  }
+
+  // 面：屏幕坐标下做点在多边形内判定；多个命中时取平均深度最小（最靠前）的那个
+  let best = null, bestDepth = Infinity;
+  m.faces.forEach((f, fi) => {
+    const poly = f.map((v) => proj(v));
+    if (poly.some((p) => p.z < -1 || p.z > 1)) return;
+    if (!pointInPolygon(px, py, poly)) return;
+    const depth = poly.reduce((s, p) => s + p.z, 0) / poly.length;
+    if (depth < bestDepth) { bestDepth = depth; best = fi; }
+  });
+  return best == null ? null : { mode, id: best };
+}
+
+/** 点是否在屏幕空间多边形内（射线法） */
+function pointInPolygon(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y;
+    if (((yi > y) !== (yj > y)) && (x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi)) inside = !inside;
+  }
+  return inside;
+}
+
+/** 编辑模式的点击处理：先按元素拾取（有可编辑网格时），否则回落控制点点选 */
+function handleEditModeClick2(ev) {
+  const hit = pickMeshElement(ev.clientX, ev.clientY);
+  if (!hit) {
+    if (!ev.shiftKey) clearElementSelection();
+    return true;
+  }
+  selectElement(hit.id, ev.shiftKey);
+  return true;
+}
+
+/** 进入网格元素移动模态（`G` 或拖 gizmo）。一次拖动 = 一步撤销。 */
+export function enterMeshGrab(clientX, clientY, axisKey) {
+  const ctx = meshEditContext();
+  if (!ctx) return false;
+  pushUndo();
+  const cw = meshSelectionWorldCentroid(ctx);
+  // **按下点即锚点**：锚点必须在这里定，不能等第一次 pointermove。
+  // 等第一次移动才锚 → 那一次移动被吞掉，用户拖了「没反应」，第二下才动
+  // （第 62 轮实测：合成事件只发一次 pointermove 时顶点纹丝不动）。
+  // 这也与 Blender 一致：`G` 按下那一刻就是起点。
+  const anchor = rayOnViewPlane(clientX, clientY, cw);
+  modal = {
+    type: 'mesh-grab', objId: ctx.obj.id, idx: ctx.idx, pts: ctx.pts, mesh: ctx.mesh,
+    centroid: cw, axis: axisKey || null, axisKey: axisKey || null,
+    axisWorld: axisKey ? AXIS_VECTORS[axisKey] : null,
+    startPoint: anchor ? { x: anchor.x, y: anchor.y, z: anchor.z } : null,
+  };
+  controls.enabled = false;
+  afterModalStart();
+  return true;
+}
+
+/** 进入网格元素缩放模态（`S` 或拖缩放手柄） */
+export function enterMeshScale(clientX, clientY, axisKey) {
+  const ctx = meshEditContext();
+  if (!ctx) return false;
+  pushUndo();
+  const cw = meshSelectionWorldCentroid(ctx);
+  modal = {
+    type: 'mesh-scale', objId: ctx.obj.id, idx: ctx.idx, pts: ctx.pts, mesh: ctx.mesh,
+    centroid: cw, axisKey: axisKey || null, face: null,
+    axes: axisKey ? [axisKey] : [], handle: false, factor: 1, startClient: { x: clientX, y: clientY },
+  };
+  controls.enabled = false;
+  afterModalStart();
+  return true;
+}
+
+/** 进入网格元素旋转模态（`R` 或拖旋转环） */
+export function enterMeshRotate(clientX, clientY, axisKey) {
+  const ctx = meshEditContext();
+  if (!ctx) return false;
+  pushUndo();
+  const cw = meshSelectionWorldCentroid(ctx);
+  const axisWorld = axisKey ? AXIS_VECTORS[axisKey] : viewAxisOf(cw);
+  modal = {
+    type: 'mesh-rotate', objId: ctx.obj.id, idx: ctx.idx, pts: ctx.pts, mesh: ctx.mesh,
+    centroid: cw, axis: axisWorld, axisKey: axisKey || null,
+    angle: 0, lastAngle: screenAngleAt(clientX, clientY, cw),
+  };
+  controls.enabled = false;
+  afterModalStart();
+  return true;
+}
+
+/** 把「每个选中顶点的新局部坐标」写成一份新网格并存进物体（模态拖动期间直接用） */
+function writeMeshVerts(objId, mesh, idx, localPositions) {
+  const next = {
+    positions: new Float64Array(mesh.positions),
+    faces: mesh.faces.map(f => f.slice()),
+  };
+  idx.forEach((vi, j) => {
+    next.positions[vi * 3] = localPositions[j][0];
+    next.positions[vi * 3 + 1] = localPositions[j][1];
+    next.positions[vi * 3 + 2] = localPositions[j][2];
+  });
+  setEditableMeshDirect(objId, next);
+}
+
+export function updateMeshGrab(clientX, clientY) {
+  const m = modal;
+  if (!m || m.type !== 'mesh-grab') return;
+  const obj = getObject(m.objId);
+  if (!obj) return;
+  const p = rayOnViewPlane(clientX, clientY, m.centroid);
+  if (!p) return;
+  if (!m.startPoint) { m.startPoint = { x: p.x, y: p.y, z: p.z }; return; }
+  let world = [p.x - m.startPoint.x, p.y - m.startPoint.y, p.z - m.startPoint.z];
+  if (m.axisWorld) {
+    const a = m.axisWorld;
+    const d = world[0] * a[0] + world[1] * a[1] + world[2] * a[2];
+    world = [a[0] * d, a[1] * d, a[2] * d];
+  }
+  const shown = m.axisWorld
+    ? world[0] * m.axisWorld[0] + world[1] * m.axisWorld[1] + world[2] * m.axisWorld[2]
+    : Math.hypot(world[0], world[1], world[2]);
+  const spec = pushModalHud('move', shown, m);
+  const k = spec.snapped && shown !== 0 ? spec.value / shown : 1;
+  // 换算走 `core/mesh-edit-math.js` 的纯函数（进出都是普通数组）。
+  // 别在这里手写「世界位移 → 局部位移」：上一版就是这么写出 `local[0]` 的
+  // （`worldDeltaToLocal` 返回 THREE.Vector3，没有下标访问），顶点被写成 NaN、网格整块消失。
+  const next = moveVertsByWorldDelta(m.pts, [world[0] * k, world[1] * k, world[2] * k], objectWorldMatrix(obj));
+  writeMeshVerts(m.objId, m.mesh, m.idx, next);
+  rebuildPoints();
+}
+
+export function updateMeshScale(clientX, clientY) {
+  const m = modal;
+  if (!m || m.type !== 'mesh-scale') return;
+  const obj = getObject(m.objId);
+  if (!obj) return;
+  let factor;
+  if (m.__typed != null && Number.isFinite(Number(m.__typed))) factor = Number(m.__typed);
+  else {
+    factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
+    factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
+  }
+  m.factor = factor;
+  pushModalHud('scale', factor, m);
+  // 轴约束要在**世界**空间判：网格顶点是局部坐标，所以纯函数里先变到世界、缩完再变回来
+  const k = scaleAxesFrom(m, factor);
+  const next = scaleVerts(m.pts, m.centroid, k, objectWorldMatrix(obj));
+  writeMeshVerts(m.objId, m.mesh, m.idx, next);
+  rebuildPoints();
+}
+
+export function updateMeshRotate(clientX, clientY) {
+  const m = modal;
+  if (!m || m.type !== 'mesh-rotate') return;
+  const obj = getObject(m.objId);
+  if (!obj) return;
+  let rawDeg;
+  if (m.__typed != null && Number.isFinite(Number(m.__typed))) rawDeg = Number(m.__typed);
+  else {
+    const a = screenAngleAt(clientX, clientY, m.centroid);
+    let d = a - m.lastAngle;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    m.angle += d;
+    m.lastAngle = a;
+    rawDeg = m.angle * RAD2DEG;
+  }
+  const spec = pushModalHud('rotate', rawDeg, m);
+  // 绕「过选中重心、方向为旋转轴」的轴旋转：纯函数里在**世界**空间算，再变回局部
+  const next = rotateVerts(m.pts, m.centroid, m.axis, spec.value * DEG2RAD, objectWorldMatrix(obj));
+  writeMeshVerts(m.objId, m.mesh, m.idx, next);
+  rebuildPoints();
 }
 
 // —— 交互式新建图元（§7.3：拖动定底面 → 拉高 → 确认） ——
@@ -2074,6 +2335,18 @@ export function setDragAxisHighlight() {
 // 与 Blender 一致——摄像机/文字在 Blender 里也是「添加物体」，不是工具。
 // 落点取**视图平面的锚点**（= 轨道枢轴 controls.target）：没有 3D 光标可用，
 // 而枢轴一定是用户此刻正在看的地方，放上去必定可见（与绘制工具的落点习惯一致）。
+/** 当前视线方向（世界坐标，已归一化）：切割算子的平面法线用它。
+ *  注入给 object-actions，避免那边为了一个方向去静态引 scene.js。 */
+function viewDirForKnife() {
+  const d = camera.getWorldDirection(new THREE.Vector3());
+  return [d.x, d.y, d.z];
+}
+
+/** 把视线方向注入给算子层（init 时调一次） */
+export function wireMeshOpViews() {
+  void import('../ui/object-actions.js').then(m => m.setViewDirProvider(viewDirForKnife)).catch(() => {});
+}
+
 export function addCameraAtViewCenter() {
   const pt = viewToWorld(0, 0);
   pushUndo();
@@ -2133,6 +2406,18 @@ export function handleEditModeClick(ev) {
   return true;
 }
 
+/** 当前元素模式下**全部**元素的 id 列表（`A` 全选、右键菜单共用） */
+function allMeshElementIds() {
+  const obj = meshEditTarget();
+  if (!obj) return [];
+  const m = editableMeshOfObject(obj);
+  if (!m) return [];
+  const mode = getElementMode();
+  if (mode === 'face') return m.faces.map((_, i) => i);
+  if (mode === 'edge') return meshEdges(m).map(e => e.key);
+  return Array.from({ length: m.positions.length / 3 }, (_, i) => i);
+}
+
 renderer.domElement.addEventListener('pointerdown', (ev) => {
   lastMouse.x = ev.clientX; lastMouse.y = ev.clientY;
   const touch = ev.pointerType === 'touch';
@@ -2170,8 +2455,11 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
         return;
       }
     }
-    // 拖 gizmo 起控制点变换（与物体模式同一套 gizmo 命中判定，只是作用对象不同）
-    if (pointEditContext()) {
+    // 拖 gizmo 起变换。作用对象按「有没有可编辑网格」二选一：
+    //   有 → 网格元素（enterMesh*，写 obj.editMesh）；没有 → 点云控制点（enterPoint*，写 obj.pins）。
+    // 两者是两套下标（见 modes.js），所以必须先判、不能混着调。
+    if (pointEditContext() || meshEditContext()) {
+      const onMesh = !!meshEditTarget();
       const emMove = state.tool === 'move' || state.tool === 'transform';
       const emRotate = state.tool === 'rotate' || state.tool === 'transform';
       const emScale = state.tool === 'scale' || state.tool === 'transform';
@@ -2180,22 +2468,24 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
       // 顺序与物体模式一致：缩放手柄 → 移动箭头 → 旋转环
       if (emScale) {
         const sAxis = hitGizmoScaleAxis(ev.clientX, ev.clientY);
-        if (sAxis) { if (enterPointScale(ev.clientX, ev.clientY, sAxis, null, { handle: true })) return; }
-        else if (emFace && emFace.mode === 'scale') { if (enterPointScale(ev.clientX, ev.clientY, null, emFace.face, { handle: true })) return; }
+        if (sAxis) { if (onMesh ? enterMeshScale(ev.clientX, ev.clientY, sAxis) : enterPointScale(ev.clientX, ev.clientY, sAxis, null, { handle: true })) return; }
+        else if (emFace && emFace.mode === 'scale') { if (onMesh ? enterMeshScale(ev.clientX, ev.clientY, null) : enterPointScale(ev.clientX, ev.clientY, null, emFace.face, { handle: true })) return; }
       }
       if (emMove) {
         const axis = hitGizmoAxis(ev.clientX, ev.clientY);
         const face = axis ? null : (emFace && emFace.mode === 'move' ? emFace.face : null);
-        if (axis || face) { if (enterPointGrab(ev.clientX, ev.clientY, axis)) return; }
+        if (axis || face) { if (onMesh ? enterMeshGrab(ev.clientX, ev.clientY, axis) : enterPointGrab(ev.clientX, ev.clientY, axis)) return; }
       }
       if (emRotate) {
         const ring = ringHitInfo(ev.clientX, ev.clientY);
         const viewDist = viewRingDistance(ev.clientX, ev.clientY);
-        if (viewDist < RING_HIT_PX && (!ring || viewDist <= ring.dist)) { if (enterPointRotate(ev.clientX, ev.clientY, null)) return; }
-        else if (ring && ring.dist < RING_HIT_PX) { if (enterPointRotate(ev.clientX, ev.clientY, ring.axis)) return; }
+        if (viewDist < RING_HIT_PX && (!ring || viewDist <= ring.dist)) { if (onMesh ? enterMeshRotate(ev.clientX, ev.clientY, null) : enterPointRotate(ev.clientX, ev.clientY, null)) return; }
+        else if (ring && ring.dist < RING_HIT_PX) { if (onMesh ? enterMeshRotate(ev.clientX, ev.clientY, ring.axis) : enterPointRotate(ev.clientX, ev.clientY, ring.axis)) return; }
       }
     }
-    handleEditModeClick(ev);
+    // 有可编辑网格时，左键点选**网格元素**（顶点/边/面）；没有才回落点云控制点
+    if (meshEditTarget()) handleEditModeClick2(ev);
+    else handleEditModeClick(ev);
     return;
   }
 
@@ -2305,6 +2595,9 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     else if (modal.type === 'obj-scale') updateObjectScale(ev.clientX, ev.clientY);
     else if (modal.type === 'pt-grab') updatePointGrab(ev.clientX, ev.clientY);
     else if (modal.type === 'pt-scale') updatePointScale(ev.clientX, ev.clientY);
+    else if (modal.type === 'mesh-grab') updateMeshGrab(ev.clientX, ev.clientY);
+    else if (modal.type === 'mesh-scale') updateMeshScale(ev.clientX, ev.clientY);
+    else if (modal.type === 'mesh-rotate') updateMeshRotate(ev.clientX, ev.clientY);
     else if (modal.type === 'pt-rotate') updatePointRotate(ev.clientX, ev.clientY);
     else if (modal.type === 'rotate' || modal.type === 'group-rotate' || modal.type === 'fx-rotate' || modal.type === 'camera-rotate') updateRotate(ev.clientX, ev.clientY);
     else if (modal.type === 'obj-rotate') updateObjectRotate(ev.clientX, ev.clientY);
@@ -2487,6 +2780,22 @@ window.addEventListener('keydown', (ev) => {
   //   `A` 全选控制点、`Alt+A` 全不选；`Esc` 清空点选择。
   // 文件/播放/撤销类快捷键在本行之前已处理，编辑模式下照旧可用。
   if (isEditableMode()) {
+    // 有可编辑网格时：`1`/`2`/`3` 切元素模式，点选 / 全选 / G·R·S 都作用在**网格元素**上；
+    // 没有（点云 / 摄像机 / 还没烘盘）才回落点云控制点那套。两者是两套下标，不能混。
+    if (meshEditTarget()) {
+      if (k === '1' || k === '2' || k === '3') {
+        ev.preventDefault();
+        setElementMode(['vertex', 'edge', 'face'][Number(k) - 1]);
+        return;
+      }
+      if (k === 'escape') { clearElementSelection(); return; }
+      if (k === 'a' && ev.altKey) { ev.preventDefault(); clearElementSelection(); return; }
+      if (k === 'a' && !ev.ctrlKey) { ev.preventDefault(); selectElements(allMeshElementIds()); return; }
+      if (k === 'g') { if (enterMeshGrab(lastMouse.x, lastMouse.y, null)) afterModalStart(); return; }
+      if (k === 'r') { if (enterMeshRotate(lastMouse.x, lastMouse.y, null)) afterModalStart(); return; }
+      if (k === 's') { if (enterMeshScale(lastMouse.x, lastMouse.y, null)) afterModalStart(); return; }
+      return;
+    }
     if (k === 'escape') { clearPointSelection(); return; }
     if (k === 'a' && ev.altKey) { ev.preventDefault(); clearPointSelection(); return; }
     if (k === 'a' && !ev.ctrlKey) {
