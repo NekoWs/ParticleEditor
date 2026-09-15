@@ -592,18 +592,16 @@ function addTextAtViewCenterUI() {
 }
 
 /**
- * 新建图元并进入交互式定尺寸（§7.3）。
- * 曲线没有底面/高度语义（`primitiveShapeKind === 'none'`），直接建默认物体。
+ * 从添加菜单里选一个图元 → **切换到「创建工具」**（§7.3，用户要求，对齐 Blender 的 Add Cube）。
+ *
+ * 这一步**不建任何物体**：早先是菜单一点就建好一个默认尺寸的物体再进「跟随鼠标改尺寸」的模态，
+ * 于是「点完菜单、鼠标一动就冒出一个大方块」（用户直接报了这是明显错误）。
+ * 现在物体在视口里左键按下那一刻才建，见 `interaction.js` 的 `spawnPendingPrimitive`。
  */
 export function startPrimitiveCreateUI(primitive) {
-  const created = createObjectUI('mesh', { params: { primitive } });
-  if (!created) return null;
-  if (primitiveShapeKind(primitive) === 'none') return created;
-  // 动态 import 打断「object-actions ↔ interaction」的循环（interaction 已经静态引了本模块）
   void import('../interaction/interaction.js')
-    .then(m => m.enterPrimitiveCreate(created.id, primitive))
-    .catch(() => { /* 交互层不可用时保持默认尺寸的物体 */ });
-  return created;
+    .then(m => m.beginPrimitiveTool(primitive))
+    .catch(() => { /* 交互层不可用时什么都不做（不留下半截状态） */ });
 }
 
 // 结构树里物体行的右键菜单

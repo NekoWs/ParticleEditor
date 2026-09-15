@@ -180,6 +180,14 @@ export function selectElements(ids, additive = false) {
   notifyModeChanged({ pointsChanged: true });
 }
 
+/** 批量取消选中（框选的 `Ctrl` 减选）。 */
+export function deselectElements(ids) {
+  const set = elementMode === 'edge' ? selectedMeshEdges : elementMode === 'face' ? selectedMeshFaces : selectedMeshVerts;
+  let hit = false;
+  for (const id of ids || []) if (set.delete(elementMode === 'edge' ? String(id) : (id | 0))) hit = true;
+  if (hit) notifyModeChanged({ pointsChanged: true });
+}
+
 export function clearElementSelection() {
   if (!selectedMeshVerts.size && !selectedMeshEdges.size && !selectedMeshFaces.size) return;
   selectedMeshVerts.clear();

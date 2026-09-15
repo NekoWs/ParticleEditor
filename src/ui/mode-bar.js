@@ -17,6 +17,7 @@ import {
   refusalText, onModeChanged, selectedPointCount, selectedElementCount, getElementMode,
 } from '../core/modes.js';
 import { objectDisplayName } from '../core/objects.js';
+import { state } from '../core/constants.js';
 import { ensureEditableMesh } from '../core/edit-mesh-ops.js';
 
 let host = null;
@@ -26,6 +27,11 @@ let statusEl = null;
 /** 当前模式的一行状态文字（视口下方提示用） */
 export function modeStatusText() {
   const target = modeTarget();
+  // 「待建图元」优先于模式提示：这时还没有物体，状态行是唯一告诉用户
+  // 「下一步在视口里拖一下」的地方（否则点完菜单屏幕上什么都没发生）。
+  if (!isEditableMode() && state.createPrimitive) {
+    return tf('tool.createHint', t('obj.primitive.' + state.createPrimitive));
+  }
   if (!isEditableMode()) return '';
   if (!target) return '';
   const base = tf('mode.editing', objectDisplayName(target));

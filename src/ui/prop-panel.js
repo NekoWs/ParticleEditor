@@ -84,6 +84,22 @@ function fmt(v) {
   return (typeof v === 'number' && isFinite(v)) ? String(Math.round(v * 100) / 100) : '';
 }
 
+/**
+ * 一个数值输入格：**轴字母 + 输入框**（X/Y/Z 或 R/G/B/A）。
+ *
+ * 字母用真 `<span>`（不是 placeholder）——placeholder 一输入就没了，也看不出「这一格是哪个轴」。
+ * 三格共用外框（`css/text-tool.css` 的 `.vec3`），所以这里不给输入框任何边框。
+ */
+function vec3Seg(comp) {
+  const seg = el('div', 'vec3-seg');
+  if (comp) {
+    const lab = el('span', 'vec3-axis');
+    lab.textContent = String(comp).toUpperCase();
+    seg.appendChild(lab);
+  }
+  return seg;
+}
+
 // —— 当前面板目标 ——
 // 普通粒子的轨道按粒子 id 归属（与时间轴树一致）；派生粒子由脚本生成，不参与轨道。
 function particleSelIds() {
@@ -229,7 +245,7 @@ function numericRow(body, { kind, key, keys, prop, title, comps, withSpace, diam
   row.appendChild(lab);
   const vec = el('div', 'vec3');
   const mk = (comp) => {
-    const seg = el('div', 'vec3-seg');
+    const seg = vec3Seg(comp);
     const inp = el('input', 'pp-num');
     inp.type = 'number';
     inp.step = prop === 'pos' || prop === 'center' || prop === 'target' ? '0.1' : '1';
@@ -238,7 +254,7 @@ function numericRow(body, { kind, key, keys, prop, title, comps, withSpace, diam
     vec.appendChild(seg);
   };
   if (comps.length === 0) {
-    const seg = el('div', 'vec3-seg');
+    const seg = vec3Seg(null);
     const inp = el('input', 'pp-num');
     inp.type = 'number';
     inp.step = '1';
@@ -1207,6 +1223,8 @@ function buildInstanceSection(body, obj) {
   body.appendChild(idBlock);
 
   const nameRow = el('div', 'prow');
+  // 标签包一层 `.prow-head`：它与其它属性行（`objectParamControl` 建的）形状一致，
+  // 实测也是它的标签正好落在固定标签列的右边缘上（直接挂 span 会差 5px）。
   const nameHead = el('div', 'prow-head');
   const nameLab = el('span', 'prow-label');
   nameLab.textContent = t('propPanel.name');
@@ -1339,6 +1357,8 @@ function buildObjectSection(body, objRaw) {
   body.appendChild(idBlock);
 
   const nameRow = el('div', 'prow');
+  // 标签包一层 `.prow-head`：它与其它属性行（`objectParamControl` 建的）形状一致，
+  // 实测也是它的标签正好落在固定标签列的右边缘上（直接挂 span 会差 5px）。
   const nameHead = el('div', 'prow-head');
   const nameLab = el('span', 'prow-label');
   nameLab.textContent = t('propPanel.name');
@@ -1415,7 +1435,7 @@ function buildObjectSection(body, objRaw) {
       row.appendChild(rh);
       const vec = el('div', 'vec3');
       for (const comp of comps) {
-        const seg = el('div', 'vec3-seg');
+        const seg = vec3Seg(comp);
         const inp = el('input', 'pp-num');
         inp.type = 'number';
         inp.step = prop === 'scl' ? '0.1' : '0.1';

@@ -225,45 +225,23 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 .tool.active { background: var(--panel-3); color: var(--accent); }
 .tool:disabled { opacity: 0.35; pointer-events: none; }
 
-/* ---- 工具组（§7.2）：一个按钮 + 长按展开的竖列表 ---- */
-.tool-menu { position: relative; display: flex; }
-/* fixed 定位：工具条有 overflow-y:hidden，absolute 的子元素会被裁掉 */
-.tool-list {
-  position: fixed;
-  left: 0; top: 0;
-  z-index: var(--z-drawer);
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 132px;
-  padding: var(--sp-1);
-  background: var(--panel-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow);
+/* ---- 工具条：五个工具**平铺**（§13.1.3）----
+   早先是「一个按钮 + 长按展开一列」，用户要求直接列出来：工具只有五项、又都是高频动作。
+   下面保留 `.tool-menu`/`.tool-list` 两条规则没有意义了，已一并删掉。 */
+.tool-row { display: flex; align-items: center; gap: var(--sp-1); flex: none; }
+.tool-row:empty { display: none; }
+/* 工具之间一条细分隔线：图标之间距离很近，不分开会看成一组 */
+.tool-row .tool + .tool { margin-left: 1px; }
+/* 「待建图元」按钮：它不进 TOOLS 注册表（不在 state.tool 里），用加号角标区分 */
+.tool-create[hidden] { display: none; }
+.tool-create { position: relative; }
+.tool-create::after {
+  content: '+';
+  position: absolute;
+  right: 1px; bottom: 0;
+  font-size: 10px; line-height: 1;
+  color: var(--accent);
 }
-.tool-list[hidden] { display: none; }
-.tool-item {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  width: 100%;
-  height: var(--row-h);
-  padding: 0 var(--sp-3);
-  background: none;
-  border: none;
-  border-radius: var(--r-sm);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--fs-sm);
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.tool-item svg { width: 16px; height: 16px; flex: none; }
-/* 高亮 = 松手会选中的那一项（拖动手感全靠它） */
-.tool-item.hover { background: var(--accent-soft); color: var(--accent); }
-.tool-item.active { color: var(--accent); font-weight: var(--fw-strong); }
 
 /* ---- 场景 / 摄像机选项卡 ---- */
 /* 视口抬头：左边是操作模式（§7.1），右边是模式状态提示。

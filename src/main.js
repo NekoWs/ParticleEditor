@@ -15,7 +15,7 @@ import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMa
 import { rebuildPoints, rebuildPointsTime, maxMs, updateAnimatedUV, updateCameraWidgets } from './core/animation.js';
 import { editSelectionUniform, editSelectionRotationUniform } from './core/edit.js';
 import { pushUndo, undo, redo, beginContinuous, endContinuous } from './state/undo.js';
-import { deleteSelected, selectAll } from './interaction/interaction.js';
+import { deleteSelected, selectAll, cancelPrimitiveTool } from './interaction/interaction.js';
 import { createGroup } from './ui/tree.js';
 import { createFunctionObject } from './core/generators.js';
 import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel, refreshPropPanel } from './ui/panels.js';
@@ -134,6 +134,8 @@ export function refreshFxPresetOptions() {
 // 图标由 tool-list 统一刷新，散着写必然出现「图标和实际工具不一致」。
 export function selectTool(id) {
   if (!toolDef(id)) return false;
+  // 换工具 = 结束「待建图元」的创建工具（它是**当前工具**的一部分，不能与别的工具并存）
+  cancelPrimitiveTool();
   state.tool = id;
   refreshToolButton();
   updateGizmo(); // 切换工具时立即刷新 gizmo 显示模式
@@ -388,9 +390,14 @@ export function initUI() {
   document.getElementById('btn-delete-selected').addEventListener('click', () => { closeMenus(); deleteSelected(); });
   document.getElementById('btn-group').addEventListener('click', () => { closeMenus(); createGroup(); });
 
-  // 工具：**一个按钮 + 长按展开的列表**（§7.2）。选中动作统一走 selectTool，
+  // 工具条：五个工具**平铺**在工具条上（§13.1.3）。选中动作统一走 selectTool，
   // 面板/快捷键/结构树的任何工具切换都从这里过，避免「有的地方刷新了图标、有的地方没刷」。
-  initToolList({ getCurrentTool: () => state.tool, onPickTool: (id) => selectTool(id) });
+  // 工具条上那个「待建图元」按钮点一下 = 取消创建工具（与 Esc、视口右键同一件事）。
+  initToolList({
+    getCurrentTool: () => state.tool,
+    onPickTool: (id) => selectTool(id),
+    onCancelCreate: () => cancelPrimitiveTool(),
+  });
 
   // 摄像机选项卡（视口上方）
   const camTabs = document.getElementById('camera-tabs');

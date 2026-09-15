@@ -14,7 +14,7 @@ import { ownerCurrentCentroid, deleteGroup, createGroup } from '../ui/tree.js';
 import { refreshFunctionPanel } from '../ui/panels.js';
 import { refreshTimelineTree, syncSelectionClasses } from '../ui/timeline-tree.js';
 import { editRotationVector, editScaleVector, editOwnerPosMove, editValueAtPlayheadInner, editParticles, addParticle, autoGroup, removeGroupAndTracks } from '../core/edit.js';
-import { pushUndo, restore, undoStack, undo, redo } from '../state/undo.js';
+import { pushUndo, popUndo, restore, undoStack, undo, redo } from '../state/undo.js';
 import { deleteFunctionObject } from '../core/generators.js';
 import { texUndo, texRedo, texActive } from '../ui/texture-editor.js';
 import { togglePlay, refreshCameraTabs } from '../main.js';
@@ -23,10 +23,13 @@ import { nextCameraId, nextCameraName } from '../core/constants.js';
 import { paletteNum } from '../core/palette.js';
 import { createCameraAt, camOrientationQuaternion, cameraPoseAt } from '../core/cameras.js';
 import { buildTextObject } from '../core/text-objects.js';
-import { requestToggleEditMode } from '../ui/mode-bar.js';
-import { getMode, isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget, selectedPointList, selectPointRange, getElementMode, setElementMode, selectElement, selectElements, clearElementSelection, selectedVertList, selectedEdgeList, selectedFaceList, selectedElementCount } from '../core/modes.js';
+import { requestToggleEditMode, refreshModeBar } from '../ui/mode-bar.js';
+import { setCreateTool } from '../ui/tool-list.js';
+import { PRIMITIVES } from '../core/geometry-primitives.js';
+import { getMode, isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget, selectedPointList, selectPointRange, getElementMode, setElementMode, selectElement, selectElements, deselectElements, clearElementSelection, selectedVertList, selectedEdgeList, selectedFaceList, selectedElementCount } from '../core/modes.js';
 import { editableMeshOfObject, setEditableMeshDirect, ensureEditableMesh } from '../core/edit-mesh-ops.js';
 import { moveVertsByWorldDelta, scaleVerts, rotateVerts } from '../core/mesh-edit-math.js';
+import { elementsInRect, isClickBox, normalizeRect } from '../core/mesh-edit-select.js';
 import { meshEdges } from '../core/mesh.js';
 import { meshEditTarget, meshEditWorldPositions } from '../scene/mesh-edit-overlay.js';
 import { objectWorldPoints } from '../core/object-preview.js';
@@ -470,11 +473,15 @@ export function applyTypedModalValue() {
   if (kind === 'move') {
     if (m.type === 'obj-grab') updateObjectGrab(lastMouse.x, lastMouse.y);
     else if (m.type === 'pt-grab') updatePointGrab(lastMouse.x, lastMouse.y);
+    else if (m.type === 'mesh-grab') updateMeshGrab(lastMouse.x, lastMouse.y);
     else updateGrab(lastMouse.x, lastMouse.y);
   } else if (kind === 'scale') {
     if (m.type === 'obj-scale') updateObjectScale(lastMouse.x);
     else if (m.type === 'pt-scale') updatePointScale(lastMouse.x);
+    else if (m.type === 'mesh-scale') updateMeshScale(lastMouse.x, lastMouse.y);
     else updateScale(lastMouse.x);
+  } else if (m.type === 'mesh-rotate') {
+    updateMeshRotate(lastMouse.x, lastMouse.y);
   } else if (m.type === 'obj-rotate') {
     updateObjectRotate(lastMouse.x, lastMouse.y);
   } else if (m.type === 'pt-rotate') {
@@ -942,16 +949,9 @@ function pointInPolygon(x, y, poly) {
   return inside;
 }
 
-/** 编辑模式的点击处理：先按元素拾取（有可编辑网格时），否则回落控制点点选 */
-function handleEditModeClick2(ev) {
-  const hit = pickMeshElement(ev.clientX, ev.clientY);
-  if (!hit) {
-    if (!ev.shiftKey) clearElementSelection();
-    return true;
-  }
-  selectElement(hit.id, ev.shiftKey);
-  return true;
-}
+/** 编辑模式的点击处理：先按元素拾取（有可编辑网格时），否则回落控制点点选。
+ *  （网格元素的点选与框选共用同一次按下，实现在 pointerdown 的编辑模式分支里：
+ *   命中元素就立即选中，空白则开始框选——见 `applyBoxSelection`。） */
 
 /** 进入网格元素移动模态（`G` 或拖 gizmo）。一次拖动 = 一步撤销。 */
 export function enterMeshGrab(clientX, clientY, axisKey) {
@@ -969,6 +969,7 @@ export function enterMeshGrab(clientX, clientY, axisKey) {
     centroid: cw, axis: axisKey || null, axisKey: axisKey || null,
     axisWorld: axisKey ? AXIS_VECTORS[axisKey] : null,
     startPoint: anchor ? { x: anchor.x, y: anchor.y, z: anchor.z } : null,
+    __lastWorld: null,
   };
   controls.enabled = false;
   afterModalStart();
@@ -1031,6 +1032,17 @@ export function updateMeshGrab(clientX, clientY) {
   if (!p) return;
   if (!m.startPoint) { m.startPoint = { x: p.x, y: p.y, z: p.z }; return; }
   let world = [p.x - m.startPoint.x, p.y - m.startPoint.y, p.z - m.startPoint.z];
+  // 键盘输入态（Blender 的 `G` `3` `回车`）：位移大小取**输入的精确值**，方向取轴约束；
+  // 没有轴约束时用本次拖动已经给出的方向，再退到视图平面上的世界 X 轴。
+  // 方向必须与鼠标路径共用同一个状态，否则「先拖再输数」会跳一下。
+  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
+    const aw = m.axisWorld || (m.axisKey ? AXIS_VECTORS[m.axisKey] : null);
+    const dir = aw || norm3(m.__lastWorld || [0, 0, 0]) || [1, 0, 0];
+    const v = Number(m.__typed);
+    world = [dir[0] * v, dir[1] * v, dir[2] * v];
+  } else {
+    m.__lastWorld = [world[0], world[1], world[2]];
+  }
   if (m.axisWorld) {
     const a = m.axisWorld;
     const d = world[0] * a[0] + world[1] * a[1] + world[2] * a[2];
@@ -1118,14 +1130,18 @@ function worldPerPixel() {
  * 进入交互式新建：`phase` 从 `'base'` 开始。
  * @param {string} objId 已经建好的物体（默认尺寸）
  * @param {string} primitive
+ * @param {{clientX?:number, clientY?:number}} [opts] 按下点：给了它就把锚点定在按下处
+ *        （于是**第一次移动就已经在拖尺寸**，不会白吞一段位移）
  */
-export function enterPrimitiveCreate(objId, primitive) {
+export function enterPrimitiveCreate(objId, primitive, opts = {}) {
   const obj = getObject(objId);
   if (!obj) return false;
   pushUndo();               // 一次操作 = 一步撤销（含「新建」与「拖出来的尺寸」）
+  const press = (opts.clientX != null && opts.clientY != null) ? groundPointAt(opts.clientX, opts.clientY) : null;
   modal = {
     type: 'primitive-create', objId, primitive,
-    phase: 'base', anchor: null, base: null, height: 1, startY: 0,
+    phase: 'base', anchor: press, base: null, height: 1, startY: 0,
+    pressX: opts.clientX, pressY: opts.clientY,
     // 进场先给一句「该做什么」：没有提示时用户看到物体已经在那儿了，
     // 就会以为「点了菜单就直接建好了」——两相交互等于白做（用户报过这个）。
     __hint: 'hud.createBase',
@@ -1181,10 +1197,69 @@ export function updatePrimitiveCreate(clientX, clientY) {
   }
 }
 
+// —— 待建图元：添加菜单选中的「创建工具」（§7.3） ——
+//
+// 用户要求（对齐 Blender 的 Add Cube 工具）：在添加菜单里选中图元**不建任何物体**，
+// 只是把工具切成「创建 <图元>」；物体在视口里**左键按下**那一刻才建。
+// 早先是「菜单一点就建好一个默认尺寸的物体、然后进入跟随鼠标改尺寸的模态」，
+// 于是「点完菜单、鼠标一动就冒出一个大方块」——用户直接报了这是个明显错误。
+
+/** 选中一个图元作为「待建工具」（添加菜单的两条路径都调它）。返回是否接受 */
+export function beginPrimitiveTool(primitive) {
+  if (!PRIMITIVES.includes(primitive)) return false;
+  state.createPrimitive = primitive;
+  setCreateTool(primitive);
+  refreshModeBar();
+  return true;
+}
+
+/** 取消「待建工具」：Esc / 视口右键 / 工具条上那个按钮 / 切到别的工具都走这一条 */
+export function cancelPrimitiveTool() {
+  if (!state.createPrimitive) return false;
+  state.createPrimitive = null;
+  setCreateTool(null);
+  refreshModeBar();
+  return true;
+}
+
+/**
+ * 视口左键按下：真的建物体。曲线（`primitiveShapeKind === 'none'`）没有底面/高度语义，
+ * 建完即止；其余进入 `§7.3` 的两相模态（拖底面 → 拉高 → 确认）。
+ *
+ * 建物体这一步要动态 import `ui/object-actions.js`：本模块与它有一圈静态引用
+ * （object-actions → prop-panel → interaction），静态引会变成循环。
+ */
+function spawnPendingPrimitive(clientX, clientY) {
+  const primitive = state.createPrimitive;
+  if (!primitive) return false;
+  const ground = groundPointAt(clientX, clientY) || [0, 0, 0];
+  void import('../ui/object-actions.js').then((m) => {
+    const created = m.createObjectUI('mesh', { params: { primitive }, pos: [ground[0], 0, ground[2]] });
+    if (!created) return;
+    if (primitiveShapeKind(primitive) === 'none') { cancelPrimitiveTool(); return; }
+    enterPrimitiveCreate(created.id, primitive, { clientX, clientY });
+  }).catch(() => { /* 交互层不可用时什么都不建 */ });
+  return true;
+}
+
 /** 从「底面」相切到「高度」相（松手时调用） */
 export function advancePrimitiveCreate(clientX, clientY) {
   const m = modal;
   if (!m || m.type !== 'primitive-create' || m.phase !== 'base') return;
+  // 点一下没拖：按**默认尺寸**就地建好，不再进高度相（Blender 的 Add Cube 工具同此）。
+  // 判据是位移而不是「base 为空」——手抖 1-2px 也算点一下。
+  const moved = m.pressX == null ? true
+    : Math.abs(clientX - m.pressX) >= 3 || Math.abs(clientY - m.pressY) >= 3;
+  if (!moved) {
+    const base = tidyBase(baseFromGroundPoints(m.anchor, m.anchor), 1);
+    writePrimitive(m, base, 1);
+    // 这一相什么都没拖：进模态时推的那份快照是多余的（它记的就是刚建好的物体），
+    // 留着会让用户的第一次 Ctrl+Z「什么都没发生」，第二次才把物体撤掉。丢掉它，
+    // 于是「点一下建出来的物体」一次撤销就整个没了（命令栈里那条「新建物体」）。
+    popUndo();
+    confirmModal();
+    return;
+  }
   const base = tidyBase(m.base || baseFromGroundPoints(null, null), 1);
   m.base = base;
   m.phase = 'height';
@@ -2444,6 +2519,14 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
   // 锁定摄像机时不做点选/框选/工具操作
   if (cameraViewLocked()) return;
 
+  // 待建图元（添加菜单选中的创建工具）：**左键按下才建物体**（§7.3，用户要求）。
+  // 必须在工具/编辑模式分支之前——否则「移动」工具会把这次按下解释成拖整个物体。
+  if (state.createPrimitive) {
+    ev.preventDefault();
+    spawnPendingPrimitive(ev.clientX, ev.clientY);
+    return;
+  }
+
   // 编辑类模式：左键点中的是**物体内部的控制点**，不是物体/粒子（§7.1）。
   // 必须早于工具分支——否则「移动」工具会把这次点击解释成拖动整个物体。
   if (isEditableMode()) {
@@ -2483,9 +2566,23 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
         else if (ring && ring.dist < RING_HIT_PX) { if (onMesh ? enterMeshRotate(ev.clientX, ev.clientY, ring.axis) : enterPointRotate(ev.clientX, ev.clientY, ring.axis)) return; }
       }
     }
-    // 有可编辑网格时，左键点选**网格元素**（顶点/边/面）；没有才回落点云控制点
-    if (meshEditTarget()) handleEditModeClick2(ev);
-    else handleEditModeClick(ev);
+    // 有可编辑网格时，左键点选**网格元素**（顶点/边/面）；没有才回落点云控制点。
+    // 点在空白处不是「什么都不做」：那是**框选**的入口（Blender 里任何工具下拖空白都是框选），
+    // 点一下（位移小于阈值）则在松手时清空选择——两件事共用同一次按下，判定推到 pointerup。
+    if (meshEditTarget()) {
+      const hit = pickMeshElement(ev.clientX, ev.clientY);
+      if (hit) { selectElement(hit.id, ev.shiftKey); return; }
+      boxSel = {
+        x0: ev.clientX, y0: ev.clientY, x1: ev.clientX, y1: ev.clientY,
+        shift: ev.shiftKey, ctrl: ev.ctrlKey || ev.metaKey, mesh: true,
+      };
+      renderer.domElement.setPointerCapture(ev.pointerId); // 在画布外松手也要能结束框选
+      const ov = document.getElementById('box-overlay');
+      if (ov) ov.style.display = 'block';
+      updateBoxOverlay();
+      return;
+    }
+    handleEditModeClick(ev);
     return;
   }
 
@@ -2674,6 +2771,8 @@ let rightCancelAt = -1e9;
 renderer.domElement.addEventListener('contextmenu', (ev) => {
   ev.preventDefault();
   if (modal) { cancelModal(); return; }
+  // 待建图元时右键 = 取消这个工具（Blender 的「右键取消当前工具」），不弹菜单
+  if (cancelPrimitiveTool()) return;
   if (performance.now() - rightCancelAt < 350) return;
   // 「添加物体」等菜单挂在 UI 层：动态 import 打断 interaction ↔ object-actions 的循环
   const x = ev.clientX, y = ev.clientY;
@@ -2742,6 +2841,8 @@ window.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey && k === 'c') { ev.preventDefault(); copySelected(); return; }
   if (ev.ctrlKey && k === 'v') { ev.preventDefault(); pasteClipboard(); return; }
   if (k === ' ') { ev.preventDefault(); togglePlay(); return; }
+  // 待建图元（创建工具）：Esc 取消它（与右键、点工具条按钮同一件事）
+  if (k === 'escape' && !modal && cancelPrimitiveTool()) { ev.preventDefault(); return; }
   if (modal) {
     if (k === 'escape') cancelModal();
     else if (k === 'enter') confirmModal();
@@ -2894,6 +2995,28 @@ export function resolveSelectionPriority() {
 
 export function applyBoxSelection() {
   const rect = renderer.domElement.getBoundingClientRect();
+  // 编辑模式 + 有可编辑网格：框选落到**网格元素**（顶点/边/面），与点云框选是两套下标。
+  // 口径见 core/mesh-edit-select.js 与 docs §7.1.3.4：顶点=投影在框内、边=两端都在、
+  // 面=所有顶点都在；不做遮挡判断（框选是穿透的）。
+  const meshObj = meshEditTarget();
+  if (boxSel && boxSel.mesh && meshObj) {
+    const m = editableMeshOfObject(meshObj);
+    const world = meshEditWorldPositions(meshObj);
+    const box = normalizeRect(boxSel.x0 - rect.left, boxSel.y0 - rect.top, boxSel.x1 - rect.left, boxSel.y1 - rect.top);
+    if (!m || !world) return;
+    // 点一下空白（<3px）= 清空选择；拖动才是框选。Shift 加选 / Ctrl 减选与 Blender 一致。
+    if (isClickBox(box) && !boxSel.shift && !boxSel.ctrl) { clearElementSelection(); return; }
+    const n = m.positions.length / 3;
+    const xy = new Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      const p = projectToScreen(world[i * 3], world[i * 3 + 1], world[i * 3 + 2]);
+      xy[i * 2] = p.x; xy[i * 2 + 1] = p.y;
+    }
+    const ids = elementsInRect(m, xy, box, getElementMode());
+    if (boxSel.ctrl) deselectElements(ids);
+    else selectElements(ids, !!boxSel.shift);
+    return;
+  }
   const x0 = Math.min(boxSel.x0, boxSel.x1) - rect.left, y0 = Math.min(boxSel.y0, boxSel.y1) - rect.top;
   const x1 = Math.max(boxSel.x0, boxSel.x1) - rect.left, y1 = Math.max(boxSel.y0, boxSel.y1) - rect.top;
   const sel = new Set();

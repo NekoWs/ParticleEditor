@@ -113,13 +113,11 @@
     <!-- 视口列：工具条 → 场景选项卡 → 视口 → 播放控制条 -->
     <section class="view-col" id="view-col">
       <div class="toolbar" id="tools">
-        <!-- 工具收成**一个**按钮（§7.2）：图标显示当前工具，长按展开整条工具列，
-             按住拖到目标工具上松手即选中（走查项 19）。按钮由 tool-list.js 在运行时装配，
-             所以新增工具只改注册表，不用动这里。 -->
-        <div class="tool-menu" id="tool-menu">
-          <button class="tool" id="btn-tool-current" data-i18n-title="tool.switch" title="工具（长按展开列表）"></button>
-          <div class="tool-list" id="tool-list" hidden></div>
-        </div>
+        <!-- 五个视口工具**平铺**在工具条上（框选/移动/旋转/缩放/变换），由 tool-list.js 在运行时装配，
+             所以新增工具只改注册表，不用动这里。
+             早先是「一个按钮 + 长按展开一列」，但工具只有五项、又都是高频动作，
+             藏起来每次都要长按找一遍（用户明确要求列出来）。 -->
+        <div class="tool-row" id="tool-row"></div>
         <button class="tool" id="btn-add-object" data-i18n-title="tool.addObject" title="添加物体"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M9 3.2l5 2.9v5.8L9 14.8 4 11.9V6.1z"/><path d="M9 3.2v11.6M4 6.1l5 2.9 5-2.9"/></svg></button>
       </div>
       <div class="viewport-head">

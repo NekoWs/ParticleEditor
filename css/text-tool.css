@@ -55,24 +55,74 @@
 /* —— Blender 式的行排布：`[标签右对齐] [控件] [图标…]` ——
    为什么要三列而不是「标签左、控件右」：Blender 的标签是**右对齐**的，于是同一列里
    「位置 X」和「Y」的数值框起点对齐；图标（关键帧菱形 / 上下移 / 删除）统一在最右边，
-   不再混在标签里（早先菱形就在最左，看起来像标签的一部分）。 */
+   不再混在标签里（早先菱形就在最左，看起来像标签的一部分）。
+
+   第一列是**固定宽度**（`--pp-label-w`）：早先写成 `minmax(56px, 1fr)`（标签列吃掉剩余空间），
+   于是「名称」这种宽控件那一行标签列被压窄、「宽」这种窄控件那一行标签列被放宽——
+   同一个面板里每行的分界线都不一样，截图一看就是「乱」（用户直接说太丑）。
+   固定之后：标签右对齐在同一条竖线上、控件也从同一条竖线开始，整片成为一张规整的表。 */
 #prop-panel .prow {
   display: grid;
-  /* 第一列留一个下限：颜色行的十六进制框默认有 20 个字符宽，不限住的话它会
-     把标签列挤到 0（截图上「颜色」只剩一个「颜」字）。 */
-  grid-template-columns: minmax(56px, 1fr) minmax(0, auto) auto;
+  grid-template-columns: var(--pp-label-w) minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
+  min-height: var(--row-h);
+  padding: 1px 0;
 }
 #prop-panel .prow-alt-span { grid-column: 1 / -1; }   /* 需要整行宽的控件（如滑条组） */
+/* 面板顶部那几样（ID 块 / 名称行 / 统计提示）**不在分区里**，而分区自己有 1px 边框 + 4px 内边距：
+   不补同样的内缩，它们就比分区里的行多出 5px——实测「名称」的标签右边缘 819、分区里的行 824，
+   一列里只差这一行，看着就是没对齐。 */
+#prop-panel > .pp-id,
+#prop-panel > .prow,
+#prop-panel > .hint { margin-left: calc(var(--sp-2) + 1px); margin-right: calc(var(--sp-2) + 1px); }
 #prop-panel .prow .prow-head { justify-content: flex-end; }
-#prop-panel .prow-label { text-align: right; }
-/* 「列表项标题行」（行为 / 修改器 / 资产条目 / 实例链接）：标签靠左、图标靠右——
-   它们不是「标签 + 值」的属性行，而是 Blender 那种条目头。 */
+#prop-panel .prow-label {
+  text-align: right;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 「列表项标题行」（行为 / 修改器 / 资产条目 / 实例链接）：标签占满整行、图标贴右——
+   它们不是「标签 + 值」的属性行，而是 Blender 那种条目头，所以不吃固定标签列。 */
+#prop-panel .prow.pp-bhv,
+#prop-panel .prow.pp-row-head { grid-template-columns: minmax(0, 1fr) auto; }
 #prop-panel .prow.pp-bhv .prow-label,
 #prop-panel .prow.pp-row-head .prow-label { text-align: left; }
 .prow-icons { display: flex; align-items: center; gap: var(--sp-1); grid-column: 3; }
+/* 两列的条目头行里，图标是第 2 列而不是第 3 列 */
+#prop-panel .prow.pp-bhv .prow-icons,
+#prop-panel .prow.pp-row-head .prow-icons { grid-column: 2; }
 .prow-icons:empty { display: none; }
+
+/* —— 行内控件：统一尺寸与外观 ——
+   这一段必须显式写：`.row`（旧粒子面板那套）的选择器不覆盖 `.prow`，于是物体面板里的
+   输入框/下拉各按浏览器默认外观渲染——字体、内边距、对齐、宽度都不一样，整片看着不齐。
+   数值框统一等宽字体、右对齐、隐去原生上下箭头（拖动/输入才是正道）。 */
+#prop-panel .prow > input,
+#prop-panel .prow > select {
+  width: 100%; min-width: 0;
+  height: calc(var(--row-h) - 8px);
+  padding: 0 var(--sp-3);
+  /* 输入框比面板更**暗**（Blender 的字段就是凹进去的）：分区体是 `--panel-2`、
+     标题条是 `--panel-3`，字段用 `--panel` 才有一层看得出来的层级——
+     早先字段同 `--panel-3`（与标题条同色），整片糊在一起，这也是「看着不精致」的来源。 */
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--row-fs);
+  transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+}
+#prop-panel .prow > input[type="number"] {
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: right;
+}
+#prop-panel .prow > select { text-align: left; cursor: pointer; }
+#prop-panel .prow > input:hover,
+#prop-panel .prow > select:hover { background: var(--panel-2); }
+#prop-panel .prow > input:focus,
+#prop-panel .prow > select:focus { border-color: var(--accent); outline: none; box-shadow: var(--focus-ring); }
+#prop-panel .prow > input:disabled { opacity: 0.45; }
+#prop-panel .prow input.pp-check { width: 15px; height: 15px; flex: none; accent-color: var(--accent); }
+
 /* 行内动作按钮：仓库里原本只定义了 .mini，.pp-mini 一直没有任何样式
    （面板里的 ✕ ↑ ↓ ⛓ 是浏览器默认外观）。这里补上。 */
 .pp-mini {
@@ -193,16 +243,35 @@
 .prow { display: flex; flex-direction: column; gap: var(--sp-1); padding: 1px 0; }
 .prow-head { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--row-h); }
 .prow-label { flex: 0 0 auto; color: var(--text); font-size: var(--row-fs); }
-.prow .vec3 { display: flex; gap: var(--sp-2); padding-left: 18px; /* 18px：与菱形图标列对齐的缩进 */ }
-.prow .vec3-seg input {
-  width: 100%; min-width: 0; height: calc(var(--row-h) - 8px); padding: 0 var(--sp-2);
-  background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
-  color: var(--text); font-size: var(--row-fs);
-  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+
+/* 三分量组：**一个共用的外框**，里面等分三格（components.css 的 .vec3 就是为此写的）。
+   早先 `.prow .vec3` 还是 `display:flex; gap; padding-left:18px`，而内层 input 又各自带边框、
+   还是固定 42px 宽 —— 结果是三个宽度不一的独立小框、外框白套一层（截图里最刺眼的一处）。
+   现在：撑满控件列、三格等分、内层无边框（分隔线由 `.vec3-seg + .vec3-seg` 画）。 */
+#prop-panel .prow .vec3 {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  width: 100%;
+  gap: 0;
+  padding-left: 0;
+  /* 与单值输入框同一层：凹进面板（见上面 `> input` 那段注释） */
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
 }
-.prow .vec3-seg input:focus { border-color: var(--accent); outline: none; box-shadow: var(--focus-ring); }
-.prow .vec3-seg input:disabled { opacity: 0.4; }
-.prow-color { display: flex; align-items: center; gap: var(--sp-3); padding-left: 18px; /* 18px：与菱形图标列对齐的缩进 */ }
+#prop-panel .prow .vec3-seg { justify-content: flex-end; padding: 0 var(--sp-2); }
+#prop-panel .prow .vec3-seg input {
+  width: 100%; min-width: 0; height: 100%; padding: 0;
+  background: transparent; border: none; box-shadow: none;
+  color: var(--text); font-size: var(--row-fs);
+}
+#prop-panel .prow .vec3-seg input:focus { outline: none; color: var(--accent); }
+#prop-panel .prow .vec3-seg input:disabled { opacity: 0.4; }
+/* 轴字母（X/Y/Z、R/G/B/A）：数值左、字母右，和 Blender 一样把字母贴在数值旁边 */
+#prop-panel .prow .vec3-seg > span {
+  flex: none; color: var(--muted); font-size: var(--fs-2xs); line-height: 1;
+}
+.prow-color { display: flex; align-items: center; gap: var(--sp-3); }
 .prow-color input.pp-color {
   flex: 1 1 auto; min-width: 0; height: var(--h-input-sm); padding: 0 var(--sp-3);
   background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);

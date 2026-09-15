@@ -40,7 +40,9 @@ export var LANGS = {
     // —— 场景工具栏 ——
     'tool.select': '框选', 'tool.move': '移动', 'tool.rotate': '旋转',
     'tool.scale': '缩放', 'tool.transform': '变换',
-    'tool.switch': '工具',
+    // 添加菜单选中图元后进入「创建工具」：此时**还没有物体**，状态行要说清楚下一步做什么
+    'tool.createHint': '拖动创建 {0}（点一下=默认尺寸，Esc 取消）',
+    'tool.createCancel': '点击取消',
     
     
     'spinSpace.world': 'W', 'spinSpace.local': 'L', 'spinSpace.hint': 'W：世界坐标系\nL：局部坐标系',
@@ -818,7 +820,8 @@ export var LANGS = {
     // —— 场景工具栏 ——
     'tool.select': 'Box Select', 'tool.move': 'Move', 'tool.rotate': 'Rotate',
     'tool.scale': 'Scale', 'tool.transform': 'Transform',
-    'tool.switch': 'Tool',
+    'tool.createHint': 'Drag to create {0} (click = default size, Esc cancels)',
+    'tool.createCancel': 'click to cancel',
     
     
     'spinSpace.world': 'W', 'spinSpace.local': 'L', 'spinSpace.hint': 'W: World coordinate system\nL: Local coordinate system',

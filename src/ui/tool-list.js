@@ -1,27 +1,24 @@
-// 工具列表：**一个按钮**，长按展开成一列，按住拖到目标工具上松手即选中（设计见 §7.2）。
+// 工具条：五个视口工具**平铺显示**（框选/移动/旋转/缩放/变换），另加一个「待建图元」按钮。
 //
-// ## 为什么要收起来
+// ## 为什么不再是「一个按钮 + 长按展开」
 //
-// 工具条平铺时，「选择/移动/旋转/文字/摄像机/添加物体」这些用法完全不同的东西
-// 占着同一行视觉重量，用户每次都要在一排图标里重新找。Blender 的做法是
-// **一个按钮代表一组**：按钮显示当前工具，长按（或点击）展开整组，
-// 展开后按住移动、松手落在哪个上就选哪个——整个过程不用第二次点击。
+// 早先按 Blender 的「一组一个按钮」做了长按展开（§7.2），但这里有两点不同：
+// 工具只有五项、又都是高频动作；而且展开是**长按**触发，每次换工具都要按住等 220ms。
+// 用户明确要求「框选工具应该列出显示，不要再放折叠菜单」。现在五个图标平铺，
+// 一眼看到当前工具与全部候选，点一下就切。
 //
-// ## 交互细节（都是「不按住就不会误触」的那一类）
+// ## 添加图元是「工具」而不是「立刻建物体」（用户要求，对齐 Blender 的 Add Cube 工具）
 //
-// - **长按展开**（默认 220ms）：短按只是「确认当前工具」，不会弹出东西，
-//   所以在视口上快速连点不会打断操作。
-// - **展开后按住不放、移到目标上松手**：`pointerdown` 时的指针位置即锚点，
-//   展开后指针可能已经在列表上，所以展开的瞬间就按当前位置高亮一项，
-//   用户即使不移动也能通过松开选中它（Blender 也是这个「拖出去放手」的手感）。
-// - **移出列表再松手 = 取消**：不改变当前工具（比「选中最近的一项」更不容易误操作）。
-// - `Esc` / 右键取消；点列表外的任何地方也取消。
-// - 触摸与鼠标共用一套 pointer 事件，不写两份。
+// 在添加菜单里选中图元 **不建任何物体**，只是把当前工具切成「创建 <图元>」：
+// 工具栏末尾出现一个高亮的按钮、状态行写「拖动创建 长方体（Esc 取消）」。
+// 真正建物体发生在视口里**左键按下**那一刻：
+//   - 拖一个矩形 → 底面，松手后上下移动定高，再点一下确认（§7.3 的两相流程）；
+//   - 点一下不动 → 就地按默认尺寸建好（Blender 的 Add Cube 工具同此）。
+// 工具会一直留着（Blender 也是「用一次不自动换回」），Esc / 右键 / 点别的工具都取消它。
 
 import { t } from '../core/i18n.js';
 
 // 工具注册表：id → { labelKey, icon, onPick? }
-// 图标与 index.html 里原来那排按钮同源（同一个 SVG 串），所以删掉平铺按钮不会丢图标。
 //
 // ## 为什么是这五项（对齐 Blender 的视口工具，§13.1.3）
 //
@@ -65,15 +62,15 @@ const TOOLS = [
 export const TOOL_IDS = TOOLS.map(x => x.id);
 export function toolDef(id) { return TOOLS.find(x => x.id === id) || null; }
 
-const HOLD_MS = 220;
+// 待建图元按钮的图标：一个盒子 + 右下角的「+」，与工具栏的添加按钮同源形状
+const CREATE_ICON = '<path d="M9 3.4l4.6 2.6v5.2L9 13.8 4.4 11.2V6z"/>'
+  + '<path d="M9 3.4v10.4M4.4 6l4.6 2.6L13.6 6"/>'
+  + '<path d="M13.4 12.2v3.4M11.7 13.9h3.4"/>';
 
 let host = null;
-let curBtn = null;
-let listEl = null;
-let holdTimer = 0;
-let open = false;
-let highlighting = false;   // 展开期间是否处于「按住选工具」状态
+let createBtn = null;
 let onChange = null;        // 选中工具后的回调（由 interaction 注入）
+let onCancelCreate = null;  // 取消「待建图元」的回调
 let getCurrent = () => 'select';
 
 function svg(inner) {
@@ -81,146 +78,87 @@ function svg(inner) {
     'stroke-linecap="round" stroke-linejoin="round">' + inner + '</svg>';
 }
 
-/** 用当前工具刷新按钮图标与提示 */
+/** 按当前工具刷新高亮（所有按钮一起刷：散着改迟早出现「图标和实际工具不一致」） */
 export function refreshToolButton() {
-  if (!curBtn) return;
-  const id = getCurrent();
-  const def = toolDef(id);
-  curBtn.innerHTML = svg(def ? def.icon : '');
-  const name = t(def ? def.labelKey : id);
-  curBtn.title = t('tool.switch') + ' · ' + name;
-  curBtn.dataset.tool = id;
-  curBtn.classList.toggle('active', id !== 'select');
-}
-
-function buildList() {
-  if (!listEl) return;
-  listEl.innerHTML = '';
+  if (!host) return;
   const cur = getCurrent();
-  for (const def of TOOLS) {
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.className = 'tool-item' + (def.id === cur ? ' active' : '');
-    item.dataset.tool = def.id;
-    item.innerHTML = svg(def.icon);
-    const lab = document.createElement('span');
-    lab.textContent = t(def.labelKey);
-    item.appendChild(lab);
-    listEl.appendChild(item);
+  for (const b of host.querySelectorAll('.tool[data-tool]')) {
+    const def = toolDef(b.dataset.tool);
+    b.classList.toggle('active', b.dataset.tool === cur && cur !== 'select');
+    if (def) {
+      const name = t(def.labelKey);
+      b.title = name;
+      b.setAttribute('aria-label', name);
+      b.setAttribute('aria-pressed', b.dataset.tool === cur ? 'true' : 'false');
+    }
   }
-}
-
-/** 列表项的屏幕矩形（命中判定用） */
-function itemRects() {
-  if (!listEl) return [];
-  return [...listEl.querySelectorAll('.tool-item')].map(el => {
-    const r = el.getBoundingClientRect();
-    return { el, id: el.dataset.tool, x0: r.left, y0: r.top, x1: r.right, y1: r.bottom };
-  });
-}
-
-function itemAt(x, y) {
-  for (const r of itemRects()) {
-    if (x >= r.x0 - 6 && x <= r.x1 + 6 && y >= r.y0 - 4 && y <= r.y1 + 4) return r;
-  }
-  return null;
-}
-
-function highlight(id) {
-  if (!listEl) return;
-  for (const el of listEl.querySelectorAll('.tool-item')) {
-    el.classList.toggle('hover', el.dataset.tool === id);
-  }
-}
-
-export function isToolListOpen() { return open; }
-export function toolListHighlight() {
-  if (!listEl) return null;
-  const el = listEl.querySelector('.tool-item.hover');
-  return el ? el.dataset.tool : null;
-}
-export function toolListItems() { return listEl ? [...listEl.querySelectorAll('.tool-item')].map(e => e.dataset.tool) : []; }
-
-/** 展开列表（锚点 = 当前指针位置，用来在展开瞬间就高亮一项） */
-export function openToolList(x, y) {
-  if (open) return;
-  open = true;
-  highlighting = true;
-  buildList();
-  // **fixed 定位**：工具条自己有 `overflow-y: hidden`（它要能横向滚动），
-  // 绝对定位的子元素会被裁掉——列表在 DOM 里、`hidden` 也是 false，
-  // 断言全过但屏幕上看不见（走查截图抓到的）。改成按按钮的矩形算固定坐标，
-  // 顺便也不会被侧栏/分窗的 overflow 裁。
-  if (curBtn) {
-    const r = curBtn.getBoundingClientRect();
-    listEl.style.left = Math.round(r.left) + 'px';
-    listEl.style.top = Math.round(r.bottom + 4) + 'px';
-  }
-  listEl.hidden = false;
-  const hit = itemAt(x, y);
-  highlight(hit ? hit.id : null);
-}
-
-export function closeToolList() {
-  if (!open) return;
-  open = false;
-  highlighting = false;
-  if (listEl) { listEl.hidden = true; highlight(null); }
-}
-
-function pick(id) {
-  closeToolList();
-  if (!id || id === getCurrent()) { refreshToolButton(); return; }
-  if (typeof onChange === 'function') onChange(id);
-  refreshToolButton();
 }
 
 /**
- * 装配工具按钮。
- * @param {{getCurrentTool:()=>string, onPickTool:(id:string)=>void}} opts
+ * 显示/隐藏「待建图元」按钮（`primitive` 为 null 时隐藏）。
+ * 它显示的图元名是**当前工具**的一部分，所以切换工具、取消、建完都要调它。
+ */
+export function setCreateTool(primitive) {
+  if (!createBtn) return;
+  createBtn.hidden = !primitive;
+  createBtn.classList.toggle('active', !!primitive);
+  if (!primitive) return;
+  const name = t('obj.primitive.' + primitive);
+  createBtn.title = name + ' · ' + t('tool.createCancel');
+  createBtn.setAttribute('aria-label', name + ' · ' + t('tool.createCancel'));
+  createBtn.dataset.primitive = primitive;
+}
+
+/** 当前工具列里显示的工具 id（走查用） */
+export function toolListItems() {
+  return host ? [...host.querySelectorAll('.tool[data-tool]')]
+    .filter(b => !b.hidden)
+    .map(b => b.dataset.tool) : [];
+}
+
+/**
+ * 装配工具条。
+ * @param {{getCurrentTool:()=>string, onPickTool:(id:string)=>void, onCancelCreate?:()=>void}} opts
  */
 export function initToolList(opts = {}) {
-  host = document.getElementById('tool-menu');
+  host = document.getElementById('tool-row');
   if (!host) return;
-  curBtn = document.getElementById('btn-tool-current');
-  listEl = document.getElementById('tool-list');
   if (opts.getCurrentTool) getCurrent = opts.getCurrentTool;
   if (opts.onPickTool) onChange = opts.onPickTool;
-  if (curBtn.dataset.toolBound) { refreshToolButton(); return; }
-  curBtn.dataset.toolBound = '1';
+  if (opts.onCancelCreate) onCancelCreate = opts.onCancelCreate;
+  if (host.dataset.toolBound) { refreshToolButton(); return; }
+  host.dataset.toolBound = '1';
 
-  curBtn.addEventListener('pointerdown', (ev) => {
-    if (ev.button !== 0) return;
-    ev.preventDefault();
-    const x = ev.clientX, y = ev.clientY;
-    // 长按展开；短按（< HOLD_MS）不弹东西，只做一次图标刷新
-    clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => openToolList(x, y), HOLD_MS);
-  });
-  curBtn.addEventListener('pointerup', () => { clearTimeout(holdTimer); });
-  curBtn.addEventListener('pointerleave', () => { if (!open) clearTimeout(holdTimer); });
+  for (const def of TOOLS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tool';
+    btn.dataset.tool = def.id;
+    btn.innerHTML = svg(def.icon);
+    host.appendChild(btn);
+  }
+  // 待建图元：同一个按钮，图元名换成标题；点它 = 取消（与 Esc、右键一致）
+  createBtn = document.createElement('button');
+  createBtn.type = 'button';
+  createBtn.className = 'tool tool-create';
+  createBtn.id = 'btn-tool-create';
+  createBtn.dataset.tool = '__create';
+  createBtn.hidden = true;
+  createBtn.innerHTML = svg(CREATE_ICON);
+  host.appendChild(createBtn);
 
-  // 展开后：按住移动 → 高亮移到的项；松手 → 选中它（移出列表则取消）
-  window.addEventListener('pointermove', (ev) => {
-    if (!open || !highlighting) return;
-    const r = itemAt(ev.clientX, ev.clientY);
-    highlight(r ? r.id : null);
+  host.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.tool');
+    if (!btn || !host.contains(btn)) return;
+    if (btn.dataset.tool === '__create') {
+      if (typeof onCancelCreate === 'function') onCancelCreate();
+      return;
+    }
+    const id = btn.dataset.tool;
+    if (!id || id === getCurrent()) return;
+    if (typeof onChange === 'function') onChange(id);
+    refreshToolButton();
   });
-  window.addEventListener('pointerup', (ev) => {
-    clearTimeout(holdTimer);
-    if (!open) return;
-    const r = itemAt(ev.clientX, ev.clientY);
-    // 松手时指针不在列表上，但展开期间也没移动过（“按住不动再松手”）：
-    // 用高亮项兜底，让「长按 → 直接松手」也能选中锚点处的那个工具。
-    const id = r ? r.id : toolListHighlight();
-    pick(id);
-  });
-  window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeToolList(); });
-  window.addEventListener('pointerdown', (ev) => {
-    if (!open) return;
-    if (host.contains(ev.target)) return;
-    closeToolList();
-  }, true);
 
   refreshToolButton();
 }

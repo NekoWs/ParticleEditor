@@ -163,6 +163,9 @@ export const state = {
   selectedFunction: null,
   rotMode: 'spin',    // 旋转 gizmo 编辑目标：默认自转；按住 R 时临时改为公转(orbit)
   tool: 'select',
+  // 「待建图元」：添加菜单选中后进入的创建工具（§7.3）。它是**待用状态**而不是物体——
+  // 只有视口里左键按下才真的建物体（用户要求，对齐 Blender 的 Add Cube 工具）。
+  createPrimitive: null,
   selected: new Set(),
   selectedGroup: null,
   expandedParticles: new Set(),
