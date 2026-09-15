@@ -2,13 +2,8 @@
 // 并在 rebuildPoints 里统筹索引重建、UV 计算、gizmo/面板/树刷新。
 
 import { PARTICLE_SIZE_FACTOR, DEG2RAD, state, functionIndexCache, getFunction } from '../core/constants.js';
-import { points, selectedPoints, previewPoints, objectPoints, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
+import { points, selectedPoints, previewPoints, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
 import { cameraPoseAt } from '../core/cameras.js';
-import { objectsInHierarchyOrder } from '../core/objects.js';
-import { evalObject, paramFingerprint } from '../core/object-eval.js';
-import { collectObjectPreview, objectWorldPoints } from '../core/object-preview.js';
-import { getMode, getEditTargetId, isEditableMode, selectionVersionOf, selectedPointList } from '../core/modes.js';
-import { quantizePreviewTime } from '../core/emitter-preview.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from '../interaction/gizmo.js';
 import { drawTimeline, updatePropPanel, refreshFxTerminal } from '../ui/panels.js';
@@ -587,65 +582,6 @@ export function setPreview(positions) {
 }
 
 export function clearPreview() { setPointsGeometry(previewPoints, new Float32Array(0), new Float32Array(0), new Float32Array(0)); }
-
-// —— 物体预览（v18）——
-// 物体不是粒子：它只在导出时编译成生成程序。这里画的是「这个物体的采样点会长什么样」，
-// 用独立 mesh + 独立缓冲，不混进 state.particles。
-//
-// 只在物体变化时重建（参数/采样/层级/可见性）；物体目前没有关键帧变换，
-// 所以不需要每帧重算——真有轨道之后再挂到时间变化上。
-let _lastObjPreviewSig = null;
-export function objectPreviewSignature() {
-  const rows = [];
-  // 模式也是预览的一部分：同一批物体在编辑模式下要按「目标亮、其余暗、选中的点高亮」
-  // 重新着色，所以模式/编辑目标/点选择版本都要进签名（否则按 Tab 视口没有反应）。
-  // 预览时刻（量化到 50ms）也要进：发射器预览跟着播放头走（§19.2），
-  // 不进签名就会出现「拖了时间轴但视口不动」——而且量化过的键不会把缓存冲垮。
-  rows.push('m:' + getMode(), 'et:' + (getEditTargetId() || '-'), 'sv:' + selectionVersionOf(),
-    't:' + quantizePreviewTime(state.time));
-  for (const o of objectsInHierarchyOrder()) {
-    // 用**参数指纹**而不是「点数」判「采样变了没」：点数相同但位置不同的改动很常见
-    // （换种子、改抖动、棱等长时改密度），只比点数会让视口停在旧点云上。
-    // 指纹已经涵盖 params/sampling/seed/jitter/图/钉子/缩放/发射器/预览时刻。
-    const ev = evalObject(o, { timeMs: state.time });
-    rows.push(o.id, o.visible === false ? '0' : '1',
-      o.parent || '-',
-      o.transform ? o.transform.pos.join(',') + '|' + o.transform.rot.join(',') + '|' + o.transform.scl.join(',') : '-',
-      // **外观与网格引用不在求值指纹里**（外观不影响采样、网格引用影响几何但走的是资产表），
-      // 而它们都影响**画出来的样子**：不进签名就会出现「改颜色视口不动、换网格形状不变」
-      // （数值全对、屏幕没变——这类缺陷最难发现）。
-      o.meshAsset || '-',
-      o.look ? JSON.stringify(o.look) : '-',
-      paramFingerprint(o, { timeMs: state.time }));
-  }
-  return rows.join(';');
-}
-
-// 编辑模式下给预览的着色参数（物体模式返回 null = 不特殊着色）
-function editPreviewOpts() {
-  if (!isEditableMode()) return null;
-  const targetId = getEditTargetId();
-  if (targetId == null) return null;
-  return { targetId, selected: new Set(selectedPointList()) };
-}
-
-export function rebuildObjectPreview(force = false) {
-  const sig = objectPreviewSignature();
-  if (!force && sig === _lastObjPreviewSig) return false;
-  _lastObjPreviewSig = sig;
-  const pv = collectObjectPreview({ edit: editPreviewOpts(), timeMs: state.time });
-  setPointsGeometry(objectPoints, pv.positions, pv.colors, pv.sizes);
-  setPointUVAttributes(objectPoints.geometry, {
-    uv: new Float32Array(pv.count * 4), uvScale: new Float32Array(pv.count * 4),
-    uvAnim: new Float32Array(pv.count * 4), uvTex: new Float32Array(pv.count * 2),
-    uvMode: new Float32Array(pv.count),
-  });
-  objectPoints.count = pv.count;
-  return true;
-}
-
-// 物体变了就作废签名，主循环下一次会自动重建
-export function invalidateObjectPreview() { _lastObjPreviewSig = null; }
 
 // —— 摄像机可视化更新（每帧） ——
 // 同步 widget 增删：新建摄像机建 widget，删除的销毁 widget，所以新建/删除/导入/清空都不用

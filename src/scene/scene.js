@@ -447,21 +447,15 @@ export const selectedMaterial = new THREE.ShaderMaterial({
 export let points = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
 export let selectedPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), selectedMaterial, 1);
 export let previewPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
-// 物体预览：物体不是粒子（v18 D2），它只在导出时变成生成程序；视口要画的是
-// 「这个物体的采样点会长什么样」，所以走独立 mesh，颜色/尺寸由预览缓冲自己给。
-export let objectPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
 points.frustumCulled = false;       // 实例位置在自定义 attribute 中，包围球无法反映粒子分布
 selectedPoints.frustumCulled = false;
 previewPoints.frustumCulled = false;
-objectPoints.frustumCulled = false;
 points.renderOrder = 0;
 selectedPoints.renderOrder = 1;
 previewPoints.renderOrder = 0;
-objectPoints.renderOrder = 0;
 scene.add(points);
 scene.add(selectedPoints);
 scene.add(previewPoints);
-scene.add(objectPoints);
 
 // 隐藏的点集仅用于射线拾取（Raycaster 的 Points 阈值逻辑）。render.js 会把它
 // 的 position attribute 指向 points 的同一份实例位置缓冲，使拾取与渲染完全同源。

@@ -144,6 +144,19 @@ project
 
 **直接删除（`git rm`；git 历史里查得到，不维护 `src/outdated/` 副本）**
 
+**0b 执行结果（据实记录）**：共 24 个目标模块，**已删 21 个**（拼图/方块 4、graph 5、scene 4、ui 2、
+object 系列 6 个中可独立删除的部分、`state/commands.js`、`core/export-objects.js`），净删约 8000 行，
+`langs.js` 顺带清掉 300+ 个死文案键。
+
+**剩下 3 个暂不删（有意为之，不是遗漏）**：`core/objects.js`、`core/object-eval.js`、`core/object-registry.js`。
+原因：它们的引用方里有**保留线**——`core/edit.js`（时间轴关键帧编辑）、`ui/timeline-tree.js`、
+`ui/timeline-layers.js`、`ui/tree.js`、`interaction/interaction.js`、`ui/prop-panel.js` 都同时承载
+「粒子/函数对象的关键帧与面板」和「物体的关键帧与面板」。现在硬删会把保留线一起打断，
+属于「为了干净而制造半连接状态」。阶段 3（多层/曲线/时间轴块）本来就要重写这几个文件，
+**那时一并删除**——届时的验收与现在相同：四项门禁全绿 + 悬空引用为 0。
+另外 `core/compile.js`（点云程序化导出路径）当前已无引用但属设计文档的「必须留下」清单，
+保留待阶段 2/3 决定是否接回（它的测试已随物体线删除，接回时必须补测试）。
+
 | 块 | 代表文件 | 连带要拿掉的入口 |
 |---|---|---|
 | 节点拼图 + 图 | `core/graph-nodes.js`、`graph-builtins.js`、`graph-eval.js`、`graph-compile.js`、`graph-chain.js` | 修改器面板分区、Shift+A 里的图相关入口 |

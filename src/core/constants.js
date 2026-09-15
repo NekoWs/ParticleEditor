@@ -190,16 +190,10 @@ export const state = {
   selectedText: null,    // 在底部时间轴树选中的文字对象 id
   audios: [],            // 音频资产数组（见 core/audio-assets.js：原始字节 + 量化特征列 + 拍点表）
   selectedAudio: null,   // 在底部时间轴树选中的音频资产 id
-  // v18 物体模型（见 core/objects.js）：物体是新的主线，粒子是它的求值产物。
-  // 与旧粒子模型并存，迁移完成前两条线各自独立。
-  objects: { objects: [], byId: new Map(), nameSeq: 1 },
-  selectedObject: null,  // 在结构树/时间轴选中的物体 id
-  // 网格资产（§4.4）：导入的模型，物体可以引用它当形状。量化后的坐标随工程存
-  // 雕刻笔刷参数（§7.1）：屏幕半径用像素（手感与缩放无关），力度 0..1。
-  // 属于编辑器 UI 状态，不进 .pdraw（换台机器打开不该因为笔刷大小不同而变样）。
+  // 网格资产（§4.4）：导入的模型，量化后的坐标随工程存。效果层的 mesh 排布要用（设计文档 §2）
   meshAssets: [],
   // 资产库（§9）：本工程导入/制作的库条目。**随工程存**（内联语义）——
-  // 这样「把物体拖进库里」不需要额外文件就能在别的工程里用。
+  // 条目要能单独在别的工程里用，不必额外文件。
   assetLib: { v: 1, name: '资产库', author: '', items: [] },
   tlEnabled: {},         // 下拉时间轴启用集：对象键（'p0' | 'g:名' | 'f:fx0' | 'c:cam1' | 't:txt1'）→ [prop...]
   // 效果创作模型（v19，见 core/effect-model.js 与 docs/effect-authoring-redesign.md §2）：
@@ -245,11 +239,6 @@ export function clearObjectState() {
   state.cameras = []; state.activeCamera = null; state.selectedCamera = null;
   state.texts = []; state.selectedText = null;
   state.audios = []; state.selectedAudio = null;
-  // 物体 store 原地清空（不能换对象：objects.js 持有同一个引用）
-  state.objects.objects.length = 0;
-  state.objects.byId.clear();
-  state.objects.nameSeq = 1;
-  state.selectedObject = null;
   // 网格资产（§4.4）：也是工程级数据，清空工程时一起丢
   if (Array.isArray(state.meshAssets)) state.meshAssets.length = 0;
   else state.meshAssets = [];

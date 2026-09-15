@@ -15,7 +15,7 @@ import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMa
 import { rebuildPoints, rebuildPointsTime, maxMs, updateAnimatedUV, updateCameraWidgets } from './core/animation.js';
 import { editSelectionUniform, editSelectionRotationUniform } from './core/edit.js';
 import { pushUndo, undo, redo, beginContinuous, endContinuous } from './state/undo.js';
-import { deleteSelected, selectAll, cancelPrimitiveTool } from './interaction/interaction.js';
+import { deleteSelected, selectAll } from './interaction/interaction.js';
 import { createGroup } from './ui/tree.js';
 import { createFunctionObject } from './core/generators.js';
 import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel, refreshPropPanel } from './ui/panels.js';
@@ -37,11 +37,6 @@ import { initModalHud } from './ui/modal-hud.js';
 import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
 import { updateAngleDialFrame } from './scene/angle-dial.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
-import { registerBuiltinTypes } from './core/object-types.js';
-import { setObjectStore } from './core/objects.js';
-import { rebuildObjectPreview } from './scene/render.js';
-import { updateSelectionOutline } from './scene/selection-outline.js';
-import { updateMeshEditOverlay } from './scene/mesh-edit-overlay.js';
 import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
 import { getCamera, DEFAULT_CAMERA_ID } from './core/constants.js';
@@ -131,8 +126,6 @@ export function refreshFxPresetOptions() {
 // 图标由 tool-list 统一刷新，散着写必然出现「图标和实际工具不一致」。
 export function selectTool(id) {
   if (!toolDef(id)) return false;
-  // 换工具 = 结束「待建图元」的创建工具（它是**当前工具**的一部分，不能与别的工具并存）
-  cancelPrimitiveTool();
   state.tool = id;
   refreshToolButton();
   updateGizmo(); // 切换工具时立即刷新 gizmo 显示模式
@@ -242,9 +235,6 @@ function handleCameraTabDblClick(ev) {
 export function initUI() {
   applyI18nDom();
   void ensureProjectKey(); // 启动时就把密钥建好，没点「新建」直接编辑保存也能带私钥
-  // 物体类型与 store 必须在任何物体读写之前就位（导入、面板、时间轴都依赖它）
-  registerBuiltinTypes();
-  setObjectStore(state.objects);
   initTooltip();  initMobileUI();
   initRowScale();
   initImportMenu();
@@ -385,11 +375,9 @@ export function initUI() {
 
   // 工具条：五个工具**平铺**在工具条上（§13.1.3）。选中动作统一走 selectTool，
   // 面板/快捷键/结构树的任何工具切换都从这里过，避免「有的地方刷新了图标、有的地方没刷」。
-  // 工具条上那个「待建图元」按钮点一下 = 取消创建工具（与 Esc、视口右键同一件事）。
   initToolList({
     getCurrentTool: () => state.tool,
     onPickTool: (id) => selectTool(id),
-    onCancelCreate: () => cancelPrimitiveTool(),
   });
 
   // 摄像机选项卡（视口上方）
@@ -661,12 +649,6 @@ export function animate(now) {
   }
   pointsMaterial.uniforms.uTime.value = performance.now() / 1000;
   selectedMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
-  // 物体预览：签名没变时是空操作，物体改动/导入/撤销后才真正重建缓冲
-  rebuildObjectPreview();
-  // 选中物体的橙色描边：键没变时只是一次字符串比较（§13.1.6）
-  updateSelectionOutline();
-  // 编辑模式的网格覆盖层：把顶点/边/面画出来（§7.1.3.3），键没变时同样是空操作
-  updateMeshEditOverlay();
   // 摄像机可视化：每帧按当前 time 求姿态并更新线框（位置/朝向/视锥张角/高亮）
   updateCameraWidgets(state.time);
   renderer.render(scene, camera);
@@ -710,9 +692,8 @@ import('./io/tauri-bridge.js').then(m => m.installCloseGuard()).catch(() => {});
 // —— 开发期调试桥（只有 dev 构建会挂）——
 //
 // 真实路径验证（CDP 脚本 / test/zz-walkthrough.mjs）需要读到**应用自己那一份**模块实例。
-// 但 Vite 在文件被改动后会给模块 URL 追加 `?t=`：探针里写 `import('/src/core/modes.js')`
-// 会拿到**第二份**实例（两份模式状态、两份键盘监听 → 按一次 Tab 切两次，现象是
-// 「按了 Tab 却没进编辑模式」「面板里没有网格编辑分区」）。这类假失败已经骗过一次，
+// 但 Vite 在文件被改动后会给模块 URL 追加 `?t=`：探针里自己 import 会拿到**第二份**实例
+// （两份状态、两份键盘监听 → 按一次键切两次）。这类假失败已经骗过一次，
 // 根治办法就是让探针从这里取模块，而不是自己 import。
 //
 // 动态 import 在 main.js 里发出，URL 由 Vite 自己重写，因此拿到的一定是应用那份。
@@ -722,19 +703,14 @@ import('./io/tauri-bridge.js').then(m => m.installCloseGuard()).catch(() => {});
 if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
   void Promise.all([
     import('./core/modes.js'),
-    import('./core/objects.js'),
     import('./core/constants.js'),
-    import('./core/edit-mesh-ops.js'),
     import('./scene/scene.js'),
-    import('./scene/mesh-edit-overlay.js'),
-    import('./scene/selection-outline.js'),
     import('./interaction/interaction.js'),
     import('./interaction/gizmo.js'),
     import('./ui/prop-panel.js'),
-    import('./ui/object-actions.js'),
     import('./state/undo.js'),
-  ]).then(([modes, objects, constants, ops, sceneMod, overlay, outline, inter, gizmo, pp, acts, undoMod]) => {
-    window.__pe = { modes, objects, state: constants.state, ops, scene: sceneMod, overlay, outline, inter, gizmo, pp, acts, undo: undoMod };
+  ]).then(([modes, constants, sceneMod, inter, gizmo, pp, undoMod]) => {
+    window.__pe = { modes, state: constants.state, scene: sceneMod, inter, gizmo, pp, undo: undoMod };
   }).catch((e) => { console.warn('[dev-bridge] 调试桥挂载失败', e); });
 }
 

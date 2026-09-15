@@ -14,11 +14,7 @@ import { refreshLoadedTextures, refreshTexturePanel } from '../ui/texture-editor
 import { buildModal, modalPrompt, modalAlert } from '../ui/ui.js';
 import { generateKeyPair, KEY_ALG, base64ToBytes, bytesToBase64 } from '../core/crypto.js';
 import { buildPdrawc } from '../core/pdrawc.js';
-import { serializeObjects, loadObjects } from '../core/objects.js';
-import { registerBuiltinTypes } from '../core/object-types.js';
-import { serializeMeshAssets, loadMeshAssets } from '../core/mesh-registry.js';
 import { LIB_VERSION, parseLibrary, serializeLibrary, mergeLibrary, checkRequirements, libraryIndex } from '../core/asset-library.js';
-import { buildObjectFunctions } from '../core/export-objects.js';
 import { resetModes } from '../core/modes.js';
 import { PROJECT_VERSION, normalizeEffect, defaultTimeline } from '../core/effect-model.js';
 import { checkProjectVersion, parseProjectDoc } from '../core/project-format.js';
@@ -397,22 +393,9 @@ export function exportProject() {
       if (a.data && a.data.length) result.audioData[a.name] = bytesToBase64(a.data);
     }
   }
-  // 物体模型（v18）：源数据 + 层级；粒子由物体求值产生，不在这里存
-  const objs = serializeObjects();
-  if (objs.rows.length > 0) result.objs = objs;
-  // 网格资产（v18，§4.4）：量化后的坐标随工程走。物体只记 `meshAsset` 这个 id。
-  const meshes = serializeMeshAssets();
-  if (meshes.length) result.meshes = meshes;
   // 资产库（§9）：条目随工程走（内联语义）。空库不写，免得每个工程都多一段。
   if (state.assetLib && state.assetLib.items && state.assetLib.items.length) {
     result.lib = serializeLibrary(state.assetLib);
-  }
-  // 物体的生成程序要和函数对象一起进 .pdraw：播放端只认 functions section，
-  // 物体本身只有编辑器看得懂。两边都写，编辑器打开时用 objs 重建、不用这些产物。
-  const built = buildObjectFunctions();
-  if (built.functions.length > 0) {
-    result.f = [...f, ...built.functions.map(serializeFunction)];
-    if (built.errors.length) result._objErrors = built.errors;
   }
   return result;
 }
@@ -490,15 +473,7 @@ export async function importProject(obj) {
   pushUndo();
   parseParticlesTracks(obj);
   await applyProjectKey(obj);
-  // 物体的生成程序（of=1）在 .pdraw 里只是为了给播放端用，编辑器侧由 objs 重建。
-  // 不挡掉的话，函数对象面板会出现一堆只读产物，而且下次导出会再写一遍。
-  state.functions = (obj.f || []).filter(o => !o.of).map(parseFunction);
-  // 物体模型（v18）：跳过未注册类型（例如别人用更新版本的编辑器加的物体类型）
-  registerBuiltinTypes();
-  const { skipped } = loadObjects(obj.objs || { rows: [] });
-  // 网格资产要在物体之前/之后都行（物体只存 id），但必须在**求值之前**就位——
-  // 于是放在这里：`loadObjects` 之后紧接着装资产，第一次重建预览时就能取到几何。
-  loadMeshAssets(obj.meshes || []);
+  state.functions = (obj.f || []).map(parseFunction);
   // 资产库（§9）：随工程走（内联语义）。缺字段时给空库，别让旧文件把 state 弄成 undefined。
   const libParsed = obj.lib ? parseLibrary(obj.lib) : { ok: true, lib: { v: LIB_VERSION, name: '资产库', author: '', items: [] } };
   if (libParsed.ok) state.assetLib = libParsed.lib;
@@ -753,24 +728,8 @@ export async function exportAnimation() {
     await modalAlert(t('alert.exportFailed'), t('alert.cryptoUnsupported'));
     return;
   }
-  // 物体要先编译成生成程序；超预算 / 几何失败在这里就报错，别等游戏里掉帧
-  let built;
-  try {
-    built = buildObjectFunctions();
-  } catch (e) {
-    await modalAlert(t('alert.exportFailed'), String(e && e.message ? e.message : e));
-    return;
-  }
-  if (built.errors.length) {
-    await modalAlert(t('obj.budgetTitle'), t('obj.budgetMsg') + '\n' + built.errors.join('\n'));
-    return;
-  }
   await refreshTexBase64Cache();
-  // 播放端只认 functions section：把物体的生成程序并进去（不动 state.functions）
-  const exportState = built.functions.length > 0
-    ? { ...state, functions: [...state.functions, ...built.functions] }
-    : state;
-  const bytes = await buildPdrawc(exportState, name => {
+  const bytes = await buildPdrawc(state, name => {
     const b64 = _texBase64Cache[name];
     return b64 ? base64ToBytes(b64) : null;
   });
@@ -802,10 +761,9 @@ async function resetProjectState(name) {
   updateLoopIndicator();
 }
 
-// 项目结构整体变化后刷新底部标签轨与左侧工程结构树（两个模块都按需动态加载）。
+// 项目结构整体变化后刷新底部标签轨（按需动态加载）。
 function refreshTreePanels() {
   import('../ui/timeline-tree.js').then((m) => { if (m.refreshTimelineTree) m.refreshTimelineTree(); }).catch(() => {});
-  import('../ui/object-tree.js').then((m) => { if (m.refreshObjectTree) m.refreshObjectTree(true); }).catch(() => {});
 }
 
 // 以给定名称创建空白动画（不询问、不确认，只执行新建）。

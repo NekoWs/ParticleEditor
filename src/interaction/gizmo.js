@@ -16,11 +16,6 @@ import {
 import { paletteNum } from '../core/palette.js';
 import { ownerCurrentCentroid } from '../ui/tree.js';
 import { cameraPoseAt, camOrientationQuaternion } from '../core/cameras.js';
-import { getObject } from '../core/objects.js';
-import { isEditableMode, modeTarget, selectedPointList, selectedPointCount, getElementMode, selectedVertList, selectedEdgeList, selectedFaceList } from '../core/modes.js';
-import { editableMeshOfObject } from '../core/edit-mesh-ops.js';
-import { meshEditWorldPositions } from '../scene/mesh-edit-overlay.js';
-import { objectWorldPoints } from '../core/object-preview.js';
 export function snapValue(v) {
   return Math.round(v / SNAP_STEP) * SNAP_STEP;
 }
@@ -117,35 +112,8 @@ export function spinGizmoQuaternion() {
 }
 
 /**
- * 编辑模式下选中**网格元素**（顶点/边/面）的世界重心。
- *
- * gizmo 摆在这里（Blender 的中位点/选中中心）：用户报的「移动工具选中点或面后不会移动到中心」
- * 就是这个——早先只有「点云控制点」那条分支，网格元素选中时走了「物体原点」那条，
- * 于是箭头离正在改的顶点很远，拖起来没有手感。
- * 没选中元素时返回 null，调用方退回原来的分支（物体原点）。
+ * 变换控制器的落点。
  */
-export function meshEditSelectionPivot() {
-  if (!isEditableMode()) return null;
-  const mode = getElementMode();
-  const faces = mode === 'face' ? selectedFaceList() : [];
-  const edges = mode === 'edge' ? selectedEdgeList() : [];
-  const verts = mode === 'vertex' ? selectedVertList() : [];
-  if (!faces.length && !edges.length && !verts.length) return null;
-  const obj = modeTarget();
-  if (!obj) return null;
-  const m = editableMeshOfObject(obj);
-  const w = meshEditWorldPositions(obj);
-  if (!m || !w) return null;
-  const idx = new Set();
-  if (faces.length) for (const fi of faces) { const f = m.faces[fi]; if (f) for (const v of f) idx.add(v); }
-  else if (edges.length) for (const k of edges) { const [a, b] = String(k).split(':').map(Number); idx.add(a); idx.add(b); }
-  else for (const v of verts) idx.add(v);
-  if (!idx.size) return null;
-  let x = 0, y = 0, z = 0, n = 0;
-  for (const i of idx) { x += w[i * 3]; y += w[i * 3 + 1]; z += w[i * 3 + 2]; n++; }
-  return [x / n, y / n, z / n];
-}
-
 export function updateGizmo() {
   // 拼图模式 / 非移动、旋转工具：隐藏控制器
   if (document.body.classList.contains('puzzle-mode') || !TRANSFORM_TOOLS.includes(state.tool)) {
@@ -175,33 +143,6 @@ export function updateGizmo() {
         // 派生粒子选中：gizmo 显示在所属函数对象中心
         const fxId = derivedFxIdFromSelection();
         if (fxId) c = fxCurrentPos(fxId, state.time);
-      } else if (isEditableMode() && meshEditSelectionPivot()) {
-        // 编辑模式：网格元素选中 → gizmo 落在选中元素的重心（见 meshEditSelectionPivot 的注释）
-        c = meshEditSelectionPivot();
-            } else if (isEditableMode() && selectedPointCount() > 0) {
-        // 编辑模式：gizmo 落在**选中控制点的重心**上（Blender 的中位点）。
-        // 落在物体原点上会让箭头离正在改的点很远，拖起来没有手感。
-        const obj = modeTarget();
-        if (obj) {
-          const cloud = objectWorldPoints(obj, { timeMs: state.time });
-          let n = 0, sx = 0, sy = 0, sz = 0;
-          for (const i of selectedPointList()) {
-            if (i < 0 || i >= cloud.count) continue;
-            sx += cloud.positions[i * 3]; sy += cloud.positions[i * 3 + 1]; sz += cloud.positions[i * 3 + 2];
-            n++;
-          }
-          if (n > 0) c = [sx / n, sy / n, sz / n];
-        }
-      } else if (isEditableMode()) {
-        // 编辑模式但**没选中任何元素/控制点**：不显示 gizmo（用户要求）。
-        // 这一条必须排在两个「有选中」的分支之后——否则它会把它们全挡住（编辑模式永远不显示）。
-        // 也不能落到下面「物体原点」那条：箭头悬在物体中心，看着像选中了什么东西。
-      } else if (!state.selected.size && state.selectedObject) {
-        // v18 物体选中（且没有粒子选择）：gizmo 落在物体原点上。
-        // 不这么做的话，用图元搭出来的场景里 gizmo 会藏起来——而物体模式下
-        // 拖 gizmo 正是最直接的变换入口（§7.1）。
-        const obj = getObject(state.selectedObject);
-        if (obj && obj.transform && !obj.locked) c = obj.transform.pos.slice();
       } else c = selectionCentroid();
     }
   }
@@ -248,19 +189,6 @@ function setRingTubeWidths(ringTube, viewTube) {
 // 每帧调用：恒定屏幕大小 + 白环正对相机 + 轴环半圆环可见性（alpha 渐变防突变）
 // 拖拽某个环时：隐藏其他圆环与视图环，选中环整环显示
 export function updateGizmoFrame() {
-  // 编辑模式下**显隐与位置都在这里对一次**：点选/取消元素只改选择域，不一定触发 updateGizmo，
-  // 而 updateGizmo 那一侧又会因为「当时没有选中」把 gizmo 藏起来——只在那儿判显隐会导致
-  // 「选中元素后 gizmo 不回来」（走查 §13.5-42/43 抓到的）。有选中就显示并跟到重心，没有就藏。
-  if (isEditableMode()) {
-    const ep = meshEditSelectionPivot();
-    const usable = TRANSFORM_TOOLS.includes(state.tool) && !document.body.classList.contains('puzzle-mode');
-    if (ep && usable) {
-      gizmoGroup.position.set(ep[0], ep[1], ep[2]);
-      gizmoGroup.visible = true;
-    } else if (!ep && selectedPointCount() === 0) {
-      gizmoGroup.visible = false;
-    }
-  }
   if (!gizmoGroup.visible) return;
   const c = gizmoGroup.position;
   // 恒定屏幕大小：用「沿视线方向的深度」补偿，抵消透视下 gizmo 偏离

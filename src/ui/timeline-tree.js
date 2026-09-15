@@ -580,8 +580,6 @@ export function drawTimelineTree() {
 
 // 结构刷新：仅在对象/展开状态/语言变化时重建 HTML，随后更新数值。
 // force=true 时无条件重建（用于行内重命名等需要恢复原始 DOM 的场景）。
-// 顺带让工程结构树跟上：绝大多数结构改动已经会调这里，树的签名比对是空操作，成本可忽略。
-let syncingObjectTree = false;
 export function refreshTimelineTree(force = false) {
   const root = document.getElementById('tl-tree');
   if (!root) return;
@@ -601,13 +599,6 @@ export function refreshTimelineTree(force = false) {
     root.scrollTop = prevScroll;
   }
   drawTimelineTree();
-  if (!syncingObjectTree) {
-    syncingObjectTree = true;
-    import('./object-tree.js')
-      .then((m) => { if (m.refreshObjectTree) m.refreshObjectTree(); })
-      .catch(() => {})
-      .finally(() => { syncingObjectTree = false; });
-  }
 }
 
 export function initTimelineTree() {
@@ -904,19 +895,17 @@ export function syncSelectionClasses() {
 
 // —— 行右键菜单（桌面右键 / 触屏长按） ——
 
-// 名称变化后刷新：标签轨行 DOM + 左侧工程结构树（名称只在这两处显示）
+// 名称变化后刷新标签轨行 DOM（名称只在这里显示）
 function refreshNameViews() {
   refreshTimelineTree(true);
-  import('./object-tree.js').then(m => m.refreshObjectTree(true)).catch(() => {});
 }
 
-// 删除对象后刷新：先重建渲染缓冲（扁平行模型读 plainParticleCache），再刷新标签轨、工程树、
+// 删除对象后刷新：先重建渲染缓冲（扁平行模型读 plainParticleCache），再刷新标签轨、
 // 属性面板与 lane 画布（总时长可能变化）
 function refreshAfterDelete() {
   rebuildPoints();
   refreshTimelineTree(true);
   refreshPropPanel();
-  import('./object-tree.js').then(m => m.refreshObjectTree(true)).catch(() => {});
   import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
 }
 

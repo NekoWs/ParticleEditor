@@ -24,29 +24,10 @@ import { paletteNum } from '../core/palette.js';
 import { createCameraAt, camOrientationQuaternion, cameraPoseAt } from '../core/cameras.js';
 import { buildTextObject } from '../core/text-objects.js';
 import { refreshModeBar } from '../ui/mode-bar.js';
-import { setCreateTool } from '../ui/tool-list.js';
-import { PRIMITIVES } from '../core/geometry-primitives.js';
-import { onModeChanged, getMode, isEditableMode, selectPoint, togglePoint, deselectPoint, clearPointSelection, modeTarget, selectedPointList, selectPointRange, getElementMode, setElementMode, selectElement, selectElements, deselectElements, clearElementSelection, selectedVertList, selectedEdgeList, selectedFaceList, selectedElementCount } from '../core/modes.js';
-import { editableMeshOfObject, setEditableMeshDirect, ensureEditableMesh } from '../core/edit-mesh-ops.js';
-// 覆盖层：切割折线的预览线（interaction 本来就引 scene 层，静态 import 安全）
-import { setKnifePreview, meshEditWorldTriangles } from '../scene/mesh-edit-overlay.js';
-import { moveVertsByWorldDelta, scaleVerts, rotateVerts } from '../core/mesh-edit-math.js';
-import { elementsInRect, isClickBox, normalizeRect, rayHitTriangles } from '../core/mesh-edit-select.js';
-import { meshEdges, cloneMesh, extrudeFaces, insetFaces, bevelEdges, bevelVertices, loopCut, knifeByPolyline } from '../core/mesh.js';
-import { meshEditTarget, meshEditWorldPositions } from '../scene/mesh-edit-overlay.js';
-import { objectWorldPoints } from '../core/object-preview.js';
-import { setPins } from '../core/point-pins.js';
-import { evalObject, invalidateObject } from '../core/object-eval.js';
 import { snapHeld } from './input-state.js';
 import { hudSpec, snapScale } from '../core/modal-hud.js';
 import { showModalHud, updateModalHud, hideModalHud } from '../ui/modal-hud.js';
 import { showAngleDial, updateAngleDial, hideAngleDial, updateAngleDialFrame } from '../scene/angle-dial.js';
-import { baseFromGroundPoints, primitiveShapeKind, primitiveFromDrag, tidyBase, MIN_SIZE, growsByHeight, secondPhaseStart } from '../core/create-primitive.js';
-// 交互式新建的线框预览（拖动期间物体的点云是隐藏的，屏幕上只有这几根线）
-import { showCreatePreview, hideCreatePreview } from '../scene/create-preview.js';
-import { getObject } from '../core/objects.js';
-import { objectWorldMatrix as worldMatrixOf } from '../scene/object-matrix.js';
-import { invalidateObjectPreview } from '../scene/render.js';
 
 export let drag = null;
 export let modal = null;
@@ -344,11 +325,6 @@ export const AXIS_INDEX = { X: 0, Y: 1, Z: 2 };
 /** 模态类型 → HUD 类型。四类模态的命名都以 move/scale/rotate 收尾，按名判即可 */
 export function hudKindOf(type) {
   if (!type) return null;
-  if (type === 'primitive-create') return 'size';   // 交互式新建：读数是尺寸
-  // 算子参数模态：挤出的读数是世界位移（'move'），环切是 0..1 的比例（'ratio'，显示成百分比）
-  if (type === 'mesh-op') return 'move';
-  if (type === 'mesh-knife') return 'move';   // 切割折线：读数位置显示引导句（点数）
-  if (type === 'mesh-loopcut') return 'ratio';
   if (type.includes('rotate')) return 'rotate';
   if (type.includes('scale')) return 'scale';
   if (type.includes('grab')) return 'move';
@@ -429,7 +405,6 @@ function norm3(v) {
  *   - `Backspace` 删字符，删空回到鼠标控制；`回车` 应用并结束；`Esc` 取消整次操作。
  */
 export function handleModalNumericKey(ev) {
-  if (modal && modal.type === 'mesh-knife') return;   // 折线取点用左键，数字键在这里没有意义
   const m = modal;
   if (!m) return;
   const kind = hudKindOf(m.type);
@@ -459,7 +434,6 @@ export function handleModalNumericKey(ev) {
 
 /** 把当前输入态的值写进数据（走对应的 update*，它们会读 `m.__typed`） */
 export function applyTypedModalValue() {
-  if (modal && modal.type === 'mesh-knife') return;   // 同上：别落到别的分支去
   const m = modal;
   if (!m) return;
   const kind = hudKindOf(m.type);
@@ -468,44 +442,10 @@ export function applyTypedModalValue() {
     pushModalHud(kind, 0, m);
     return;
   }
-  // 算子参数模态：数字就是参数本身（挤出/内插/倒角 = 世界位移；环切 = 百分比）
-  if (m.type === 'mesh-op') { m.param = Number(m.__typed); applyMeshOpModal(); return; }
-  if (m.type === 'mesh-loopcut') {
-    m.t = Math.min(0.98, Math.max(0.02, Number(m.__typed) / 100));
-    applyMeshLoopCutModal();
-    return;
-  }
-  // 交互式新建：输入的数字作用于**当前这一相**（底面 → 宽/半径；高度相 → 高度）
-  if (kind === 'size') {
-    const v = Number(m.__typed);
-    if (m.phase === 'base') {
-      const half = v / 2;
-      m.base = tidyBase({ cx: 0, cz: 0, width: v, depth: v, radius: half }, 1);
-      m.base = { ...m.base, width: v, depth: v, radius: half };
-      writePrimitive(m, m.base, m.height);
-    } else {
-      m.height = Math.max(0.02, v);
-      writePrimitive(m, m.base, m.height);
-    }
-    pushModalHud('size', v, m);
-    return;
-  }
   if (kind === 'move') {
-    if (m.type === 'obj-grab') updateObjectGrab(lastMouse.x, lastMouse.y);
-    else if (m.type === 'pt-grab') updatePointGrab(lastMouse.x, lastMouse.y);
-    else if (m.type === 'mesh-grab') updateMeshGrab(lastMouse.x, lastMouse.y);
-    else updateGrab(lastMouse.x, lastMouse.y);
+    updateGrab(lastMouse.x, lastMouse.y);
   } else if (kind === 'scale') {
-    if (m.type === 'obj-scale') updateObjectScale(lastMouse.x);
-    else if (m.type === 'pt-scale') updatePointScale(lastMouse.x);
-    else if (m.type === 'mesh-scale') updateMeshScale(lastMouse.x, lastMouse.y);
-    else updateScale(lastMouse.x);
-  } else if (m.type === 'mesh-rotate') {
-    updateMeshRotate(lastMouse.x, lastMouse.y);
-  } else if (m.type === 'obj-rotate') {
-    updateObjectRotate(lastMouse.x, lastMouse.y);
-  } else if (m.type === 'pt-rotate') {
-    updatePointRotate(lastMouse.x, lastMouse.y);
+    updateScale(lastMouse.x);
   } else if (m.type === 'view-rotate' || m.type === 'group-view-rotate' || m.type === 'fx-view-rotate' || m.type === 'camera-view-rotate') {
     updateViewRotate(lastMouse.x, lastMouse.y);
   } else {
@@ -519,1033 +459,6 @@ function typedMoveDelta(m, value) {
   return [dir[0] * value, dir[1] * value, dir[2] * value];
 }
 
-// —— 编辑模式：控制点的 G/R/S（§7.1） ——
-//
-// 粒子是求值产物，没有可以就地改的坐标数组，所以「挪一个控制点」必须写进物体的
-// **稀疏钉子表**（`core/point-pins.js`：只存被改过的序号）。这一层负责把鼠标动作
-// 翻成「每个被选中的点应该在哪」，然后写 `obj.pins`。
-//
-// 两个空间要分清：
-//   - 鼠标给出的位移是**世界空间**的（视图平面）；
-//   - 钉子表存的是**物体局部空间**的坐标（与求值产物同一坐标系）。
-// 所以要先算出物体的世界矩阵、把世界位移反变换回局部（`worldDeltaToLocal`）。
-// 不做这一步时，一个被旋转/缩放过的物体上的拖动方向会完全不对（转 90° 后左右拖变成上下拖）。
-
-/** 物体（含全部祖先）的世界矩阵。实现在 `scene/object-matrix.js`——
- *  选中描边也要用同一份口径，留两份手写实现迟早分岔。 */
-const objectWorldMatrix = worldMatrixOf;
-
-/** 世界位移 → 物体局部位移（用矩阵求逆；只对方向有效，不含平移） */
-function worldDeltaToLocal(obj, worldDelta) {
-  const inv = objectWorldMatrix(obj).invert();
-  const zero = new THREE.Vector3(0, 0, 0).applyMatrix4(inv);
-  const d = new THREE.Vector3(worldDelta[0], worldDelta[1], worldDelta[2]).applyMatrix4(inv);
-  return d.sub(zero);
-}
-
-/** 世界点 → 物体局部点（含平移，和 `worldDeltaToLocal` 同源）。
- *  切割折线的取点在**世界**空间，而 `knifeByPolyline` 吃的是**局部**坐标，这里做那一步换算。
- *  （原来它和雕刻笔刷挤在同一段里，删雕刻代码时被一起删掉了——走查 §13.5-41 当场报
- *  \`worldPointToLocal is not defined\`，所以单独放回这里。） */
-function worldPointToLocal(obj, worldPoint) {
-  const inv = objectWorldMatrix(obj).invert();
-  return new THREE.Vector3(worldPoint[0], worldPoint[1], worldPoint[2]).applyMatrix4(inv).toArray();
-}
-
-/** 世界方向 → 物体局部方向（旋转轴用） */
-function worldDirToLocal(obj, worldDir) {
-  const inv = objectWorldMatrix(obj).invert();
-  const m3 = new THREE.Matrix3().setFromMatrix4(inv);
-  return new THREE.Vector3(worldDir[0], worldDir[1], worldDir[2]).applyMatrix3(m3).normalize();
-}
-
-/** 编辑目标 + 选中的控制点（局部坐标）。返回 null 表示「现在不能改」 */
-function pointEditContext() {
-  const obj = modeTarget();
-  if (!obj) return null;
-  const ids = selectedPointList();
-  if (!ids.length) return null;
-  const ev = evalObject(obj);
-  if (!ev || !ev.sample || !ev.sample.count) return null;
-  const src = ev.sample.positions;
-  const count = ev.sample.count;
-  // 只保留落在点数范围内的（改采样密度后旧选择可能越界）
-  const idx = ids.filter(i => i >= 0 && i < count);
-  if (!idx.length) return null;
-  const pts = idx.map(i => [src[i * 3], src[i * 3 + 1], src[i * 3 + 2]]);
-  const centroid = [0, 0, 0];
-  for (const p of pts) { centroid[0] += p[0]; centroid[1] += p[1]; centroid[2] += p[2]; }
-  centroid[0] /= pts.length; centroid[1] /= pts.length; centroid[2] /= pts.length;
-  return { obj, idx, pts, centroid, count };
-}
-
-/** 把一批新位置写进钉子表（只写被改过的序号） */
-function writePointPins(obj, entries) {
-  obj.pins = setPins(obj.pins, entries);
-  invalidateObject(obj.id);
-  invalidateObjectPreview();
-  rebuildPoints();
-}
-
-
-export function enterPointGrab(clientX, clientY, axisKey) {
-  const ctx = pointEditContext();
-  if (!ctx) return false;
-  pushUndo();
-  const worldPts = objectWorldPoints(ctx.obj, { timeMs: state.time });
-  const centroidWorld = objectWorldPoints(ctx.obj, { timeMs: state.time });
-  // 枢轴用选中点的**世界**重心：视图平面与拖动基准都按它算
-  let cw = [0, 0, 0];
-  for (const i of ctx.idx) {
-    cw[0] += worldPts.positions[i * 3];
-    cw[1] += worldPts.positions[i * 3 + 1];
-    cw[2] += worldPts.positions[i * 3 + 2];
-  }
-  cw = cw.map(v => v / ctx.idx.length);
-  void centroidWorld;
-  modal = {
-    type: 'pt-grab', objId: ctx.obj.id, startPins: ctx.obj.pins, idx: ctx.idx, pts: ctx.pts,
-    centroidLocal: ctx.centroid, centroid: cw,
-    axis: axisKey || null, axisKey: axisKey || null, axisWorld: axisKey ? AXIS_VECTORS[axisKey] : null,
-    startPoint: null,
-  };
-  controls.enabled = false;
-  afterModalStart();
-  return true;
-}
-
-export function enterPointRotate(clientX, clientY, axisKey) {
-  const ctx = pointEditContext();
-  if (!ctx) return false;
-  pushUndo();
-  const worldPts = objectWorldPoints(ctx.obj, { timeMs: state.time });
-  let cw = [0, 0, 0];
-  for (const i of ctx.idx) {
-    cw[0] += worldPts.positions[i * 3];
-    cw[1] += worldPts.positions[i * 3 + 1];
-    cw[2] += worldPts.positions[i * 3 + 2];
-  }
-  cw = cw.map(v => v / ctx.idx.length);
-  // 不给轴就绕视线轴（与物体旋转一致）
-  const axisWorld = axisKey ? AXIS_VECTORS[axisKey] : viewAxisOf(cw);
-  modal = {
-    type: 'pt-rotate', objId: ctx.obj.id, startPins: ctx.obj.pins, idx: ctx.idx, pts: ctx.pts,
-    centroidLocal: ctx.centroid, centroid: cw,
-    axis: axisWorld, axisKey: axisKey || null,
-    angle: 0, lastAngle: screenAngleAt(clientX, clientY, cw),
-  };
-  controls.enabled = false;
-  afterModalStart();
-  return true;
-}
-
-/**
- * 进入控制点缩放模态。`axisKey`/`faceKey`/`opts` 与 `enterObjectScale` 同义。
- * 轴约束作用在**世界**空间（gizmo 的轴是世界轴），写回时再变换到局部（见 updatePointScale）。
- */
-export function enterPointScale(clientX, clientY, axisKey, faceKey, opts = {}) {
-  const ctx = pointEditContext();
-  if (!ctx) return false;
-  pushUndo();
-  const worldPts = objectWorldPoints(ctx.obj, { timeMs: state.time });
-  let cw = [0, 0, 0];
-  for (const i of ctx.idx) {
-    cw[0] += worldPts.positions[i * 3];
-    cw[1] += worldPts.positions[i * 3 + 1];
-    cw[2] += worldPts.positions[i * 3 + 2];
-  }
-  cw = cw.map(v => v / ctx.idx.length);
-  const handle = !!opts.handle;
-  const axes = faceKey ? (GIZMO_SCALE_PLANE_AXES[faceKey] || []) : (axisKey ? [axisKey] : []);
-  const probe = (handle && axes.length) ? scaleProbe(cw, axes, gizmoGroup.scale.x || 1) : null;
-  let startProbe = 0;
-  if (probe) {
-    startProbe = probeValue(probe, clientX, clientY);
-    if (Math.abs(startProbe) < MIN_SCALE_PROBE_PX) startProbe = (startProbe < 0 ? -1 : 1) * MIN_SCALE_PROBE_PX;
-  }
-  modal = {
-    type: 'pt-scale', objId: ctx.obj.id, startPins: ctx.obj.pins, idx: ctx.idx, pts: ctx.pts,
-    centroidLocal: ctx.centroid, centroid: cw, factor: 1, startClient: { x: clientX, y: clientY },
-    axisKey: axisKey || null, face: faceKey || null, axes, handle, probe, startProbe,
-  };
-  controls.enabled = false;
-  afterModalStart();
-  return true;
-}
-
-export function updatePointGrab(clientX, clientY) {
-  const m = modal;
-  if (!m || m.type !== 'pt-grab') return;
-  const obj = getObject(m.objId);
-  if (!obj) return;
-  const p = rayOnViewPlane(clientX, clientY, m.centroid);
-  if (!p) return;
-  if (!m.startPoint) { m.startPoint = { x: p.x, y: p.y, z: p.z }; return; }
-  let world = [p.x - m.startPoint.x, p.y - m.startPoint.y, p.z - m.startPoint.z];
-  if (m.axisWorld) {
-    const a = m.axisWorld;
-    const d = world[0] * a[0] + world[1] * a[1] + world[2] * a[2];
-    world = [a[0] * d, a[1] * d, a[2] * d];
-  }
-  const shown = m.axisWorld
-    ? world[0] * m.axisWorld[0] + world[1] * m.axisWorld[1] + world[2] * m.axisWorld[2]
-    : Math.hypot(world[0], world[1], world[2]);
-  const spec = pushModalHud('move', shown, m);
-  const k = spec.snapped && shown !== 0 ? spec.value / shown : 1;
-  const local = worldDeltaToLocal(obj, [world[0] * k, world[1] * k, world[2] * k]);
-  writePointPins(obj, m.idx.map((i, j) => [i, [
-    m.pts[j][0] + local.x, m.pts[j][1] + local.y, m.pts[j][2] + local.z,
-  ]]));
-}
-
-export function updatePointRotate(clientX, clientY) {
-  const m = modal;
-  if (!m || m.type !== 'pt-rotate') return;
-  const obj = getObject(m.objId);
-  if (!obj) return;
-  let rawDeg;
-  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
-    rawDeg = Number(m.__typed);
-  } else {
-    const cur = screenAngleAt(clientX, clientY, m.centroid);
-    let delta = cur - m.lastAngle;
-    if (delta > Math.PI) delta -= Math.PI * 2;
-    else if (delta < -Math.PI) delta += Math.PI * 2;
-    m.lastAngle = cur;
-    m.angle += delta;
-    rawDeg = -m.angle * RAD2DEG;   // 与物体旋转同一个方向约定（顺时针拖 → 顺时针转）
-  }
-  const spec = pushModalHud('rotate', rawDeg, m);
-  const axisLocal = worldDirToLocal(obj, m.axis);
-  const q = new THREE.Quaternion().setFromAxisAngle(axisLocal, spec.value * DEG2RAD);
-  const c = new THREE.Vector3(m.centroidLocal[0], m.centroidLocal[1], m.centroidLocal[2]);
-  writePointPins(obj, m.idx.map((i, j) => {
-    const v = new THREE.Vector3(m.pts[j][0], m.pts[j][1], m.pts[j][2]).sub(c).applyQuaternion(q).add(c);
-    return [i, [v.x, v.y, v.z]];
-  }));
-}
-
-export function updatePointScale(clientX, clientY) {
-  const m = modal;
-  if (!m || m.type !== 'pt-scale') return;
-  const obj = getObject(m.objId);
-  if (!obj) return;
-  let factor;
-  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
-    factor = Number(m.__typed);
-  } else if (m.handle && m.probe) {
-    factor = probeValue(m.probe, clientX, clientY) / m.startProbe;
-    if (!Number.isFinite(factor) || factor <= 0) factor = 0.01;
-    factor = Math.max(0.01, factor);
-    factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
-  } else {
-    factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
-    factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
-  }
-  m.factor = factor;
-  pushModalHud('scale', factor, m);
-  const c = m.centroidLocal;
-  if (m.axes && m.axes.length) {
-    // 轴约束：缩放做在**世界**空间（gizmo 的轴是世界轴），钉子表存局部坐标，所以
-    // 局部点 → 世界 → 按轴缩放 → 局部。直接在局部空间按轴缩放的话，
-    // 物体转过之后「沿 X 缩」会缩到物体的斜向上去。
-    const M = objectWorldMatrix(obj);
-    const Inv = M.clone().invert();
-    const k = scaleAxesFrom(m, factor);
-    const cW = new THREE.Vector3(m.centroid[0], m.centroid[1], m.centroid[2]);
-    writePointPins(obj, m.idx.map((i, j) => {
-      const w = new THREE.Vector3(m.pts[j][0], m.pts[j][1], m.pts[j][2]).applyMatrix4(M);
-      const d = w.sub(cW);
-      const scaled = new THREE.Vector3(cW.x + d.x * k[0], cW.y + d.y * k[1], cW.z + d.z * k[2]);
-      const loc = scaled.applyMatrix4(Inv);
-      return [i, [loc.x, loc.y, loc.z]];
-    }));
-    return;
-  }
-  writePointPins(obj, m.idx.map((i, j) => [i, [
-    c[0] + (m.pts[j][0] - c[0]) * factor,
-    c[1] + (m.pts[j][1] - c[1]) * factor,
-    c[2] + (m.pts[j][2] - c[2]) * factor,
-  ]]));
-}
-
-// —— 编辑模式：**网格元素**的点选与 G/R/S（§7.1.3.3）——
-//
-// 与上面那套「点云控制点」（`pt-*`，写 `obj.pins`）并列，但作用对象是 `obj.editMesh` 的
-// **顶点/边/面**。两者是两套下标（见 modes.js 的注释），所以入口先判「有没有可编辑网格」：
-// 有就整块走网格这条线（连点选也是），没有才回落到点云控制点。
-
-/** 当前选择涉及哪些顶点（顶点模式直接给；边模式取两端；面模式取面的所有顶点） */
-function affectedMeshVerts(m, sel) {
-  const out = new Set();
-  if (sel.mode === 'face') {
-    for (const fi of sel.faces) { const f = m.faces[fi]; if (f) for (const v of f) out.add(v); }
-  } else if (sel.mode === 'edge') {
-    for (const k of sel.edges) { const [a, b] = k.split(':').map(Number); out.add(a); out.add(b); }
-  } else {
-    for (const v of sel.verts) out.add(v);
-  }
-  return [...out].sort((a, b) => a - b);
-}
-
-/** 当前元素选择（读 modes.js 的三套集合） */
-function currentMeshSelection() {
-  return { mode: getElementMode(), verts: selectedVertList(), edges: selectedEdgeList(), faces: selectedFaceList() };
-}
-
-/** 编辑目标 + 网格 + 选中元素涉及的顶点（拿不到就返回 null） */
-function meshEditContext() {
-  const obj = meshEditTarget();
-  if (!obj) return null;
-  const m = editableMeshOfObject(obj);
-  if (!m) return null;
-  const idx = affectedMeshVerts(m, currentMeshSelection());
-  if (!idx.length) return null;
-  const pts = idx.map((i) => [m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]]);
-  const c = [0, 0, 0];
-  for (const p of pts) { c[0] += p[0]; c[1] += p[1]; c[2] += p[2]; }
-  return { obj, mesh: m, idx, pts, centroid: c.map(v => v / pts.length) };
-}
-
-/** 选中元素在世界空间的枢轴（gizmo 与角度盘都落在这里） */
-function meshSelectionWorldCentroid(ctx) {
-  const w = meshEditWorldPositions(ctx.obj);
-  if (!w) return [0, 0, 0];
-  const c = [0, 0, 0];
-  for (const i of ctx.idx) { c[0] += w[i * 3]; c[1] += w[i * 3 + 1]; c[2] += w[i * 3 + 2]; }
-  return c.map(v => v / ctx.idx.length);
-}
-
-/**
- * 编辑模式的左键：按当前元素模式拾取最近的元素。
- * 顶点 = 屏幕最近的投影点；边 = 点到线段的屏幕距离；面 = 屏幕落在多边形内（取最近的一个）。
- * 都没命中就清空选择（Shift 保留）。
- */
-export function pickMeshElement(clientX, clientY, maxPx = 10) {
-  const obj = meshEditTarget();
-  if (!obj) return null;
-  const m = editableMeshOfObject(obj);
-  const world = meshEditWorldPositions(obj);
-  if (!m || !world) return null;
-  const mode = getElementMode();
-  const rect = renderer.domElement.getBoundingClientRect();
-  const px = clientX - rect.left, py = clientY - rect.top;
-  const proj = (i) => projectToScreen(world[i * 3], world[i * 3 + 1], world[i * 3 + 2]);
-
-  // —— 遮挡判定（用户要求：Blender 会根据物体遮挡决定选中的顶点）——
-  //
-  // 射线打到的**第一个网格表面**就是「看得见的那层」：比它更远的顶点都在背面，
-  // 屏幕投影再近也不该被选中（否则点一下会把背面的点也选上）。
-  // 这里只算一次（每次拾取一次），代价可以忽略；打不到表面（点在物体外）就退化成「都可见」。
-  const camPos = camera.position;
-  const ray = screenRay(clientX, clientY);
-  const surf = rayHitTriangles(meshEditWorldTriangles(obj), ray.origin, ray.dir);
-  const distToCam = (i) => Math.hypot(world[i * 3] - camPos.x, world[i * 3 + 1] - camPos.y, world[i * 3 + 2] - camPos.z);
-  // 容差按**屏幕尺度**给：拾取允许 10px 的偏差，那么「比表面远一两个像素」的顶点要算可见，
-  // 否则在斜视角下点角上的顶点会因为命中点落在相邻面上而被误判成被遮挡（0.25×网格尺度约合十几像素）。
-  const occEps = Math.max(0.02, meshScaleHintOf(m) * 0.25);
-  const occluded = (i) => !!surf && distToCam(i) > surf.distance + occEps;
-
-  if (mode === 'vertex') {
-    let best = null, bestD = maxPx;
-    for (let i = 0; i < world.length / 3; i++) {
-      const p = proj(i);
-      if (p.z < -1 || p.z > 1) continue;         // 相机背后/裁剪面外
-      if (occluded(i)) continue;                 // 被表面挡住的背面顶点：不选（见上面的注释）
-      const d = Math.hypot(px - p.x, py - p.y);
-      if (d < bestD) { bestD = d; best = i; }
-    }
-    return best == null ? null : { mode, id: best };
-  }
-
-  if (mode === 'edge') {
-    let best = null, bestD = maxPx;
-    for (const e of meshEdges(m)) {
-      const a = proj(e.a), b = proj(e.b);
-      if (a.z < -1 || a.z > 1 || b.z < -1 || b.z > 1) continue;
-      if (occluded(e.a) && occluded(e.b)) continue;   // 两端都在背面：这条边看不见
-      const d = distToSegment(px, py, a.x, a.y, b.x, b.y);
-      if (d < bestD) { bestD = d; best = e.key; }
-    }
-    return best == null ? null : { mode, id: best };
-  }
-
-  // 面：屏幕坐标下做点在多边形内判定；多个命中时取平均深度最小（最靠前）的那个。
-  // 背面（被表面挡住）的面直接跳过——否则点正面会把背面的面选上，与顶点同一条规则。
-  let best = null, bestDepth = Infinity;
-  m.faces.forEach((f, fi) => {
-    const poly = f.map((v) => proj(v));
-    if (poly.some((p) => p.z < -1 || p.z > 1)) return;
-    if (!pointInPolygon(px, py, poly)) return;
-    if (f.every((v) => occluded(v))) return;
-    const depth = poly.reduce((s, p) => s + p.z, 0) / poly.length;
-    if (depth < bestDepth) { bestDepth = depth; best = fi; }
-  });
-  return best == null ? null : { mode, id: best };
-}
-
-/** 点是否在屏幕空间多边形内（射线法） */
-function pointInPolygon(x, y, poly) {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y;
-    if (((yi > y) !== (yj > y)) && (x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi)) inside = !inside;
-  }
-  return inside;
-}
-
-/** 编辑模式的点击处理：先按元素拾取（有可编辑网格时），否则回落控制点点选。
- *  （网格元素的点选与框选共用同一次按下，实现在 pointerdown 的编辑模式分支里：
- *   命中元素就立即选中，空白则开始框选——见 `applyBoxSelection`。） */
-
-/** 进入网格元素移动模态（`G` 或拖 gizmo）。一次拖动 = 一步撤销。 */
-export function enterMeshGrab(clientX, clientY, axisKey) {
-  const ctx = meshEditContext();
-  if (!ctx) return false;
-  pushUndo();
-  const cw = meshSelectionWorldCentroid(ctx);
-  // **按下点即锚点**：锚点必须在这里定，不能等第一次 pointermove。
-  // 等第一次移动才锚 → 那一次移动被吞掉，用户拖了「没反应」，第二下才动
-  // （第 62 轮实测：合成事件只发一次 pointermove 时顶点纹丝不动）。
-  // 这也与 Blender 一致：`G` 按下那一刻就是起点。
-  const anchor = rayOnViewPlane(clientX, clientY, cw);
-  modal = {
-    type: 'mesh-grab', objId: ctx.obj.id, idx: ctx.idx, pts: ctx.pts, mesh: ctx.mesh,
-    centroid: cw, axis: axisKey || null, axisKey: axisKey || null,
-    axisWorld: axisKey ? AXIS_VECTORS[axisKey] : null,
-    startPoint: anchor ? { x: anchor.x, y: anchor.y, z: anchor.z } : null,
-    __lastWorld: null,
-  };
-  controls.enabled = false;
-  afterModalStart();
-  return true;
-}
-
-/** 进入网格元素缩放模态（`S` 或拖缩放手柄） */
-export function enterMeshScale(clientX, clientY, axisKey) {
-  const ctx = meshEditContext();
-  if (!ctx) return false;
-  pushUndo();
-  const cw = meshSelectionWorldCentroid(ctx);
-  modal = {
-    type: 'mesh-scale', objId: ctx.obj.id, idx: ctx.idx, pts: ctx.pts, mesh: ctx.mesh,
-    centroid: cw, axisKey: axisKey || null, face: null,
-    axes: axisKey ? [axisKey] : [], handle: false, factor: 1, startClient: { x: clientX, y: clientY },
-  };
-  controls.enabled = false;
-  afterModalStart();
-  return true;
-}
-
-/** 进入网格元素旋转模态（`R` 或拖旋转环） */
-export function enterMeshRotate(clientX, clientY, axisKey) {
-  const ctx = meshEditContext();
-  if (!ctx) return false;
-  pushUndo();
-  const cw = meshSelectionWorldCentroid(ctx);
-  const axisWorld = axisKey ? AXIS_VECTORS[axisKey] : viewAxisOf(cw);
-  modal = {
-    type: 'mesh-rotate', objId: ctx.obj.id, idx: ctx.idx, pts: ctx.pts, mesh: ctx.mesh,
-    centroid: cw, axis: axisWorld, axisKey: axisKey || null,
-    angle: 0, lastAngle: screenAngleAt(clientX, clientY, cw),
-  };
-  controls.enabled = false;
-  afterModalStart();
-  return true;
-}
-
-/** 把「每个选中顶点的新局部坐标」写成一份新网格并存进物体（模态拖动期间直接用） */
-function writeMeshVerts(objId, mesh, idx, localPositions) {
-  const next = {
-    positions: new Float64Array(mesh.positions),
-    faces: mesh.faces.map(f => f.slice()),
-  };
-  idx.forEach((vi, j) => {
-    next.positions[vi * 3] = localPositions[j][0];
-    next.positions[vi * 3 + 1] = localPositions[j][1];
-    next.positions[vi * 3 + 2] = localPositions[j][2];
-  });
-  setEditableMeshDirect(objId, next);
-}
-
-export function updateMeshGrab(clientX, clientY) {
-  const m = modal;
-  if (!m || m.type !== 'mesh-grab') return;
-  const obj = getObject(m.objId);
-  if (!obj) return;
-  const p = rayOnViewPlane(clientX, clientY, m.centroid);
-  if (!p) return;
-  if (!m.startPoint) { m.startPoint = { x: p.x, y: p.y, z: p.z }; return; }
-  let world = [p.x - m.startPoint.x, p.y - m.startPoint.y, p.z - m.startPoint.z];
-  // 键盘输入态（Blender 的 `G` `3` `回车`）：位移大小取**输入的精确值**，方向取轴约束；
-  // 没有轴约束时用本次拖动已经给出的方向，再退到视图平面上的世界 X 轴。
-  // 方向必须与鼠标路径共用同一个状态，否则「先拖再输数」会跳一下。
-  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
-    const aw = m.axisWorld || (m.axisKey ? AXIS_VECTORS[m.axisKey] : null);
-    const dir = aw || norm3(m.__lastWorld || [0, 0, 0]) || [1, 0, 0];
-    const v = Number(m.__typed);
-    world = [dir[0] * v, dir[1] * v, dir[2] * v];
-  } else {
-    m.__lastWorld = [world[0], world[1], world[2]];
-  }
-  if (m.axisWorld) {
-    const a = m.axisWorld;
-    const d = world[0] * a[0] + world[1] * a[1] + world[2] * a[2];
-    world = [a[0] * d, a[1] * d, a[2] * d];
-  }
-  const shown = m.axisWorld
-    ? world[0] * m.axisWorld[0] + world[1] * m.axisWorld[1] + world[2] * m.axisWorld[2]
-    : Math.hypot(world[0], world[1], world[2]);
-  const spec = pushModalHud('move', shown, m);
-  const k = spec.snapped && shown !== 0 ? spec.value / shown : 1;
-  // 换算走 `core/mesh-edit-math.js` 的纯函数（进出都是普通数组）。
-  // 别在这里手写「世界位移 → 局部位移」：上一版就是这么写出 `local[0]` 的
-  // （`worldDeltaToLocal` 返回 THREE.Vector3，没有下标访问），顶点被写成 NaN、网格整块消失。
-  const next = moveVertsByWorldDelta(m.pts, [world[0] * k, world[1] * k, world[2] * k], objectWorldMatrix(obj));
-  writeMeshVerts(m.objId, m.mesh, m.idx, next);
-  rebuildPoints();
-}
-
-export function updateMeshScale(clientX, clientY) {
-  const m = modal;
-  if (!m || m.type !== 'mesh-scale') return;
-  const obj = getObject(m.objId);
-  if (!obj) return;
-  let factor;
-  if (m.__typed != null && Number.isFinite(Number(m.__typed))) factor = Number(m.__typed);
-  else {
-    factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
-    factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
-  }
-  m.factor = factor;
-  pushModalHud('scale', factor, m);
-  // 轴约束要在**世界**空间判：网格顶点是局部坐标，所以纯函数里先变到世界、缩完再变回来
-  const k = scaleAxesFrom(m, factor);
-  const next = scaleVerts(m.pts, m.centroid, k, objectWorldMatrix(obj));
-  writeMeshVerts(m.objId, m.mesh, m.idx, next);
-  rebuildPoints();
-}
-
-export function updateMeshRotate(clientX, clientY) {
-  const m = modal;
-  if (!m || m.type !== 'mesh-rotate') return;
-  const obj = getObject(m.objId);
-  if (!obj) return;
-  let rawDeg;
-  if (m.__typed != null && Number.isFinite(Number(m.__typed))) rawDeg = Number(m.__typed);
-  else {
-    const a = screenAngleAt(clientX, clientY, m.centroid);
-    let d = a - m.lastAngle;
-    while (d > Math.PI) d -= Math.PI * 2;
-    while (d < -Math.PI) d += Math.PI * 2;
-    m.angle += d;
-    m.lastAngle = a;
-    rawDeg = m.angle * RAD2DEG;
-  }
-  const spec = pushModalHud('rotate', rawDeg, m);
-  // 绕「过选中重心、方向为旋转轴」的轴旋转：纯函数里在**世界**空间算，再变回局部
-  const next = rotateVerts(m.pts, m.centroid, m.axis, spec.value * DEG2RAD, objectWorldMatrix(obj));
-  writeMeshVerts(m.objId, m.mesh, m.idx, next);
-  rebuildPoints();
-}
-
-// —— 编辑模式的算子参数模态（§7.1.3.5：挤出/内插面/倒角/环切滑移）——
-//
-// Blender 的算子是「执行后就地调参」：按下去之后鼠标一动就改量、直接输数字给精确值、
-// 回车确认、Esc 取消。这里与模态变换同构：进模态时 `pushUndo()` 一次，并记下**算子执行前**
-// 的网格（`base`），之后每改一次参数都从 `base` 重算一遍——算子都是纯函数，重算很便宜，
-// 而且不会出现「在结果上再叠一次」的累积误差（拖回来能精确回到原状）。
-//
-// 鼠标映射用**屏幕横向位移 × 每像素世界单位**（`worldPerPixel()`，与拉高相共用）：
-// 往右拖 = 变大/挤出，往左拖 = 变小（挤出可以为负 = 往里挤；内插/倒角钳到 0 以上）。
-
-/** 算子清单：HUD 文案、单位、**默认量**（相对网格尺度的倍数）、是否允许负值、需要什么选择 */
-const MESH_OPS = {
-  extrude: { label: 'hud.opExtrude', unit: 'hud.unitWorld', defaultMul: 1, signed: true, needs: 'face' },
-  inset: { label: 'hud.opInset', unit: 'hud.unitWorld', defaultMul: 0.25, signed: false, needs: 'face' },
-  bevel: { label: 'hud.opBevel', unit: 'hud.unitWorld', defaultMul: 0.2, signed: false, needs: 'edgeOrVert' },
-};
-
-/** 网格尺度提示：包围盒最长边的 1/4（与 object-actions 的默认量级同源） */
-function meshScaleHintOf(mesh) {
-  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  for (let i = 0; i < mesh.positions.length; i += 3) {
-    const x = mesh.positions[i], y = mesh.positions[i + 1], z = mesh.positions[i + 2];
-    if (x < minX) minX = x; if (x > maxX) maxX = x;
-    if (y < minY) minY = y; if (y > maxY) maxY = y;
-    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-  }
-  return (Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 1) * 0.25;
-}
-
-/**
- * 进入算子参数模态。菜单/工具列表点算子时走它。
- *
- * **进场就按默认量算一遍**（Blender 的算子也是「先执行、再就地调参」）：菜单点下去立刻能看到
- * 结果，然后鼠标左右移动调量、输数字给精确值、回车确认、Esc 取消。
- * 早先是「按默认量直接应用、没有调参」，用户只能做完再撤销重来。
- *
- * @param {'extrude'|'inset'|'bevel'} op
- * @param {{clientX?:number, clientY?:number}} [opts] 起点（默认取最后一次鼠标位置）
- * @returns {boolean} 是否真的进了模态（选择不满足要求时 false，调用方给提示）
- */
-export function enterMeshOp(op, opts = {}) {
-  const def = MESH_OPS[op];
-  if (!def) return false;
-  const obj = meshEditTarget();
-  if (!obj) return false;
-  const mesh = editableMeshOfObject(obj);
-  if (!mesh) return false;
-  const mode = getElementMode();
-  const faces = selectedFaceList();
-  const edges = selectedEdgeList();
-  const verts = selectedVertList();
-  if (def.needs === 'face' && !faces.length) return false;
-  if (def.needs === 'edgeOrVert' && !edges.length && !verts.length) return false;
-  pushUndo();
-  const scale = meshScaleHintOf(mesh);
-  const baseParam = def.defaultMul * scale;      // 默认量：网格尺度的固定倍数（大小物体都不失衡）
-  modal = {
-    type: 'mesh-op', op, objId: obj.id, mode,
-    base: cloneMesh(mesh),
-    faces: faces.slice(), edges: edges.slice(), verts: verts.slice(),
-    param: baseParam, baseParam,
-    scale,
-    startClient: { x: opts.clientX != null ? opts.clientX : lastMouse.x, y: opts.clientY != null ? opts.clientY : lastMouse.y },
-    __hudTextKey: def.label,
-    __hudUnitKey: def.unit,
-    __hint: 'hud.opHint',
-    lastIds: null,
-    applied: false,
-  };
-  controls.enabled = false;
-  afterModalStart();                 // 先亮 HUD（引导句）
-  applyMeshOpModal({ keepHint: true });  // 再按默认量真的算一遍，屏幕上立刻有东西
-  return true;
-}
-
-/**
- * 从 `base` 按当前参数重算一次算子结果并直接写进物体（拖动期间不推命令，见 setEditableMeshDirect）。
- * @param {{keepHint?:boolean}} [opts] `keepHint` 时保留进场引导句（进场那一次用）
- */
-function applyMeshOpModal(opts = {}) {
-  const m = modal;
-  if (!m || m.type !== 'mesh-op') return;
-  if (!opts.keepHint) delete m.__hint;   // 开始调参了就不再显示引导句，改显示真实读数
-  const def = MESH_OPS[m.op];
-  const p = def.signed ? m.param : Math.max(0, m.param);
-  let res = null;
-  if (m.op === 'extrude') res = extrudeFaces(m.base, m.faces, { delta: p });
-  else if (m.op === 'inset') res = insetFaces(m.base, m.faces, { amount: p });
-  else if (m.op === 'bevel') {
-    res = m.verts.length ? bevelVertices(m.base, m.verts, { amount: p }) : bevelEdges(m.base, m.edges, { amount: p });
-  }
-  if (!res || !res.mesh) return;
-  // 确认后要自动选中的新元素（Blender 也是算完就选中刚做出来的那圈面/边）
-  m.lastIds = m.op === 'bevel' ? null : (res.newFaces || null);
-  m.lastMode = m.op === 'bevel' ? null : 'face';
-  m.applied = true;
-  setEditableMeshDirect(m.objId, res.mesh);
-  m.__hudTextArgs = null;
-  pushModalHud('move', p, m);
-  rebuildPoints();
-}
-
-/**
- * 算子模态的鼠标更新：**横向位移叠加在默认量上**（Blender 的手感：进场先给一个默认值，
- * 鼠标一动就在它上面加减，所以「拖回起点」= 回到默认量，而不是归零）。
- *
- * 挤出按**带符号**的位移（往左拖 = 往里挤，方向是选中面的平均法线）；
- * 内插面 / 倒角按**距离**（往哪边拖都是变大）——它们的量没有负值，用带符号位移会出现
- * 「往左拖没反应」（实测：起点取自菜单/面板那边时位移本来就是负的）。
- */
-export function updateMeshOp(clientX) {
-  const m = modal;
-  if (!m || m.type !== 'mesh-op') return;
-  const def = MESH_OPS[m.op];
-  delete m.__hint;
-  const dx = (clientX - m.startClient.x) * worldPerPixel();
-  m.param = m.baseParam + (def.signed ? dx : Math.abs(dx));
-  applyMeshOpModal();
-}
-
-/**
- * 环切滑移（Blender 的 `Ctrl+R` 之后那一步）：进入时固定 `t = 0.5`，之后鼠标左右移动
- * 让切线沿**边环**滑动，回车确认。同样从 `base` 重算，所以左右拖回来能精确回到 0.5。
- */
-export function enterMeshLoopCut(opts = {}) {
-  const obj = meshEditTarget();
-  if (!obj) return false;
-  const mesh = editableMeshOfObject(obj);
-  if (!mesh) return false;
-  const edges = selectedEdgeList();
-  if (edges.length !== 1) return false;         // 环切要从**一条**边起步（Blender 也是先选一条边）
-  pushUndo();
-  modal = {
-    type: 'mesh-loopcut', objId: obj.id,
-    base: cloneMesh(mesh),
-    edgeKey: edges[0],
-    t: 0.5,
-    startClient: { x: opts.clientX != null ? opts.clientX : lastMouse.x, y: opts.clientY != null ? opts.clientY : lastMouse.y },
-    __hudTextKey: 'hud.opLoopCut',
-    __hudUnitKey: 'hud.unitPercent',
-    __hint: 'hud.opHint',
-    lastEdges: null,
-    applied: false,
-  };
-  controls.enabled = false;
-  afterModalStart();
-  applyMeshLoopCutModal({ keepHint: true });   // 进场就切在 50%，然后拖动滑移
-  return true;
-}
-
-function applyMeshLoopCutModal(opts = {}) {
-  const m = modal;
-  if (!m || m.type !== 'mesh-loopcut') return;
-  if (!opts.keepHint) delete m.__hint;
-  const res = loopCut(m.base, m.edgeKey, m.t);
-  if (!res || !res.mesh) return;
-  m.lastEdges = res.newEdges || null;
-  m.applied = true;
-  setEditableMeshDirect(m.objId, res.mesh);
-  pushModalHud('ratio', m.t * 100, m);
-  rebuildPoints();
-}
-
-export function updateMeshLoopCut(clientX) {
-  const m = modal;
-  if (!m || m.type !== 'mesh-loopcut') return;
-  delete m.__hint;
-  // 300px 走完 0..1：手感上「一格像素一点点」，又不用拖很远
-  m.t = Math.min(0.98, Math.max(0.02, 0.5 + (clientX - m.startClient.x) / 300));
-  applyMeshLoopCutModal();
-}
-
-/**
- * 收掉当前模态但**不回退几何**——模式切换时用。
- *
- * 为什么需要它：`Tab` / 模式下拉 / 换目标都会切模式，而模态是**属于那个模式**的。
- * 不处理的话模态会一直挂着，下一次点视口会被当成「确认」，把上一个模式的算子落到新模式里
- * （走查 §13.5-37 → §13.5-39 抓到的：倒角模态漏到了下一项的框选上）。
- * 与 Esc 的区别是**不回退**：用户是主动切走的，屏幕上已经看到的几何就该留下。
- */
-function dropModal() {
-  const m = modal;
-  if (!m) return;
-  if ((m.type === 'mesh-op' || m.type === 'mesh-loopcut') && !m.applied) popUndo();
-  if (m.type === 'mesh-knife') setKnifePreview([]);
-  endPrimitiveCreate(m);
-  modal = null;
-  controls.enabled = true;
-  resetWorldAxisState();
-  hideModalHud();
-  hideAngleDial();
-  updateGizmoFrame();
-  setGizmoHover(null, null, null, false);
-}
-
-// 模式一变就把还开着的编辑模态收掉（见 dropModal）。`modeSyncGuard` 挡住
-// confirmModal 自己触发的通知（它内部会 setElementMode/selectElements 去选中新面）。
-let modeSyncGuard = false;
-onModeChanged(() => {
-  if (modeSyncGuard || !modal) return;
-  if (/^(mesh|pt)-/.test(modal.type)) dropModal();
-});
-
-// —— 切割：交互式折线（§7.1.3.6）——
-//
-// Blender 的 `K` 切割是「在网格上点几下画一条切线，回车切开」。这里同样：每个左键点在
-// **网格表面**求交取点（`rayHitTriangles`，世界空间）、预览线实时画出来、`Backspace` 退一点、
-// 回车切割、`Esc`/右键取消。点的是表面点而不是屏幕点——否则切线会悬在空中、
-// `knifeByPolyline` 拿到的点不在网格上（它内部按「折线段 + 视线方向」构平面切）。
-
-/** 相机 → 屏幕点的世界射线（`{origin, dir}` 都是普通数组，方便交给纯函数） */
-function screenRay(clientX, clientY) {
-  screenToNdc(clientX, clientY);
-  raycaster.setFromCamera(pointer, camera);
-  const o = raycaster.ray.origin, d = raycaster.ray.direction;
-  return { origin: [o.x, o.y, o.z], dir: [d.x, d.y, d.z] };
-}
-
-export function enterMeshKnife(opts = {}) {
-  const obj = meshEditTarget();
-  if (!obj) return false;
-  const mesh = editableMeshOfObject(obj);
-  if (!mesh) return false;
-  pushUndo();
-  modal = {
-    type: 'mesh-knife', objId: obj.id,
-    base: cloneMesh(mesh),
-    // 世界空间三角形表：取点用（物体没动，整段模态里有效）
-    world: meshEditWorldTriangles(obj),
-    points: [],          // 世界空间
-    applied: false,
-    __hudTextKey: 'hud.opKnife',
-    __hudUnitKey: null,
-    __hint: 'hud.knifeHint',
-  };
-  controls.enabled = false;
-  afterModalStart();
-  setKnifePreview([]);
-  return true;
-}
-
-/** 左键：在网格表面取一个点（取不到就什么都不做，不猜屏幕点） */
-export function addKnifePoint(clientX, clientY) {
-  const m = modal;
-  if (!m || m.type !== 'mesh-knife') return false;
-  const ray = screenRay(clientX, clientY);
-  const hit = rayHitTriangles(m.world, ray.origin, ray.dir);
-  if (!hit) return false;
-  const last = m.points[m.points.length - 1];
-  // 同一个位置连点两下不该产生零长度折线段（那会让 knifeByPolyline 拿不到方向）
-  if (last && Math.hypot(hit.point[0] - last[0], hit.point[1] - last[1], hit.point[2] - last[2]) < 1e-6) return false;
-  m.points.push(hit.point);
-  setKnifePreview(m.points);
-  pushModalHud('move', m.points.length, m);
-  return true;
-}
-
-export function undoKnifePoint() {
-  const m = modal;
-  if (!m || m.type !== 'mesh-knife' || !m.points.length) return false;
-  m.points.pop();
-  setKnifePreview(m.points);
-  return true;
-}
-
-/** 回车：按折线真的切。点少于 2 个时什么都不做（一条线都画不出来） */
-function applyMeshKnifeModal() {
-  const m = modal;
-  if (!m || m.type !== 'mesh-knife') return false;
-  if (m.points.length < 2) return false;
-  const obj = getObject(m.objId);
-  if (!obj) return false;
-  // 折线点是世界空间；网格是局部的 —— 与其它模态同一套换算（`worldPointToLocal`）
-  const local = m.points.map(p => worldPointToLocal(obj, p));
-  const res = knifeByPolyline(m.base, local);
-  if (!res || !res.mesh) return false;
-  m.applied = true;
-  setEditableMeshDirect(m.objId, res.mesh);
-  rebuildPoints();
-  return true;
-}
-
-// —— 交互式新建图元（§7.3：拖动定底面 → 拉高 → 确认） ——
-//
-// 物体在选菜单时就建好了（默认尺寸），所以整个交互过程**不需要专门的预览管线**——
-// 改 params/pos 就是改预览本身（属性面板与视口都走同一份求值）。好处是所见即所得，
-// 代价是每帧写一次命令，所以用 `coalesce` 合并成一步撤销。
-
-// 地面平面求交：y = 0（本编辑器 Y-up）。返回世界坐标或 null。
-export function groundPointAt(clientX, clientY) {
-  screenToNdc(clientX, clientY);
-  raycaster.setFromCamera(pointer, camera);
-  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  const hit = new THREE.Vector3();
-  return raycaster.ray.intersectPlane(plane, hit) ? [hit.x, 0, hit.z] : null;
-}
-
-/** 视口竖直方向「1 像素 = 多少世界单位」——拉高时把屏幕位移换算成高度 */
-function worldPerPixel() {
-  const rect = renderer.domElement.getBoundingClientRect();
-  const dist = Math.max(0.1, camera.position.distanceTo(controls.target));
-  return 2 * dist * Math.tan(DEG2RAD * camera.fov / 2) / Math.max(1, rect.height);
-}
-
-/**
- * 进入交互式新建：`phase` 从 `'base'` 开始。
- * @param {string} objId 已经建好的物体（默认尺寸）
- * @param {string} primitive
- * @param {{clientX?:number, clientY?:number}} [opts] 按下点：给了它就把锚点定在按下处
- *        （于是**第一次移动就已经在拖尺寸**，不会白吞一段位移）
- */
-export function enterPrimitiveCreate(objId, primitive, opts = {}) {
-  const obj = getObject(objId);
-  if (!obj) return false;
-  // 这里**不推撤销快照**：整个「新建 + 拖尺寸」在用户心里是一步，而物体本身是命令栈里的一条
-  // 「新建物体」——再推一份快照会让第一次 Ctrl+Z 只是「变小/回到默认尺寸」，第二次才删物体
-  // （用户报的）。所以尺寸改动直接写、不进撤销栈：一次 Ctrl+Z 就把新物体整个撤掉。
-  // 取消（Esc）要还原参数，用这份**内存快照**（不进撤销栈）就够了。
-  const press = (opts.clientX != null && opts.clientY != null) ? groundPointAt(opts.clientX, opts.clientY) : null;
-  // 拖动期间**把物体的点云藏起来**，只画线框（见 `scene/create-preview.js`）：
-  // 用户报的「选底面时就已经是一个有体积的方盒」在点云上尤其明显。确认/取消时还原。
-  const wasVisible = obj.visible !== false;
-  const prevSnapshot = { params: { ...obj.params }, pos: obj.transform && Array.isArray(obj.transform.pos) ? obj.transform.pos.slice() : null };
-  obj.visible = false;
-  invalidateObjectPreview();
-  modal = {
-    type: 'primitive-create', objId, primitive,
-    phase: 'base', anchor: press, base: null, height: MIN_SIZE, startY: 0,
-    pressX: opts.clientX, pressY: opts.clientY,
-    prevVisible: wasVisible,
-    prev: prevSnapshot,
-    // 进场先给一句「该做什么」：没有提示时用户看到物体已经在那儿了，
-    // 就会以为「点了菜单就直接建好了」——两相交互等于白做（用户报过这个）。
-    __hint: 'hud.createBase',
-  };
-  afterModalStart();
-  // 提示要**立刻**出现（afterModalStart 之后 HUD 才可用），不等到第一次按下
-  pushModalHud('size', 0, modal);
-  showCreatePreview({ kind: 'box', cx: 0, cz: 0 });   // 尺寸为 0 → 什么都不画
-  return true;
-}
-
-/** 交互式新建的线框预览：把「当前这一相」的尺寸交给覆盖层 */
-function previewCreate(m, base, height, phase) {
-  const kind = primitiveShapeKind(m.primitive) === 'radial' ? 'radial' : 'box';
-  if (kind === 'radial') {
-    showCreatePreview({ kind, cx: base.cx, cz: base.cz, radius: base.radius, height, phase });
-  } else {
-    showCreatePreview({ kind, cx: base.cx, cz: base.cz, width: base.width, depth: base.depth, height, phase });
-  }
-}
-
-/** 新建结束时收尾：还原物体可见性 + 收起线框（确认 / 取消 / 切模式都要走） */
-function endPrimitiveCreate(m) {
-  if (!m || m.type !== 'primitive-create') return;
-  // 创建工具**用一次就结束**：不结束的话每次点视口都会再建一个物体，
-  // 「点选/取消选中」全都失效，工具栏上还会同时亮着创建工具与视图工具（用户报的）。
-  cancelPrimitiveTool();
-  hideCreatePreview();
-  const obj = getObject(m.objId);
-  if (!obj) return;
-  obj.visible = m.prevVisible !== false;
-  invalidateObjectPreview();
-}
-
-function writePrimitive(m, base, height) {
-  const obj = getObject(m.objId);
-  if (!obj) return;
-  const r = primitiveFromDrag(m.primitive, base, height);
-  // 只覆盖这一次拖出来的那几个尺寸键与位置：分段数等保持物体自己的值
-  obj.params = { ...obj.params, ...r.params };
-  if (obj.transform) obj.transform.pos = r.pos.slice();
-  invalidateObject(m.objId);
-  invalidateObjectPreview();
-  rebuildPoints();
-}
-
-export function updatePrimitiveCreate(clientX, clientY) {
-  const m = modal;
-  if (!m || m.type !== 'primitive-create') return;
-  if (!getObject(m.objId)) return;
-  if (m.phase === 'base') {
-    delete m.__hint;   // 开始拖了就不再显示引导句，改显示真实尺寸
-    const p = groundPointAt(clientX, clientY);
-    if (!p) return;
-    if (!m.anchor) m.anchor = p;
-    const raw = baseFromGroundPoints(m.anchor, p);
-    m.base = raw;
-    const shown = primitiveShapeKind(m.primitive) === 'box' ? raw.width : raw.radius;
-    const spec = pushModalHud('size', shown, m);
-    // Ctrl 吸附：把「相对锚点的那一段」按倍数缩到吸附值，读数与实际一致
-    const k = spec.snapped && shown !== 0 ? spec.value / shown : 1;
-    const snapped = baseFromGroundPoints(m.anchor, [
-      m.anchor[0] + (p[0] - m.anchor[0]) * k, 0,
-      m.anchor[2] + (p[2] - m.anchor[2]) * k,
-    ]);
-    // 输入态下数值由 applyTypedModalValue 负责，这里不要用鼠标覆盖掉
-    if (m.__typed == null) {
-      // **底面这一相不要体积**：高度压在 MIN_SIZE（一张平板），而且拖动期间物体是隐藏的，
-      // 屏幕上只有线框——Blender 的 Add Cube 工具就是这个观感。
-      writePrimitive(m, snapped, MIN_SIZE);
-      previewCreate(m, snapped, MIN_SIZE, 'base');
-    }
-    return;
-  }
-  // 第二相：有高度的图元（box/cylinder/cone）拉高；平面与球/环体没有高度，改为二次精修尺寸。
-  // 起点是 `heightAtRelease`（有高度的从 MIN_SIZE 起 = **鼠标没动就没有高度**）。
-  const dy = m.startY - clientY;
-  const raw = (m.heightAtRelease != null ? m.heightAtRelease : MIN_SIZE) + dy * worldPerPixel();
-  const spec = pushModalHud('size', raw, m);
-  if (m.__typed != null) return;
-  if (growsByHeight(m.primitive)) {
-    m.height = Math.max(MIN_SIZE, spec.value);
-    writePrimitive(m, m.base, m.height);
-    previewCreate(m, m.base, m.height, 'height');
-  } else {
-    const size = Math.max(MIN_SIZE, spec.value);
-    const base = { ...m.base, width: size, depth: size, radius: size / 2 };
-    writePrimitive(m, base, 0);
-    previewCreate(m, base, 0, 'base');
-  }
-}
-
-// —— 待建图元：添加菜单选中的「创建工具」（§7.3） ——
-//
-// 用户要求（对齐 Blender 的 Add Cube 工具）：在添加菜单里选中图元**不建任何物体**，
-// 只是把工具切成「创建 <图元>」；物体在视口里**左键按下**那一刻才建。
-// 早先是「菜单一点就建好一个默认尺寸的物体、然后进入跟随鼠标改尺寸的模态」，
-// 于是「点完菜单、鼠标一动就冒出一个大方块」——用户直接报了这是个明显错误。
-
-/** 选中一个图元作为「待建工具」（添加菜单的两条路径都调它）。返回是否接受 */
-export function beginPrimitiveTool(primitive) {
-  if (!PRIMITIVES.includes(primitive)) return false;
-  // 编辑模式下不接：新建的物体在编辑模式里没有明确落点（用户要求「新增物体工具在编辑模式要禁用」）
-  if (isEditableMode()) return false;
-  state.createPrimitive = primitive;
-  setCreateTool(primitive);
-  refreshModeBar();
-  return true;
-}
-
-/** 取消「待建工具」：Esc / 视口右键 / 工具条上那个按钮 / 切到别的工具都走这一条 */
-export function cancelPrimitiveTool() {
-  if (!state.createPrimitive) return false;
-  state.createPrimitive = null;
-  setCreateTool(null);
-  refreshModeBar();
-  return true;
-}
-
-/**
- * 视口左键按下：真的建物体。曲线（`primitiveShapeKind === 'none'`）没有底面/高度语义，
- * 建完即止；其余进入 `§7.3` 的两相模态（拖底面 → 拉高 → 确认）。
- *
- * 建物体这一步要动态 import `ui/object-actions.js`：本模块与它有一圈静态引用
- * （object-actions → prop-panel → interaction），静态引会变成循环。
- */
-function spawnPendingPrimitive(clientX, clientY) {
-  const primitive = state.createPrimitive;
-  if (!primitive) return false;
-  const ground = groundPointAt(clientX, clientY) || [0, 0, 0];
-  void import('../ui/object-actions.js').then((m) => {
-    const created = m.createObjectUI('mesh', { params: { primitive }, pos: [ground[0], 0, ground[2]] });
-    if (!created) return;
-    if (primitiveShapeKind(primitive) === 'none') { cancelPrimitiveTool(); return; }
-    enterPrimitiveCreate(created.id, primitive, { clientX, clientY });
-  }).catch(() => { /* 交互层不可用时什么都不建 */ });
-  return true;
-}
-
-/** 从「底面」相切到「高度」相（松手时调用） */
-export function advancePrimitiveCreate(clientX, clientY) {
-  const m = modal;
-  if (!m || m.type !== 'primitive-create' || m.phase !== 'base') return;
-  // 点一下没拖：按**默认尺寸**就地建好，不再进高度相（Blender 的 Add Cube 工具同此）。
-  // 判据是位移而不是「base 为空」——手抖 1-2px 也算点一下。
-  const moved = m.pressX == null ? true
-    : Math.abs(clientX - m.pressX) >= 3 || Math.abs(clientY - m.pressY) >= 3;
-  if (!moved) {
-    const base = tidyBase(baseFromGroundPoints(m.anchor, m.anchor), 1);
-    writePrimitive(m, base, 1);
-    confirmModal();
-    return;
-  }
-  const base = tidyBase(m.base || baseFromGroundPoints(null, null), 1);
-  m.base = base;
-  m.phase = 'height';
-  m.__hint = 'hud.createHeight';   // 换相时再提示一次「上下移动定高度」
-  m.startY = clientY;
-  // 第二相的**起点**：有高度的图元从 MIN_SIZE 起——鼠标不动就没有高度（用户报的
-  // 「没拉高就已经有高度了」就是这里原来写成了 `max(0.2, radius)`）；
-  // 无高度的图元（平面/球/环体）从刚拖出来的尺寸起，第二相是「二次精修尺寸」。
-  m.heightAtRelease = secondPhaseStart(m.primitive, base);
-  m.height = m.heightAtRelease;
-  previewCreate(m, base, growsByHeight(m.primitive) ? m.height : 0, growsByHeight(m.primitive) ? 'height' : 'base');
-  pushModalHud('size', m.height, m);
-}
 
 /** 模态开始：立刻显示 HUD（按下去还没动时也要看得见盘和读数） */
 function afterModalStart() {
@@ -1573,83 +486,8 @@ function setRotateAxisKey(m, axisKey) {
   m.startAngle = p ? angleInBasis(p, m.centroid, u, v) : 0;
 }
 
-// —— 物体级模态变换（§7.1 物体模式的 G/R/S）——
-//
-// 为什么单独一套而不是复用上面那套：上面那套改的是**粒子/函数对象/组/摄像机**（旧模型），
-// 物体模式下要改的是 `obj.transform`。两者的数据落点、枢轴、可用轴都不同，
-// 硬塞进同一个分支只会让「到底改了谁」变得难查。HUD 是共用的（`pushModalHud`）。
-//
-// 枢轴用**物体自己的原点**（`transform.pos`）：与 Blender 单选一个物体、轴心点默认
-// 「中位点」的行为一致；因此旋转/缩放不改 `pos`，只改 `rot`/`scl`。
-//
-// 撤销走**快照栈**（`pushUndo()` 一次 + 拖动期间直接写），与其它模态算子一致：
-// 一次拖动 = 一步撤销、`Esc` 能原样退回。属性面板那条路走的是命令栈（§12），
-// 两套栈的合一是既有的迁移工作（见文档 §18 的待办），这里不混用。
 
-/** 当前是否该走「物体级」模态：物体模式、选中了物体，且没有更具体的旧模型选择。
- *  编辑类模式下**一律返回 null**——那时 `G/R/S` 该改的是控制点，不是物体（§7.1）。 */
-export function objectTransformTarget() {
-  if (isEditableMode()) return null;
-  if (!state.selectedObject) return null;
-  if (state.selected.size || state.selectedFunction || state.selectedGroup) return null;
-  if (state.selectedCamera || state.selectedText || state.selectedAudio) return null;
-  const obj = getObject(state.selectedObject);
-  if (!obj || !obj.transform || obj.locked) return null;
-  return obj;
-}
 
-// 物体变换改了要同时作废两处缓存：求值（预览点）+ 视口预览签名
-function afterObjectTransform() {
-  invalidateObject(state.selectedObject);
-  invalidateObjectPreview();
-  rebuildPoints();
-}
-
-function writeObjectTransform(objId, patch) {
-  const obj = getObject(objId);
-  if (!obj || !obj.transform) return;
-  for (const k of Object.keys(patch)) {
-    const v = patch[k];
-    obj.transform[k] = Array.isArray(v) ? v.slice() : v;
-  }
-  afterObjectTransform();
-}
-
-export function enterObjectGrab(clientX, clientY, axis, face) {
-  const obj = objectTransformTarget();
-  if (!obj) return false;
-  pushUndo();
-  modal = {
-    type: 'obj-grab', objId: obj.id,
-    startPos: obj.transform.pos.slice(), centroid: obj.transform.pos.slice(),
-    axis: axis || null, axisKey: axis || null, face: face || null,
-  };
-  setDragAxisHighlight();
-  controls.enabled = false;
-  afterModalStart();
-  return true;
-}
-
-export function enterObjectRotate(clientX, clientY, axisKey) {
-  const obj = objectTransformTarget();
-  if (!obj) return false;
-  pushUndo();
-  const c = obj.transform.pos.slice();
-  const key = axisKey || null;
-  // 不给轴就绕视线轴（Blender 的 R 默认绕屏幕法线方向）
-  const axisWorld = key ? AXIS_VECTORS[key] : viewAxisOf(c);
-  const { axArr, u, v } = rotationBasis(key || 'Z', axisWorld);
-  const p0 = rayOnAxisPlane(clientX, clientY, axArr, c);
-  modal = {
-    type: 'obj-rotate', objId: obj.id, centroid: c,
-    startRot: obj.transform.rot.slice(),
-    axis: axArr, axisKey: key, axisIndex: key ? (AXIS_INDEX[key] ?? 1) : 0,
-    u, v, startAngle: p0 ? angleInBasis(p0, c, u, v) : 0,
-  };
-  controls.enabled = false;
-  afterModalStart();
-  return true;
-}
 
 // 面手柄 → 它同时缩放的那两个轴（与 Blender 的缩放面手柄一致；表在 gizmo-layout.js）
 export const GIZMO_SCALE_PLANE_AXES = SCALE_PLANE_AXES;
@@ -1688,108 +526,7 @@ function probeValue(probe, clientX, clientY) {
   return (px - probe.ox) * probe.ux + (py - probe.oy) * probe.uy;
 }
 
-/**
- * 进入物体缩放模态。
- * @param {number} clientX
- * @param {number} clientY
- * @param {string|null} axisKey 轴手柄拖拽时的轴
- * @param {string|null} faceKey 面手柄拖拽时的面（同时缩该面内的两个轴）
- * @param {{handle?:boolean}} [opts] `handle` = 从 gizmo 手柄发起（按探测方向算倍数）；
- *        不带则为键盘 `S`（沿用「鼠标横向位移 × 0.01」，与模态 HUD 的既有手感一致）。
- */
-export function enterObjectScale(clientX, clientY, axisKey, faceKey, opts = {}) {
-  const obj = objectTransformTarget();
-  if (!obj) return false;
-  pushUndo();
-  // 枢轴取 gizmo 实际所在位置（与用户看到的把手一致），不是物体原点
-  const centroid = [gizmoGroup.position.x, gizmoGroup.position.y, gizmoGroup.position.z];
-  const handle = !!opts.handle;
-  const axes = faceKey ? (GIZMO_SCALE_PLANE_AXES[faceKey] || []) : (axisKey ? [axisKey] : []);
-  const probe = (handle && axes.length) ? scaleProbe(centroid, axes, gizmoGroup.scale.x || 1) : null;
-  modal = {
-    type: 'obj-scale', objId: obj.id, centroid,
-    startScl: obj.transform.scl.slice(), startClient: { x: clientX, y: clientY },
-    axisKey: axisKey || null, face: faceKey || null, axes, handle, probe,
-  };
-  if (probe) {
-    let s0 = probeValue(probe, clientX, clientY);
-    // 按下点太靠近枢轴：用一个最小基准，避免第一帧倍数爆炸
-    if (Math.abs(s0) < MIN_SCALE_PROBE_PX) s0 = (s0 < 0 ? -1 : 1) * MIN_SCALE_PROBE_PX;
-    modal.startProbe = s0;
-  }
-  controls.enabled = false;
-  afterModalStart();
-  return true;
-}
 
-export function updateObjectGrab(clientX, clientY) {
-  const m = modal;
-  if (!m || m.type !== 'obj-grab') return;
-  if (!getObject(m.objId)) return;
-  let d, shown;
-  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
-    shown = Number(m.__typed);
-    d = typedMoveDelta(m, shown);
-  } else {
-    const delta = grabDelta(clientX, clientY, m);
-    if (!delta) return;
-    m.__lastDelta = delta;
-    const axisVec = m.axis ? AXIS_VECTORS[m.axis] : null;
-    shown = axisVec
-      ? delta[0] * axisVec[0] + delta[1] * axisVec[1] + delta[2] * axisVec[2]
-      : Math.hypot(delta[0], delta[1], delta[2]);
-    const spec0 = pushModalHud('move', shown, m);
-    const k = spec0.snapped && shown !== 0 ? spec0.value / shown : 1;
-    d = [delta[0] * k, delta[1] * k, delta[2] * k];
-  }
-  pushModalHud('move', shown, m);
-  writeObjectTransform(m.objId, {
-    pos: [m.startPos[0] + d[0], m.startPos[1] + d[1], m.startPos[2] + d[2]],
-  });
-}
-
-export function updateObjectRotate(clientX, clientY) {
-  const m = modal;
-  if (!m || m.type !== 'obj-rotate') return;
-  if (!getObject(m.objId)) return;
-  let rawDeg;
-  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
-    rawDeg = Number(m.__typed);
-  } else {
-    const p1 = rayOnAxisPlane(clientX, clientY, m.axis, m.centroid);
-    if (!p1) return;
-    rawDeg = (angleInBasis(p1, m.centroid, m.u, m.v) - m.startAngle) * RAD2DEG;
-  }
-  const spec = pushModalHud('rotate', rawDeg, m);
-  writeObjectTransform(m.objId, { rot: applyWorldRotation(m.startRot, m.axis, spec.value * DEG2RAD) });
-}
-
-export function updateObjectScale(clientX, clientY) {
-  const m = modal;
-  if (!m || m.type !== 'obj-scale') return;
-  if (!getObject(m.objId)) return;
-  let factor;
-  if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
-    factor = Number(m.__typed);
-  } else if (m.handle && m.probe) {
-    // gizmo 手柄拖拽：倍数 = 光标在探测方向上的投影 / 按下时的投影
-    factor = probeValue(m.probe, clientX, clientY) / m.startProbe;
-    if (!Number.isFinite(factor) || factor <= 0) factor = 0.01;
-    factor = Math.max(0.01, factor);
-    factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
-  } else {
-    factor = Math.max(0.02, 1 + (clientX - m.startClient.x) * 0.01);
-    factor = snapScale(factor, { ctrl: snapHeld(), shift: shiftHeld }).value;
-  }
-  pushModalHud('scale', factor, m);
-  // 轴约束：只缩被约束的那些轴（面手柄是两个轴），其余保持起始值。
-  // `axes` 为空 = 等比缩放（键盘 S 不按轴键时就是这一支）。
-  const scl = m.startScl.map((v, i) => {
-    if (m.axes && m.axes.length) return m.axes.some(ax => AXIS_INDEX[ax] === i) ? Math.max(0.001, v * factor) : v;
-    return Math.max(0.001, v * factor);
-  });
-  writeObjectTransform(m.objId, { scl });
-}
 
 // 将鼠标射线与「过质心、法线为旋转轴」的平面求交，返回交点（世界坐标）
 export function rayOnAxisPlane(clientX, clientY, axisVec, centroid) {
@@ -2117,31 +854,6 @@ export function updateViewRotate(clientX, clientY) {
 
 export function cancelModal() {
   if (!modal) return;
-  const m = modal;
-  // 新建模态的取消：它没进撤销栈，所以**不能**弹栈（会弹掉别人的快照）。
-  // 用进场时记的那份内存快照还原参数/位置就够了，几何上等于「什么都没发生」。
-  if (m.type === 'primitive-create') {
-    const obj = getObject(m.objId);
-    if (obj && m.prev) {
-      obj.params = { ...m.prev.params };
-      if (obj.transform && m.prev.pos) obj.transform.pos = m.prev.pos.slice();
-      invalidateObject(m.objId);
-      invalidateObjectPreview();
-      rebuildPoints();
-    }
-    endPrimitiveCreate(m);
-    modal = null;
-    controls.enabled = true;
-    resetWorldAxisState();
-    hideModalHud();
-    hideAngleDial();
-    updateGizmoFrame();
-    setGizmoHover(null, null, null, false);
-    return;
-  }
-  if (m.type === 'mesh-knife') setKnifePreview([]);   // 折线预览是覆盖层画的，模态结束必须收掉
-  endPrimitiveCreate(m);                              // 新建模态：还原物体可见性 + 收起线框
-  modeSyncGuard = true;   // restore() 会改选中 → 可能发模式通知，别把自己收掉
   modal = null;
   controls.enabled = true;
   resetWorldAxisState();
@@ -2150,28 +862,10 @@ export function cancelModal() {
   if (undoStack.length > 0) restore(undoStack.pop());
   updateGizmoFrame(); // 恢复圆环/视图环显示
   setGizmoHover(null, null, null, false); // 恢复拖拽高亮为基色
-  modeSyncGuard = false;
 }
 
 export function confirmModal() {
-  const m = modal;
-  modeSyncGuard = true;   // 下面会 setElementMode/selectElements（会发模式通知），别把自己收掉
-  // 算子模态确认后：把刚生成的面/边选中（Blender 的算子也是这个行为），
-  // 这样「挤出 → 立刻再挤出」不用重新点一次。
-  if (m && m.type === 'mesh-op' && m.lastIds && m.lastIds.length) {
-    setElementMode(m.lastMode || 'face');
-    selectElements(m.lastIds);
-  } else if (m && m.type === 'mesh-loopcut' && m.lastEdges && m.lastEdges.length) {
-    setElementMode('edge');
-    selectElements(m.lastEdges);
-  }
-  // 一次都没调过参数的算子模态：进模态时推的快照与当前状态一模一样，留着会让
-  // 第一次 Ctrl+Z「什么都没发生」（与「点一下建图元」那条路同源的坑）。
-  if (m && (m.type === 'mesh-op' || m.type === 'mesh-loopcut' || m.type === 'mesh-knife') && !m.applied) popUndo();
-  endPrimitiveCreate(m);   // 新建模态：还原物体可见性 + 收起线框
-  if (m && m.type === 'mesh-knife') setKnifePreview([]);   // 切完把预览线收掉
   modal = null;
-  modeSyncGuard = false;
   controls.enabled = true;
   resetWorldAxisState();
   hideModalHud();
@@ -2730,17 +1424,6 @@ export function setDragAxisHighlight() {
 // 与 Blender 一致——摄像机/文字在 Blender 里也是「添加物体」，不是工具。
 // 落点取**视图平面的锚点**（= 轨道枢轴 controls.target）：没有 3D 光标可用，
 // 而枢轴一定是用户此刻正在看的地方，放上去必定可见（与绘制工具的落点习惯一致）。
-/** 当前视线方向（世界坐标，已归一化）：切割算子的平面法线用它。
- *  注入给 object-actions，避免那边为了一个方向去静态引 scene.js。 */
-function viewDirForKnife() {
-  const d = camera.getWorldDirection(new THREE.Vector3());
-  return [d.x, d.y, d.z];
-}
-
-/** 把视线方向注入给算子层（init 时调一次） */
-export function wireMeshOpViews() {
-  void import('../ui/object-actions.js').then(m => m.setViewDirProvider(viewDirForKnife)).catch(() => {});
-}
 
 export function addCameraAtViewCenter() {
   const pt = viewToWorld(0, 0);
@@ -2758,14 +1441,6 @@ export function addTextAtViewCenter() {
   void import('../ui/text-tool.js').then(({ openTextCreate }) => openTextCreate(pt)).catch(() => {});
 }
 
-/** 编辑模式下全选控制点（`A` 键与右键菜单共用同一条路径） */
-export function editSelectAll() {
-  const obj = modeTarget();
-  const ev = obj ? evalObject(obj) : null;
-  if (!ev || !ev.sample || !ev.sample.count) return 0;
-  selectPointRange(0, ev.sample.count - 1, ev.sample.count);
-  return ev.sample.count;
-}
 
 // 捕获阶段预判触屏手势：先于 OrbitControls 的 bubble 监听执行。
 window.addEventListener('pointerdown', (ev) => {
@@ -2783,35 +1458,6 @@ window.addEventListener('pointerdown', (ev) => {
 window.addEventListener('pointerup', releaseTouch, true);
 window.addEventListener('pointercancel', releaseTouch, true);
 
-// 编辑模式下的左键：点选控制点。点空白处清空选择（Shift 保持，方便多选后平移视角）。
-// 控制点用物体自己的点序（`objectWorldPoints`，不做预览抽稀），所以选中的下标
-// 与 `modes.js` 的点选择是同一套编号。
-export function handleEditModeClick(ev) {
-  const target = modeTarget();
-  if (!target) return false;
-  const cloud = objectWorldPoints(target, { timeMs: state.time });
-  const idx = pickPointInCloud(cloud.positions, cloud.count, ev.clientX, ev.clientY, 10);
-  if (idx < 0) {
-    if (!ev.shiftKey) clearPointSelection();
-    return true;
-  }
-  if (ev.shiftKey) togglePoint(idx);
-  else if (ev.ctrlKey || ev.metaKey) deselectPoint(idx);
-  else selectPoint(idx);
-  return true;
-}
-
-/** 当前元素模式下**全部**元素的 id 列表（`A` 全选、右键菜单共用） */
-function allMeshElementIds() {
-  const obj = meshEditTarget();
-  if (!obj) return [];
-  const m = editableMeshOfObject(obj);
-  if (!m) return [];
-  const mode = getElementMode();
-  if (mode === 'face') return m.faces.map((_, i) => i);
-  if (mode === 'edge') return meshEdges(m).map(e => e.key);
-  return Array.from({ length: m.positions.length / 3 }, (_, i) => i);
-}
 
 renderer.domElement.addEventListener('pointerdown', (ev) => {
   lastMouse.x = ev.clientX; lastMouse.y = ev.clientY;
@@ -2829,81 +1475,10 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
   }
   if (ev.button === 1) { renderer.domElement.style.cursor = 'grabbing'; return; }
   if (ev.button !== 0) return;
-  // 交互式新建：第一相**按下即定锚点**（不是确认），第二相按下 = 确认（§7.3）
-  if (modal && modal.type === 'primitive-create') {
-    if (modal.phase === 'base') { modal.anchor = null; updatePrimitiveCreate(ev.clientX, ev.clientY); }
-    else confirmModal();
-    return;
-  }
-  // 切割折线：左键 = 在网格表面加一个点（不能走下面的「按下即确认」）
-  if (modal && modal.type === 'mesh-knife') { addKnifePoint(ev.clientX, ev.clientY); return; }
-  if (modal) { confirmModal(); return; }
-  // 锁定摄像机时不做点选/框选/工具操作
-  if (cameraViewLocked()) return;
 
-  // 待建图元（添加菜单选中的创建工具）：**左键按下才建物体**（§7.3，用户要求）。
-  // 必须在工具/编辑模式分支之前——否则「移动」工具会把这次按下解释成拖整个物体。
-  if (state.createPrimitive) {
-    ev.preventDefault();
-    spawnPendingPrimitive(ev.clientX, ev.clientY);
-    return;
-  }
-
-  // 编辑类模式：左键点中的是**物体内部的控制点**，不是物体/粒子（§7.1）。
-  // 必须早于工具分支——否则「移动」工具会把这次点击解释成拖动整个物体。
-  if (isEditableMode()) {
-    // 拖 gizmo 起变换。作用对象按「有没有可编辑网格」二选一：
-    //   有 → 网格元素（enterMesh*，写 obj.editMesh）；没有 → 点云控制点（enterPoint*，写 obj.pins）。
-    // 两者是两套下标（见 modes.js），所以必须先判、不能混着调。
-    if (pointEditContext() || meshEditContext()) {
-      const onMesh = !!meshEditTarget();
-      const emMove = state.tool === 'move' || state.tool === 'transform';
-      const emRotate = state.tool === 'rotate' || state.tool === 'transform';
-      const emScale = state.tool === 'scale' || state.tool === 'transform';
-      // 面手柄一次判两套（移动的面移动器 + 缩放的面手柄，「变换」工具下两者都在）
-      const emFace = (emMove || emScale) ? hitGizmoFaceAny(ev.clientX, ev.clientY) : null;
-      // 顺序与物体模式一致：缩放手柄 → 移动箭头 → 旋转环
-      if (emScale) {
-        const sAxis = hitGizmoScaleAxis(ev.clientX, ev.clientY);
-        if (sAxis) { if (onMesh ? enterMeshScale(ev.clientX, ev.clientY, sAxis) : enterPointScale(ev.clientX, ev.clientY, sAxis, null, { handle: true })) return; }
-        else if (emFace && emFace.mode === 'scale') { if (onMesh ? enterMeshScale(ev.clientX, ev.clientY, null) : enterPointScale(ev.clientX, ev.clientY, null, emFace.face, { handle: true })) return; }
-      }
-      if (emMove) {
-        const axis = hitGizmoAxis(ev.clientX, ev.clientY);
-        const face = axis ? null : (emFace && emFace.mode === 'move' ? emFace.face : null);
-        if (axis || face) { if (onMesh ? enterMeshGrab(ev.clientX, ev.clientY, axis) : enterPointGrab(ev.clientX, ev.clientY, axis)) return; }
-      }
-      if (emRotate) {
-        const ring = ringHitInfo(ev.clientX, ev.clientY);
-        const viewDist = viewRingDistance(ev.clientX, ev.clientY);
-        if (viewDist < RING_HIT_PX && (!ring || viewDist <= ring.dist)) { if (onMesh ? enterMeshRotate(ev.clientX, ev.clientY, null) : enterPointRotate(ev.clientX, ev.clientY, null)) return; }
-        else if (ring && ring.dist < RING_HIT_PX) { if (onMesh ? enterMeshRotate(ev.clientX, ev.clientY, ring.axis) : enterPointRotate(ev.clientX, ev.clientY, ring.axis)) return; }
-      }
-    }
-    // 有可编辑网格时，左键点选**网格元素**（顶点/边/面）；没有才回落点云控制点。
-    // 点在空白处不是「什么都不做」：那是**框选**的入口（Blender 里任何工具下拖空白都是框选），
-    // 点一下（位移小于阈值）则在松手时清空选择——两件事共用同一次按下，判定推到 pointerup。
-    if (meshEditTarget()) {
-      const hit = pickMeshElement(ev.clientX, ev.clientY);
-      if (hit) { selectElement(hit.id, ev.shiftKey); return; }
-      boxSel = {
-        x0: ev.clientX, y0: ev.clientY, x1: ev.clientX, y1: ev.clientY,
-        shift: ev.shiftKey, ctrl: ev.ctrlKey || ev.metaKey, mesh: true,
-      };
-      renderer.domElement.setPointerCapture(ev.pointerId); // 在画布外松手也要能结束框选
-      const ov = document.getElementById('box-overlay');
-      if (ov) ov.style.display = 'block';
-      updateBoxOverlay();
-      return;
-    }
-    handleEditModeClick(ev);
-    return;
-  }
 
   if (VIEW_TOOLS.includes(state.tool)) {
     const derived = selectionHasDerived() && !state.selectedFunction;
-    // 有物体选中且没有更具体的旧模型选择时，本轮变换作用在**物体**上（§7.1 物体模式）
-    const objTarget = objectTransformTarget();
     const isMove = state.tool === 'move' || state.tool === 'transform';
     const isRotate = state.tool === 'rotate' || state.tool === 'transform';
     const isScale = state.tool === 'scale' || state.tool === 'transform';
@@ -2916,11 +1491,9 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
     if (!handled && isScale) {
       const sAxis = derived ? null : hitGizmoScaleAxis(ev.clientX, ev.clientY);
       if (sAxis) {
-        if (objTarget) handled = enterObjectScale(ev.clientX, ev.clientY, sAxis, null, { handle: true });
-        else { enterScale(ev.clientX, ev.clientY, sAxis, null, { handle: true }); handled = true; }
+        enterScale(ev.clientX, ev.clientY, sAxis, null, { handle: true }); handled = true;
       } else if (faceHit && faceHit.mode === 'scale') {
-        if (objTarget) handled = enterObjectScale(ev.clientX, ev.clientY, null, faceHit.face, { handle: true });
-        else { enterScale(ev.clientX, ev.clientY, null, faceHit.face, { handle: true }); handled = true; }
+        enterScale(ev.clientX, ev.clientY, null, faceHit.face, { handle: true }); handled = true;
       }
     }
     // ② 移动控制器：轴箭头 / 面移动器
@@ -2928,8 +1501,7 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
       const axis = derived ? null : hitGizmoAxis(ev.clientX, ev.clientY);
       const face = (axis || derived) ? null : (faceHit && faceHit.mode === 'move' ? faceHit.face : null);
       if (axis || face) {
-        if (objTarget) handled = enterObjectGrab(ev.clientX, ev.clientY, axis, face);
-        else { enterGrab(ev.clientX, ev.clientY, axis, face); handled = true; }
+        enterGrab(ev.clientX, ev.clientY, axis, face); handled = true;
       }
     }
     // ③ 旋转控制器：白圈（外圈）与轴环（内圈）就近判定，避免互相误命中
@@ -2937,11 +1509,9 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
       const viewDist = derived ? Infinity : viewRingDistance(ev.clientX, ev.clientY);
       const ring = derived ? null : ringHitInfo(ev.clientX, ev.clientY);
       if (viewDist < RING_HIT_PX && (!ring || viewDist <= ring.dist)) {
-        if (objTarget) handled = enterObjectRotate(ev.clientX, ev.clientY, null);
-        else { enterViewRotate(ev.clientX, ev.clientY); handled = true; }
+        enterViewRotate(ev.clientX, ev.clientY); handled = true;
       } else if (ring && ring.dist < RING_HIT_PX) {
-        if (objTarget) handled = enterObjectRotate(ev.clientX, ev.clientY, ring.axis);
-        else { enterRotate(ev.clientX, ev.clientY, ring.axis); handled = true; }
+        enterRotate(ev.clientX, ev.clientY, ring.axis); handled = true;
       }
     }
     // 模态开始了就立刻亮 HUD（角度盘/读数），不等第一次 pointermove
@@ -2994,20 +1564,8 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
   }
 
   if (modal) {
-    if (modal.type === 'grab' || modal.type === 'fx-grab' || modal.type === 'camera-grab') updateGrab(ev.clientX, ev.clientY);    else if (modal.type === 'obj-grab') updateObjectGrab(ev.clientX, ev.clientY);
+    if (modal.type === 'grab' || modal.type === 'fx-grab' || modal.type === 'camera-grab') updateGrab(ev.clientX, ev.clientY);
     else if (modal.type === 'scale' || modal.type === 'fx-scale') updateScale(ev.clientX, ev.clientY);
-    else if (modal.type === 'obj-scale') updateObjectScale(ev.clientX, ev.clientY);
-    else if (modal.type === 'pt-grab') updatePointGrab(ev.clientX, ev.clientY);
-    else if (modal.type === 'pt-scale') updatePointScale(ev.clientX, ev.clientY);
-    else if (modal.type === 'mesh-grab') updateMeshGrab(ev.clientX, ev.clientY);
-    else if (modal.type === 'mesh-scale') updateMeshScale(ev.clientX, ev.clientY);
-    else if (modal.type === 'mesh-rotate') updateMeshRotate(ev.clientX, ev.clientY);
-    else if (modal.type === 'mesh-op') updateMeshOp(ev.clientX, ev.clientY);
-    else if (modal.type === 'mesh-loopcut') updateMeshLoopCut(ev.clientX, ev.clientY);
-    else if (modal.type === 'pt-rotate') updatePointRotate(ev.clientX, ev.clientY);
-    else if (modal.type === 'rotate' || modal.type === 'group-rotate' || modal.type === 'fx-rotate' || modal.type === 'camera-rotate') updateRotate(ev.clientX, ev.clientY);
-    else if (modal.type === 'obj-rotate') updateObjectRotate(ev.clientX, ev.clientY);
-    else if (modal.type === 'primitive-create') updatePrimitiveCreate(ev.clientX, ev.clientY);
     else if (modal.type === 'view-rotate' || modal.type === 'group-view-rotate' || modal.type === 'fx-view-rotate' || modal.type === 'camera-view-rotate') updateViewRotate(ev.clientX, ev.clientY);
     return;
   }
@@ -3047,11 +1605,6 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
 
 renderer.domElement.addEventListener('pointerup', (ev) => {
   if (ev.button !== 0) return;
-  // 交互式新建第一相：松手 = 底面定稿，切到「拉高」相（**不结束**整个操作）
-  if (modal && modal.type === 'primitive-create' && modal.phase === 'base') {
-    advancePrimitiveCreate(ev.clientX, ev.clientY);
-    return;
-  }
   if (modal) { confirmModal(); return; }
   if (boxSel) {
     boxSel.x1 = ev.clientX; boxSel.y1 = ev.clientY;
@@ -3121,12 +1674,9 @@ window.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey && k === 'c') { ev.preventDefault(); copySelected(); return; }
   if (ev.ctrlKey && k === 'v') { ev.preventDefault(); pasteClipboard(); return; }
   if (k === ' ') { ev.preventDefault(); togglePlay(); return; }
-  // 待建图元（创建工具）：Esc 取消它（与右键、点工具条按钮同一件事）
-  if (k === 'escape' && !modal && cancelPrimitiveTool()) { ev.preventDefault(); return; }
   if (modal) {
     if (k === 'escape') cancelModal();
-    else if (k === 'enter') { if (modal.type === 'mesh-knife') applyMeshKnifeModal(); confirmModal(); }
-    else if (k === 'backspace' && modal.type === 'mesh-knife') undoKnifePoint();
+    else if (k === 'enter') confirmModal();
     else if (k === 'backspace') handleModalNumericKey(ev);
     else if (/^[0-9]$/.test(ev.key) || ev.key === '-' || ev.key === '.' || ev.key === ',') handleModalNumericKey(ev);
     else if (k === 'x' || k === 'y' || k === 'z') {
@@ -3157,39 +1707,6 @@ window.addEventListener('keydown', (ev) => {
     }
     return;
   }
-  // 编辑类模式下的快捷键（§7.1）：
-  //   `G`/`R`/`S` 改**控制点**（物体级快捷键在这里被屏蔽——同一个 S 不该把整个物体缩了）；
-  //   `A` 全选控制点、`Alt+A` 全不选；`Esc` 清空点选择。
-  // 文件/播放/撤销类快捷键在本行之前已处理，编辑模式下照旧可用。
-  if (isEditableMode()) {
-    // 有可编辑网格时：`1`/`2`/`3` 切元素模式，点选 / 全选 / G·R·S 都作用在**网格元素**上；
-    // 没有（点云 / 摄像机 / 还没烘盘）才回落点云控制点那套。两者是两套下标，不能混。
-    if (meshEditTarget()) {
-      if (k === '1' || k === '2' || k === '3') {
-        ev.preventDefault();
-        setElementMode(['vertex', 'edge', 'face'][Number(k) - 1]);
-        return;
-      }
-      if (k === 'escape') { clearElementSelection(); return; }
-      if (k === 'a' && ev.altKey) { ev.preventDefault(); clearElementSelection(); return; }
-      if (k === 'a' && !ev.ctrlKey) { ev.preventDefault(); selectElements(allMeshElementIds()); return; }
-      if (k === 'g') { if (enterMeshGrab(lastMouse.x, lastMouse.y, null)) afterModalStart(); return; }
-      if (k === 'r') { if (enterMeshRotate(lastMouse.x, lastMouse.y, null)) afterModalStart(); return; }
-      if (k === 's') { if (enterMeshScale(lastMouse.x, lastMouse.y, null)) afterModalStart(); return; }
-      return;
-    }
-    if (k === 'escape') { clearPointSelection(); return; }
-    if (k === 'a' && ev.altKey) { ev.preventDefault(); clearPointSelection(); return; }
-    if (k === 'a' && !ev.ctrlKey) {
-      const n = editSelectAll();
-      if (n > 0) ev.preventDefault();
-      return;
-    }
-    if (k === 'g') { enterPointGrab(lastMouse.x, lastMouse.y, null); return; }
-    if (k === 'r') { enterPointRotate(lastMouse.x, lastMouse.y, null); return; }
-    if (k === 's') { enterPointScale(lastMouse.x, lastMouse.y, null, null); return; }
-    return;
-  }
   // Blender 式算子入口（§13.2 键位表）：G 移动 / R 旋转 / S 缩放。
   // 公转-自转切换让位给 `Shift+R`（旧语义是单独的 R，与「R = 旋转算子」冲突）。
   if (k === 'r' && ev.shiftKey && state.tool === 'rotate') {
@@ -3198,20 +1715,17 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
   if (k === 'g') {
-    if (objectTransformTarget()) enterObjectGrab(lastMouse.x, lastMouse.y, null, null);
-    else enterGrab(lastMouse.x, lastMouse.y, null, null);
+    enterGrab(lastMouse.x, lastMouse.y, null, null);
     afterModalStart();
     return;
   }
   if (k === 'r') {
-    if (objectTransformTarget()) enterObjectRotate(lastMouse.x, lastMouse.y, null);
-    else enterViewRotate(lastMouse.x, lastMouse.y);
+    enterViewRotate(lastMouse.x, lastMouse.y);
     afterModalStart();
     return;
   }
   if (k === 's') {
-    if (objectTransformTarget()) enterObjectScale(lastMouse.x, lastMouse.y, null, null);
-    else enterScale(lastMouse.x, lastMouse.y, null, null);
+    enterScale(lastMouse.x, lastMouse.y, null, null);
     afterModalStart();
     return;
   }
@@ -3267,28 +1781,6 @@ export function resolveSelectionPriority() {
 
 export function applyBoxSelection() {
   const rect = renderer.domElement.getBoundingClientRect();
-  // 编辑模式 + 有可编辑网格：框选落到**网格元素**（顶点/边/面），与点云框选是两套下标。
-  // 口径见 core/mesh-edit-select.js 与 docs §7.1.3.4：顶点=投影在框内、边=两端都在、
-  // 面=所有顶点都在；不做遮挡判断（框选是穿透的）。
-  const meshObj = meshEditTarget();
-  if (boxSel && boxSel.mesh && meshObj) {
-    const m = editableMeshOfObject(meshObj);
-    const world = meshEditWorldPositions(meshObj);
-    const box = normalizeRect(boxSel.x0 - rect.left, boxSel.y0 - rect.top, boxSel.x1 - rect.left, boxSel.y1 - rect.top);
-    if (!m || !world) return;
-    // 点一下空白（<3px）= 清空选择；拖动才是框选。Shift 加选 / Ctrl 减选与 Blender 一致。
-    if (isClickBox(box) && !boxSel.shift && !boxSel.ctrl) { clearElementSelection(); return; }
-    const n = m.positions.length / 3;
-    const xy = new Array(n * 2);
-    for (let i = 0; i < n; i++) {
-      const p = projectToScreen(world[i * 3], world[i * 3 + 1], world[i * 3 + 2]);
-      xy[i * 2] = p.x; xy[i * 2 + 1] = p.y;
-    }
-    const ids = elementsInRect(m, xy, box, getElementMode());
-    if (boxSel.ctrl) deselectElements(ids);
-    else selectElements(ids, !!boxSel.shift);
-    return;
-  }
   const x0 = Math.min(boxSel.x0, boxSel.x1) - rect.left, y0 = Math.min(boxSel.y0, boxSel.y1) - rect.top;
   const x1 = Math.max(boxSel.x0, boxSel.x1) - rect.left, y1 = Math.max(boxSel.y0, boxSel.y1) - rect.top;
 

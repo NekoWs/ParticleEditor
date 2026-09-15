@@ -5,12 +5,6 @@ import { state, setDirty } from '../core/constants.js';
 import { rebuildPoints } from '../core/animation.js';
 import { refreshFunctionPanel, updateLoopIndicator } from '../ui/panels.js';
 import { refreshCameraTabs } from '../main.js';
-// 物体模型的序列化只有一处实现（objects.js），快照那侧直接复用，避免深拷贝逻辑漂移
-import { serializeObjects, loadObjects, getObject } from '../core/objects.js';
-// 命令栈那套撤销（物体那条线）：两边靠全局序号排序，见下面的 undo()/redo()
-import {
-  nextActionSeq, peekUndoSeq, peekRedoSeq, undo as cmdUndo, redo as cmdRedo,
-} from './commands.js';
 export const undoStack = [];
 export const redoStack = [];
 
@@ -67,10 +61,6 @@ export function snapshot() {
     texts: cloneTexts(state.texts),
     selectedText: state.selectedText,
     tlEnabled: JSON.parse(JSON.stringify(state.tlEnabled || {})),
-    // v18 物体模型：快照要覆盖它，否则「画一笔 → 撤销」会留下孤儿物体
-    // （粒子回退了、登记它的物体还在）。序列化沿用 objects.js 的唯一实现。
-    objects: serializeObjects(),
-    selectedObject: state.selectedObject,
   };
 }
 
@@ -93,12 +83,6 @@ export function restore(s) {
   state.texts = cloneTexts(s.texts);
   state.selectedText = s.selectedText || null;
   state.tlEnabled = JSON.parse(JSON.stringify(s.tlEnabled || {}));
-  // v18 物体模型：原地重建 store（不能替换 store 对象，objects.js 持有同一个引用）
-  if (s.objects) loadObjects(s.objects);
-  else { state.objects.objects.length = 0; state.objects.byId.clear(); }
-  // 快照里的 selectedObject 可能已经不存在（撤销跨过「新建/删除物体」时就是这样）：
-  // 留着一个失效 id 会让后续操作（新建物体取父级、面板取目标）全部失败，所以这里校验一次。
-  state.selectedObject = (s.selectedObject && getObject(s.selectedObject)) ? s.selectedObject : null;
   document.getElementById('tl-loop').checked = state.loop;
   updateLoopIndicator();
   rebuildPoints();
@@ -107,8 +91,7 @@ export function restore(s) {
 }
 
 export function pushUndo() {
-  // 快照也要领一个全局序号：撤销时才能与命令栈比「谁更新」（见 undo()）
-  undoStack.push({ ...snapshot(), __seq: nextActionSeq() });
+  undoStack.push(snapshot());
   if (undoStack.length > 100) undoStack.shift();
   redoStack.length = 0;
   setDirty(true);
@@ -119,34 +102,22 @@ export let continuousDirty = false;
 export function beginContinuous() { if (!continuousDirty) { pushUndo(); continuousDirty = true; } }
 export function endContinuous() { continuousDirty = false; }
 
-// —— 撤销：两套栈里**更新**的那一条先撤 ——
+// —— 撤销 / 重做：单栈快照 ——
 //
-// §12 迁移期有两套撤销栈：快照（粒子那条线）与命令（物体那条线）。用户只有一个 Ctrl+Z，
-// 所以两边都带全局序号（`commands.js` 的 `nextActionSeq`），这里挑序号大的先撤。
-//
-// 修之前的问题：UI 只调这个函数、而这个函数只弹快照栈——命令栈里的改动
-// （面板里改形状/外观/采样、复制物体、插库条目…）**一次都撤不掉**，
-// 用户按 Ctrl+Z 看到的是「弹了一个更早的、不相干的状态」。
-//
-// 重做的方向相反：撤销顺序是「新→旧」，重做必须「旧→新」，所以挑序号**小**的先做。
+// UI 只有这一个入口（Ctrl+Z / 撤回菜单）。每次操作前 pushUndo() 存一份快照，
+// undo 把「当前状态」压进 redo 栈再还原快照；redo 反过来。
 export function undo() {
-  const mySeq = undoStack.length ? (undoStack[undoStack.length - 1].__seq ?? -1) : -1;
-  const cmdSeq = peekUndoSeq();
-  if (cmdSeq > mySeq) { cmdUndo(); setDirty(true); return; }
   if (undoStack.length === 0) return;
   const snap = undoStack.pop();
-  redoStack.push({ ...snapshot(), __seq: snap.__seq });
+  redoStack.push(snapshot());
   restore(snap);
   setDirty(true);
 }
 
 export function redo() {
-  const mySeq = redoStack.length ? (redoStack[redoStack.length - 1].__seq ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
-  const cmdSeq = peekRedoSeq();
-  if (cmdSeq !== -1 && cmdSeq < mySeq) { cmdRedo(); setDirty(true); return; }
   if (redoStack.length === 0) return;
   const snap = redoStack.pop();
-  undoStack.push({ ...snapshot(), __seq: snap.__seq });
+  undoStack.push(snapshot());
   restore(snap);
   setDirty(true);
 }

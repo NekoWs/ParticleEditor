@@ -17,7 +17,7 @@
 // 工具会一直留着（Blender 也是「用一次不自动换回」），Esc / 右键 / 点别的工具都取消它。
 
 import { t } from '../core/i18n.js';
-import { isEditableMode, onModeChanged } from '../core/modes.js';
+import { onModeChanged } from '../core/modes.js';
 
 // 工具注册表：id → { labelKey, icon, onPick? }
 //
@@ -64,14 +64,8 @@ export const TOOL_IDS = TOOLS.map(x => x.id);
 export function toolDef(id) { return TOOLS.find(x => x.id === id) || null; }
 
 // 待建图元按钮的图标：一个盒子 + 右下角的「+」，与工具栏的添加按钮同源形状
-const CREATE_ICON = '<path d="M9 3.4l4.6 2.6v5.2L9 13.8 4.4 11.2V6z"/>'
-  + '<path d="M9 3.4v10.4M4.4 6l4.6 2.6L13.6 6"/>'
-  + '<path d="M13.4 12.2v3.4M11.7 13.9h3.4"/>';
-
 let host = null;
-let createBtn = null;
 let onChange = null;        // 选中工具后的回调（由 interaction 注入）
-let onCancelCreate = null;  // 取消「待建图元」的回调
 let getCurrent = () => 'select';
 
 function svg(inner) {
@@ -83,11 +77,6 @@ function svg(inner) {
 export function refreshToolButton() {
   if (!host) return;
   const cur = getCurrent();
-  // 编辑模式下不许「添加物体」：新建的物体在编辑模式里没有明确的父级/目标，点了会出乱子
-  const editing = isEditableMode();
-  const addBtn = document.getElementById('btn-add-object');
-  if (addBtn) { addBtn.disabled = editing; addBtn.title = editing ? t('tool.addDisabledInEdit') : t('tool.addObject'); }
-  if (createBtn) createBtn.disabled = editing;
   for (const b of host.querySelectorAll('.tool[data-tool]')) {
     const def = toolDef(b.dataset.tool);
     // 「框选」也要能亮（用户报的「框选工具无法在工具栏里选中」就是这里把 select 排除掉了）
@@ -101,21 +90,6 @@ export function refreshToolButton() {
   }
 }
 
-/**
- * 显示/隐藏「待建图元」按钮（`primitive` 为 null 时隐藏）。
- * 它显示的图元名是**当前工具**的一部分，所以切换工具、取消、建完都要调它。
- */
-export function setCreateTool(primitive) {
-  if (!createBtn) return;
-  createBtn.hidden = !primitive;
-  createBtn.classList.toggle('active', !!primitive);
-  if (!primitive) return;
-  const name = t('obj.primitive.' + primitive);
-  createBtn.title = name + ' · ' + t('tool.createCancel');
-  createBtn.setAttribute('aria-label', name + ' · ' + t('tool.createCancel'));
-  createBtn.dataset.primitive = primitive;
-}
-
 /** 当前工具列里显示的工具 id（走查用） */
 export function toolListItems() {
   return host ? [...host.querySelectorAll('.tool[data-tool]')]
@@ -125,14 +99,13 @@ export function toolListItems() {
 
 /**
  * 装配工具条。
- * @param {{getCurrentTool:()=>string, onPickTool:(id:string)=>void, onCancelCreate?:()=>void}} opts
+ * @param {{getCurrentTool:()=>string, onPickTool:(id:string)=>void}} opts
  */
 export function initToolList(opts = {}) {
   host = document.getElementById('tool-row');
   if (!host) return;
   if (opts.getCurrentTool) getCurrent = opts.getCurrentTool;
   if (opts.onPickTool) onChange = opts.onPickTool;
-  if (opts.onCancelCreate) onCancelCreate = opts.onCancelCreate;
   if (host.dataset.toolBound) { refreshToolButton(); return; }
   host.dataset.toolBound = '1';
 
@@ -144,29 +117,12 @@ export function initToolList(opts = {}) {
     btn.innerHTML = svg(def.icon);
     host.appendChild(btn);
   }
-  // 待建图元：同一个按钮，图元名换成标题；点它 = 取消（与 Esc、右键一致）
-  createBtn = document.createElement('button');
-  createBtn.type = 'button';
-  createBtn.className = 'tool tool-create';
-  createBtn.id = 'btn-tool-create';
-  createBtn.dataset.tool = '__create';
-  createBtn.hidden = true;
-  createBtn.innerHTML = svg(CREATE_ICON);
-  host.appendChild(createBtn);
 
   host.addEventListener('click', (ev) => {
     const btn = ev.target.closest('.tool');
     if (!btn || !host.contains(btn)) return;
-    // 「待建图元」按钮：点它 = 取消
-    if (btn.dataset.tool === '__create') {
-      if (typeof onCancelCreate === 'function') onCancelCreate();
-      return;
-    }
     const id = btn.dataset.tool;
     if (!id) return;
-    // 点的是**当前工具**也要通知一次：待建图元（创建工具）正亮着时，点「框选」必须能把它取消掉，
-    // 否则工具栏上会同时亮两个（用户报的），而且创建的意图一直挂着。
-    if (id === getCurrent()) { if (typeof onCancelCreate === 'function') onCancelCreate(); refreshToolButton(); return; }
     if (typeof onChange === 'function') onChange(id);
     refreshToolButton();
   });
