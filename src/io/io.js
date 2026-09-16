@@ -834,7 +834,13 @@ export async function importEffectPackFile(file) {
   const sigText = r.verify === 'valid'
     ? (r.by ? t('eff.pack.signedBy') + ' ' + r.by : t('eff.pack.signed'))
     : (r.verify === 'invalid' ? t('eff.pack.invalidSig') : t('eff.pack.unsigned'));
-  await modalAlert(t('eff.pack.importedTitle'), t('eff.pack.importedMsg') + '\n' + sigText);
+  // 同名不同内容的贴图会被重命名（效果里的引用已同步改写）——**必须告诉用户**，否则他
+  // 会疑惑为什么贴图名多了一个「-2」（静默改名等于骗人）。
+  const renameLines = Object.entries(r.renames || {}).map(([from, to]) => '· ' + from + ' → ' + to);
+  const renameNote = renameLines.length > 0
+    ? '\n' + t('eff.pack.renamedMsg') + '\n' + renameLines.join('\n')
+    : '';
+  await modalAlert(t('eff.pack.importedTitle'), t('eff.pack.importedMsg') + '\n' + sigText + renameNote);
   selectEffect(state, r.effect.id);
   setDirty(true);
   if (typeof refreshFunctionPanel === 'function') refreshFunctionPanel();

@@ -185,7 +185,7 @@ export async function importEffectPack(state, bytes) {
 
   const effect = { ...parsed.effect, id: nextEffectId(state.effects || []) };
   (state.effects || []).push(effect);
-  return { ok: true, effect, verify: parsed.verify, by: parsed.by, merged, renamed: renamedCount };
+  return { ok: true, effect, verify: parsed.verify, by: parsed.by, merged, renamed: renamedCount, renames: rename };
 }
 
 function bytesSame(a, b) {
