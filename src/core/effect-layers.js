@@ -10,7 +10,7 @@
 // - 移动/删除的索引越界一律拒绝，不做「悄悄挪到最近合法位置」——静默修正会让
 //   用户看到与操作不符的结果，属于静默降级。
 
-import { defaultEmitterLayer, normalizeLayer, MAX_LAYERS } from './effect-model.js';
+import { defaultEmitterLayer, normalizeLayer, MAX_LAYERS, PLACEMENT_TYPES, defaultPlacement } from './effect-model.js';
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : NaN);
 
@@ -65,4 +65,21 @@ export function soloLayer(effect, index) {
   if (!Number.isInteger(i) || i < 0 || i >= effect.layers.length) return { ok: false, error: '索引越界' };
   effect.layers.forEach((l, j) => { l.enabled = j === i; });
   return { ok: true };
+}
+
+/**
+ * 换排布类型：换成该类型的默认参数，但**保留同名参数**（count/radius/size 这类跨排布共用的值
+ * 不丢——用户刚调好的半径不该因为从环换到圆盘就归零）。
+ * @returns {{ok:boolean, placement?:object, error?:string}}
+ */
+export function changePlacement(layer, type) {
+  if (!layer || layer.kind !== 'emitter') return { ok: false, error: '只有发射器层有排布' };
+  if (!PLACEMENT_TYPES.includes(type)) return { ok: false, error: '没有这种排布：' + type };
+  const oldParams = (layer.placement && layer.placement.params) || {};
+  const next = defaultPlacement(type);
+  for (const k of Object.keys(next.params)) {
+    if (k in oldParams) next.params[k] = oldParams[k];
+  }
+  layer.placement = next;
+  return { ok: true, placement: next };
 }

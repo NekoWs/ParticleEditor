@@ -292,6 +292,41 @@
   color: #d9534f;
 }
 
+/* —— 排布缩略图选择器 —— */
+.eff-placement-bar {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+
+.eff-placement {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 2px;
+  border-radius: 8px;
+  border: 1px solid var(--line, #3a3f4b);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.eff-placement.active {
+  border-color: var(--accent, #5b9dff);
+  background: var(--bg-raise, #232733);
+}
+
+.eff-placement-label {
+  font-size: 10px;
+  color: var(--fg-dim, #9aa4b2);
+}
+
+.eff-placement.active .eff-placement-label {
+  color: var(--accent, #5b9dff);
+}
+
 /* —— 高级参数折叠 —— */
 .eff-adv summary {
   font-size: 12px;

@@ -14,7 +14,8 @@ import { layerParamGroups, behaviorParams } from '../core/effect-params.js';
 import {
   insertEffectFromTemplate, insertBlankEffect, removeEffect, selectEffect, activeEffect,
 } from '../core/effect-actions.js';
-import { addEmitterLayer, removeLayer, moveLayer, toggleLayer, soloLayer } from '../core/effect-layers.js';
+import { addEmitterLayer, removeLayer, moveLayer, toggleLayer, soloLayer, changePlacement } from '../core/effect-layers.js';
+import { THUMB_TYPES, drawPlacementThumb } from '../core/placement-thumbs.js';
 import { behaviorTypes, getBehavior, setBehavior, isBehaviorOn } from '../core/effect-behaviors.js';
 import { CURVE_PRESETS, applyCurvePreset, curveToNumber, isCurveParam } from '../core/curve-presets.js';
 
@@ -211,6 +212,7 @@ function renderParams(box, fx, layerIndex) {
     return;
   }
   renderLayerFields(box, layer);
+  renderPlacementPicker(box, layer);
   const { common, advanced } = layerParamGroups(layer);
   const cur = (def) => (def.group === 'placement' ? layer.placement.params[def.key] : layer.emit[def.key]);
 
@@ -318,6 +320,37 @@ function renderLayerList(box, fx) {
   list.appendChild(add);
 
   box.appendChild(list);
+}
+
+// —— 排布缩略图选择器（阶段 3）：10 种排布各画一小图，点即切换 ——
+// 切换保留同名参数（半径/数量不丢），见 effect-layers.changePlacement。
+function renderPlacementPicker(box, layer) {
+  const head = document.createElement('div');
+  head.className = 'eff-sub';
+  head.textContent = t('eff.placement.section');
+  box.appendChild(head);
+  const bar = document.createElement('div');
+  bar.className = 'eff-placement-bar';
+  bar.id = 'eff-placement-bar';
+  const cur = (layer.placement && layer.placement.type) || 'ring';
+  for (const type of THUMB_TYPES) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'eff-placement' + (type === cur ? ' active' : '');
+    item.dataset.placement = type;
+    const cv = document.createElement('canvas');
+    drawPlacementThumb(cv, type);
+    item.appendChild(cv);
+    const label = document.createElement('span');
+    label.className = 'eff-placement-label';
+    label.textContent = t('eff.placement.' + type);
+    item.appendChild(label);
+    item.addEventListener('click', () => {
+      if (changePlacement(layer, type).ok) { changed(); refreshEffectPanel(); }
+    });
+    bar.appendChild(item);
+  }
+  box.appendChild(bar);
 }
 
 // —— 行为勾选式（阶段 3）：勾上 = 打开并显示参数；取消 = 关闭但保留参数 ——
