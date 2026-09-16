@@ -1,8 +1,12 @@
-# 统一行尾：文本文件一律 LF（修掉每次提交的 CRLF warning）
-* text=auto eol=lf
-
-# 二进制不转换
-*.png binary
-*.jar binary
-*.zip binary
-*.pdrawc binary
+# 行尾：只有明确列出的文本类型统一 LF；其余全部按二进制处理（-text），
+# 既不碰字体/图标/音频字节，也不和仓库级 core.autocrlf=true 的检出转换打架。
+*.js text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.svg text eol=lf
+*.txt text eol=lf
+* -text
