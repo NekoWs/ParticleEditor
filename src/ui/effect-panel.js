@@ -368,7 +368,6 @@ function renderLayerList(box, fx) {
     name.type = 'button';
     name.className = 'eff-layer-name';
     name.textContent = layer.name || ('层 ' + (i + 1));
-    name.title = layer.kind === 'script' ? t('eff.layer.scriptHint') : '';
     name.addEventListener('click', () => { layerSel = i; refreshEffectPanel(); });
 
     const up = document.createElement('button');
@@ -501,7 +500,7 @@ function renderBehaviors(box, layer) {
       const det = document.createElement('details');
       det.className = 'eff-bhv-params';
       const sum = document.createElement('summary');
-      sum.textContent = t('eff.panel.advanced');
+      sum.textContent = t('eff.layer.params');
       det.appendChild(sum);
       for (const def of behaviorParams(type)) {
         const val = b && b.params ? b.params[def.key] : def.def;

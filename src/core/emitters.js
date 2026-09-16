@@ -222,7 +222,8 @@ export const BEHAVIORS = {
   gravity: {
     label: 'bhv.gravity',
     params: {
-      g: { def: -9.8, min: -256, max: 256, step: 0.1 },
+      // g 参数键与 spectrum/axisColor 的 g（通道 G）共用——标签必须按行为区分
+      g: { def: -9.8, min: -256, max: 256, step: 0.1, label: 'bhv.gravity.g' },
       drag: { def: 0.6, min: 0, max: 8, step: 0.05 },
     },
   },

@@ -36,7 +36,8 @@ function defOf(key, def, group) {
     group,
     // 内联写 'eff.param.' + key（而不是用常量）：i18n 反向校验靠「引号前缀 + 加号」识别动态键族，
     // 走常量会让这些标签被判成「没人引用」的残留文案。
-    labelKey: 'eff.param.' + key,
+    // def.label 是**同键跨行为**的例外（如 gravity.g=重力 与 spectrum.g=G 通道共用参数键 g）。
+    labelKey: def.label || 'eff.param.' + key,
     def: def.def,
     min: def.min,
     max: def.max,
@@ -46,6 +47,7 @@ function defOf(key, def, group) {
     // 曲线可用性：只有行为参数能为 true（见文件头第 3 条）
     curve: group === 'behavior',
   };
+  if (def.label) out.label = def.label;
   if (def.type === 'enum' || Array.isArray(def.options)) {
     out.type = 'enum';
     // 选项键带**分组**：发射方式的 mode（all/bursts/spawn）与 mesh 排布的 mode（surface/edge/vertex）
