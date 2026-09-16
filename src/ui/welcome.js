@@ -1,6 +1,7 @@
-// 欢迎面板：未打开项目时全屏覆盖，展示各函数对象预设的实时渲染预览，
-// 点击预设或空白/打开项目后进入编辑界面。预览图按预设真实求值第一帧后
-// 离屏渲染成 PNG（内存缓存，不落盘、不写本地存储）。
+// 欢迎面板：未打开项目时全屏覆盖，IDEA 式选项卡布局——
+// 左侧竖向选项卡（项目/模板），选中后切换右侧内容。
+// 模板页展示各函数对象预设的实时渲染预览；项目页放「新建项目」。
+// 预览图按预设真实求值第一帧后离屏渲染成 PNG（内存缓存，不落盘、不写本地存储）。
 
 import * as THREE from 'three';
 import { t } from '../core/i18n.js';
@@ -16,6 +17,7 @@ const PREVIEW_SIZE = 256;
 
 const previewCache = new Map();
 let welcomeEl = null;
+let activeTabId = 'projects';   // 默认项目页（IDEA 式：项目在前）；引导第 2 步会切到模板页
 
 // 与主场景地面网格同款：跳过 x=0 / z=0 中心线（由彩色轴线承担），网格颜色跟随主题。
 function makePreviewGrid() {
@@ -243,14 +245,28 @@ async function startPreviewCompute(cards) {
   }
 }
 
+/** 切换欢迎面板选项卡（引导第 2 步高亮预设卡前切到模板页；外部也可用）。 */
+export function welcomeSelectTab(id) {
+  activeTabId = id;
+  if (!welcomeEl || !welcomeEl.isConnected) return;
+  welcomeEl.querySelectorAll('.welcome-tab').forEach(b => {
+    const on = b.dataset.tab === id;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  welcomeEl.querySelectorAll('.welcome-pane').forEach(p => {
+    p.classList.toggle('active', p.dataset.pane === id);
+  });
+}
+
 export function showWelcome() {
   if (welcomeEl && welcomeEl.isConnected) return;
   welcomeEl = document.createElement('div');
   welcomeEl.className = 'welcome-overlay';
 
+  // 顶栏：标题 + 打开项目（拖动区只放头部，避免整页拖动）
   const header = document.createElement('div');
   header.className = 'welcome-header';
-  // 拖动区只放在头部，避免覆盖整页后滚动条被当成窗口拖动区域。
   header.setAttribute('data-tauri-drag-region', 'deep');
   const titleBox = document.createElement('div');
   const title = document.createElement('div');
@@ -273,6 +289,57 @@ export function showWelcome() {
   header.appendChild(openBtn);
   welcomeEl.appendChild(header);
 
+  // 主体：左选项卡栏 + 右内容区
+  const body = document.createElement('div');
+  body.className = 'welcome-body';
+
+  const rail = document.createElement('nav');
+  rail.className = 'welcome-tabs';
+  const mkTab = (id, labelKey) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'welcome-tab';
+    btn.dataset.tab = id;
+    btn.textContent = t(labelKey);
+    btn.addEventListener('click', () => welcomeSelectTab(id));
+    rail.appendChild(btn);
+    return btn;
+  };
+  mkTab('projects', 'welcome.tab.projects');
+  mkTab('templates', 'welcome.tab.templates');
+  body.appendChild(rail);
+
+  const content = document.createElement('div');
+  content.className = 'welcome-content';
+
+  // —— 项目页：新建项目 ——
+  const projectsPane = document.createElement('div');
+  projectsPane.className = 'welcome-pane';
+  projectsPane.dataset.pane = 'projects';
+  const pHead = document.createElement('div');
+  pHead.className = 'welcome-pane-title';
+  pHead.textContent = t('welcome.projects.title');
+  projectsPane.appendChild(pHead);
+  const pHint = document.createElement('div');
+  pHint.className = 'welcome-pane-hint';
+  pHint.textContent = t('welcome.projects.hint');
+  projectsPane.appendChild(pHint);
+  const newBtn = document.createElement('button');
+  newBtn.type = 'button';
+  newBtn.className = 'ui-modal-btn primary welcome-new-project';
+  newBtn.textContent = t('welcome.projects.new');
+  newBtn.addEventListener('click', () => onPresetClick('blank'));
+  projectsPane.appendChild(newBtn);
+  content.appendChild(projectsPane);
+
+  // —— 模板页：预设卡片列表（原欢迎页内容原样搬入）——
+  const templatesPane = document.createElement('div');
+  templatesPane.className = 'welcome-pane';
+  templatesPane.dataset.pane = 'templates';
+  const tHead = document.createElement('div');
+  tHead.className = 'welcome-pane-title';
+  tHead.textContent = t('welcome.templates.title');
+  templatesPane.appendChild(tHead);
   const grid = document.createElement('div');
   grid.className = 'welcome-grid';
   const cards = {};
@@ -294,8 +361,13 @@ export function showWelcome() {
     grid.appendChild(card);
     cards[id] = preview;
   }
-  welcomeEl.appendChild(grid);
+  templatesPane.appendChild(grid);
+  content.appendChild(templatesPane);
+
+  body.appendChild(content);
+  welcomeEl.appendChild(body);
   document.body.appendChild(welcomeEl);
+  welcomeSelectTab(activeTabId);
   void startPreviewCompute(cards);
 }
 

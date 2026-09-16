@@ -73,3 +73,67 @@
 }
 
 .welcome-card-name { margin-top: var(--sp-4); font-size: var(--fs-md); }
+
+/* —— IDEA 式选项卡布局：左竖向选项卡栏 + 右内容区 —— */
+.welcome-body {
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.welcome-tabs {
+  flex: 0 0 208px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-3);
+  border-right: 1px solid var(--border);
+}
+
+.welcome-tab {
+  display: flex;
+  align-items: center;
+  padding: var(--sp-3) var(--sp-4);
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-md);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+}
+
+.welcome-tab:hover { background: var(--panel); }
+
+.welcome-tab.active {
+  background: var(--panel);
+  border-left-color: var(--accent);
+  color: var(--accent);
+  font-weight: var(--fw-strong);
+}
+
+.welcome-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--sp-6) var(--sp-8) var(--sp-8);
+}
+
+.welcome-pane { display: none; }
+.welcome-pane.active { display: block; }
+
+.welcome-pane-title { font-size: var(--fs-lg); font-weight: var(--fw-strong); }
+.welcome-pane-hint { margin: var(--sp-2) 0 var(--sp-5); color: var(--muted); font-size: var(--fs-md); }
+
+.welcome-new-project { padding: var(--sp-3) var(--sp-6); font-size: var(--fs-md); }
+
+/* 模板页里网格贴着内容区排，不再居中限宽 */
+.welcome-pane .welcome-grid {
+  padding: 0;
+  margin: 0;
+  max-width: none;
+}

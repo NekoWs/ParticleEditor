@@ -140,7 +140,8 @@ export var LANGS = {
     'tree.easingLabel': '缓动',
     // —— 文件流程 ——
     'newProject.title': '新建项目', 'newProject.name': '项目名称', 'newProject.nameEmpty': '项目名不能为空',
-    'welcome.title': '欢迎使用 ParticleDrawing', 'welcome.subtitle': '选择一个预设开始，或打开已有工程',
+    'welcome.title': '欢迎使用 ParticleDrawing',
+    'welcome.tab.projects': '项目', 'welcome.tab.templates': '模板', 'welcome.projects.title': '项目', 'welcome.projects.hint': '从空白工程开始，然后添加效果、贴图与时间轴', 'welcome.projects.new': '新建项目', 'welcome.templates.title': '模板', 'welcome.subtitle': '选择一个预设开始，或打开已有工程',
     'welcome.open': '打开项目', 'welcome.createTitle': '从预设新建',
     'confirm.unsavedTitle': '未保存的更改', 'confirm.unsavedMsg': '当前工程有未保存的修改。',
     'confirm.discard': '不保存', 'confirm.saveAnd': '保存并',
@@ -698,7 +699,8 @@ export var LANGS = {
     'tree.easingLabel': 'Easing',
     // —— 文件流程 ——
     'newProject.title': 'New Project', 'newProject.name': 'Project Name', 'newProject.nameEmpty': 'Project name cannot be empty',
-    'welcome.title': 'Welcome to ParticleDrawing', 'welcome.subtitle': 'Choose a preset to start, or open an existing project',
+    'welcome.title': 'Welcome to ParticleDrawing',
+    'welcome.tab.projects': 'Projects', 'welcome.tab.templates': 'Templates', 'welcome.projects.title': 'Projects', 'welcome.projects.hint': 'Start from a blank project, then add effects, textures and timeline', 'welcome.projects.new': 'New Project', 'welcome.templates.title': 'Templates', 'welcome.subtitle': 'Choose a preset to start, or open an existing project',
     'welcome.open': 'Open Project', 'welcome.createTitle': 'Create from Preset',
     'confirm.unsavedTitle': 'Unsaved Changes', 'confirm.unsavedMsg': 'The current project has unsaved changes.',
     'confirm.discard': "Don't Save", 'confirm.saveAnd': 'Save & ',

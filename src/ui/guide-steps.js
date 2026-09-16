@@ -2,12 +2,13 @@
 // 步骤数按 11 计；需要连做两个动作的步骤（8 打帧、9 回到 0 秒并播放、10 导出）拆成子步，
 // 显示为「第 8 步（1/2）」。
 
-import { state, getFunction, setPropEnabled } from '../core/constants.js';
+import { state, setPropEnabled } from '../core/constants.js';
 import { t } from '../core/i18n.js';
 import { rebuildPoints } from '../core/animation.js';
 import { refreshTimelineTree, tlTreeState } from './timeline-tree.js';
 import { ensurePanelOpen } from './workspace.js';
 import { refreshPropPanel } from './panels.js';
+import { welcomeSelectTab } from './welcome.js';
 
 export const TOUR_STEP_COUNT = 11;
 
@@ -83,7 +84,11 @@ function prepareKeyframe() {
   latch.kf0 = kfCount();
 }
 
-function welcomeCard(id) { return document.querySelector('.welcome-card[data-guide-preset="' + id + '"]'); }
+function welcomeCard(id) {
+  // 预设卡在「模板」页里：先切过去再取目标，否则高亮会落在隐藏元素上
+  welcomeSelectTab('templates');
+  return document.querySelector('.welcome-card[data-guide-preset="' + id + '"]');
+}
 function panelEl(id) { return document.querySelector('.ws-icon[data-panel="' + id + '"]'); }
 function modalOpen() { return !!document.querySelector('.ui-modal-overlay .ui-modal'); }
 
