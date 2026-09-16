@@ -147,6 +147,9 @@ export function runProgramPreview(source, opts = {}) {
   };
   runTopLevel(program, objState, env);
   runSetup(program, objState, env);
+  // 播放端每个渲染帧都跑一次 process，t=0 就有一帧：镜像过来（delta 记 0，与播放端首帧一致；
+  // 编译出来的发射器程序自己按 __fxLastT 的初值把首帧 dt 记成 50ms——效果从 0 时刻就应用行为）。
+  if (program.process) runProcessFrame(program, objState, env);
   const target = Math.max(0, opts.timeMs == null ? 0 : Number(opts.timeMs) || 0);
   for (let t = stepMs; t <= target; t += stepMs) {
     env.t = t;

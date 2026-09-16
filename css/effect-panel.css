@@ -104,6 +104,96 @@
   font-size: 12px;
 }
 
+/* 关键帧意识行：末尾多一列 ◆ 建轨按钮 */
+.eff-row.kf {
+  grid-template-columns: 84px 1fr 62px 22px;
+}
+
+.eff-kf-btn {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-dim, #9aa4b2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.eff-kf-btn:hover {
+  color: var(--accent, #5b9dff);
+}
+
+.eff-kf-btn.on {
+  color: var(--accent, #5b9dff);
+}
+
+/* —— 关键帧轨道区 —— */
+.eff-track-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.eff-track-label {
+  flex: 1 1 auto;
+  font-size: 12px;
+  color: var(--fg-dim, #9aa4b2);
+}
+
+.eff-loop-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 0 6px 8px;
+}
+
+.eff-loop-inp {
+  width: 68px;
+  padding: 3px 4px;
+  font-size: 12px;
+  border-radius: 5px;
+  border: 1px solid var(--line, #3a3f4b);
+  background: var(--bg-raise, #232733);
+  color: inherit;
+}
+
+/* —— 场景上色点 —— */
+.eff-cp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.eff-cp-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.eff-cp-color {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 22px;
+  padding: 0 1px;
+  border-radius: 5px;
+  border: 1px solid var(--line, #3a3f4b);
+  background: var(--bg-raise, #232733);
+}
+
+.eff-cp-num {
+  width: 56px;
+  min-width: 0;
+  padding: 3px 4px;
+  font-size: 12px;
+  border-radius: 5px;
+  border: 1px solid var(--line, #3a3f4b);
+  background: var(--bg-raise, #232733);
+  color: inherit;
+}
+
 .eff-label {
   color: var(--fg-dim, #9aa4b2);
   overflow: hidden;

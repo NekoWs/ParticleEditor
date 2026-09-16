@@ -32,25 +32,34 @@ export const MAX_EMITTER_PREVIEW_MOVING = 2000;
 // 预览时刻的量化步长：与时间轴的 tick 粒度一致（50ms），避免「每帧都是新时刻」把缓存冲垮
 export const PREVIEW_TIME_STEP_MS = 50;
 
-/** 把预览时刻量化到 50ms（缓存键与重跑判据都用它） */
+/** 把预览时刻量化到 50ms（缓存键与重跑判据都用它）。floor 到 50ms 边界：
+ *  [0,50) 显示 0 桶、[50,100) 显示 50 桶——round 会在 25ms 处跳桶（用户实测「效果 0.025s 才开始」）。 */
 export function quantizePreviewTime(ms) {
   const v = Math.max(0, Number(ms) || 0);
-  return Math.round(v / PREVIEW_TIME_STEP_MS) * PREVIEW_TIME_STEP_MS;
+  return Math.floor(v / PREVIEW_TIME_STEP_MS) * PREVIEW_TIME_STEP_MS;
 }
 
 /**
- * 不给时刻时用哪个时刻预览。
- *
- * 取 0 是**最没信息量**的选择：`bursts`/`spawn` 的席位在 t=0 还「睡在批心」，
- * 屏幕上只有几团挤在一起的点，看起来像坏了。所以默认取一个**代表性时刻**——
- * 第一批已经飞出去、行为也走出了形状。跟着时间轴播放头走是下一步（§19.2），
- * 那需要把预览时刻进求值指纹、并且只在播放头动的时候重跑 VM。
+ * 不给时刻时用哪个时刻预览。取 600ms 这种代表性时刻：行为已经走出了形状。
  */
-export function defaultPreviewTime(em) {
-  if (!em) return 600;
-  if (em.mode === 'bursts') return Math.min(3000, Math.max(200, (Number(em.burstMs) || 0)) + 200);
-  if (em.mode === 'spawn') return Math.min(3000, (Number(em.intervalMs) || 0) * 2 + 200);
+export function defaultPreviewTime() {
   return 600;
+}
+
+// 欧拉角（度，内旋 XYZ）→ 四元数（预览粒子自转的朝向；billboard 分支在着色器里
+// 拿它转相机右/上轴，于是自转行为在广告牌上也看得见）。
+function eulerQuat(xDeg, yDeg, zDeg) {
+  const d = Math.PI / 360;
+  const x = xDeg * d, y = yDeg * d, z = zDeg * d;
+  const cx = Math.cos(x), sx = Math.sin(x);
+  const cy = Math.cos(y), sy = Math.sin(y);
+  const cz = Math.cos(z), sz = Math.sin(z);
+  return [
+    sx * cy * cz - cx * sy * sz,
+    cx * sy * cz + sx * cy * sz,
+    cx * cy * sz - sx * sy * cz,
+    cx * cy * cz + sx * sy * sz,
+  ];
 }
 
 /**
@@ -65,11 +74,10 @@ export function evalEmitterPreview(obj, opts = {}) {
   // 点云物体（绘制/图片导入的过渡形态）自己就带着点，没有发射器可言
   if (obj.type === 'points') return null;
   const built = compileEmitter(
-    // duration 由调用方给就用它：效果块的真实长度会决定 bursts 的批数，
-    // 写死 0 会让「预览的批数」与「导出的批数」不一致（预览骗人）。物体那条线没有 duration 字段，
-    // 走 0 → compileEmitter 用它的默认 6000，行为不变。
+    // duration 由调用方给就用它：效果块的真实长度（轨道曲线按 this.time 走，需要它）
     { ...obj.emitter, duration: Number(obj.emitter.duration) > 0 ? Number(obj.emitter.duration) : 0 },
     Array.isArray(obj.behaviors) ? obj.behaviors : [],
+    { tracks: obj.tracks || {}, colorPoints: obj.colorPoints || [] },
   );
   if (!built || !built.ok || !built.source) {
     return {
@@ -79,7 +87,7 @@ export function evalEmitterPreview(obj, opts = {}) {
   }
   // 时刻给了就按它（跟着播放头走），没给就用代表性时刻
   const moving = opts.timeMs != null;
-  const wantTime = moving ? quantizePreviewTime(opts.timeMs) : defaultPreviewTime(obj.emitter);
+  const wantTime = moving ? quantizePreviewTime(opts.timeMs) : defaultPreviewTime();
   const hardCap = moving ? MAX_EMITTER_PREVIEW_MOVING : MAX_EMITTER_PREVIEW;
   const cap = Math.max(1, Math.min(
     opts.maxParticles == null ? hardCap : opts.maxParticles | 0,
@@ -102,6 +110,7 @@ export function evalEmitterPreview(obj, opts = {}) {
   const positions = new Float32Array(n * 3);
   const colors = new Float32Array(n * 4);
   const sizes = new Float32Array(n * 3);
+  const quats = new Float32Array(n * 4);
   for (let i = 0; i < n; i++) {
     const p = out.particles[i];
     positions[i * 3] = p.pos[0]; positions[i * 3 + 1] = p.pos[1]; positions[i * 3 + 2] = p.pos[2];
@@ -109,15 +118,16 @@ export function evalEmitterPreview(obj, opts = {}) {
     colors[i * 4] = c[0]; colors[i * 4 + 1] = c[1]; colors[i * 4 + 2] = c[2];
     colors[i * 4 + 3] = c.length > 3 ? c[3] : 1;
     // sizes 三分量 = (四边形世界宽, 高, 广告牌标志)——与 render.setPointsGeometry 的约定一致。
-    // 早先这里写成 (scale, glow?1:0, light)：aSize.y=高度被 glow 置 0（不发光的层整体隐形，
-    // 「空白效果播放看不到」的实测 bug），aSize.z=广告牌标志被 light 占掉（非广告牌贴片
-    // 侧对相机）。尺寸乘 PARTICLE_SIZE_FACTOR 与旧粒子线同一套世界尺寸语义。
     const s = (p.scale == null ? 1 : Number(p.scale)) * PARTICLE_SIZE_FACTOR;
     sizes[i * 3] = s;
     sizes[i * 3 + 1] = s;
     sizes[i * 3 + 2] = 1;
+    // 自转行为写 p.rotation（度）：四元数给着色器的 billboard 分支转相机平面
+    const rot = Array.isArray(p.rotation) ? p.rotation : [0, 0, 0];
+    const q = eulerQuat(Number(rot[0]) || 0, Number(rot[1]) || 0, Number(rot[2]) || 0);
+    quats[i * 4] = q[0]; quats[i * 4 + 1] = q[1]; quats[i * 4 + 2] = q[2]; quats[i * 4 + 3] = q[3];
   }
-  return { positions, count: n, truncated: !!out.truncated, colors, sizes, method: 'emitter' };
+  return { positions, count: n, truncated: !!out.truncated, colors, sizes, quats, method: 'emitter' };
 }
 
 /** 预览签名要用的指纹：发射器 + 行为（预览时刻由调用方拼进签名） */

@@ -15,7 +15,7 @@ import { coerceCurve, isCurve } from './curves.js';
 
 // —— 参数模式 ——
 // 每个参数 { def, min, max, step, int?, type }；面板按它生成控件，校验按它钳制。
-export const PLACEMENTS = ['grid', 'line', 'ring', 'disc', 'sphere', 'cube', 'volume', 'point', 'lattice'];
+export const PLACEMENTS = ['grid', 'line', 'ring', 'disc', 'sphere', 'ball', 'cube', 'volume', 'point', 'lattice'];
 
 export const PLACEMENT_PARAMS = {
   grid: {
@@ -49,11 +49,20 @@ export const PLACEMENT_PARAMS = {
     // 1 圈是「一本正经的螺旋」；大圈数（如 n/8）会得到原始示例那种密集盘绕。
     turns: { def: 8, min: 1, max: 512, step: 1, int: true },
   },
+  // 实心球体（用户实测反馈「排布里再加一个球体」）：与 sphere（球面）相对，
+  // 点填满球内——方向均匀、半径按 cbrt 补偿（体积内均匀，不堆球心）。
+  ball: {
+    count: { def: 512, min: 1, max: 4096, step: 1, int: true, log: true },
+    radius: { def: 2, min: 0, max: 128, step: 0.05 },
+  },
   // 立方点阵：n×n×n 的规则格点（与 cube 的区别：cube 是内部随机撒点，lattice 是有序栅格）。
   // 「三色立方体」这类靠位置上色、要看出网格结构的效果必须用格点，随机撒点看不出行列。
+  // 三轴间距独立（用户实测反馈「无法自定义顶点之间的距离」）：sizeX/sizeY/sizeZ 各管各的。
   lattice: {
     n: { def: 8, min: 2, max: 64, step: 1, int: true },
-    size: { def: 4, min: 0, max: 256, step: 0.05 },
+    sizeX: { def: 4, min: 0, max: 256, step: 0.05 },
+    sizeY: { def: 4, min: 0, max: 256, step: 0.05 },
+    sizeZ: { def: 4, min: 0, max: 256, step: 0.05 },
   },
   cube: {
     count: { def: 512, min: 1, max: 4096, step: 1, int: true, log: true },
@@ -69,10 +78,11 @@ export const PLACEMENT_PARAMS = {
 };
 
 // —— 发射方式 ——
-// `all`     ：setup 一次性铺满（静态网格、波形这类）
-// `bursts`  ：tick 里按 `burstMs` 分批爆发（烟花、连击），每批粒子共享同一批心 → 真正的径向迸发
-// `spawn`   ：process 里按帧持续补粒（粒子流、灰烬）
-export const EMIT_MODES = ['all', 'bursts', 'spawn'];
+// 用户实测反馈后只留一种：`all` = setup 一次性铺满。
+// 「分批爆发」没有过渡动画、与数量关键帧重复；「持续补粒」看不出与一次铺满的差别——
+// 两者都删掉，「随时间显示更多粒子」交给 emit.count 的关键帧轨道（编译成 p.ix < count(t) 的
+// 逐粒子显隐门控，显示过程曲线完全自由）。
+export const EMIT_MODES = ['all'];
 
 // —— 发射参数（所有排布共用） ——
 export const EMITTER_PARAMS = {
@@ -80,16 +90,13 @@ export const EMITTER_PARAMS = {
   // 上限压到 4096 且标记 log：用户实测「随便一拖就是成百上千」——线性滑块 50000 的
   // 量程对小数值没有手感；面板对 log 参数用三次方映射，低段细腻、高段加速。
   count: { def: 2500, min: 1, max: 4096, step: 1, int: true, log: true },
-  scale: { def: 1, min: 0.01, max: 32, step: 0.05 },
+  // 倍率类滑块统一 -5..5（用户实测：过大的值在预览里没有意义）
+  scale: { def: 1, min: -5, max: 5, step: 0.05 },
   glow: { def: false, type: 'bool' },
   light: { def: 0, min: 0, max: 15, step: 1, int: true },
+  // 寿命：-1 = 无限。面板按秒显示（三位小数），滑块上限 = 当前效果的持续时间。
   life: { def: -1, min: -1, max: 600000, step: 50, int: true },
   seed: { def: 0, min: -2147483648, max: 2147483647, step: 1, int: true },
-  // bursts 模式：一批几个粒子、每批间隔多久
-  burstCount: { def: 256, min: 1, max: 4096, step: 1, int: true, log: true },
-  burstMs: { def: 800, min: 1, max: 600000, step: 50, int: true },
-  // spawn 模式：每隔多少毫秒补粒（0 = 每帧）
-  intervalMs: { def: 0, min: 0, max: 60000, step: 10, int: true },
   // 逐粒子随机（确定性，用 hash 而不是 random——§6.4）
   scaleJitter: { def: 0, min: 0, max: 1, step: 0.02 },
   lifeJitter: { def: 0, min: 0, max: 1, step: 0.02 },
@@ -164,12 +171,14 @@ export function emitterCount(em) {
 // —— 行为 ——
 // 每个行为编译成一句 process 里的循环体。表达式只准用运行时已有的内建。
 //
-// 原子化设计（用户实测反馈「行为做太多事、又不能叠加，组合空间太小」）：
-// - 一个行为只干**一件事**：spin 只转、drift 只平移、gravity 只加向下的加速度、
-//   drag 只按帧衰减速度、spray 只给径向初速、clampR 只把位置封顶在球内……
-// - 「能做多件事」= 往列表里**叠多个行为**：重力 + 阻力、爆发 + 阻力 + 半径封顶，
-//   列表顺序就是执行顺序（见 effect-behaviors.addBehavior，行为可重复添加）。
-// 因此 spray 不再自带 damp/maxR、gravity 不再自带 drag，这三个参数独立成行为。
+// 行为集收敛（用户实测第二轮反馈）：
+// - 时间性的东西不属于行为：漂移/呼吸/亮度衰减删掉——由**属性关键帧轨道**接管
+//   （位移 = offset 轨道、呼吸 = 大小关键帧 + 循环生成器、淡出 = 透明度关键帧）。
+// - 径向迸发与随机抖动观感几乎一致 → 抖动删除，只留 spray。
+// - 半径封顶视觉像「圆被截掉一块」→ 删除；阻尼没调好就飞走的问题由用户自己调 drag。
+// - 按位置上色改为**场景上色点**（layer.colorPoints，不是行为）。
+// - 谱色可控属性太少 → 把 baseR/G/B 三个底色参数加回来。
+// 剩下 6 种：wave/spin/gravity/drag/spray/spectrum。
 export const BEHAVIORS = {
   wave: {
     label: 'bhv.wave',
@@ -187,46 +196,10 @@ export const BEHAVIORS = {
       speed: { def: 90, min: -3600, max: 3600, step: 5 },
     },
   },
-  drift: {
-    label: 'bhv.drift',
-    params: {
-      x: { def: 0, min: -64, max: 64, step: 0.05 },
-      y: { def: 0.5, min: -64, max: 64, step: 0.05 },
-      z: { def: 0, min: -64, max: 64, step: 0.05 },
-    },
-  },
-  pulse: {
-    label: 'bhv.pulse',
-    params: {
-      amt: { def: 0.3, min: -4, max: 4, step: 0.05 },
-      speed: { def: 2, min: -32, max: 32, step: 0.05 },
-    },
-  },
-  spectrum: {
-    label: 'bhv.spectrum',
-    params: {
-      // 原子化瘦身：底色固定 0.5（三个通道的波形相位来源不同：R/G 跟着位置与时间、
-      // B 跟着高度），把 base/baseR/G/B 四个参数砍掉。要更深的底色控制就叠 axisColor。
-      r: { def: 0.5, min: 0, max: 1, step: 0.05 },
-      g: { def: 0.5, min: 0, max: 1, step: 0.05 },
-      b: { def: 0.3, min: 0, max: 1, step: 0.05 },
-      // 波形疏密：位置 → 相位的倍率（4 ≈ 每 1/4 个排布宽度一个完整波形）
-      spatial: { def: 4, min: 0, max: 64, step: 0.1 },
-      // 整体相位偏移（弧度）：用来对齐「第 0 个粒子是什么颜色」
-      phase: { def: 0, min: -64, max: 64, step: 0.05 },
-      speed: { def: 1, min: -32, max: 32, step: 0.05 },
-    },
-  },
-  jitter: {
-    label: 'bhv.jitter',
-    params: {
-      speed: { def: 0.6, min: 0, max: 64, step: 0.05 },
-    },
-  },
   gravity: {
     label: 'bhv.gravity',
     params: {
-      // g 参数键与 spectrum/axisColor 的 g（通道 G）共用——标签必须按行为区分
+      // g 参数键与 spectrum 的 g（通道 G）共用——标签必须按行为区分
       g: { def: -9.8, min: -256, max: 256, step: 0.1, label: 'bhv.gravity.g' },
     },
   },
@@ -245,31 +218,22 @@ export const BEHAVIORS = {
       spread: { def: 0.25, min: 0, max: 2, step: 0.02 },
     },
   },
-  clampR: {
-    label: 'bhv.clampR',
+  spectrum: {
+    label: 'bhv.spectrum',
     params: {
-      maxR: { def: 32, min: 0, max: 512, step: 0.5 },
-    },
-  },
-  fade: {
-    label: 'bhv.fade',
-    params: {
-      period: { def: 2400, min: 1, max: 600000, step: 50 },
-      floor: { def: 0, min: 0, max: 0.95, step: 0.01 },
-    },
-  },
-  // 按位置上色：颜色 = bias + gain · 各轴归一化位置（0..1 占比）。
-  // 与 spectrum 的分工：spectrum 是**随时间**振荡（整团一起变色），
-  // axisColor 是**随空间**变化（同一时刻不同位置不同色），三色立方体那种要后者。
-  // r/g/b 是「该轴影响该通道的比重」，默认 1；想让某轴只影响一个通道就调这里。
-  axisColor: {
-    label: 'bhv.axisColor',
-    params: {
-      r: { def: 1, min: 0, max: 4, step: 0.05 },
-      g: { def: 1, min: 0, max: 4, step: 0.05 },
-      b: { def: 1, min: 0, max: 4, step: 0.05 },
-      bias: { def: 0.6, min: 0, max: 1, step: 0.02 },
-      gain: { def: 0.35, min: 0, max: 4, step: 0.02 },
+      // 底色分通道（用户反馈「可控属性太少」后加回）：三个通道的节奏不同
+      // （R/G 跟着位置与时间走、B 跟着高度走），底色自然也该分开。
+      baseR: { def: 0.5, min: 0, max: 1, step: 0.02 },
+      baseG: { def: 0.5, min: 0, max: 1, step: 0.02 },
+      baseB: { def: 0.7, min: 0, max: 1, step: 0.02 },
+      r: { def: 0.5, min: 0, max: 1, step: 0.05 },
+      g: { def: 0.5, min: 0, max: 1, step: 0.05 },
+      b: { def: 0.3, min: 0, max: 1, step: 0.05 },
+      // 波形疏密：位置 → 相位的倍率（4 ≈ 每 1/4 个排布宽度一个完整波形）
+      spatial: { def: 4, min: 0, max: 64, step: 0.1 },
+      // 整体相位偏移（弧度）：用来对齐「第 0 个粒子是什么颜色」
+      phase: { def: 0, min: -64, max: 64, step: 0.05 },
+      speed: { def: 1, min: -32, max: 32, step: 0.05 },
     },
   },
 };

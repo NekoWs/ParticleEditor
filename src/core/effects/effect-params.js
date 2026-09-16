@@ -18,13 +18,16 @@ export const MAX_COMMON_PARAMS = 12;
 
 // 哪些参数算「常用」——按「搭一个效果时真的会去调」来选，不是按字母序。
 // 排布：形状相关的尺寸/数量；发射：数量/大小/寿命/速度/混合/颜色。
-const COMMON_PLACEMENT = new Set(['count', 'cols', 'rows', 'length', 'radius', 'size', 'n', 'turns', 'spanX', 'spanZ']);
-const COMMON_EMIT = new Set(['mode', 'count', 'scale', 'life', 'speed', 'glow']);
+const COMMON_PLACEMENT = new Set(['count', 'cols', 'rows', 'length', 'radius', 'size', 'n', 'turns', 'spanX', 'spanZ', 'sizeX', 'sizeY', 'sizeZ']);
+const COMMON_EMIT = new Set(['mode', 'count', 'scale', 'life', 'speed', 'glow', 'opacity']);
 
 // 模型里额外登记、不在 emitters.js 参数表里的观感字段（见 effect-model.js 的 defaultEmit）
+// size/scale 是倍率，统一 -5..5（用户实测：过大的值在预览里没有意义）；
+// opacity 是层的整体透明度（0..1，可挂关键帧轨道）。
 const EXTRA_EMIT = {
-  size: { def: 1, min: 0, max: 64, step: 0.01 },
+  size: { def: 1, min: -5, max: 5, step: 0.01 },
   color: { def: '#ffffff', type: 'color' },
+  opacity: { def: 1, min: 0, max: 1, step: 0.01 },
 };
 
 export const LABEL_PREFIX = 'eff.param.';
@@ -98,6 +101,11 @@ export function layerParamGroups(layer) {
   // 同名参数只出现一次：排布优先。`count` 既在排布（ring/disc 的点数）又在发射参数（缺省数量）里，
   // 不去重的话面板会并排出现两个「数量」滑块（测试抓到的真实问题）。
   const taken = new Set(placement.map(p => p.key));
+  // 网格/格点的数量由 cols×rows / n³ 决定，发射参数的 count 滑块**没有效果**——
+  // 没用的滑块不许显示（用户实测反馈「只会给用户带来困扰」）。数量动画走 emit.count 轨道。
+  // mode 只留「一次铺满」一种（用户实测后删除分批爆发/持续补粒），单选下拉没有任何信息量 → 不显示。
+  taken.add('mode');
+  if (type === 'grid' || type === 'lattice') taken.add('count');
   for (const p of placement) (COMMON_PLACEMENT.has(p.key) ? common : advanced).push(p);
   for (const p of emit) {
     if (taken.has(p.key)) continue;

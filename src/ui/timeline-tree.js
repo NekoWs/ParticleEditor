@@ -6,7 +6,7 @@
 import { t, tf, LANG } from '../core/i18n.js';
 import { hasTouch, addLongPress } from '../core/device.js';
 import {
-  state, propComps, COMP_LABELS, FUNCTION_PRESETS, enabledPropsOf, setPropEnabled,
+  state, setDirty, propComps, COMP_LABELS, FUNCTION_PRESETS, enabledPropsOf, setPropEnabled,
   getParticle, getFunction, getCamera, isDerivedParticle, plainParticleCache,
 } from '../core/constants.js';
 import { getTextObject } from '../core/text-objects.js';
@@ -29,6 +29,7 @@ import { refreshCameraTabs } from '../main.js';
 import { updateGizmo } from '../interaction/gizmo.js';
 import { getRowH } from './row-scale.js';
 import { selectEffect } from '../core/effects/effect-actions.js';
+import { effTrackRemove, layerTrackTargets } from '../core/effects/effect-kf.js';
 
 // 行高由 ui/row-scale.js 统一管理（Ctrl+滚轮缩放；桌面默认 28，触屏默认 32），
 // 标签轨与右侧 lane 画布共用同一个值，避免两边错位。
@@ -130,9 +131,18 @@ function hashStr(s, h) {
 function structureSignature() {
   const parts = [];
   parts.push('L:' + LANG);
-  // 效果行（新模型）：id/名字/起止都进签名——块拖动会改 start/duration，行标签也要跟着走
+  // 效果行（新模型）：id/名字/起止/轨道都进签名——块拖动会改 start/duration，
+  // 建轨/删轨会增删轨道行，行标签也要跟着走
   for (const fx of state.effects || []) {
-    parts.push('E:' + fx.id + ':' + hashStr(fx.name || '', 0) + ':' + (fx.start || 0) + ':' + (fx.duration || 0));
+    let trH = 0;
+    (fx.layers || []).forEach((ly, li) => {
+      for (const target of Object.keys(ly.tracks || {})) {
+        const tr = ly.tracks[target];
+        if (!tr || !Array.isArray(tr.kf) || tr.kf.length === 0) continue;
+        trH = hashStr(target + ':' + tr.kf.length, trH + li);
+      }
+    });
+    parts.push('E:' + fx.id + ':' + hashStr(fx.name || '', 0) + ':' + (fx.start || 0) + ':' + (fx.duration || 0) + ':' + trH);
   }
   const groupedIds = new Set();
   for (const members of Object.values(state.groups)) for (const id of members) groupedIds.add(id);
@@ -197,6 +207,14 @@ export function tlTreeFlatRows() {
   // 效果行（阶段 2 起的新模型，AE 式轨道：每条效果一行，块画在 #tl-layers-canvas 对应行）
   for (const fx of state.effects || []) {
     rows.push({ key: 'eff:' + fx.id, kind: 'effect', fx, depth: 0 });
+    // 属性关键帧轨道（第三轮重构）：每条已建轨的属性一行，菱形画在 lane 画布
+    (fx.layers || []).forEach((layer, li) => {
+      for (const target of Object.keys(layer.tracks || {})) {
+        const tr = layer.tracks[target];
+        if (!tr || !Array.isArray(tr.kf) || tr.kf.length === 0) continue;
+        rows.push({ key: 'effkf:' + fx.id + ':' + li + ':' + target, kind: 'effkf', fx, layer, layerIndex: li, target, depth: 1 });
+      }
+    });
   }
 
   // 未成组、非派生、不属于文字对象的独立粒子（左侧列表已移除，这里是它们唯一入口）
@@ -513,6 +531,25 @@ function renderFlatRow(row) {
       div.appendChild(label);
       div.appendChild(inp);
       div.appendChild(add);
+      break;
+    }
+    case 'effkf': {
+      div.dataset.selkind = 'effkf';
+      div.dataset.effectId = row.fx.id;
+      div.dataset.layerIndex = String(row.layerIndex);
+      div.dataset.target = row.target;
+      div.appendChild(makeSpacer());
+      const icon = el('span', 'tt-kf-icon');
+      icon.textContent = '◆';
+      div.appendChild(icon);
+      const label = el('span', 'tt-plabel');
+      const meta = layerTrackTargets(row.layer).find(x => x.target === row.target);
+      label.textContent = (row.layer.name || '层') + ' · ' + t(meta ? meta.labelKey : row.target) + (meta && meta.paramKey ? '.' + meta.paramKey : '');
+      label.title = row.target;
+      div.appendChild(label);
+      const cnt = el('span', 'tt-count');
+      cnt.textContent = String(row.layer.tracks[row.target].kf.length);
+      div.appendChild(cnt);
       break;
     }
     case 'var': {
@@ -1087,6 +1124,26 @@ function buildRowMenu(rowEl) {
           };
           if (hasKf) void modalConfirm(t('propPanel.removeTrackTitle'), t('propPanel.removeTrackMsg')).then((ok) => { if (ok) remove(); });
           else remove();
+        },
+      },
+    ];
+  }
+
+  // 效果属性轨道行：移除轨道（与面板 ◆ 熄灭同一条路径）
+  if (kind === 'effkf' && rowEl.dataset.target) {
+    const fx = state.effects.find(e => e.id === rowEl.dataset.effectId);
+    const layer = fx && (fx.layers || [])[Number(rowEl.dataset.layerIndex)];
+    if (!layer) return null;
+    return [
+      {
+        label: t('eff.kf.remove'),
+        danger: true,
+        action: () => {
+          effTrackRemove(layer, rowEl.dataset.target);
+          setDirty(true);
+          refreshTimelineTree(true);
+          import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
+          import('../main.js').then(m => { if (m.refreshEffectPreview) m.refreshEffectPreview(); }).catch(() => {});
         },
       },
     ];

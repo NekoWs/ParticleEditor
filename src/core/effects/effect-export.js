@@ -148,7 +148,7 @@ export function compileEffectLayers(effect, ctx = {}) {
     }
     const flat = applyCurves(flatEmitterOf(layer, effect), layer.curves, path, issues);
     const behaviors = (layer.behaviors || []).filter(b => b && b.on !== false).map(b => ({ type: b.type, params: b.params }));
-    const r = compileEmitter(flat, behaviors);
+    const r = compileEmitter(flat, behaviors, { tracks: layer.tracks || {}, colorPoints: layer.colorPoints || [] });
     if (!r || !r.ok) {
       issues.push({ path, code: 'emit-compile-failed', level: 'error', detail: (r && r.reason) || '未知原因' });
       return;
@@ -170,7 +170,8 @@ function functionObjectOf(effect, layer, i, source, tex) {
   const out = {
     id: effect.id + ':' + i,
     name: effect.name + ' · ' + (layer.name || ('层' + (i + 1))),
-    center: [0, 0, 0],
+    // 效果中心 = 函数对象的 center：移动工具/面板改的就是这里，播放端原位渲染
+    center: Array.isArray(effect.center) ? effect.center.slice(0, 3).map(Number) : [0, 0, 0],
     source,
     seed: 0,
     vars: layer.kind === 'script' ? varsToContainer(layer) : {},

@@ -11,7 +11,7 @@ import { showAboutModal, hexToRgba, rgbaGradientCss, modalAlert } from './ui/ui.
 import { easeInOut } from './core/script/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
 import { customSelect, refreshCustomSelect } from './ui/select.js';
-import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme } from './scene/scene.js';
+import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers } from './scene/scene.js';
 import { rebuildPoints, rebuildPointsTime, maxMs, updateAnimatedUV, updateCameraWidgets } from './core/animation.js';
 import { editSelectionUniform, editSelectionRotationUniform } from './core/edit.js';
 import { pushUndo, undo, redo, beginContinuous, endContinuous } from './state/undo.js';
@@ -64,10 +64,21 @@ export function applyTimeChange() {
 // 缓存按「层数据 + 量化时刻」命中，所以每帧调用也不会重跑解释器。
 export function refreshEffectPreview() {
   const fx = activeEffect(state);
-  if (!fx) { clearPreview(); return null; }
+  if (!fx) {
+    clearPreview();
+    setColorPointMarkers([]);
+    return null;
+  }
   const r = previewEffectCached(fx, state.time);
-  if (r.count > 0) setPreviewBuffers(r.positions, r.colors, r.sizes, r.blend);
+  if (r.count > 0) setPreviewBuffers(r.positions, r.colors, r.sizes, r.blend, r.quats);
   else clearPreview();
+  // 场景上色点标记：跟随当前效果的层数据（位置是效果局部坐标 → 平移到中心）
+  const cps = [];
+  for (const layer of fx.layers || []) {
+    if (!layer || layer.enabled === false || !Array.isArray(layer.colorPoints)) continue;
+    for (const cp of layer.colorPoints) cps.push(cp);
+  }
+  setColorPointMarkers(cps, Array.isArray(fx.center) ? fx.center : [0, 0, 0]);
   return r;
 }
 

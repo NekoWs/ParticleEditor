@@ -8,7 +8,7 @@
 // 与排布的真实几何**同源直觉但不同实现**：缩略图是示意（球面投影成 2D、立方体用等距投影），
 // 不承诺与 3D 完全一致——它是「认排布」用的，不是「预览效果」用的（后者走效果预览）。
 
-export const THUMB_TYPES = ['grid', 'line', 'ring', 'disc', 'sphere', 'cube', 'volume', 'point', 'lattice', 'mesh'];
+export const THUMB_TYPES = ['grid', 'line', 'ring', 'disc', 'sphere', 'ball', 'cube', 'volume', 'point', 'lattice', 'mesh'];
 
 // 确定性伪随机（与导出链同款约定：hash 不用 random）
 function hash(n, salt) {
@@ -65,6 +65,18 @@ export function placementThumbPoints(type, n = 24) {
         const a = i * 2.3999632;
         const x = Math.cos(a) * t, z = Math.sin(a) * t;
         out.push([0.5 + x * 0.31, 0.5 + y * 0.31, 0.5 + 0.5 * z]);
+      }
+      return out;
+    }
+    case 'ball': {
+      // 实心球：半径按 cbrt 补偿铺满内部（与排布几何同款思路），投影到 XY 示意
+      for (let i = 0; i < N; i++) {
+        const y = 1 - 2 * hash(i, 5);
+        const t = Math.sqrt(Math.max(0, 1 - y * y));
+        const a = i * 2.3999632;
+        const rr = Math.cbrt(hash(i, 17));
+        const x = Math.cos(a) * t * rr, z = Math.sin(a) * t * rr;
+        out.push([0.5 + x * 0.31, 0.5 + y * 0.31 * rr, 0.5 + 0.5 * z]);
       }
       return out;
     }

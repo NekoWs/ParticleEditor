@@ -39,6 +39,41 @@ export function updateRenderScale() {
 }
 
 export const scene = new THREE.Scene();
+
+// —— 场景上色点标记（第三轮重构）：彩色小球标出「按位置上色」的点 ——
+const cpMarkerGroup = new THREE.Group();
+cpMarkerGroup.name = 'effectColorPointMarkers';
+scene.add(cpMarkerGroup);
+
+/**
+ * 同步上色点标记（数量对齐、位置/颜色就地更新；点的 pos 是效果局部坐标，center 平移到世界）。
+ * @param {object[]} points { pos:[x,y,z], color:'#rrggbb' }[]
+ * @param {number[]} center 效果中心
+ */
+export function setColorPointMarkers(points, center = [0, 0, 0]) {
+  const list = Array.isArray(points) ? points : [];
+  while (cpMarkerGroup.children.length > list.length) {
+    const m = cpMarkerGroup.children.pop();
+    if (m instanceof THREE.Mesh) {
+      m.geometry.dispose();
+      m.material.dispose();
+    }
+  }
+  list.forEach((cp, i) => {
+    let m = cpMarkerGroup.children[i];
+    if (!m) {
+      m = new THREE.Mesh(
+        new THREE.SphereGeometry(0.09, 12, 12),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthTest: false }),
+      );
+      m.renderOrder = 999;
+      cpMarkerGroup.add(m);
+    }
+    const p = Array.isArray(cp.pos) ? cp.pos : [0, 0, 0];
+    m.position.set(p[0] + (center[0] || 0), p[1] + (center[1] || 0), p[2] + (center[2] || 0));
+    if (m instanceof THREE.Mesh) m.material.color.set(cp.color || '#ffffff');
+  });
+}
 export const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
 camera.position.set(12, 8, 14);
 
@@ -251,7 +286,10 @@ export const pointsMaterial = new THREE.ShaderMaterial({
         // 相机右/上方向（世界系）：modelViewMatrix 为 view * model，model 恒为单位阵。
         vec3 camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
         vec3 camUp    = vec3(modelViewMatrix[0][1], modelViewMatrix[1][1], modelViewMatrix[2][1]);
-        offset = camRight * (position.x * aSize.x) + camUp * (position.y * aSize.y);
+        // 自转在广告牌上 = 把相机平面按粒子四元数转一下（第三轮重构：自转行为可见）
+        vec3 right = quatRotate(aQuat, camRight);
+        vec3 up    = quatRotate(aQuat, camUp);
+        offset = right * (position.x * aSize.x) + up * (position.y * aSize.y);
       } else {
         // 非广告牌：自转四元数旋转局部 +Z 基向量的 X/Y 轴
         vec3 right = quatRotate(aQuat, vec3(1.0, 0.0, 0.0));

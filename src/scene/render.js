@@ -593,10 +593,12 @@ export function clearPreview() {
   previewAdditiveMaterial.uniforms.uCamFade.value = [0.0, 1e9];
 }
 
-// 效果预览：直接吃 Float32Array 缓冲区（positions 3/点、colors 4/点、sizes 3/点），
+// 效果预览：直接吃 Float32Array 缓冲区（positions 3/点、colors 4/点、sizes 3/点、quats 4/点），
 // 与 `core/effects/effect-preview.js` 的输出同形——省掉「数组套数组」那一层转换，
 // 预览点数上千时那一层转换本身就够慢的。colors/sizes 缺省时给中性值（白色、尺寸 1）。
-export function setPreviewBuffers(positions, colors, sizes, blend) {
+// quats 是粒子自转朝向（缺省 = 单位四元数）：着色器的 billboard 分支拿它转相机平面，
+// 于是「自转」行为在广告牌上也看得见。
+export function setPreviewBuffers(positions, colors, sizes, blend, quats) {
   const n = Math.floor((positions ? positions.length : 0) / 3);
   if (n <= 0) { clearPreview(); return; }
   // 混合模式跟随效果层（additive 用加法材质）：预览不能比游戏「更朴素」或「更亮」，那是骗人
@@ -606,7 +608,8 @@ export function setPreviewBuffers(positions, colors, sizes, blend) {
   const pos = positions instanceof Float32Array && positions.length === n * 3 ? positions : new Float32Array(positions || []);
   const col = (colors && colors.length >= n * 4) ? colors : new Float32Array(n * 4).fill(1);
   const siz = (sizes && sizes.length >= n * 3) ? sizes : new Float32Array(n * 3).fill(1);
-  setPointsGeometry(previewPoints, pos, col, siz);
+  const q = (quats && quats.length >= n * 4) ? quats : null;
+  setPointsGeometry(previewPoints, pos, col, siz, q);
   setPointUVAttributes(previewPoints.geometry, {
     uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
     uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),

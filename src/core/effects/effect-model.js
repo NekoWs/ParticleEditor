@@ -44,7 +44,7 @@ function pickDefaults(defs) {
 // size/color 不在 emitters.js 的参数表里（旧的粒子颜色/大小走轨道曲线），
 // 但效果层必须能独立描述观感，所以在这里登记；导出时映射不上要**显式报错**（§6 硬规则 7 的精神）。
 export function defaultEmit() {
-  return { ...pickDefaults(EMITTER_PARAMS), size: 1, color: '#ffffff' };
+  return { ...pickDefaults(EMITTER_PARAMS), size: 1, color: '#ffffff', opacity: 1 };
 }
 
 export function defaultPlacement(type = 'ring') {
@@ -70,6 +70,12 @@ export function defaultEmitterLayer(name = '发射器') {
     uv: defaultUv(),
     behaviors: [],
     curves: [],
+    // 属性关键帧轨道（第三轮重构）：{ [目标]: { kf: [[ms, value], …] } }
+    tracks: {},
+    // 场景上色点（按位置上色的替代）：{ pos:[x,y,z], color:'#rrggbb', radius }[]
+    colorPoints: [],
+    // 层位移（offset.x/y/z 轨道写的就是它）
+    offset: [0, 0, 0],
   };
 }
 
@@ -77,9 +83,10 @@ export function defaultScriptLayer(name = '脚本') {
   return { kind: 'script', name: str(name, '脚本'), enabled: true, source: '', vars: [] };
 }
 
-// 效果：时间轴上就是一个块（start/duration，单位毫秒，与时间轴同一套）
+// 效果：时间轴上就是一个块（start/duration，单位毫秒，与时间轴同一套）。
+// center = 整体位移（移动工具/面板改它；导出映射成函数对象的 center，播放端原位渲染）。
 export function defaultEffect(name = '效果', id = 'fx1') {
-  return { id: str(id, 'fx1'), name: str(name, '效果'), start: 0, duration: 2000, layers: [defaultEmitterLayer()] };
+  return { id: str(id, 'fx1'), name: str(name, '效果'), start: 0, duration: 2000, center: [0, 0, 0], layers: [defaultEmitterLayer()] };
 }
 
 export function defaultTimeline() {
@@ -141,6 +148,25 @@ export function normalizeLayer(raw) {
       target: str(c.target, ''), curve: isObj(c.curve) ? { ...c.curve } : { type: 'const', v: 0 },
     })).filter(c => c.target)
     : [];
+  // 属性关键帧轨道：{ 目标: { kf: [[ms, value]] } }，非法条目直接丢（不静默造轨道）
+  out.tracks = isObj(raw.tracks)
+    ? Object.fromEntries(Object.entries(raw.tracks)
+      .filter(([k, tr]) => k && isObj(tr) && Array.isArray(tr.kf))
+      .map(([k, tr]) => [k, {
+        kf: tr.kf.filter(x => Array.isArray(x) && x.length >= 2 && Number.isFinite(Number(x[0])))
+          .map(x => [Number(x[0]), x[1]]),
+      }]))
+    : {};
+  // 场景上色点：{ pos:[x,y,z], color:'#rrggbb', radius }（颜色必须是合法 hex，否则丢）
+  out.colorPoints = Array.isArray(raw.colorPoints)
+    ? raw.colorPoints.slice(0, 16).filter(isObj).filter(cp =>
+      Array.isArray(cp.pos) && cp.pos.length >= 3 &&
+      /^#[0-9a-fA-F]{6}$/.test(String(cp.color || '')))
+      .map(cp => ({ pos: cp.pos.slice(0, 3).map(Number), color: cp.color, radius: Math.max(0.001, Number(cp.radius) || 2) }))
+    : [];
+  out.offset = Array.isArray(raw.offset) && raw.offset.length >= 3
+    ? raw.offset.slice(0, 3).map(Number)
+    : [0, 0, 0];
   return out;
 }
 
@@ -151,6 +177,9 @@ export function normalizeEffect(raw, index = 0) {
   // 时长非法（缺失/NaN/<=0）一律回缺省 2000：不要用 max(1, x) 把 0 悄悄变成 1ms 的效果
   const dur = num(raw.duration, 0);
   out.duration = dur > 0 ? dur : 2000;
+  out.center = Array.isArray(raw.center) && raw.center.length >= 3
+    ? raw.center.slice(0, 3).map(Number)
+    : [0, 0, 0];
   out.layers = Array.isArray(raw.layers)
     ? raw.layers.slice(0, MAX_LAYERS).map(normalizeLayer)
     : [defaultEmitterLayer()];
