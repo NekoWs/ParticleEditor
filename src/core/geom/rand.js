@@ -15,7 +15,7 @@
 /**
  * MurmurHash3 终结器 → [0,1)。
  *
- * 与 `src/core/script-lang.js` 的 `builtin('hash', …)` 逐位一致：
+ * 与 `src/core/script/script-lang.js` 的 `builtin('hash', …)` 逐位一致：
  * ```
  * let x = ((seed ^ salt) + 0x9e3779b9) | 0
  * x = imul(x ^ (x >>> 16), 0x85ebca6b)

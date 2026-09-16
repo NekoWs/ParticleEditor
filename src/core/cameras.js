@@ -218,4 +218,4 @@ export function defaultCameraSnapshot() {
 }
 
 // 旧格式 rot→target 换算在 cam-math.js（纯数学模块，给 io.js 等无 DOM 环境引入用）
-export { rotToTarget } from './cam-math.js';
+export { rotToTarget } from './geom/cam-math.js';

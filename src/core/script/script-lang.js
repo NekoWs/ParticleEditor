@@ -9,18 +9,18 @@
 //   值形态：num/bool 是 JS 原生；vec/mat 是 { t, x,y,z... } / { t, m }；array 是 JS Array。
 
 import { FAST_MATH } from './fastmath.js';
-import { CTX_NAME, CONSTANTS, COMP_ALIAS, BUILTIN_FUNCTIONS, parseError } from './script/lexical.js';
-import { parseProgram, parseExpression } from './script/parser.js';
+import { CTX_NAME, CONSTANTS, COMP_ALIAS, BUILTIN_FUNCTIONS, parseError } from './lexical.js';
+import { parseProgram, parseExpression } from './parser.js';
 import {
   vec2, vec3, vec4, mat3, mat4,
   isVec, isMat, vecDim, vecComps, mkVec,
   VEC_METHODS,
-} from './script/vec.js';
+} from './vec.js';
 import {
   color, isColor, colorComponent, colorWithComponent,
   COLOR_METHODS,
-} from './script/color.js';
-import { audioValueAt, AUDIO_BANDS } from './audio-assets.js';
+} from './color.js';
+import { audioValueAt, AUDIO_BANDS } from '../audio-assets.js';
 export { parseProgram, parseExpression };
 
 // this 字段 → 字节码编号（只读 + 输出共用）。新字段追加在尾部，旧编号保持不变。

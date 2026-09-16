@@ -3,15 +3,15 @@
 
 import { t } from './i18n.js';
 import { FUNCTION_PRESETS, state, nextFunctionId, setDirty } from './constants.js';
-import { varKfValue } from './easing.js';
+import { varKfValue } from './script/easing.js';
 import { modalAlert } from '../ui/ui.js';
 import { pushUndo } from '../state/undo.js';
 import { rebuildPoints, maxMs } from './animation.js';
 import { refreshFunctionPanel } from '../ui/panels.js';
-import { parseProgram, createObjectState, runSetup, runTick, runProcessFrame, runTopLevel, textValue, audioValue } from './script-lang.js';
+import { parseProgram, createObjectState, runSetup, runTick, runProcessFrame, runTopLevel, textValue, audioValue } from './script/script-lang.js';
 // spawn 配置解析与一次性预览运行时搬到了纯数据模块（object-eval 那条链不能碰 UI）
-import { applySpawnConfig } from './preview-runtime.js';
-import { localizeScriptError } from './script-error-i18n.js';
+import { applySpawnConfig } from './script/preview-runtime.js';
+import { localizeScriptError } from './script/script-error-i18n.js';
 import { audioWindowAt } from './audio-assets.js';
 
 // this.get(资产名)：解析文字对象与音频资产，返回只读句柄。t = 取值基准（动画全局毫秒）；

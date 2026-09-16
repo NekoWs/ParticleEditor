@@ -8,12 +8,12 @@
 
 import { getObjectType } from './object-registry.js';
 import { resolveInstance } from './objects.js';
-import { buildPrimitiveGeometry } from './geometry-primitives.js';
-import { sampleGeometry, insideTestFor, MAX_SAMPLE_POINTS } from './sampling.js';
+import { buildPrimitiveGeometry } from './geom/geometry-primitives.js';
+import { sampleGeometry, insideTestFor, MAX_SAMPLE_POINTS } from './geom/sampling.js';
 import { getParticle } from './constants.js';
 import { evalGraph, _clearGraphCache } from './graph-eval.js';
 import { coercePins, hasPins, applyPinsToPositions } from './point-pins.js';
-import { evalEmitterPreview, quantizePreviewTime } from './emitter-preview.js';
+import { evalEmitterPreview, quantizePreviewTime } from './script/emitter-preview.js';
 import { findMeshAsset } from './mesh-registry.js';
 import { assetGeometry } from './mesh-assets.js';
 import { editableGeometryOf, meshRevision } from './mesh.js';

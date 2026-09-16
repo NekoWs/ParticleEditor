@@ -4,14 +4,14 @@
 
 import { t } from '../core/i18n.js';
 import { palette, paletteRgba } from '../core/palette.js';
-import { localizeScriptError } from '../core/script-error-i18n.js';
+import { localizeScriptError } from '../core/script/script-error-i18n.js';
 import { state, getFunction } from '../core/constants.js';
 import { modalAlert, rgbToHex, hexToRgb } from './ui.js';
 import { pushUndo } from '../state/undo.js';
 import { rebuildFunctionObject } from '../core/generators.js';
 import { createScriptEditor } from './script-editor.js';
 import { fitCanvasDpr } from './canvas-fit.js';
-import { effectBlockRect } from '../core/timeline-effects.js';
+import { effectBlockRect } from '../core/effects/timeline-effects.js';
 // 动态属性面板（菱形启用轨道 / 按选中对象渲染）由 prop-panel.js 提供。
 export { updatePropPanel, refreshPropPanel } from './prop-panel.js';
 export { rgbToHex, hexToRgb };

@@ -7,7 +7,7 @@ import { cameraPoseAt } from '../core/cameras.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from '../interaction/gizmo.js';
 import { drawTimeline, updatePropPanel, refreshFxTerminal } from '../ui/panels.js';
-import { evalUVInto, hasUvExpressions, evaledAutoFrames, evaledEffMaxFrame } from '../core/uv-eval.js';
+import { evalUVInto, hasUvExpressions, evaledAutoFrames, evaledEffMaxFrame } from '../core/geom/uv-eval.js';
 
 import { buildParticleIndex, buildTrackIndex, buildGroupIndex, buildOpDeltaCache, buildGroupXforms, buildFxSclTrackCache, currentVisual, velOffsetAt, trackValueAt, trackIntegral, trVersion, groupMemberIndexCache, groupXformCache, invalidateMaxMsCache, maxMs, fxParticleVisible, particleValueAt, particleOrientAt } from '../core/animation-eval.js';
 import { evaluateFxFrame } from '../core/generators.js';
@@ -594,7 +594,7 @@ export function clearPreview() {
 }
 
 // 效果预览：直接吃 Float32Array 缓冲区（positions 3/点、colors 4/点、sizes 3/点），
-// 与 `core/effect-preview.js` 的输出同形——省掉「数组套数组」那一层转换，
+// 与 `core/effects/effect-preview.js` 的输出同形——省掉「数组套数组」那一层转换，
 // 预览点数上千时那一层转换本身就够慢的。colors/sizes 缺省时给中性值（白色、尺寸 1）。
 export function setPreviewBuffers(positions, colors, sizes, blend) {
   const n = Math.floor((positions ? positions.length : 0) / 3);

@@ -8,9 +8,9 @@
 // 缓存：预览时刻按 50ms 量化（`quantizePreviewTime`），参数与时刻都没变就不重跑 VM——
 // 播放头每帧都在动，没这层缓存拖时间轴会卡。
 
-import { evalEmitterPreview, quantizePreviewTime } from './emitter-preview.js';
+import { evalEmitterPreview, quantizePreviewTime } from '../script/emitter-preview.js';
 import { flatEmitterOf } from './effect-export.js';
-import { runProgramPreview } from './preview-runtime.js';
+import { runProgramPreview } from '../script/preview-runtime.js';
 import { validateScriptSource } from './script-layer.js';
 
 // 每层预览点数上限（跑的是解释器，比烘焙路径慢得多）

@@ -7,7 +7,7 @@
 // 坐标约定：Y-up，+Z 为「前」（与 Minecraft 一致，见设计文档 §7）。
 // 所有图元以原点为中心，单位是「格」。
 
-import { mulberry32 } from './fastmath.js';
+import { mulberry32 } from '../script/fastmath.js';
 
 export const PRIMITIVES = ['box', 'plane', 'uvSphere', 'icoSphere', 'cylinder', 'cone', 'torus', 'curve'];
 

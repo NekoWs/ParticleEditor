@@ -11,14 +11,14 @@
 // 索引数组本身几乎不可压缩，而整数坐标的高位数字重复、deflate 很吃得动。
 // 坐标以 1/QUANT 格为单位的整数写进脚本，运行时除以 QUANT（2 的幂，除法精确）。
 
-import { coerceParams } from './geometry-primitives.js';
+import { coerceParams } from './geom/geometry-primitives.js';
 import {
   surfaceSampleTables, surfaceSamplerSource,
   edgeSampleTables, edgeSamplerSource,
   vertexSampleTables, vertexSamplerSource,
   voxelSampleTables, voxelSamplerSource, voxelInsideExpr,
   VERT_QUANT,
-} from './sample-program.js';
+} from './script/sample-program.js';
 
 export const PREFIX = 'qp_';
 export const QUANT = 64;              // 坐标量化精度：1/64 格 ≈ 1.6cm，最大误差半个步长

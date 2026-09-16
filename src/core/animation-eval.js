@@ -2,8 +2,8 @@
 // 渲染缓冲见 render.js。
 
 import { COMP_INDEX, compPr, DEG2RAD, RAD2DEG, state, getParticle, getFunction, particleIndexCache, setParticleIndex, setFunctionIndex, setPlainParticles } from './constants.js';
-import { easeVal } from './easing.js';
-import { scriptMatMul, scriptRotX, scriptRotY, scriptRotZ, scriptRotAxis } from './script-lang.js';
+import { easeVal } from './script/easing.js';
+import { scriptMatMul, scriptRotX, scriptRotY, scriptRotZ, scriptRotAxis } from './script/script-lang.js';
 import { rotateVector } from '../interaction/interaction.js';
 
 

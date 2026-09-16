@@ -17,7 +17,7 @@ import {
   UV_MODES
 } from '../core/constants.js';
 import {groupMemberIndexCache, rebuildPoints} from '../core/animation.js';
-import {validateUvExpression} from '../core/uv-eval.js';
+import {validateUvExpression} from '../core/geom/uv-eval.js';
 import {rebuildAtlas} from '../scene/scene.js';
 import {selectedGroupName} from '../interaction/interaction.js';
 import {pushUndo} from '../state/undo.js';

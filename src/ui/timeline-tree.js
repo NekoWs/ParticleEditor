@@ -19,8 +19,8 @@ import {
 import { targetComponentValue, startRename, showContextMenu, deleteGroup } from './tree.js';
 import { deleteFunctionObject } from '../core/generators.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
-import { varKfValue } from '../core/easing.js';
-import { SCRIPT_FUNCTION_NAMES } from '../core/script-lang.js';
+import { varKfValue } from '../core/script/easing.js';
+import { SCRIPT_FUNCTION_NAMES } from '../core/script/script-lang.js';
 import { modalAlert, modalConfirm } from './ui.js';
 import { rebuildPoints } from '../core/animation.js';
 import { refreshFunctionPanel, refreshPropPanel, commitFunctionRebuild } from './panels.js';

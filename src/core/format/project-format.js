@@ -10,7 +10,7 @@
 // - 序列化必须**确定性**：同一份数据两次写出的字节完全一致（键序固定、数组序保留），
 //   否则「存读往返逐位一致」无法验证，版本控制里也会出现假 diff。
 
-import { PROJECT_VERSION, normalizeProject } from './effect-model.js';
+import { PROJECT_VERSION, normalizeProject } from '../effects/effect-model.js';
 
 export { PROJECT_VERSION };
 

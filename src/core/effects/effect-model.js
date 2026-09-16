@@ -7,7 +7,7 @@
 // 与旧模型的关系：旧的「物体（object）」不再是主线，但旧工程字段仍由 io.js 原样读写；
 // 本文件只描述新写的 `effects` 段，不负责迁移旧工程（旧版本一律直接拒绝，见 project-format.js）。
 
-import { EMITTER_PARAMS, PLACEMENTS as BASE_PLACEMENTS, PLACEMENT_PARAMS } from './emitters.js';
+import { EMITTER_PARAMS, PLACEMENTS as BASE_PLACEMENTS, PLACEMENT_PARAMS } from '../script/emitters.js';
 
 // 工程格式版本：19 起使用 effects/layers 模型。读旧版（<19）一律拒绝，不做迁移。
 export const PROJECT_VERSION = 19;

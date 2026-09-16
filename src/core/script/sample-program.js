@@ -13,9 +13,9 @@
 // 所以采样也必须改成「第 i 个点取 hash(seed, i*8+lane)」这种**按序号索引**的形式——
 // 不再是共享的随机流（流依赖调用次序，程序里没法复现）。
 
-import { hash01, hashSalt, HASH_LANES } from './rand.js';
-import { edgeTable } from './mesh-assets.js';
-import { boundsOf } from './geometry-primitives.js';
+import { hash01, hashSalt, HASH_LANES } from '../geom/rand.js';
+import { edgeTable } from '../mesh-assets.js';
+import { boundsOf } from '../geom/geometry-primitives.js';
 
 // 用途 lane（沿用 emit-compile 的约定：salt = i*8 + lane）
 export const SAMPLE_LANES = {

@@ -10,16 +10,16 @@
 import { t } from '../core/i18n.js';
 import { state, setDirty } from '../core/constants.js';
 import { modalAlert } from './ui.js';
-import { EFFECT_TEMPLATES } from '../core/effect-templates.js';
-import { layerParamGroups, behaviorParams } from '../core/effect-params.js';
+import { EFFECT_TEMPLATES } from '../core/effects/effect-templates.js';
+import { layerParamGroups, behaviorParams } from '../core/effects/effect-params.js';
 import {
   insertEffectFromTemplate, insertBlankEffect, removeEffect, selectEffect, activeEffect,
-} from '../core/effect-actions.js';
-import { addEmitterLayer, addScriptLayer, removeLayer, moveLayer, toggleLayer, changePlacement } from '../core/effect-layers.js';
-import { validateScriptSource } from '../core/script-layer.js';
-import { THUMB_TYPES, drawPlacementThumb } from '../core/placement-thumbs.js';
-import { behaviorTypes, getBehavior, setBehavior, isBehaviorOn } from '../core/effect-behaviors.js';
-import { CURVE_PRESETS, applyCurvePreset, curveToNumber, isCurveParam } from '../core/curve-presets.js';
+} from '../core/effects/effect-actions.js';
+import { addEmitterLayer, addScriptLayer, removeLayer, moveLayer, toggleLayer, changePlacement } from '../core/effects/effect-layers.js';
+import { validateScriptSource } from '../core/effects/script-layer.js';
+import { THUMB_TYPES, drawPlacementThumb } from '../core/effects/placement-thumbs.js';
+import { behaviorTypes, getBehavior, setBehavior, isBehaviorOn } from '../core/effects/effect-behaviors.js';
+import { CURVE_PRESETS, applyCurvePreset, curveToNumber, isCurveParam } from '../core/effects/curve-presets.js';
 
 let host = null;
 let onChange = null;      // main.js 注入：刷新预览

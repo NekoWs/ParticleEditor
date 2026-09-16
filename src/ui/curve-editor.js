@@ -1,6 +1,6 @@
 // 时序曲线编辑器：给「参数随时间变化」一个可视化入口（设计依据 docs/editor-v18-design.md §3.1）。
 //
-// 为什么必须有它：`core/curves.js` 已经能把曲线编译成生成程序，但在此之前**只能从 JSON 或脚本
+// 为什么必须有它：`core/script/curves.js` 已经能把曲线编译成生成程序，但在此之前**只能从 JSON 或脚本
 // 角度把曲线塞进参数**——用户界面上根本没有创建曲线的路径。没有这一层，曲线等于没做。
 //
 // 交互照 `easing-editor.js`：参数旁一个小按钮（缩略曲线图）→ 点开弹层 → 画布上拖关键帧。
@@ -11,7 +11,7 @@
 
 import { t } from '../core/i18n.js';
 import { palette } from '../core/palette.js';
-import { CURVE_TYPES, isCurve, coerceCurve, defaultCurve, curveValueAt, curveDurationOf } from '../core/curves.js';
+import { CURVE_TYPES, isCurve, coerceCurve, defaultCurve, curveValueAt, curveDurationOf } from '../core/script/curves.js';
 
 const W = 240;
 const H = 120;

@@ -13,11 +13,11 @@
 //
 // 严格性：结构/版本/CRC 不对都报错，绝不静默读一半。
 
-import { buildZip, parseZip } from './zip.js';
+import { buildZip, parseZip } from '../format/zip.js';
 import { normalizeEffect } from './effect-model.js';
 import { exportEffectAsPdrawc } from './effect-export.js';
-import { readPubKeyBase64 } from './pdrawc.js';
-import { signData, verifyData, bytesToBase64, base64ToBytes } from './crypto.js';
+import { readPubKeyBase64 } from '../format/pdrawc.js';
+import { signData, verifyData, bytesToBase64, base64ToBytes } from '../format/crypto.js';
 import { nextEffectId } from './effect-actions.js';
 
 export const PACK_FORMAT = 'pdpack';

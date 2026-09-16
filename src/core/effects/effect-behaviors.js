@@ -6,7 +6,7 @@
 // - 取消：`on:false`，参数**保留**（重新勾上还在）。
 // 未知类型/非发射器层一律拒绝，不做静默修正。
 
-import { defaultBehavior, BEHAVIORS } from './emitters.js';
+import { defaultBehavior, BEHAVIORS } from '../script/emitters.js';
 import { MAX_BEHAVIORS } from './effect-model.js';
 
 export function behaviorTypes() {

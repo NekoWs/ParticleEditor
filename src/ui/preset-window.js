@@ -16,7 +16,7 @@ import { openColorPicker, closeColorPicker, colorPickerOpen } from './color-pick
 import { customSelect, refreshCustomSelect } from './select.js';
 import { pushUndo } from '../state/undo.js';
 import { refreshFunctionPanel } from './panels.js';
-import { localizeScriptError } from '../core/script-error-i18n.js';
+import { localizeScriptError } from '../core/script/script-error-i18n.js';
 import { buildPresetCode, applyPresetToSource, defaultPresetValues, getPreset, extractGradientStops, extractPresetParams } from '../core/presets.js';
 import { createGradientBar } from './gradient-bar.js';
 import { createAngleControl, closeAngleDial, angleDialOpen } from './angle-dial.js';

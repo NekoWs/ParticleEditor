@@ -4,22 +4,22 @@
 // §5.3（容器是纯二进制、没有未知字段容忍）、§6 硬规则 7（**绝不允许静默降级**）。
 //
 // 本阶段的边界：
-// - 发射器层：排布 + 发射参数 + 行为 + 曲线 → `core/emit-compile.js` 编译成播放端脚本。
+// - 发射器层：排布 + 发射参数 + 行为 + 曲线 → `core/script/emit-compile.js` 编译成播放端脚本。
 //   「效果块」的 start/duration 直接映射成函数对象的 st/duration（容器里每个函数对象自带这两个字段，
 //   所以层在时间轴上的时间**不需要新字段**，见 §5.3 第 5 条）。
 // - 脚本层：source 原样进容器（它本来就是 pdraw 脚本），空 source 直接报错。
 // - **加法混合已可导出**：走函数对象 flags 的空闲位 bit7（`pdrawc.js` 编码/解码），不新增字节、
 //   不动容器版本号；播放端要新增 additive 管线才看得到效果，所以这里给 **warn** 提示而不是挡导出。
 // - 层的贴图：uv 映射成容器的像素级字段（texSize/uvStart/uvSize/uvStep/fps/maxFrame），
-//   贴图 PNG 字节随文件内嵌（`core/png.js` 纯计算编码，见 §5.3 第 4 条）。
+//   贴图 PNG 字节随文件内嵌（`core/format/png.js` 纯计算编码，见 §5.3 第 4 条）。
 //   引用了没提供的贴图 → 显式报 `texture-missing`，不允许悄悄变成「无贴图」。
 // - **仍然表达不了的一律抛结构化错误并且不产出文件**：mesh 排布（未实现）。
 //   宁可导出失败并说清原因，也不允许少导出一层还生成一个看起来正常的文件。
 
-import { compileEmitter } from './emit-compile.js';
+import { compileEmitter } from '../script/emit-compile.js';
 import { blockingIssues, validateProject } from './effect-model.js';
-import { buildPdrawc } from './pdrawc.js';
-import { encodePNG } from './png.js';
+import { buildPdrawc } from '../format/pdrawc.js';
+import { encodePNG } from '../format/png.js';
 import { validateScriptSource, varsToContainer } from './script-layer.js';
 
 // 导出失败：issues 里每条都带 path/code/level（与 effect-model 的校验问题同一套形状）

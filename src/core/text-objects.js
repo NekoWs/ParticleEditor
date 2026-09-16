@@ -6,7 +6,7 @@
 
 import { t } from './i18n.js';
 import { state, PARTICLE_SIZE_FACTOR, PLANES } from './constants.js';
-import { resampleRGBA } from './resample.js';
+import { resampleRGBA } from './geom/resample.js';
 import { addParticle } from './edit.js';
 
 const ALPHA_THRESHOLD_N = 10 / 255;   // 与图片导入一致：alpha < 10/255 视为透明

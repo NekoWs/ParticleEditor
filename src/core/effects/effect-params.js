@@ -11,7 +11,7 @@
 // 这是**新线自己的命名空间**：旧的 `fx.param.*` / `obj.param.*` 属于函数对象预置与物体模型。
 // 翻译在接面板时补（`missingLabels()` 用来自查，别让面板显示成裸键名）。
 
-import { EMITTER_PARAMS, PLACEMENT_PARAMS, BEHAVIORS } from './emitters.js';
+import { EMITTER_PARAMS, PLACEMENT_PARAMS, BEHAVIORS } from '../script/emitters.js';
 
 // 常用区上限：模板/层面板的「常用」折叠区不能超过这个数
 export const MAX_COMMON_PARAMS = 12;

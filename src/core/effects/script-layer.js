@@ -4,7 +4,7 @@
 // 硬规则：解析由播放端做，编辑器不重写语义；这里报的是「可能写错了」的告警/预览错误，
 // 不是「我们替你改」。
 
-import { parseProgram } from './script-lang.js';
+import { parseProgram } from '../script/script-lang.js';
 
 /** 语法校验：{ ok, error? }。空源码也 ok（那是「还没写」而不是语法错）。 */
 export function validateScriptSource(source) {

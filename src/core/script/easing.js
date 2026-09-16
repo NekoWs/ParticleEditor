@@ -1,7 +1,7 @@
 // 缓动求值与变量关键帧插值。
 // 旧迷你表达式引擎已移除，表达式求值统一走 script-lang.js。
 
-import { EASINGS } from './constants.js';
+import { EASINGS } from '../constants.js';
 import { EASING_NONE } from './easing-constants.js';
 
 export function cubicBezierX(t, x1, x2) {

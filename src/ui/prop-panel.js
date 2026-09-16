@@ -848,7 +848,7 @@ function buildAssetLibrarySection(panel) {
     signBtn.addEventListener('click', async () => {
       const cur = state.assetLib || { items: [] };
       try {
-        const libMod = await import('../core/library-sign.js');
+        const libMod = await import('../core/format/library-sign.js');
         state.assetLib = await libMod.signLibrary(cur, state.key, { by: cur.author || '' });
         refreshPropPanel();
       } catch (e) {
@@ -860,7 +860,7 @@ function buildAssetLibrarySection(panel) {
     body.appendChild(sigRow);
     void (async () => {
       try {
-        const libMod = await import('../core/library-sign.js');
+        const libMod = await import('../core/format/library-sign.js');
         const res = await libMod.verifyLibrary(lib);
         sigLab.textContent = res.state === 'valid'
           ? tf('lib.sigValid', res.by || '?')

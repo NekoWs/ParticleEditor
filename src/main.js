@@ -8,7 +8,7 @@ import { hasCoarsePointer } from './core/device.js';
 import { state, FUNCTION_PRESETS, updateTopbarTitle, clearObjectState, setDirty } from './core/constants.js';
 import { setShiftHeld, setCtrlHeld } from './interaction/input-state.js';
 import { showAboutModal, hexToRgba, rgbaGradientCss, modalAlert } from './ui/ui.js';
-import { easeInOut } from './core/easing.js';
+import { easeInOut } from './core/script/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
 import { customSelect, refreshCustomSelect } from './ui/select.js';
 import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme } from './scene/scene.js';
@@ -36,12 +36,12 @@ import { initModeBar, refreshModeBar } from './ui/mode-bar.js';
 import { initModalHud } from './ui/modal-hud.js';
 import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
 import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelExportHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
-import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './core/effect-pack.js';
+import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './core/effects/effect-pack.js';
 import { updateAngleDialFrame } from './scene/angle-dial.js';
 import { setPreviewBuffers, clearPreview } from './scene/render.js';
-import { previewEffectCached } from './core/effect-preview.js';
-import { insertEffectFromTemplate, activeEffect, selectEffect } from './core/effect-actions.js';
-import { hitEffectBlock, effectBlockRect, effectStartFromDrag, effectDurationFromDrag } from './core/timeline-effects.js';
+import { previewEffectCached } from './core/effects/effect-preview.js';
+import { insertEffectFromTemplate, activeEffect, selectEffect } from './core/effects/effect-actions.js';
+import { hitEffectBlock, effectBlockRect, effectStartFromDrag, effectDurationFromDrag } from './core/effects/timeline-effects.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectFile, exportEffectPackFile, importEffectPackFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
 import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
@@ -59,7 +59,7 @@ export function applyTimeChange() {
 }
 
 // —— 效果预览 ——
-// 把「当前效果在播放头时刻长什么样」接到视口：跑的是导出的同一段程序（core/effect-preview.js），
+// 把「当前效果在播放头时刻长什么样」接到视口：跑的是导出的同一段程序（core/effects/effect-preview.js），
 // 所以预览与游戏里一致。没有效果时清空预览（不要留上一版残影）。
 // 缓存按「层数据 + 量化时刻」命中，所以每帧调用也不会重跑解释器。
 export function refreshEffectPreview() {
@@ -845,7 +845,7 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
           try {
             const fx = activeEffect(state);
             if (!fx) return { ok: false, error: 'no-effect' };
-            const mod = await import('./core/effect-export.js');
+            const mod = await import('./core/effects/effect-export.js');
             const bytes = await mod.exportEffectAsPdrawc(fx, { key: state.key, textures: state.textures });
             // 只负责产出字节：解码交给调用方（走查页面自己 import pdrawc 解码）
             return { ok: true, len: bytes.length, magic: String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]), version: bytes[4] };

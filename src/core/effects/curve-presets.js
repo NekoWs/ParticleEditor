@@ -6,7 +6,7 @@
 // - 曲线只能挂在**行为参数**上（编译链唯一认曲线的入口），所以本模块只在行为参数上被使用。
 // - 「取消曲线」必须能把曲线塌回一个数字（面板的✕按钮用），规则见 curveToNumber。
 
-import { isCurve, compileCurve } from './curves.js';
+import { isCurve, compileCurve } from '../script/curves.js';
 
 export const CURVE_PRESETS = [
   {

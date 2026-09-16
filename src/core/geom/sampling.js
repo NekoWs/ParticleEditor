@@ -7,10 +7,10 @@
 // 保证「同种子 + 同参数 = 同结果」。生成程序要在游戏内算出同样的点，
 // 所以这里任何一个 Math.random() 都会导致预览与游戏内分岔。
 
-import { mulberry32 } from './fastmath.js';
+import { mulberry32 } from '../script/fastmath.js';
 import { triangleArea, boundsOf } from './geometry-primitives.js';
-import { sampleSurfaceIndexed, sampleEdgesIndexed, sampleVoxelIndexed } from './sample-program.js';
-import { edgeTable } from './mesh-assets.js';
+import { sampleSurfaceIndexed, sampleEdgesIndexed, sampleVoxelIndexed } from '../script/sample-program.js';
+import { edgeTable } from '../mesh-assets.js';
 
 // `edge`：沿网格的**棱**布点（正二十面体棱线那类效果）。它不是新几何，只是换个布点位置，
 // 所以与 surface 共用「按长度/面积分配 + hash 抖动」的套路（§4.4）。

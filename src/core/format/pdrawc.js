@@ -3,7 +3,7 @@
 // noinspection JSBitwiseOperatorUsage  （二进制位标志解析，按位运算是有意为之）
 
 import { base64ToBytes, bytesToBase64, signData, verifyData } from './crypto.js';
-import { EASING_NONE } from './easing-constants.js';
+import { EASING_NONE } from '../script/easing-constants.js';
 
 export const PDRAWC_MAGIC = new Uint8Array([0x50, 0x44, 0x43, 0x31]); // "PDC1"
 export const PDRAWC_VERSION = 17;

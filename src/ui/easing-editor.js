@@ -4,7 +4,7 @@
 import { t } from '../core/i18n.js';
 import { palette } from '../core/palette.js';
 import { EASINGS, EASING_NONE } from '../core/constants.js';
-import { easeVal, cubicBezierX, cubicBezierY } from '../core/easing.js';
+import { easeVal, cubicBezierX, cubicBezierY } from '../core/script/easing.js';
 import { refreshFunctionPanel } from './panels.js';
 import { customSelect } from './select.js';
 export function easingToBezier(easing) {

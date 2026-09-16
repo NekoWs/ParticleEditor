@@ -1,8 +1,8 @@
 // script-lang 错误消息本地化：本体保持英文（跨端 Kotlin 一致），在展示边界按模式
 // 翻译成当前语言，未匹配回退原文。翻译键在 langs.js 的 err.script.* 下。
 
-import { LANGS } from './langs.js';
-import { LANG } from './i18n.js';
+import { LANGS } from '../langs.js';
+import { LANG } from '../i18n.js';
 
 // 每条为 { re, key }。顺序即匹配优先级：更具体的模式放在前面。
 export const SCRIPT_ERROR_PATTERNS = [

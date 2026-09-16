@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { t } from './i18n.js';
-import { EASING_NONE } from './easing-constants.js';
+import { EASING_NONE } from './script/easing-constants.js';
 
 export { OrbitControls };
 export { EASING_NONE };
@@ -196,7 +196,7 @@ export const state = {
   // 条目要能单独在别的工程里用，不必额外文件。
   assetLib: { v: 1, name: '资产库', author: '', items: [] },
   tlEnabled: {},         // 下拉时间轴启用集：对象键（'p0' | 'g:名' | 'f:fx0' | 'c:cam1' | 't:txt1'）→ [prop...]
-  // 效果创作模型（v19，见 core/effect-model.js 与 docs/effect-authoring-redesign.md §2）：
+  // 效果创作模型（v19，见 core/effects/effect-model.js 与 docs/effect-authoring-redesign.md §2）：
   // 一个工程 = 若干效果；效果 = 若干层；效果在时间轴上的位置 = start/duration。
   // 这里写字面量而不是 import effect-model：constants 是最底层模块，不引入新依赖避免环。
   effects: [],
