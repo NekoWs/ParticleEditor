@@ -11,14 +11,14 @@
 // - PNG 编码（程序贴图 / 贴图导入）
 // - 编译链（排布+发射+行为 → 播放端脚本）
 
-import { previewEffect, previewEffectCached, clearEffectPreviewCache } from '../src/core/effect-preview.js';
-import { buildFromTemplate } from '../src/core/effect-templates.js';
-import { normalizeEffect, defaultEmitterLayer } from '../src/core/effect-model.js';
-import { exportEffectAsPdrawc, compileEffectLayers } from '../src/core/effect-export.js';
-import { buildEffectPack, parseEffectPack } from '../src/core/effect-pack.js';
-import { encodePNG } from '../src/core/png.js';
-import { buildZip, parseZip } from '../src/core/zip.js';
-import { generateKeyPair } from '../src/core/crypto.js';
+import { previewEffect, previewEffectCached, clearEffectPreviewCache } from '../src/core/effects/effect-preview.js';
+import { buildFromTemplate } from '../src/core/effects/effect-templates.js';
+import { normalizeEffect, defaultEmitterLayer } from '../src/core/effects/effect-model.js';
+import { exportEffectAsPdrawc, compileEffectLayers } from '../src/core/effects/effect-export.js';
+import { buildEffectPack, parseEffectPack } from '../src/core/effects/effect-pack.js';
+import { encodePNG } from '../src/core/format/png.js';
+import { buildZip, parseZip } from '../src/core/format/zip.js';
+import { generateKeyPair } from '../src/core/format/crypto.js';
 
 const median = (xs) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 async function bench(name, fn, n = 9, warm = 3) {
