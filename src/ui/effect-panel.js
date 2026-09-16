@@ -14,11 +14,14 @@ import { layerParamGroups } from '../core/effect-params.js';
 import {
   insertEffectFromTemplate, insertBlankEffect, removeEffect, selectEffect, activeEffect,
 } from '../core/effect-actions.js';
+import { addEmitterLayer, removeLayer, moveLayer, toggleLayer, soloLayer } from '../core/effect-layers.js';
 
 let host = null;
 let onChange = null;      // main.js 注入：刷新预览
 let onExport = null;      // main.js 注入：导出这条效果
 let bound = false;
+let layerSel = 0;         // 当前在编辑哪一层（按索引）
+let lastFx = null;        // 上次渲染的效果：换效果时把选中层归零
 
 export function initEffectPanel(opts = {}) {
   host = document.getElementById('pane-effects');
@@ -189,12 +192,19 @@ function renderEffectTiming(box, fx) {
   box.appendChild(mk('eff.panel.duration', 'duration', 200, 600000, 100));
 }
 
-function renderParams(box, fx) {
-  const layer = (fx.layers || []).find(l => l && l.kind === 'emitter');
+function renderParams(box, fx, layerIndex) {
+  const layer = (fx.layers || [])[layerIndex];
   if (!layer) {
     const p = document.createElement('div');
     p.className = 'eff-hint';
     p.textContent = t('eff.panel.noEmitterLayer');
+    box.appendChild(p);
+    return;
+  }
+  if (layer.kind !== 'emitter') {
+    const p = document.createElement('div');
+    p.className = 'eff-hint';
+    p.textContent = t('eff.layer.scriptHint');
     box.appendChild(p);
     return;
   }
@@ -217,6 +227,94 @@ function renderParams(box, fx) {
     for (const def of advanced) det.appendChild(paramRow(def, cur(def), writerFor(layer, def)));
     box.appendChild(det);
   }
+}
+
+// —— 层列表（阶段 3 多层）：每层一行（启用 / 选中 / 上移 / 下移 / 删除）+ 添加按钮 ——
+
+function renderLayerList(box, fx) {
+  const head = document.createElement('div');
+  head.className = 'eff-sub';
+  head.textContent = t('eff.layer.section');
+  box.appendChild(head);
+
+  const list = document.createElement('div');
+  list.className = 'eff-layer-list';
+  list.id = 'eff-layer-list';
+
+  const layers = fx.layers || [];
+  layers.forEach((layer, i) => {
+    const row = document.createElement('div');
+    row.className = 'eff-layer' + (i === layerSel ? ' active' : '');
+    row.dataset.index = String(i);
+
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.className = 'eff-layer-enable';
+    chk.checked = layer.enabled !== false;
+    chk.title = t('eff.layer.enable');
+    chk.addEventListener('change', () => { toggleLayer(fx, i, chk.checked); changed(); });
+
+    const name = document.createElement('button');
+    name.type = 'button';
+    name.className = 'eff-layer-name';
+    name.textContent = layer.name || ('层 ' + (i + 1));
+    name.title = layer.kind === 'script' ? t('eff.layer.scriptHint') : '';
+    name.addEventListener('click', () => { layerSel = i; refreshEffectPanel(); });
+
+    const up = document.createElement('button');
+    up.type = 'button';
+    up.className = 'eff-layer-btn';
+    up.textContent = '↑';
+    up.title = t('eff.layer.up');
+    up.disabled = i === 0;
+    up.addEventListener('click', () => {
+      if (moveLayer(fx, i, i - 1).ok) { layerSel = i - 1; refreshEffectPanel(); changed(); }
+    });
+
+    const down = document.createElement('button');
+    down.type = 'button';
+    down.className = 'eff-layer-btn';
+    down.textContent = '↓';
+    down.title = t('eff.layer.down');
+    down.disabled = i === layers.length - 1;
+    down.addEventListener('click', () => {
+      if (moveLayer(fx, i, i + 1).ok) { layerSel = i + 1; refreshEffectPanel(); changed(); }
+    });
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'eff-layer-btn';
+    del.textContent = '×';
+    del.title = t('eff.layer.delete');
+    del.disabled = layers.length <= 1;
+    del.addEventListener('click', () => {
+      if (removeLayer(fx, i).ok) {
+        if (layerSel >= fx.layers.length) layerSel = fx.layers.length - 1;
+        refreshEffectPanel();
+        changed();
+      }
+    });
+
+    row.appendChild(chk);
+    row.appendChild(name);
+    row.appendChild(up);
+    row.appendChild(down);
+    row.appendChild(del);
+    list.appendChild(row);
+  });
+
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'eff-layer-add';
+  add.id = 'btn-layer-add';
+  add.textContent = '＋ ' + t('eff.layer.add');
+  add.addEventListener('click', () => {
+    const r = addEmitterLayer(fx);
+    if (r.ok) { layerSel = r.index; refreshEffectPanel(); changed(); }
+  });
+  list.appendChild(add);
+
+  box.appendChild(list);
 }
 
 // —— 列表与模板 ——
@@ -317,13 +415,17 @@ export function refreshEffectPanel() {
   renderList(wrap);
 
   const fx = activeEffect(state);
+  // 换效果时把选中层归零；选中层越界（层被删/导入不同工程）时夹回 0
+  if (fx !== lastFx) { lastFx = fx; layerSel = 0; }
+  if (fx && layerSel >= (fx.layers || []).length) layerSel = 0;
   if (fx) {
     const head = document.createElement('div');
     head.className = 'eff-sub';
     head.textContent = fx.name;
     wrap.appendChild(head);
     renderEffectTiming(wrap, fx);
-    renderParams(wrap, fx);
+    renderLayerList(wrap, fx);
+    renderParams(wrap, fx, layerSel);
 
     // 导出这一条效果（共识 10 的第二种粒度）。回调由 main.js 注入，面板不直接碰 io——
     // 面板只管画与点，导出/弹窗/写盘都是外部的责任。
