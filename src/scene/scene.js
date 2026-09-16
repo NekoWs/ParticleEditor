@@ -214,7 +214,12 @@ export function makeParticleQuadGeometry() {
 }
 
 export const pointsMaterial = new THREE.ShaderMaterial({
-  uniforms: { uMap: { value: makeSquareTexture() }, uOpacity: { value: 1.0 }, uTime: { value: 0.0 } },
+  uniforms: {
+    uMap: { value: makeSquareTexture() }, uOpacity: { value: 1.0 }, uTime: { value: 0.0 },
+    // 近景淡出（近似）：粒子接近相机时 alpha 衰减（按相机距离，不是深度缓冲——诚实命名，不是软粒子）。
+    // 默认 [0, 1e9] = 完全关闭，旧粒子像素级不变；只有效果预览会打开（render.setPreviewBuffers）。
+    uCamFade: { value: [0.0, 1e9] },
+  },
   vertexShader: `
     attribute vec4 aColor;
     attribute vec3 aSize;
@@ -232,6 +237,7 @@ export const pointsMaterial = new THREE.ShaderMaterial({
     varying vec4 vUVAnim;
     varying vec2 vUVTex;
     varying float vUVMode;
+    varying float vCamDist;
     vec3 quatRotate(vec4 q, vec3 v) {
       vec3 t = 2.0 * cross(q.xyz, v);
       return v + q.w * t + cross(q.xyz, t);
@@ -253,6 +259,8 @@ export const pointsMaterial = new THREE.ShaderMaterial({
         offset = right * (position.x * aSize.x) + up * (position.y * aSize.y);
       }
       vec4 worldPos = vec4(aPosition + offset, 1.0);
+      // 近景淡出用的相机距离：模型恒为单位阵，view 空间 z 的负值就是「相机正前方多远」
+      vCamDist = -(modelViewMatrix * worldPos).z;
       gl_Position = projectionMatrix * modelViewMatrix * worldPos;
     }
   `,
@@ -260,6 +268,7 @@ export const pointsMaterial = new THREE.ShaderMaterial({
     uniform sampler2D uMap;
     uniform float uOpacity;
     uniform float uTime;
+    uniform vec2 uCamFade;
     varying vec4 vColor;
     varying vec2 vUv;
     varying vec4 vUV;
@@ -267,6 +276,7 @@ export const pointsMaterial = new THREE.ShaderMaterial({
     varying vec4 vUVAnim;
     varying vec2 vUVTex;
     varying float vUVMode;
+    varying float vCamDist;
     void main() {
       // 四边形 uv 即粒子内坐标（0..1），无需再按 vAspect 裁剪非正方形点精灵。
       vec2 uvLocal = vUv;
@@ -294,6 +304,8 @@ export const pointsMaterial = new THREE.ShaderMaterial({
         vec4 tex = texture2D(uMap, atlasCoord);
         gl_FragColor = vec4(vColor.rgb, vColor.a) * tex * uOpacity;
       }
+      // 近景淡出（近似）：粒子接近相机时按距离衰减 alpha。默认 uCamFade=[0,1e9] 完全关闭。
+      gl_FragColor.a *= smoothstep(uCamFade.x, uCamFade.y, vCamDist);
       // 全透明像素直接丢弃：discard 的片元不写深度，
       // 否则 transparent+depthWrite 会让贴图的透明区域遮挡其后的粒子（透明部分看起来不透明）
       if (gl_FragColor.a < 0.003) discard;
@@ -367,6 +379,9 @@ export function rebuildAtlas() {
   texAtlasTexture.needsUpdate = true;
   pointsMaterial.uniforms.uMap.value = texAtlasTexture;
   selectedMaterial.uniforms.uAtlas.value = texAtlasTexture;
+  // 预览材质有自己的 uniforms：图集重建后要同步给它俩（否则预览贴图还停在旧图集上）
+  previewNormalMaterial.uniforms.uMap.value = texAtlasTexture;
+  previewAdditiveMaterial.uniforms.uMap.value = texAtlasTexture;
 }
 
 // 选中描边（方形边框，中心透明露出粒子本色）。描边色按粒子实际显示颜色（实例色 × 贴图）的
@@ -448,17 +463,26 @@ export let points = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMa
 export let selectedPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), selectedMaterial, 1);
 export let previewPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
 
-// 预览用的加法混合材质：**与 pointsMaterial 共用同一份 uniforms**（图集等更新两边同时生效，
-// 否则会出现「预览的贴图和粒子不同步」这种很难查的假象）。效果的层选了 additive 时由
-// render.setPreviewBuffers 把 previewPoints.material 换成它——预览必须和播放端看到的一致。
-export const previewAdditiveMaterial = new THREE.ShaderMaterial({
-  uniforms: pointsMaterial.uniforms,
-  vertexShader: pointsMaterial.vertexShader,
-  fragmentShader: pointsMaterial.fragmentShader,
-  transparent: true,
-  depthWrite: false,
-  blending: THREE.AdditiveBlending,
-});
+// 预览专用材质（普通 / 加法）：**用自己的 uniforms**——uCamFade（近景淡出近似）只在预览上开，
+// 不污染旧粒子。代价是 uMap/uTime 要在更新点显式同步到这两份材质（rebuildAtlas 与 main.js 的
+// uTime 循环），更新点只有两处，显式同步比共享 uniforms 更可控。
+function makePreviewMaterial(blending) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: pointsMaterial.uniforms.uMap.value },
+      uOpacity: { value: 1.0 },
+      uTime: { value: 0.0 },
+      uCamFade: { value: [0.0, 1e9] },
+    },
+    vertexShader: pointsMaterial.vertexShader,
+    fragmentShader: pointsMaterial.fragmentShader,
+    transparent: true,
+    depthWrite: false,
+    blending,
+  });
+}
+export const previewNormalMaterial = makePreviewMaterial(THREE.NormalBlending);
+export const previewAdditiveMaterial = makePreviewMaterial(THREE.AdditiveBlending);
 points.frustumCulled = false;       // 实例位置在自定义 attribute 中，包围球无法反映粒子分布
 selectedPoints.frustumCulled = false;
 previewPoints.frustumCulled = false;
