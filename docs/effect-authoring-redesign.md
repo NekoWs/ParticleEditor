@@ -384,23 +384,30 @@ object 系列 6 个中可独立删除的部分、`state/commands.js`、`core/exp
 编辑器侧的落地承诺在 `test/player-api-contract.test.js`（每条都可运行验证）；播放端仓库按本节实现。
 
 ### 实例与句柄
-- 一个「效果」导出成 **N 个函数对象**（每层一个），id 形状 `{effectId}:{layerIndex}`（如 `fx1:0`）。
-  播放端把同前缀的函数对象归为一组，**effectId 就是实例句柄**。
+- 一个「效果」导出成 **N 个函数对象**（每层一个）。容器**不携带 id 字符串**（函数对象按索引合成
+  `fx0..fxN`），所以 API 的实例句柄是 **`Effects.play` 返回的播放 ID（UUID）**——不是编辑器里的
+  效果 id。编辑器侧契约测试（test/player-api-contract.test.js）验证的是容器形状（st/duration/vars/
+  center/blend），句柄语义由播放端 `EffectApiContractTest` 钉死。
 - 生命周期只由容器字段表达：`st`（开始毫秒，全局时间 ≥ st 才启动）、`duration`（时长毫秒；
   局部时间 t−st > duration 后该函数对象结束）。**播放端不许自己猜生命周期。**
 
 ### 锚点
-- 函数对象带 `center: [x, y, z]`。播放端 API `anchor(effectId, x, y, z)` 每帧覆盖整组的 center
-  （实体跟随 = 每 tick 用实体坐标调 anchor）。编辑器默认导出 [0,0,0]。
+- 函数对象带 `center: [x, y, z]`（编辑器默认 [0,0,0]）。播放端 `EffectHandle.anchor(x,y,z)` /
+  `updateAnchor(pos, vel)` 整组生效（实体跟随 = 每 tick 用实体坐标调一次）。
 
 ### 参数覆盖（只对「暴露变量」生效）
 - 脚本层 vars 映射成容器 `vars: { name: { base, kf } }`；发射器层恒为空对象。
-  `setParam(effectId, varName, value)` 覆盖 `vars[name].base`，并在**下一帧**对整组生效；
-  `getParam` 读回当前 base。覆盖未知变量 → 返回 false，不抛异常。
-- 参数变化回调：`onParamChanged(effectId, varName, value)`（本地覆盖触发；外部改也触发）。
+  `EffectHandle.setParam(name, value: Double)` 覆盖客户端运行时里 `vars[name].base`；
+  `getParam(name)` 读回**最近一次覆盖值**（服务器收不到客户端运行时 base——如实标注，不是伪装精确）。
+  覆盖未知变量：客户端忽略该变量，不抛异常。
+- 参数变化回调：`EffectHandle.onParamChanged { id, name, value -> }`（本地 setParam/setVariable 触发）。
 
 ### 结束回调
-- `onEffectFinished(effectId)`：整组所有函数对象都结束（局部时间越过各自 duration）时触发一次。
+- `EffectHandle.onFinished { id -> }`：自然播完或 stop 都触发一次，触发后该 ID 的回调清空。
+
+### 播放端实现状态（播放端仓库）
+- ✅ 全部落地：`48ce041`（anchor/setParam/getParam/onFinished/onParamChanged + EffectApiContractTest）、
+  `4c095cd`（additive 管线 + bit7 + AdditiveFlagContractTest）。
 
 ### 混合
 - `blend: 'additive'` 由函数对象 flags **bit7** 表达（容器 v17 不加字节）。播放端要新增

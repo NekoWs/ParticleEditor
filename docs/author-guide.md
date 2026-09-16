@@ -35,25 +35,33 @@ func setup() {
 
 ## 3. 游戏里怎么用（播放端 API）
 
-以下签名按 §5.4 契约实现（Kotlin 播放端），`effectId` 就是效果在编辑器里的 id（导出时不变）。
+以下签名是**播放端已实现的真实 API**（NeoForge，`work.nekow.particledrawing.api`），
+`EffectHandle` 由 `Effects.play(...)` 返回，句柄 ID 是播放 ID（UUID），不是编辑器里的效果 id。
 
 ```kotlin
-// 锚点：把整条效果放到世界坐标；实体跟随就每 tick 用实体坐标调一次
-api.anchor(effectId, x, y, z)
+// 播放：key 是注册名（Effects.register 注册的 .pdrawc 字节）
+val fx: EffectHandle = Effects.play(key, level, Anchor.Fixed(Vec3(x, y, z)))
 
-// 参数覆盖：只对脚本层「暴露」的变量生效；未知变量返回 false
-api.setParam(effectId, "speed", 2.0)
-api.getParam(effectId, "speed")
+// 锚点：静态定位；实体跟随就每 tick 用实体坐标调一次
+fx.anchor(x, y, z)
+fx.updateAnchor(pos, vel)          // 带速度的可移动锚点
+
+// 参数覆盖：只对编辑器里「暴露」的变量生效；未知变量会被客户端忽略
+fx.setParam("speed", 2.0)
+val v: Double? = fx.getParam("speed")   // 最近一次覆盖值；从未设置过返回 null
 
 // 回调
-api.onEffectFinished(effectId) { /* 放完了（所有层都过了 duration） */ }
-api.onParamChanged(effectId) { name, value -> /* 参数被改了（本地或外部） */ }
+fx.onFinished { id -> /* 放完了（自然播完或 stop，触发一次） */ }
+fx.onParamChanged { id, name, value -> /* 参数被 setParam/setVariable 改了 */ }
+
+fx.pause(); fx.resume(); fx.seek(ms); fx.setSpeed(1.0); fx.stop()
 ```
 
 要点：
-- 一条效果 = 一组函数对象（每层一个，id `effectId:0`、`effectId:1`…），整组共用一个生命周期。
+- 一条效果 = 一组函数对象（每层一个，id 按索引合成 `fx0`、`fx1`…），整组共用一个生命周期。
 - `st` = 开始时间、`duration` = 时长；播放端到点自动开始、到时自动结束，**不用你手动停**。
-- 加法混合（面板里 blend = 加法）需要播放端较新版本；旧版会按普通混合显示（导出时编辑器会提示）。
+- `getParam` 读回的是**最后一次覆盖值**（服务器看不到客户端运行时的实时 base）——要精确状态用 `onParamChanged` 自己记。
+- 加法混合（面板里 blend = 加法）播放端已支持（专用 additive 管线，flags bit7）。
 
 ## 4. 常见问题
 
