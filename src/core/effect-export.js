@@ -137,12 +137,8 @@ export function compileEffectLayers(effect, ctx = {}) {
       functions.push(functionObjectOf(effect, layer, i, source));
       return;
     }
-    // 发射器层：先拦「现在的容器表达不了」的字段
-    if (layer.blend === 'additive') {
-      // 容器能表达（函数对象 flags bit7，见 pdrawc.js），但**播放端要新增 additive 管线**才看得到效果。
-      // 这不是「导出失败」，而是「需要较新的播放端」——所以是 warn，让 UI 如实提示，不挡导出。
-      issues.push({ path: path + '.blend', code: 'blend-additive-needs-player', level: 'warn', detail: 'additive' });
-    }
+    // 发射器层：先拦「现在的容器表达不了」的字段（additive 已由容器 bit7 + 播放端专用管线
+    // 完整支持，不再需要提示；mesh 排布仍未实现，在下面拦）
     const t = textureOf(layer, textures);
     if (!t.ok) {
       issues.push({ path: path + '.uv.texture', code: t.code, level: 'error', detail: t.name });

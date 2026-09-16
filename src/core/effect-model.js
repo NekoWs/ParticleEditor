@@ -211,10 +211,7 @@ export function validateProject(project) {
         if (!BLEND_MODES.includes(ly.blend)) {
           issues.push({ path: lat + '.blend', code: 'blend-unknown', level: 'error' });
         }
-        if (ly.blend === 'additive') {
-          // 加法混合要播放端注册新管线（§5.3）：登记为提示，导出时由导出骨架决定是否放行
-          issues.push({ path: lat + '.blend', code: 'blend-additive-needs-player', level: 'warn' });
-        }
+        // additive 已由容器 bit7 + 播放端专用管线完整支持（播放端 4c095cd），不再提示
         if (isObj(ly.uv) && ly.uv.texture && ly.uv.mode === 'animated' && Number(ly.uv.cols) * Number(ly.uv.rows) <= 1) {
           issues.push({ path: lat + '.uv', code: 'uv-animated-needs-frames', level: 'warn' });
         }

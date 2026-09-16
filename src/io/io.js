@@ -774,9 +774,7 @@ export async function exportEffectFile(effectId) {
     return { ok: false, code: e.name === 'EffectExportError' ? 'issues' : 'build-failed', issues: e.issues || [] };
   }
   if (warns.length > 0) {
-    const lines = warns.map(i => (i.code === 'blend-additive-needs-player'
-      ? t('eff.export.blendAdditive')
-      : i.code + '：' + i.path));
+    const lines = warns.map(i => i.code + '：' + i.path);
     await modalAlert(t('eff.export.warnTitle'), lines.join('\n'));
   }
   await writeWithPicker(bytes, {
