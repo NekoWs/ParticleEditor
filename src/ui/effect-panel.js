@@ -22,6 +22,8 @@ import { CURVE_PRESETS, applyCurvePreset, curveToNumber, isCurveParam } from '..
 let host = null;
 let onChange = null;      // main.js 注入：刷新预览
 let onExport = null;      // main.js 注入：导出这条效果
+let onExportPack = null;  // main.js 注入：导出效果包
+let onImportPack = null;  // main.js 注入：导入效果包
 let bound = false;
 let layerSel = 0;         // 当前在编辑哪一层（按索引）
 let lastFx = null;        // 上次渲染的效果：换效果时把选中层归零
@@ -40,6 +42,12 @@ export function setEffectPanelChangeHandler(fn) { onChange = fn; }
 
 /** 设置导出回调（main.js 接 io 的 exportEffectFile） */
 export function setEffectPanelExportHandler(fn) { onExport = fn; }
+
+/** 设置效果包回调（main.js 接 io 的 exportEffectPackFile / importEffectPackFile） */
+export function setEffectPanelPackHandlers({ exportPack, importPack } = {}) {
+  if (exportPack) onExportPack = exportPack;
+  if (importPack) onImportPack = importPack;
+}
 
 function changed() {
   setDirty(true);
@@ -566,6 +574,21 @@ export function refreshEffectPanel() {
     btn.textContent = t('eff.export.button');
     btn.addEventListener('click', () => { if (typeof onExport === 'function') onExport(fx.id); });
     bar.appendChild(btn);
+    // 效果包（.pdpack，共识 row 15）：可分享的分发形态
+    const pkBtn = document.createElement('button');
+    pkBtn.type = 'button';
+    pkBtn.className = 'eff-tpl';
+    pkBtn.id = 'btn-effect-pack-export';
+    pkBtn.textContent = t('eff.pack.export');
+    pkBtn.addEventListener('click', () => { if (typeof onExportPack === 'function') onExportPack(fx.id); });
+    bar.appendChild(pkBtn);
+    const impBtn = document.createElement('button');
+    impBtn.type = 'button';
+    impBtn.className = 'eff-tpl';
+    impBtn.id = 'btn-effect-pack-import';
+    impBtn.textContent = t('eff.pack.import');
+    impBtn.addEventListener('click', () => { if (typeof onImportPack === 'function') onImportPack(); });
+    bar.appendChild(impBtn);
     wrap.appendChild(bar);
   }
   host.appendChild(wrap);

@@ -35,13 +35,14 @@ import { initGuide, maybeAutoStartTour } from './ui/guide.js';
 import { initModeBar, refreshModeBar } from './ui/mode-bar.js';
 import { initModalHud } from './ui/modal-hud.js';
 import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
-import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelExportHandler } from './ui/effect-panel.js';
+import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelExportHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
+import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './core/effect-pack.js';
 import { updateAngleDialFrame } from './scene/angle-dial.js';
 import { setPreviewBuffers, clearPreview } from './scene/render.js';
 import { previewEffectCached } from './core/effect-preview.js';
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './core/effect-actions.js';
 import { hitEffectBlock, effectBlockRect, effectStartFromDrag, effectDurationFromDrag } from './core/timeline-effects.js';
-import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
+import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectFile, exportEffectPackFile, importEffectPackFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
 import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
 import { getCamera, DEFAULT_CAMERA_ID } from './core/constants.js';
@@ -396,6 +397,20 @@ export function initUI() {
   // 预览是唯一的反馈，等下一次重绘再更新会让人以为「改了没反应」
   setEffectPanelChangeHandler(() => { refreshEffectPreview(); });
   setEffectPanelExportHandler((id) => { void exportEffectFile(id); });
+  // 效果包（.pdpack）：导出走 io 写盘；导入用隐藏 file input（.pdpack 是二进制，拖拽打开的入口在 setupDragDrop 里统一处理 .pdraw/.json，这里只管面板按钮）
+  setEffectPanelPackHandlers({
+    exportPack: (id) => { void exportEffectPackFile(id); },
+    importPack: () => {
+      const inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = '.pdpack';
+      inp.addEventListener('change', async () => {
+        const f = inp.files && inp.files[0];
+        if (f) { await importEffectPackFile(f); refreshEffectPreview(); refreshEffectPanel(); }
+      });
+      inp.click();
+    },
+  });
   initEffectPanel({ onChange: () => { refreshEffectPreview(); } });
 
   // 工具条：五个工具**平铺**在工具条上（§13.1.3）。选中动作统一走 selectTool，
@@ -801,6 +816,29 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
             timelineViewStart, TL_PX_PER_MS, canvas.clientWidth, canvas.clientHeight);
         },
         timelineView: () => ({ viewStart: timelineViewStart, pxPerMs: TL_PX_PER_MS, w: (document.getElementById('timeline') || {}).clientWidth, h: (document.getElementById('timeline') || {}).clientHeight }),
+        // 效果包（.pdpack）走查入口：打包 → 验签 / 篡改 → 导入往返，全在页面内完成（不弹文件框）
+        packBuild: async () => {
+          const fx = activeEffect(state);
+          if (!fx) return { ok: false, error: 'no-effect' };
+          const built = await buildEffectPack({ effect: fx, textures: state.textures, key: state.key });
+          if (!built.ok) return { ok: false, error: built.error };
+          const parsed = await parseEffectPack(built.bytes);
+          return { ok: true, len: built.bytes.length, entries: built.entries, verify: parsed.verify, name: parsed.effect.name };
+        },
+        packTamper: async () => {
+          const fx = activeEffect(state);
+          const built = await buildEffectPack({ effect: fx, textures: state.textures, key: state.key });
+          const tampered = await parseEffectPack(_tamperEffectJson(built.bytes));
+          return { verify: tampered.verify };
+        },
+        packImportRoundtrip: async () => {
+          const fx = activeEffect(state);
+          const before = state.effects.length;
+          const built = await buildEffectPack({ effect: fx, textures: state.textures, key: state.key });
+          if (!built.ok) return { ok: false, error: built.error };
+          const r = await importEffectPack(state, built.bytes);
+          return { ok: r.ok, added: state.effects.length - before, id: r.effect && r.effect.id, name: r.effect && r.effect.name, verify: r.verify, merged: r.merged, renamed: r.renamed };
+        },
         // 走查用：导出当前效果并**在页面内解码**核对（不弹文件框），证明产物真的带上了
         // 贴图与混合字段——「生成了一个文件」不算证据。
         exportSummary: async () => {

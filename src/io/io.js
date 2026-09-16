@@ -17,6 +17,8 @@ import { buildPdrawc } from '../core/pdrawc.js';
 import { LIB_VERSION, parseLibrary, serializeLibrary, mergeLibrary, checkRequirements, libraryIndex } from '../core/asset-library.js';
 import { resetModes } from '../core/modes.js';
 import { exportEffectAsPdrawc, collectExportIssues } from '../core/effect-export.js';
+import { buildEffectPack, importEffectPack } from '../core/effect-pack.js';
+import { selectEffect } from '../core/effect-actions.js';
 import { PROJECT_VERSION, normalizeEffect, defaultTimeline } from '../core/effect-model.js';
 import { checkProjectVersion, parseProjectDoc } from '../core/project-format.js';
 import * as tauriBridge from './tauri-bridge.js';
@@ -786,6 +788,60 @@ export async function exportEffectFile(effectId) {
     markSaved: false,
   });
   return { ok: true, bytes: bytes.length, warnings: warns.length };
+}
+
+// 导出效果包（.pdpack，共识 row 15）：zip 里带可编辑定义 + 可播放资产 + 贴图 + 元数据与签名。
+export async function exportEffectPackFile(effectId) {
+  const hasKey = await ensureProjectKey();
+  if (!hasKey) {
+    await modalAlert(t('alert.exportFailed'), t('alert.cryptoUnsupported'));
+    return { ok: false, code: 'no-key' };
+  }
+  const list = state.effects || [];
+  const fx = list.find(e => e && e.id === effectId) || list[0];
+  if (!fx) {
+    await modalAlert(t('alert.exportFailed'), t('eff.export.noEffect'));
+    return { ok: false, code: 'no-effect' };
+  }
+  let built;
+  try {
+    built = await buildEffectPack({ effect: fx, textures: state.textures, key: state.key });
+  } catch (e) {
+    await modalAlert(t('alert.exportFailed'), String(e && e.message ? e.message : e));
+    return { ok: false, code: 'build-failed' };
+  }
+  if (!built.ok) {
+    await modalAlert(t('alert.exportFailed'), built.error);
+    return { ok: false, code: 'build-failed' };
+  }
+  await writeWithPicker(built.bytes, {
+    suggestedName: (fx.name || 'effect') + '.pdpack',
+    description: t('eff.pack.fileDesc'),
+    mime: 'application/octet-stream',
+    ext: '.pdpack',
+    keepHandle: false,
+    markSaved: false,
+  });
+  return { ok: true, bytes: built.bytes.length };
+}
+
+// 导入效果包：解析 + 验签 + 插入一条效果（贴图同名不同内容会自动重命名并改写引用）。
+export async function importEffectPackFile(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const r = await importEffectPack(state, bytes);
+  if (!r.ok) {
+    await modalAlert(t('eff.pack.importFailed'), r.error || '');
+    return r;
+  }
+  const sigText = r.verify === 'valid'
+    ? (r.by ? t('eff.pack.signedBy') + ' ' + r.by : t('eff.pack.signed'))
+    : (r.verify === 'invalid' ? t('eff.pack.invalidSig') : t('eff.pack.unsigned'));
+  await modalAlert(t('eff.pack.importedTitle'), t('eff.pack.importedMsg') + '\n' + sigText);
+  selectEffect(state, r.effect.id);
+  setDirty(true);
+  if (typeof refreshFunctionPanel === 'function') refreshFunctionPanel();
+  refreshTreePanels();
+  return r;
 }
 
 // 新建/预设新建共用的工程重置：清空对象、命名、重置句柄/循环、补密钥。

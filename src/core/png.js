@@ -29,6 +29,9 @@ function crc32(bytes) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+// 导出给 zip.js（.pdpack 容器）复用同一张 CRC 表
+export { crc32 };
+
 // —— Adler32（zlib 流的校验）——
 function adler32(bytes) {
   let a = 1, b = 0;

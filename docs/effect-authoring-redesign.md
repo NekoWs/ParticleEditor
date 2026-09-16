@@ -261,7 +261,15 @@ object 系列 6 个中可独立删除的部分、`state/commands.js`、`core/exp
   测试断言十种互不相同、坐标合法、可复现）+ 面板排布选择器（10 张缩略图点即切换，
   **顺带补上一直缺失的「换排布类型」入口**）。切换保留同名参数（半径/数量不丢）：
   `effect-layers.changePlacement`。走查 K9：ring→disc 半径 2 保留；disc→grid count 丢、cols 出现。
-- ⬜ 还差：效果包导入导出（`.pdpack`，共识 row 15）。参数瘦身与排布预览已随上面几步完成。
+- ✅ **效果包导入导出（.pdpack，共识 row 15）**：`src/core/zip.js`（零依赖 store-only zip，
+  与 png.js 同一套确定性思路）+ `src/core/effect-pack.js`（包 = effect.json 可再编辑定义 +
+  effect.pdrawc 可播放资产 + textures.json 贴图 + meta.json 元数据与**签名**——签名覆盖
+  「定义 + 资产」连坐，篡改任一即 invalid；导入 = 插入一条新效果 + 贴图合并（同名不同内容自动重命名
+  并改写效果里的 uv 引用）+ 验签状态显示）。面板加「导出/导入效果包」按钮（io 接线写盘/读盘）。
+  走查 K10：打包 4 条目 + valid；篡改 → invalid；导入 → fx3 + 贴图合并 + 立即可预览 2000 点。
+  两处实现级错误被测试抓出：EOCD 字段偏移读错 4 字节；`signData` 返回 Uint8Array 而非 base64
+  （verifyData 只认 BufferSource）。
+- **阶段 3 至此全部完成**（多层 / 行为勾选式 / 曲线预设 / 常用-高级瘦身 / 排布缩略图 / 效果包）。
 - ⚠️ **未解疑点（如实记录，不在走查里假装通过）**：浏览器里 `decodePdrawc` 会抛
   `TypeError: Failed to fetch`，而 node 里同一个函数对同一份字节完全正常（`effect-export.test.js`
   解的就是同一条导出路径）。因此 K4 只断言到容器头与长度，不做页内解码。怀疑与 pdrawc 的
