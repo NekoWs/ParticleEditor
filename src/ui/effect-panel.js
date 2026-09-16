@@ -15,7 +15,7 @@ import { layerParamGroups, behaviorParams } from '../core/effect-params.js';
 import {
   insertEffectFromTemplate, insertBlankEffect, removeEffect, selectEffect, activeEffect,
 } from '../core/effect-actions.js';
-import { addEmitterLayer, addScriptLayer, removeLayer, moveLayer, toggleLayer, soloLayer, changePlacement } from '../core/effect-layers.js';
+import { addEmitterLayer, addScriptLayer, removeLayer, moveLayer, toggleLayer, changePlacement } from '../core/effect-layers.js';
 import { validateScriptSource } from '../core/script-layer.js';
 import { THUMB_TYPES, drawPlacementThumb } from '../core/placement-thumbs.js';
 import { behaviorTypes, getBehavior, setBehavior, isBehaviorOn } from '../core/effect-behaviors.js';
@@ -705,13 +705,12 @@ export function refreshEffectPanel() {
     guideBtn.textContent = t('eff.guide.title');
     guideBtn.addEventListener('click', () => {
       void (async () => {
-        try {
-          const res = await fetch((window.__appUrl || ((p) => p))('/docs/author-guide.md'));
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          modalAlert(t('eff.guide.title'), await res.text());
-        } catch (e) {
-          modalAlert(t('eff.guide.title'), t('eff.guide.failed') + '\n' + String(e && e.message ? e.message : e));
-        }
+        // 现读现开：指南只有 docs/author-guide.md 一份事实源。错误也走同一路径呈现，
+        // 不用「try 里 throw 再自己 catch」的绕法（WebStorm 会提示反模式）。
+        const loaded = await fetch((window.__appUrl || ((p) => p))('/docs/author-guide.md'))
+          .then(async (res) => (res.ok ? { text: await res.text() } : { err: 'HTTP ' + res.status }))
+          .catch((e) => ({ err: String(e && e.message ? e.message : e) }));
+        await modalAlert(t('eff.guide.title'), loaded.err ? t('eff.guide.failed') + '\n' + loaded.err : loaded.text);
       })();
     });
     bar.appendChild(guideBtn);

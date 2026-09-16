@@ -146,8 +146,9 @@ function remapEffectTextures(effect, rename) {
 
 /**
  * 导入效果包：解析 + 验签 + 插入一条效果（新 id）+ 合并贴图（同名不同内容就重命名并改写引用）。
- * @param {{effects:Array, textures:Object, key?:object}} state
- * @returns {Promise<{ok:true, effect, verify, by, merged:string[], renamed:number} | {ok:false, code, error}>}
+ * @param {{effects:Array, textures:Object}} state
+ * @param {Uint8Array} bytes .pdpack 字节
+ * @returns {Promise<{ok:true, effect, verify, by, merged:string[], renamed:number, renames:Record<string,string>} | {ok:false, code, error}>}
  */
 export async function importEffectPack(state, bytes) {
   const parsed = await parseEffectPack(bytes);

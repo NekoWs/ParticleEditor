@@ -746,11 +746,8 @@ export async function exportAnimation() {
   });
 }
 
-// 导出**单条效果**（共识 10 的第二种粒度）：一个文件就是一条效果，给人分享用。
-// 与「整个工程导成一个 .pdrawc」走同一条编译/签名链，只是效果列表只放这一条。
-// 边界与硬规则：表达不了的字段会抛结构化错误（不产出文件）；用了加法混合这类
-// 「需要较新播放端」的东西会在导出后**如实提示**，而不是默默导出让人到游戏里才发现。
-export async function exportEffectFile(effectId) {
+// 单效果导出/效果包导出共用：密钥或效果缺失时的统一失败路径（两个导出入口重复过同一段 11 行）
+async function requireExportTarget(effectId) {
   const hasKey = await ensureProjectKey();
   if (!hasKey) {
     await modalAlert(t('alert.exportFailed'), t('alert.cryptoUnsupported'));
@@ -762,6 +759,16 @@ export async function exportEffectFile(effectId) {
     await modalAlert(t('alert.exportFailed'), t('eff.export.noEffect'));
     return { ok: false, code: 'no-effect' };
   }
+  return { ok: true, fx };
+}
+
+// 导出**单条效果**（共识 10 的第二种粒度）：一个文件就是一条效果，给人分享用。
+// 与「整个工程导成一个 .pdrawc」走同一条编译/签名链，只是效果列表只放这一条。
+// 边界与硬规则：表达不了的字段会抛结构化错误（不产出文件）。
+export async function exportEffectFile(effectId) {
+  const target = await requireExportTarget(effectId);
+  if (!target.ok) return target;
+  const fx = target.fx;
   const project = { effects: [fx], timeline: { blocks: [] }, textures: [], meshes: [] };
   const warns = collectExportIssues(project, { textures: state.textures }).issues
     .filter(i => i.level === 'warn');
@@ -790,17 +797,9 @@ export async function exportEffectFile(effectId) {
 
 // 导出效果包（.pdpack，共识 row 15）：zip 里带可编辑定义 + 可播放资产 + 贴图 + 元数据与签名。
 export async function exportEffectPackFile(effectId) {
-  const hasKey = await ensureProjectKey();
-  if (!hasKey) {
-    await modalAlert(t('alert.exportFailed'), t('alert.cryptoUnsupported'));
-    return { ok: false, code: 'no-key' };
-  }
-  const list = state.effects || [];
-  const fx = list.find(e => e && e.id === effectId) || list[0];
-  if (!fx) {
-    await modalAlert(t('alert.exportFailed'), t('eff.export.noEffect'));
-    return { ok: false, code: 'no-effect' };
-  }
+  const target = await requireExportTarget(effectId);
+  if (!target.ok) return target;
+  const fx = target.fx;
   let built;
   try {
     built = await buildEffectPack({ effect: fx, textures: state.textures, key: state.key });
@@ -836,7 +835,9 @@ export async function importEffectPackFile(file) {
     : (r.verify === 'invalid' ? t('eff.pack.invalidSig') : t('eff.pack.unsigned'));
   // 同名不同内容的贴图会被重命名（效果里的引用已同步改写）——**必须告诉用户**，否则他
   // 会疑惑为什么贴图名多了一个「-2」（静默改名等于骗人）。
-  const renameLines = Object.entries(r.renames || {}).map(([from, to]) => '· ' + from + ' → ' + to);
+  /** @type {Object<string, string>} */
+  const renames = r.renames;
+  const renameLines = Object.entries(renames).map(([from, to]) => '· ' + from + ' → ' + to);
   const renameNote = renameLines.length > 0
     ? '\n' + t('eff.pack.renamedMsg') + '\n' + renameLines.join('\n')
     : '';
