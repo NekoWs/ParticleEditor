@@ -40,6 +40,7 @@ import { updateAngleDialFrame } from './scene/angle-dial.js';
 import { setPreviewBuffers, clearPreview } from './scene/render.js';
 import { previewEffectCached } from './core/effect-preview.js';
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './core/effect-actions.js';
+import { hitEffectBlock, effectBlockRect, effectStartFromDrag, effectDurationFromDrag } from './core/timeline-effects.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
 import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
@@ -466,7 +467,27 @@ export function initUI() {
       document.activeElement.blur();
     }
     ev.preventDefault();
-    tlCanvas.setPointerCapture(ev.pointerId);
+    try { tlCanvas.setPointerCapture(ev.pointerId); } catch (_) { /* 合成事件没有活动指针，忽略 */ }
+    // 效果块命中（左键）：拖动整块改起始、右缘改时长。命中优先于 scrub——
+    // 点在块上就是想动块，不是想动播放头。
+    if (ev.button === 0) {
+      const rect = tlCanvas.getBoundingClientRect();
+      const hit = hitEffectBlock(state.effects, ev.clientX - rect.left, ev.clientY - rect.top,
+        timelineViewStart, TL_PX_PER_MS, tlCanvas.clientWidth, tlCanvas.clientHeight);
+      if (hit) {
+        const fx = (state.effects || []).find(e => e && e.id === hit.id);
+        if (fx) {
+          const ptrMs = timelineXToMs(ev.clientX);
+          tlDrag = hit.mode === 'stretch'
+            ? { mode: 'fx-dur', fxId: fx.id }
+            : { mode: 'fx-move', fxId: fx.id, grabOffsetMs: ptrMs - (fx.start || 0) };
+          selectEffect(state, fx.id);   // 拖它 = 选中它（面板/预览跟着走）
+          refreshEffectPreview();
+          setDirty(true);
+          return;
+        }
+      }
+    }
     if (ev.button === 1) { // 中键：平移视图
       tlDrag = { mode: 'pan', lastX: ev.clientX };
     } else {
@@ -479,6 +500,19 @@ export function initUI() {
   });
   tlCanvas.addEventListener('pointermove', (ev) => {
     if (!tlDrag) return;
+    if (tlDrag.mode === 'fx-move' || tlDrag.mode === 'fx-dur') {
+      const fx = (state.effects || []).find(e => e && e.id === tlDrag.fxId);
+      if (fx) {
+        const ptrMs = timelineXToMs(ev.clientX);
+        if (tlDrag.mode === 'fx-move') fx.start = effectStartFromDrag(ptrMs, tlDrag.grabOffsetMs);
+        else fx.duration = effectDurationFromDrag(fx, ptrMs);
+        setDirty(true);
+        refreshEffectPreview();   // 起始/时长门控是预览行为的一部分，拖的时候要立刻看见
+        drawTimeline();
+      }
+      tlDrag.lastX = ev.clientX;
+      return;
+    }
     if (tlDrag.mode === 'pan') {
       setTimelineViewStart(Math.max(0, timelineViewStart - (ev.clientX - tlDrag.lastX) / TL_PX_PER_MS));
     } else {
@@ -748,6 +782,22 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
         select: (id) => { selectEffect(state, id); return refreshEffectPreview(); },
         active: () => activeEffect(state),
         list: () => state.effects,
+        // 走查用：块在页面上的位置（命中与绘制共用 timeline-effects.js 的同一套公式）
+        blockRect: (id) => {
+          const fx = (state.effects || []).find(e => e && e.id === id);
+          const canvas = document.getElementById('timeline');
+          if (!fx || !canvas) return null;
+          const rect = canvas.getBoundingClientRect();
+          const rr = effectBlockRect(fx, timelineViewStart, TL_PX_PER_MS, canvas.clientWidth, canvas.clientHeight);
+          return { left: rect.left + rr.x0, top: rect.top + rr.y0, width: rr.x1 - rr.x0, height: rr.y1 - rr.y0 };
+        },
+        timelineHit: (clientX, clientY) => {
+          const canvas = document.getElementById('timeline');
+          const rect = canvas.getBoundingClientRect();
+          return hitEffectBlock(state.effects, clientX - rect.left, clientY - rect.top,
+            timelineViewStart, TL_PX_PER_MS, canvas.clientWidth, canvas.clientHeight);
+        },
+        timelineView: () => ({ viewStart: timelineViewStart, pxPerMs: TL_PX_PER_MS, w: (document.getElementById('timeline') || {}).clientWidth, h: (document.getElementById('timeline') || {}).clientHeight }),
         // 走查用：导出当前效果并**在页面内解码**核对（不弹文件框），证明产物真的带上了
         // 贴图与混合字段——「生成了一个文件」不算证据。
         exportSummary: async () => {
