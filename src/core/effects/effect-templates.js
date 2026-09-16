@@ -44,24 +44,31 @@ export const EFFECT_TEMPLATES = [
       const size = num(p.size, 0.35, 0.02, 4);
       const life = Math.round(num(p.life, 3000, 100, 60000));
       const duration = Math.round(num(p.duration, 4000, 200, 60000));
+      // 观感（用户实测反馈「只是一个逐渐消失的环」）：改成双层反向自转 + 呼吸脉动，
+      // 淡出留 floor 不再归零；展开用高阻尼小半径，粒子贴圈走而不是四散冲淡。
+      const outer = Math.max(8, Math.round(count * 2 / 3));
+      const inner = count - outer;
+      const ringLayer = (name, cnt, r, y, spd, pulseAmp, pulseSpd, floor) => ({
+        kind: 'emitter', name, enabled: true, blend: 'additive',
+        placement: { type: 'ring', params: { count: cnt, radius: r, y } },
+        emit: { mode: 'all', count: cnt, scale: size, glow: true, life, seed: 7 },
+        uv: { texture: '', mode: 'static', cols: 1, rows: 1, fps: 12 },
+        behaviors: [
+          { type: 'spin', on: true, params: { axis: 'y', speed: spd } },
+          // 呼吸脉动：整圈一起变大变小（行为 pulse 作用于 scale）
+          { type: 'pulse', on: true, params: { amt: pulseAmp, speed: pulseSpd } },
+          // 展开：高阻尼（0.96）+ 近目标半径，粒子贴圈扩散而不是飞走
+          { type: 'spray', on: true, params: { speed: ramp(expand * 0.06, expand * 0.7, duration), spread: 0.12, damp: 0.96, maxR: Math.max(3, r * 1.8) } },
+          // 收尾淡出：留 floor，不归零
+          { type: 'fade', on: true, params: { period: duration, floor } },
+        ],
+        curves: [],
+      });
       return {
         id: 'fx1', name: '魔法阵', start: 0, duration,
         layers: [
-          {
-            kind: 'emitter', name: '符文环', enabled: true, blend: 'additive',
-            placement: { type: 'ring', params: { count, radius, y: 0 } },
-            emit: { mode: 'all', count, scale: size, glow: true, life, seed: 7 },
-            uv: { texture: '', mode: 'static', cols: 1, rows: 1, fps: 12 },
-            behaviors: [
-              // 自转：轴固定、速度恒定（行为参数，字面量即可）
-              { type: 'spin', on: true, params: { axis: 'y', speed: spin } },
-              // 展开：spray 沿径向往外推；speed 挂曲线 → 由慢到快（曲线只能落在行为参数上）
-              { type: 'spray', on: true, params: { speed: ramp(expand * 0.15, expand, duration), spread: 0.2, damp: 0.85, maxR: Math.max(4, radius * 5) } },
-              // 收尾淡出
-              { type: 'fade', on: true, params: {} },
-            ],
-            curves: [],
-          },
+          ringLayer('外环', outer, radius, 0, spin, 0.25, 1.2, 0.2),
+          ringLayer('内环', inner, radius * 0.62, 0.12, -spin * 1.4, 0.35, 1.7, 0.3),
         ],
       };
     },

@@ -361,3 +361,21 @@ body:has(> .curve-editor) > .csel-list {
 /* 左轨内的组合框更紧凑，横向不挤占属性名 */
 .tt-row .vec3 input { width: 34px; font-size: var(--fs-2xs); }
 .tt-row .vec3-seg { padding: 0 var(--sp-2); }
+
+/* 悬停气泡（tooltip.js 的 #app-tooltip）。0b 清理时误随 puzzle.css 一起删掉，
+   只剩 guide.css 里的隐藏规则——气泡退化成 body 末尾一行静态文本（用户实测抓到）。 */
+.app-tooltip {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  max-width: 280px;
+  padding: var(--sp-3) 10px;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-text);
+  font-size: var(--fs-xs);
+  line-height: var(--lh);
+  border-radius: var(--r-md);
+  pointer-events: none;
+  white-space: normal;
+  overflow-wrap: break-word;
+  box-shadow: var(--shadow-sm);
+}

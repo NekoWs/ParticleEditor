@@ -19,8 +19,8 @@ import { deleteSelected, selectAll } from './interaction/interaction.js';
 import { createGroup } from './ui/tree.js';
 import { createFunctionObject } from './core/generators.js';
 import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel, refreshPropPanel } from './ui/panels.js';
-import { drawTimelineLayers, tlInitLayerEvents } from './ui/timeline-layers.js';
-import { initTimelineTree, refreshTimelineTree, syncVarInputs, tlTreeState } from './ui/timeline-tree.js';
+import { drawTimelineLayers, tlInitLayerEvents, setEffectDragHandler } from './ui/timeline-layers.js';
+import { initTimelineTree, refreshTimelineTree, syncVarInputs, tlTreeState, TL_TREE_ROW_H } from './ui/timeline-tree.js';
 import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive } from './ui/texture-editor.js';
 import { initTooltip } from './ui/tooltip.js';
 import { initMobileUI } from './ui/mobile.js';
@@ -41,7 +41,7 @@ import { updateAngleDialFrame } from './scene/angle-dial.js';
 import { setPreviewBuffers, clearPreview } from './scene/render.js';
 import { previewEffectCached } from './core/effects/effect-preview.js';
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './core/effects/effect-actions.js';
-import { hitEffectBlock, effectBlockRect, effectStartFromDrag, effectDurationFromDrag } from './core/effects/timeline-effects.js';
+import { effectLaneRect, hitEffectLane } from './core/effects/timeline-effects.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectFile, exportEffectPackFile, importEffectPackFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
 import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
@@ -462,6 +462,7 @@ export function initUI() {
   document.getElementById('tl-loop').addEventListener('change', (ev) => { state.loop = ev.target.checked; updateLoopIndicator(); });
   tlInitLayerEvents();
   initTimelineTree();
+  setEffectDragHandler(() => { refreshEffectPreview(); setDirty(true); });   // 效果块拖动时刷新预览
 
   // 文件导入
   document.getElementById('file-import').addEventListener('change', (ev) => {
@@ -483,26 +484,7 @@ export function initUI() {
     }
     ev.preventDefault();
     try { tlCanvas.setPointerCapture(ev.pointerId); } catch (_) { /* 合成事件没有活动指针，忽略 */ }
-    // 效果块命中（左键）：拖动整块改起始、右缘改时长。命中优先于 scrub——
-    // 点在块上就是想动块，不是想动播放头。
-    if (ev.button === 0) {
-      const rect = tlCanvas.getBoundingClientRect();
-      const hit = hitEffectBlock(state.effects, ev.clientX - rect.left, ev.clientY - rect.top,
-        timelineViewStart, TL_PX_PER_MS, tlCanvas.clientWidth, tlCanvas.clientHeight);
-      if (hit) {
-        const fx = (state.effects || []).find(e => e && e.id === hit.id);
-        if (fx) {
-          const ptrMs = timelineXToMs(ev.clientX);
-          tlDrag = hit.mode === 'stretch'
-            ? { mode: 'fx-dur', fxId: fx.id }
-            : { mode: 'fx-move', fxId: fx.id, grabOffsetMs: ptrMs - (fx.start || 0) };
-          selectEffect(state, fx.id);   // 拖它 = 选中它（面板/预览跟着走）
-          refreshEffectPreview();
-          setDirty(true);
-          return;
-        }
-      }
-    }
+    // 效果块的拖动在 lane 画布（timeline-layers.js）上，标尺只负责 scrub/平移
     if (ev.button === 1) { // 中键：平移视图
       tlDrag = { mode: 'pan', lastX: ev.clientX };
     } else {
@@ -515,19 +497,6 @@ export function initUI() {
   });
   tlCanvas.addEventListener('pointermove', (ev) => {
     if (!tlDrag) return;
-    if (tlDrag.mode === 'fx-move' || tlDrag.mode === 'fx-dur') {
-      const fx = (state.effects || []).find(e => e && e.id === tlDrag.fxId);
-      if (fx) {
-        const ptrMs = timelineXToMs(ev.clientX);
-        if (tlDrag.mode === 'fx-move') fx.start = effectStartFromDrag(ptrMs, tlDrag.grabOffsetMs);
-        else fx.duration = effectDurationFromDrag(fx, ptrMs);
-        setDirty(true);
-        refreshEffectPreview();   // 起始/时长门控是预览行为的一部分，拖的时候要立刻看见
-        drawTimeline();
-      }
-      tlDrag.lastX = ev.clientX;
-      return;
-    }
     if (tlDrag.mode === 'pan') {
       setTimelineViewStart(Math.max(0, timelineViewStart - (ev.clientX - tlDrag.lastX) / TL_PX_PER_MS));
     } else {
@@ -539,7 +508,9 @@ export function initUI() {
     }
     tlDrag.lastX = ev.clientX;
     drawTimeline();
-    if (tlDrag.mode === 'scrub') { rebuildPoints(false); syncFunctionVarValues(); }
+    // scrub 时变量输入框回显当前播放头插值（7402a3f 起由 timeline-tree.syncVarInputs 承担；
+    // 这里的旧函数名在 0b 清理时已被删掉，属于漏改的调用点——用户实测抓到控制台报错）
+    if (tlDrag.mode === 'scrub') { rebuildPoints(false); syncVarInputs(); }
   });
   tlCanvas.addEventListener('pointerup', () => { tlDrag = null; state.scrubbing = false; });
   tlCanvas.addEventListener('pointerleave', () => { tlDrag = null; state.scrubbing = false; });
@@ -800,22 +771,32 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
         select: (id) => { selectEffect(state, id); return refreshEffectPreview(); },
         active: () => activeEffect(state),
         list: () => state.effects,
-        // 走查用：块在页面上的位置（命中与绘制共用 timeline-effects.js 的同一套公式）
+        // 走查用：块在 lane 画布上的位置（与 timeline-layers 的 effectLaneHitAt 共用 effectLaneRect 公式）
         blockRect: (id) => {
           const fx = (state.effects || []).find(e => e && e.id === id);
-          const canvas = document.getElementById('timeline');
+          const canvas = document.getElementById('tl-layers-canvas');
           if (!fx || !canvas) return null;
           const rect = canvas.getBoundingClientRect();
-          const rr = effectBlockRect(fx, timelineViewStart, TL_PX_PER_MS, canvas.clientWidth, canvas.clientHeight);
-          return { left: rect.left + rr.x0, top: rect.top + rr.y0, width: rr.x1 - rr.x0, height: rr.y1 - rr.y0 };
+          const idx = (state.effects || []).indexOf(fx);
+          const rowY = idx * TL_TREE_ROW_H - ((document.getElementById('tl-tree') || {}).scrollTop || 0);
+          const r = effectLaneRect(fx, timelineViewStart, TL_PX_PER_MS, rowY, TL_TREE_ROW_H);
+          return { left: rect.left + r.x0, top: rect.top + r.y0, width: r.x1 - r.x0, height: r.y1 - r.y0 };
         },
         timelineHit: (clientX, clientY) => {
-          const canvas = document.getElementById('timeline');
+          const canvas = document.getElementById('tl-layers-canvas');
           const rect = canvas.getBoundingClientRect();
-          return hitEffectBlock(state.effects, clientX - rect.left, clientY - rect.top,
-            timelineViewStart, TL_PX_PER_MS, canvas.clientWidth, canvas.clientHeight);
+          const px = clientX - rect.left;
+          const py = clientY - rect.top;
+          const scroll = ((document.getElementById('tl-tree') || {}).scrollTop || 0);
+          for (const fx of (state.effects || [])) {
+            const idx = (state.effects || []).indexOf(fx);
+            const rowY = idx * TL_TREE_ROW_H - scroll;
+            const mode = hitEffectLane(fx, px, py, timelineViewStart, TL_PX_PER_MS, rowY, TL_TREE_ROW_H);
+            if (mode) return { mode: mode === 'stretch' ? 'stretch' : 'move', id: fx.id };
+          }
+          return null;
         },
-        timelineView: () => ({ viewStart: timelineViewStart, pxPerMs: TL_PX_PER_MS, w: (document.getElementById('timeline') || {}).clientWidth, h: (document.getElementById('timeline') || {}).clientHeight }),
+        timelineView: () => ({ viewStart: timelineViewStart, pxPerMs: TL_PX_PER_MS, w: (document.getElementById('tl-layers-canvas') || {}).clientWidth, h: (document.getElementById('tl-layers-canvas') || {}).clientHeight }),
         // 效果包（.pdpack）走查入口：打包 → 验签 / 篡改 → 导入往返，全在页面内完成（不弹文件框）
         packBuild: async () => {
           const fx = activeEffect(state);

@@ -11,7 +11,6 @@ import { pushUndo } from '../state/undo.js';
 import { rebuildFunctionObject } from '../core/generators.js';
 import { createScriptEditor } from './script-editor.js';
 import { fitCanvasDpr } from './canvas-fit.js';
-import { effectBlockRect } from '../core/effects/timeline-effects.js';
 // 动态属性面板（菱形启用轨道 / 按选中对象渲染）由 prop-panel.js 提供。
 export { updatePropPanel, refreshPropPanel } from './prop-panel.js';
 export { rgbToHex, hexToRgb };
@@ -70,26 +69,8 @@ export function drawTimeline() {
     if (isMajor) ctx.fillText(tlFormatMs(t, unit), x + 3, 2);
   }
 
-  // 效果块（阶段 2）：一个效果 = 时间轴上一块。画的位置与 main.js 的命中判定共用
-  // timeline-effects.js 的 effectBlockRect——「画在哪，就点得中哪」。
-  for (const fx of (state.effects || [])) {
-    const r = effectBlockRect(fx, timelineViewStart, pxPerMs, w, h);
-    if (r.x1 < 0 || r.x0 > w) continue;
-    const bx0 = Math.max(0, r.x0);
-    const bx1 = Math.min(w, r.x1);
-    const bw = Math.max(1, bx1 - bx0);
-    ctx.fillStyle = paletteRgba('accent', 0.30);
-    ctx.fillRect(bx0, r.y0, bw, r.y1 - r.y0);
-    ctx.strokeStyle = palette('accent');
-    ctx.lineWidth = 1;
-    ctx.strokeRect(bx0 + 0.5, r.y0 + 0.5, bw - 1, r.y1 - r.y0 - 1);
-    if (bw > 26) {
-      ctx.fillStyle = palette('text');
-      ctx.font = '10px sans-serif';
-      ctx.fillText(fx.name || fx.id, bx0 + 4, r.y0 + 2);
-    }
-  }
-
+  // 效果块已移到 lane 画布 #tl-layers-canvas（timeline-layers.js 的 drawEffectLane）——
+  // 标尺只画刻度与播放头（用户实测：块画在这里位置错了）。
   const phx = Math.max(0, Math.min(w, (state.time - timelineViewStart) * pxPerMs));
   ctx.strokeStyle = palette('playhead'); ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(phx, 0); ctx.lineTo(phx, h); ctx.stroke();

@@ -28,6 +28,7 @@ import { camTrackId, unlockCamera } from '../core/cameras.js';
 import { refreshCameraTabs } from '../main.js';
 import { updateGizmo } from '../interaction/gizmo.js';
 import { getRowH } from './row-scale.js';
+import { selectEffect } from '../core/effects/effect-actions.js';
 
 // 行高由 ui/row-scale.js 统一管理（Ctrl+滚轮缩放；桌面默认 28，触屏默认 32），
 // 标签轨与右侧 lane 画布共用同一个值，避免两边错位。
@@ -129,6 +130,10 @@ function hashStr(s, h) {
 function structureSignature() {
   const parts = [];
   parts.push('L:' + LANG);
+  // 效果行（新模型）：id/名字/起止都进签名——块拖动会改 start/duration，行标签也要跟着走
+  for (const fx of state.effects || []) {
+    parts.push('E:' + fx.id + ':' + hashStr(fx.name || '', 0) + ':' + (fx.start || 0) + ':' + (fx.duration || 0));
+  }
   const groupedIds = new Set();
   for (const members of Object.values(state.groups)) for (const id of members) groupedIds.add(id);
   const loose = plainParticleCache.filter(p => !groupedIds.has(p.id));
@@ -188,6 +193,11 @@ function pushPropRows(rows, id, prop, depth, readOnly) {
 
 export function tlTreeFlatRows() {
   const rows = [];
+
+  // 效果行（阶段 2 起的新模型，AE 式轨道：每条效果一行，块画在 #tl-layers-canvas 对应行）
+  for (const fx of state.effects || []) {
+    rows.push({ key: 'eff:' + fx.id, kind: 'effect', fx, depth: 0 });
+  }
 
   // 未成组、非派生、不属于文字对象的独立粒子（左侧列表已移除，这里是它们唯一入口）
   const groupedIds = new Set();
@@ -288,6 +298,16 @@ function renderFlatRow(row) {
   const expanded = !!row.expanded;
 
   switch (row.kind) {
+    case 'effect': {
+      div.dataset.selkind = 'effect';
+      div.dataset.effectId = row.fx.id;
+      if (state.selectedEffectId === row.fx.id) div.classList.add('selected');
+      const label = el('span', 'tt-label');
+      label.textContent = row.fx.name;
+      label.title = row.fx.name;
+      div.appendChild(label);
+      break;
+    }
     case 'group': {
       div.dataset.selkind = 'group';
       div.dataset.gname = row.name;
@@ -741,6 +761,13 @@ function onTreeClick(ev) {
     rebuildPoints();
     refreshPropPanel();
     syncSelectionClasses();
+    return;
+  }
+  if (selkind === 'effect') {
+    const eid = rowEl.dataset.effectId;
+    if (!eid) return;
+    selectEffect(state, eid);
+    refreshTimelineTree(true);
     return;
   }
   if (selkind === 'group') {

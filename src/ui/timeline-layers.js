@@ -16,10 +16,58 @@ import { pushUndo } from '../state/undo.js';
 import { refreshTimelineTree, tlTreeFlatRows, TL_TREE_ROW_H } from './timeline-tree.js';
 import { openKeyframeEditor, openVarKeyframeEditor, removeVarKeyframe, showContextMenu, drawDiamond } from './tree.js';
 import { fitCanvasDpr } from './canvas-fit.js';
+import { selectEffect } from '../core/effects/effect-actions.js';
+import { clampEffectStart, clampEffectDuration, hitEffectLane } from '../core/effects/timeline-effects.js';
 
 export const tlLayerState = { scroll: 0, drag: null, hit: [], selectedKf: null };
 const TL_KF_HIT_PX = 6;
 let laneKfHits = [];
+
+// 效果块拖动时回调（main.js 注入：刷新效果预览）。拖动是连续事件，不逐帧整棵重建面板。
+let onEffectDrag = null;
+export function setEffectDragHandler(fn) { onEffectDrag = fn; }
+
+/** 效果行的块命中：返回 { fx, mode: 'effmove'|'effdur' } 或 null（AE 式：点块拖动、右缘拉长）。 */
+function effectLaneHitAt(clientX, clientY) {
+  const canvas = document.getElementById('tl-layers-canvas');
+  if (!canvas) return null;
+  const rect = canvas.getBoundingClientRect();
+  const px = clientX - rect.left;
+  const py = clientY - rect.top;
+  const rowH = TL_TREE_ROW_H;
+  let y = -tlLayerState.scroll;
+  for (const row of tlTreeFlatRows()) {
+    if (row.kind === 'effect') {
+      const mode = hitEffectLane(row.fx, px, py, timelineViewStart, TL_PX_PER_MS, y, rowH);
+      if (mode) return { fx: row.fx, mode: mode === 'stretch' ? 'effdur' : 'effmove' };
+    }
+    y += rowH;
+  }
+  return null;
+}
+
+/** 效果行块绘制：accent 色带 + 名称（AE 式轨道块）。 */
+function drawEffectLane(ctx, row, y, w, rowH, X) {
+  const fx = row.fx;
+  const s = Number(fx.start) || 0;
+  const dur = Number(fx.duration) || 0;
+  const x0 = Math.max(0, X(s));
+  const x1 = Math.min(w, X(s + dur));
+  if (x1 < 0 || x0 > w) return;
+  const bw = Math.max(1, x1 - x0);
+  const by = y + 2;
+  const bh = rowH - 4;
+  ctx.fillStyle = paletteRgba('accent', 0.30);
+  ctx.fillRect(x0, by, bw, bh);
+  ctx.strokeStyle = palette('accent');
+  ctx.strokeRect(x0 + 0.5, by + 0.5, bw - 1, bh - 1);
+  if (bw > 26) {
+    ctx.fillStyle = palette('text');
+    ctx.font = '10px sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(fx.name || fx.id, x0 + 4, by + bh / 2);
+  }
+}
 
 // 分量关键帧菱形配色（与左侧标签轨的 CSS class 同名令牌一致）
 const LANE_KF_KEYS = { x: 'kfX', y: 'kfY', z: 'kfZ', r: 'kfR', g: 'kfG', b: 'kfB', a: 'kfA' };
@@ -208,7 +256,9 @@ function drawLaneRow(ctx, row, y, w, rowH, X) {
   ctx.lineTo(w, y + rowH - 0.5);
   ctx.stroke();
 
-  if (row.kind === 'group' || row.kind === 'particle' || row.kind === 'fx' || row.kind === 'text' || row.kind === 'audio') {
+  if (row.kind === 'effect') {
+    drawEffectLane(ctx, row, y, w, rowH, X);
+  } else if (row.kind === 'group' || row.kind === 'particle' || row.kind === 'fx' || row.kind === 'text' || row.kind === 'audio') {
     drawBarLane(ctx, row, y, w, rowH, X);
   } else if (row.kind === 'prop') {
     drawPropLane(ctx, row, y, w, rowH, X);
@@ -478,6 +528,22 @@ export function tlInitLayerEvents() {
       return;
     }
     tlLayerState.selectedKf = null;
+    // 效果行优先：点块=拖动整块（改 start）、点右缘=拉长（改 duration）——AE 式轨道操作
+    const eHit = effectLaneHitAt(ev.clientX, ev.clientY);
+    if (eHit) {
+      pushUndo();
+      try { canvas.setPointerCapture(ev.pointerId); } catch (_) { /* 合成事件没有活动指针，忽略 */ }
+      const ptrMs = Math.round(timelineXToMsL(ev.clientX));
+      tlLayerState.drag = {
+        kind: eHit.mode,
+        fx: eHit.fx,
+        grabOff: eHit.mode === 'effmove' ? ptrMs - (eHit.fx.start || 0) : 0,
+      };
+      selectEffect(state, eHit.fx.id);
+      if (typeof onEffectDrag === 'function') onEffectDrag();
+      drawTimelineLayers();
+      return;
+    }
     const res = tlLayerHitAt(ev.clientX, ev.clientY);
     if (!res) {
       if (ev.pointerType === 'touch') {
@@ -553,6 +619,14 @@ export function tlInitLayerEvents() {
       }
     }
     const d = tlLayerState.drag;
+    if (d && (d.kind === 'effmove' || d.kind === 'effdur')) {
+      const ptrMs = Math.round(timelineXToMsL(ev.clientX));
+      if (d.kind === 'effmove') d.fx.start = clampEffectStart(ptrMs - d.grabOff);
+      else d.fx.duration = clampEffectDuration(ptrMs - (d.fx.start || 0));
+      if (typeof onEffectDrag === 'function') onEffectDrag();
+      drawTimelineLayers();
+      return;
+    }
     if (!d) {
       // 光标：默认 default；关键帧上 pointer；粒子寿命条主体上 grab；两端手柄 ew-resize
       const kf = hitKeyframeAt(ev.clientX, ev.clientY);

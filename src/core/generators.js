@@ -371,6 +371,12 @@ export function evaluateFxFrame(fx, T) {
   for (const w of runtime.particles) {
     if (w._p) syncParticleState(w._p);
   }
+  // 函数对象级广告牌覆盖：fx.billboard === false 时派生粒子一律非广告牌——
+  // 派生粒子由脚本重算，单粒子覆盖会被下一次求值抹掉，所以开关只能挂在函数对象上
+  // （prop-panel.buildFxSection 是它唯一的编辑入口；自转走 fx 的 spin 轨道，不受此影响）。
+  if (fx.billboard === false) {
+    for (const w of runtime.particles) if (w._p) w._p.billboard = false;
+  }
 }
 
 // —— 函数对象重建 ——
@@ -459,6 +465,7 @@ export function createFunctionObject(presetId) {
     frameSync: false,
     spinSpace: 'local',
     rotSpace: 'local',
+    billboard: true,   // 函数对象级广告牌覆盖（prop-panel fx 面板开关；false 时派生粒子一律非广告牌）
   };
   state.functions.push(fx);
   if (presetId) applyPreset(fx, presetId);

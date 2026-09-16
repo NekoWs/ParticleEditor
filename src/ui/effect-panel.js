@@ -468,17 +468,24 @@ function renderPlacementPicker(box, layer) {
   box.appendChild(bar);
 }
 
-// —— 行为勾选式（阶段 3）：勾上 = 打开并显示参数；取消 = 关闭但保留参数 ——
+// —— 行为组件（阶段 3，合并版）：一个行为 = 一个组件——头部（勾选 + 名字 + 右侧展开钮），
+// 下方直接列参数。展开状态跨刷新保留（Set）；未启用不显示参数。 ——
+const bhvExpanded = new Set();
+
 function renderBehaviors(box, layer) {
   const head = document.createElement('div');
   head.className = 'eff-sub';
   head.textContent = t('eff.layer.behaviors');
   box.appendChild(head);
   for (const type of behaviorTypes()) {
-    const row = document.createElement('div');
-    row.className = 'eff-bhv';
-    row.dataset.behavior = type;
     const on = isBehaviorOn(layer, type);
+    const expanded = bhvExpanded.has(type) || !bhvExpanded.has(type);   // 未显式收起时默认展开
+    const section = document.createElement('div');
+    section.className = 'eff-bhv';
+    section.dataset.behavior = type;
+
+    const hd = document.createElement('div');
+    hd.className = 'eff-bhv-head';
     const chk = document.createElement('input');
     chk.type = 'checkbox';
     chk.className = 'eff-bhv-chk';
@@ -486,22 +493,34 @@ function renderBehaviors(box, layer) {
     chk.addEventListener('change', () => {
       setBehavior(layer, type, chk.checked);
       changed();
-      refreshEffectPanel();   // 重新渲染：勾上才显示参数折叠
+      refreshEffectPanel();   // 勾上/取消都要重排参数区
     });
     const label = document.createElement('span');
     label.className = 'eff-bhv-label';
     label.textContent = t('bhv.' + type);
-    row.appendChild(chk);
-    row.appendChild(label);
-    box.appendChild(row);
+    const caret = document.createElement('button');
+    caret.type = 'button';
+    caret.className = 'eff-bhv-caret';
+    caret.setAttribute('aria-expanded', String(expanded));
+    caret.textContent = expanded ? '▾' : '▸';
+    caret.addEventListener('click', () => {
+      if (bhvExpanded.has(type)) bhvExpanded.delete(type); else bhvExpanded.add(type);
+      // 只翻转自身可见性，不整棵重建（参数滑块正在调的时候不会跳）
+      const now = bhvExpanded.has(type);
+      caret.setAttribute('aria-expanded', String(now));
+      caret.textContent = now ? '▾' : '▸';
+      body.hidden = !(now && chk.checked);
+    });
+    hd.appendChild(chk);
+    hd.appendChild(label);
+    hd.appendChild(caret);
+    section.appendChild(hd);
 
+    const body = document.createElement('div');
+    body.className = 'eff-bhv-params';
+    body.hidden = !(expanded && on);
     if (on) {
       const b = getBehavior(layer, type);
-      const det = document.createElement('details');
-      det.className = 'eff-bhv-params';
-      const sum = document.createElement('summary');
-      sum.textContent = t('eff.layer.params');
-      det.appendChild(sum);
       for (const def of behaviorParams(type)) {
         const val = b && b.params ? b.params[def.key] : def.def;
         const write = (v) => {
@@ -510,7 +529,7 @@ function renderBehaviors(box, layer) {
           b.params[def.key] = v;
         };
         if (def.type !== 'number') {
-          det.appendChild(paramRow(def, val, write));
+          body.appendChild(paramRow(def, val, write));
           continue;
         }
         // 数值行为参数：参数行 + 曲线预设（曲线只支持行为参数，def.curve 必为 true）
@@ -553,10 +572,11 @@ function renderBehaviors(box, layer) {
           });
           wrap.appendChild(rm);
         }
-        det.appendChild(wrap);
+        body.appendChild(wrap);
       }
-      box.appendChild(det);
     }
+    section.appendChild(body);
+    box.appendChild(section);
   }
 }
 
@@ -646,10 +666,26 @@ function renderTemplates(box) {
 }
 
 /** 重绘整个面板（列表变化、选中变化、语言切换都调它） */
+// 面板刷新会整棵重建 DOM：记录宿主与可滚动祖先的滚动位置，重建后还原，
+// 否则改一个行为参数就跳回顶部（用户实测抓到）。
+function scrollSnapshot() {
+  const anchors = [];
+  let el = host;
+  while (el) {
+    if (el.scrollTop > 0) anchors.push([el, el.scrollTop]);
+    el = el.parentElement;
+  }
+  return anchors;
+}
+function scrollRestore(anchors) {
+  for (const [el, top] of anchors) { try { el.scrollTop = top; } catch (_) { /* 忽略 */ } }
+}
+
 export function refreshEffectPanel() {
   if (!bound) return;
   if (!host) host = document.getElementById('pane-effects');
   if (!host) return;
+  const saved = scrollSnapshot();
   host.textContent = '';
 
   const wrap = document.createElement('div');
@@ -716,4 +752,5 @@ export function refreshEffectPanel() {
     wrap.appendChild(bar);
   }
   host.appendChild(wrap);
+  scrollRestore(saved);
 }

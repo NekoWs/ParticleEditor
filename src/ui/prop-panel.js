@@ -10,7 +10,7 @@ import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEn
 import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../core/animation.js';
 import { currentSelected, selectedGroupName } from '../interaction/interaction.js';
 import { targetComponentValue } from './tree.js';
-import { modalConfirm, modalAlert, rgbaToHex, hexToRgba } from './ui.js';
+import { modalConfirm, rgbaToHex, hexToRgba } from './ui.js';
 import { openColorPicker } from './color-picker.js';
 import { palette } from '../core/palette.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
@@ -807,6 +807,25 @@ function buildTextSection(body, tx) {
 function buildFxSection(body) {
   const tfBody = section(body, 'fx-transform', 'obj.sec.transform');
   buildTrackRows(tfBody, 'fx', propPanelTarget().key, ['pos', 'rot', 'spin', 'center', 'scl']);
+  const lookBody = section(body, 'fx-look', 'obj.sec.look');
+  // 广告牌：函数对象级覆盖（派生粒子由脚本生成，单粒子覆盖会被下一次求值抹掉——这是
+  // 「派生粒子不能单点设置广告牌/自转」的正确答案：在函数对象上设）
+  const bbRow = el('label', 'row chk');
+  const bbChk = el('input', 'pp-chk');
+  bbChk.type = 'checkbox';
+  bbChk.id = 'pp-billboard';
+  bbChk.addEventListener('change', (ev) => {
+    const fx = getFunction(propPanelTarget().key.slice(2));
+    if (!fx) return;
+    pushUndo();
+    fx.billboard = ev.target.checked;
+    rebuildPoints();
+  });
+  bbRow.appendChild(bbChk);
+  const bbTxt = el('span', '');
+  bbTxt.textContent = t('propPanel.billboard');
+  bbRow.appendChild(bbTxt);
+  lookBody.appendChild(bbRow);
 }
 
 function buildCameraSection(body) {
@@ -1133,6 +1152,14 @@ function updatePropPanelValues(panel) {
       b.textContent = world ? 'W' : 'L';
       b.title = t(world ? 'rotSpace.world' : 'rotSpace.local');
     });
+  }
+  if (kind === 'fx') {
+    const fx = getFunction(key.slice(2));
+    const bbEl = panel.querySelector('#pp-billboard');
+    if (bbEl && fx && document.activeElement !== bbEl) bbEl.checked = fx.billboard !== false;
+    // 广告牌开启时自转输入禁用（与粒子/组行一致；自转在非广告牌下才可见）
+    const allBB = !fx || fx.billboard !== false;
+    panel.querySelectorAll('input[data-prop="spin"]').forEach(inp => { inp.disabled = allBB; });
   }
   if (kind === 'group') {
     const members = state.groups[key.slice(2)] || [];

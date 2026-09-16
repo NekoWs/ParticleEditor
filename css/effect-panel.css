@@ -230,17 +230,39 @@
   border-color: var(--accent, #5b9dff);
 }
 
-/* —— 行为勾选式（阶段 3）—— */
+/* —— 行为组件（合并版）：头部（勾选 + 名字 + 右侧展开钮）+ 参数体 —— */
 .eff-bhv {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 2px;
   padding: 3px 0;
   font-size: 13px;
 }
 
+.eff-bhv-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .eff-bhv-label {
   flex: 1 1 auto;
+  font-weight: var(--fw-strong);
+}
+
+.eff-bhv-caret {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.eff-bhv-caret:hover {
+  background: var(--panel);
 }
 
 .eff-bhv-params {
@@ -249,11 +271,7 @@
   border-left: 2px solid var(--line, #3a3f4b);
 }
 
-.eff-bhv-params summary {
-  font-size: 12px;
-  color: var(--fg-dim, #9aa4b2);
-  cursor: pointer;
-}
+.eff-bhv-params[hidden] { display: none; }
 
 .eff-bhv-param {
   display: flex;
