@@ -14,7 +14,8 @@ import { layerParamGroups, behaviorParams } from '../core/effect-params.js';
 import {
   insertEffectFromTemplate, insertBlankEffect, removeEffect, selectEffect, activeEffect,
 } from '../core/effect-actions.js';
-import { addEmitterLayer, removeLayer, moveLayer, toggleLayer, soloLayer, changePlacement } from '../core/effect-layers.js';
+import { addEmitterLayer, addScriptLayer, removeLayer, moveLayer, toggleLayer, soloLayer, changePlacement } from '../core/effect-layers.js';
+import { validateScriptSource } from '../core/script-layer.js';
 import { THUMB_TYPES, drawPlacementThumb } from '../core/placement-thumbs.js';
 import { behaviorTypes, getBehavior, setBehavior, isBehaviorOn } from '../core/effect-behaviors.js';
 import { CURVE_PRESETS, applyCurvePreset, curveToNumber, isCurveParam } from '../core/curve-presets.js';
@@ -213,10 +214,7 @@ function renderParams(box, fx, layerIndex) {
     return;
   }
   if (layer.kind !== 'emitter') {
-    const p = document.createElement('div');
-    p.className = 'eff-hint';
-    p.textContent = t('eff.layer.scriptHint');
-    box.appendChild(p);
+    renderScriptEditor(box, layer);
     return;
   }
   renderLayerFields(box, layer);
@@ -240,6 +238,91 @@ function renderParams(box, fx, layerIndex) {
     box.appendChild(det);
   }
   renderBehaviors(box, layer);
+}
+
+// —— 脚本层编辑器（阶段 4 接回）：源码 textarea + 语法校验 + 变量暴露 ——
+// 校验只报语法错，**不改语义**（编辑器不重写用户的脚本）。
+function renderScriptEditor(box, layer) {
+  const head = document.createElement('div');
+  head.className = 'eff-sub';
+  head.textContent = t('eff.layer.source');
+  box.appendChild(head);
+
+  const ta = document.createElement('textarea');
+  ta.className = 'eff-script-src';
+  ta.id = 'eff-script-src';
+  ta.rows = 8;
+  ta.spellcheck = false;
+  ta.value = layer.source || '';
+  const err = document.createElement('div');
+  err.className = 'eff-script-err';
+  err.id = 'eff-script-err';
+  const setErr = (check) => {
+    err.textContent = check.ok ? '' : t('eff.layer.sourceError') + ' ' + (check.error || '');
+  };
+  setErr(validateScriptSource(ta.value));
+  ta.addEventListener('input', () => {
+    layer.source = ta.value;
+    setErr(validateScriptSource(ta.value));
+    changed();   // 预览实时刷新：脚本有错时预览会如实报错误条目
+  });
+  box.appendChild(ta);
+  box.appendChild(err);
+
+  // 变量（暴露给播放端；base 值编辑是阶段 5 API 的事）
+  const vhead = document.createElement('div');
+  vhead.className = 'eff-sub';
+  vhead.textContent = t('eff.layer.vars');
+  box.appendChild(vhead);
+  const varsBox = document.createElement('div');
+  varsBox.className = 'eff-var-list';
+  varsBox.id = 'eff-var-list';
+  const vars = Array.isArray(layer.vars) ? layer.vars : (layer.vars = []);
+  vars.forEach((v, i) => {
+    const row = document.createElement('div');
+    row.className = 'eff-var-row';
+    const name = document.createElement('input');
+    name.type = 'text';
+    name.className = 'eff-var-name';
+    name.placeholder = t('eff.layer.varName');
+    name.value = v.name || '';
+    name.addEventListener('change', () => {
+      v.name = name.value.trim();
+      changed();
+      refreshEffectPanel();
+    });
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.className = 'eff-var-expose';
+    chk.checked = v.expose === true;
+    chk.title = t('eff.layer.varExpose');
+    chk.addEventListener('change', () => { v.expose = chk.checked; changed(); });
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'eff-layer-btn';
+    del.textContent = '×';
+    del.addEventListener('click', () => {
+      vars.splice(i, 1);
+      changed();
+      refreshEffectPanel();
+    });
+    row.appendChild(name);
+    row.appendChild(chk);
+    row.appendChild(del);
+    varsBox.appendChild(row);
+  });
+  const addVar = document.createElement('button');
+  addVar.type = 'button';
+  addVar.className = 'eff-layer-add';
+  addVar.id = 'btn-var-add';
+  addVar.textContent = '＋ ' + t('eff.layer.addVar');
+  addVar.addEventListener('click', () => {
+    vars.push({ name: '', expose: false });
+    changed();
+    refreshEffectPanel();
+  });
+  varsBox.appendChild(addVar);
+  box.appendChild(varsBox);
 }
 
 // —— 层列表（阶段 3 多层）：每层一行（启用 / 选中 / 上移 / 下移 / 删除）+ 添加按钮 ——
@@ -326,6 +409,17 @@ function renderLayerList(box, fx) {
     if (r.ok) { layerSel = r.index; refreshEffectPanel(); changed(); }
   });
   list.appendChild(add);
+
+  const addScript = document.createElement('button');
+  addScript.type = 'button';
+  addScript.className = 'eff-layer-add';
+  addScript.id = 'btn-script-add';
+  addScript.textContent = '＋ ' + t('eff.layer.addScript');
+  addScript.addEventListener('click', () => {
+    const r = addScriptLayer(fx);
+    if (r.ok) { layerSel = r.index; refreshEffectPanel(); changed(); }
+  });
+  list.appendChild(addScript);
 
   box.appendChild(list);
 }

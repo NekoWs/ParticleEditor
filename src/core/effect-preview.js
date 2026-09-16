@@ -10,6 +10,8 @@
 
 import { evalEmitterPreview, quantizePreviewTime } from './emitter-preview.js';
 import { flatEmitterOf } from './effect-export.js';
+import { runProgramPreview } from './preview-runtime.js';
+import { validateScriptSource } from './script-layer.js';
 
 // 每层预览点数上限（跑的是解释器，比烘焙路径慢得多）
 export const PREVIEW_LAYER_CAP = 4000;
@@ -46,7 +48,25 @@ export function previewEffect(effect, opts = {}) {
   let additive = false;
   for (const layer of effect.layers) {
     if (!layer || layer.enabled === false) continue;
-    if (layer.kind === 'script') continue;   // 脚本层的预览要等阶段 4 接回（先如实跳过，不假装有）
+    // 混合模式上报给视口（render.setPreviewBuffers 据此换加法材质）：
+    // 预览必须和播放端看到的一致——普通混着看和加法混着看是两个观感。
+    if (layer.blend === 'additive') additive = true;
+    // 脚本层（阶段 4 接回）：用同一个运行时真跑（runProgramPreview），跑不动就如实报错
+    if (layer.kind === 'script') {
+      layers++;
+      const src = String(layer.source || '').trim();
+      if (!src) { errors.push((layer.name || '层') + '：脚本为空'); continue; }
+      const check = validateScriptSource(src);
+      if (!check.ok) { errors.push((layer.name || '层') + '：脚本错误 ' + (check.error || '')); continue; }
+      try {
+        const r = runProgramPreview(src, { seed: 0, timeMs: local, maxParticles: cap });
+        if (r.particles.length > 0) chunks.push(scriptChunk(r.particles));
+        if (r.truncated) truncated = true;
+      } catch (e) {
+        errors.push((layer.name || '层') + '：脚本运行错误 ' + String(e && e.message ? e.message : e));
+      }
+      continue;
+    }
     // mesh 排布还没实现：**必须在预览里显式报错**，不能交给 compileEmitter——
     // `coerceEmitter` 对不认识的排布会回退成 'grid'，那样预览会一本正经地画出一个网格，
     // 而导出侧是明确报错的（两边不一致比没有预览更糟）。
@@ -55,9 +75,6 @@ export function previewEffect(effect, opts = {}) {
       continue;
     }
     layers++;
-    // 混合模式上报给视口（render.setPreviewBuffers 据此换加法材质）：
-    // 预览必须和播放端看到的一致——普通混着看和加法混着看是两个观感。
-    if (layer.blend === 'additive') additive = true;
     // 层的发射参数 + 排布参数 → 编译链认的扁平形状；duration 用效果块的真实长度，
     // 这样 bursts 模式的批数与导出**完全一致**（预览与游戏对不上是最难查的一类问题）。
     const flat = flatEmitterOf(layer, effect);
@@ -83,6 +100,24 @@ export function previewEffect(effect, opts = {}) {
     off += c.count;
   }
   return { positions, colors, sizes, count: total, truncated, time, layers, errors, blend: additive ? 'additive' : 'normal' };
+}
+
+// 脚本层运行时粒子 → 视口缓冲区的同形转换（字段名与 newPreviewParticle 一致）
+function scriptChunk(particles) {
+  const n = particles.length;
+  const positions = new Float32Array(n * 3);
+  const colors = new Float32Array(n * 4);
+  const sizes = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const p = particles[i];
+    const pos = p.pos || [0, 0, 0];
+    positions.set(pos, i * 3);
+    const c = p.color || [1, 1, 1, 1];
+    colors[i * 4] = c[0]; colors[i * 4 + 1] = c[1]; colors[i * 4 + 2] = c[2]; colors[i * 4 + 3] = c[3];
+    const s = Number(p.scale) || 1;
+    sizes[i * 3] = s; sizes[i * 3 + 1] = s; sizes[i * 3 + 2] = p.billboard === false ? 0 : 1;
+  }
+  return { positions, colors, sizes, count: n };
 }
 
 /** 预览缓存键：层数据 + 量化后的时刻（参数变了或播放头跨过 50ms 才重跑） */

@@ -20,6 +20,7 @@ import { compileEmitter } from './emit-compile.js';
 import { blockingIssues, validateProject } from './effect-model.js';
 import { buildPdrawc } from './pdrawc.js';
 import { encodePNG } from './png.js';
+import { validateScriptSource, varsToContainer } from './script-layer.js';
 
 // 导出失败：issues 里每条都带 path/code/level（与 effect-model 的校验问题同一套形状）
 export class EffectExportError extends Error {
@@ -126,6 +127,12 @@ export function compileEffectLayers(effect, ctx = {}) {
         issues.push({ path, code: 'script-source-empty', level: 'error' });
         return;
       }
+      // 语法解析告警（warn，不挡导出）：脚本有语法错时播放端必然跑不起来，提前告诉用户；
+      // 但**不做语义改写**——解析由播放端做，编辑器只如实报「可能写错了」。
+      const check = validateScriptSource(source);
+      if (!check.ok) {
+        issues.push({ path: path + '.source', code: 'script-parse-warning', level: 'warn', detail: check.error });
+      }
       // 脚本层自带完整脚本：原样进容器（解析由播放端做，编辑器侧不重写语义）
       functions.push(functionObjectOf(effect, layer, i, source));
       return;
@@ -161,7 +168,8 @@ export function compileEffectLayers(effect, ctx = {}) {
 
 // 函数对象字段与 io.js 的 serializeFunction 保持一致（测试里会用 parseFunction 反解校验）。
 // blend 走容器 flags bit7（pdrawc.js 的编码/解码），播放端据此选加法管线；
-// uv 只有在**有贴图**时才写（容器只在贴图表里有这个名字时才写 uv，见 pdrawc.js 的 hasUV）。
+// uv 只有在**有贴图**时才写（容器只在贴图表里有这个名字时才写 uv，见 pdrawc.js 的 hasUV）；
+// vars 只对脚本层映射（暴露的、名字合法的变量），发射器层恒为空对象。
 function functionObjectOf(effect, layer, i, source, tex) {
   const out = {
     id: effect.id + ':' + i,
@@ -169,7 +177,7 @@ function functionObjectOf(effect, layer, i, source, tex) {
     center: [0, 0, 0],
     source,
     seed: 0,
-    vars: {},
+    vars: layer.kind === 'script' ? varsToContainer(layer) : {},
     duration: effect.duration,
     st: effect.start || 0,
     blend: layer.blend === 'additive' ? 'additive' : 'normal',

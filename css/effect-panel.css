@@ -292,6 +292,46 @@
   color: #d9534f;
 }
 
+/* —— 脚本层编辑器（阶段 4）—— */
+.eff-script-src {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 96px;
+  padding: 6px 8px;
+  font: 12px/1.5 ui-monospace, Consolas, monospace;
+  border-radius: 7px;
+  border: 1px solid var(--line, #3a3f4b);
+  background: var(--bg-deep, #1a1e27);
+  color: inherit;
+  resize: vertical;
+}
+
+.eff-script-err {
+  min-height: 16px;
+  margin: 2px 0 6px;
+  font-size: 11px;
+  color: #d9534f;
+  white-space: pre-wrap;
+}
+
+.eff-var-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.eff-var-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: 12px;
+  border-radius: 5px;
+  border: 1px solid var(--line, #3a3f4b);
+  background: var(--bg-raise, #232733);
+  color: inherit;
+}
+
 /* —— 排布缩略图选择器 —— */
 .eff-placement-bar {
   display: grid;

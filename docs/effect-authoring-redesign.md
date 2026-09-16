@@ -245,7 +245,15 @@ object 系列 6 个中可独立删除的部分、`state/commands.js`、`core/exp
   旧粒子像素级不变；uMap/uTime 在两处更新点显式同步）。走查 K4 断言着色器编译通过 + `uCamFade` 生效。
 - ⬜ 还差：播放端 additive 管线（§5.3 第 2 条，在播放端仓库里）——阶段 2 在编辑器侧的活到此结束。
 
-**阶段 3 进度（滚动更新）**
+**阶段 4 进度：脚本层接回**
+- ✅ **脚本层编辑**：`src/core/script-layer.js`（`validateScriptSource` 只做语法解析、不改语义；
+  `varsToContainer` 变量映射）+ `effect-layers.addScriptLayer` + 面板脚本编辑器（源码 textarea +
+  实时语法校验 + 变量名/暴露勾选）。`effect-preview` 用 `runProgramPreview` 真跑脚本层
+  （空脚本/语法错/运行错都是**如实报错条目**，绝不静默没点）；`effect-export` 把暴露的变量映射进
+  函数对象 vars（发射器层恒空对象），脚本语法错在导出侧给 `script-parse-warning`（warn，不挡）。
+  走查 K11：加脚本层 → `this.spawn` 脚本 → 预览 +1 粒子；语法错面板与预览都如实报；变量暴露。
+- ⬜ 还差（阶段 4 尾巴 / 阶段 5）：vars 的 base 值编辑随阶段 5 API 一起做；播放端 additive 管线
+  （播放端仓库）；阶段 5 = 播放端 API（锚点/参数覆盖/播放结束与参数变化回调）+ 作者指南 + 跨仓契约测试。
 - ✅ **多层编辑（第一步）**：`src/core/effect-layers.js`（加/删/移/开关/独奏，纯函数 + 边界测试——
   至少留一层、越界拒绝、层序 = 导出序）+ 面板层列表（启用/选中/↑/↓/×/添加按钮）。
   走查 K6 是真实点击：加层 → 预览是两层之和；上移 → 层序变；删除 → 回一层；开关 → 预览跟随。

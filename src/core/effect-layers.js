@@ -67,6 +67,23 @@ export function soloLayer(effect, index) {
   return { ok: true };
 }
 
+/** 加一层脚本（阶段 4 接回）。缺省源码是空 setup——**合法**（0 粒子，不是错误）。 */
+export function addScriptLayer(effect, opts = {}) {
+  if (!effect || !Array.isArray(effect.layers)) return { ok: false, error: '效果不可用' };
+  if (effect.layers.length >= MAX_LAYERS) return { ok: false, error: '层数已达上限 ' + MAX_LAYERS };
+  const index = num(opts.index);
+  const at = Number.isFinite(index) ? Math.max(0, Math.min(effect.layers.length, index)) : effect.layers.length;
+  const layer = normalizeLayer({
+    kind: 'script',
+    name: opts.name || ('脚本层 ' + (effect.layers.length + 1)),
+    enabled: true,
+    source: 'func setup() {\n}\n',
+    vars: [],
+  });
+  effect.layers.splice(at, 0, layer);
+  return { ok: true, layer, index: at };
+}
+
 /**
  * 换排布类型：换成该类型的默认参数，但**保留同名参数**（count/radius/size 这类跨排布共用的值
  * 不丢——用户刚调好的半径不该因为从环换到圆盘就归零）。
