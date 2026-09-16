@@ -97,7 +97,8 @@ function F(v) {
  *
  * @param {object} raw 曲线或数字
  * @param {string} timeExpr 取时间的表达式
- * @param {string} [tVar] 若给定，则在前面用该变量承接 `timeExpr/1000`（避免重复长表达式）
+ * @param {string|null} [tVar] 若给定（非 null），则在前面用该变量承接 `timeExpr/1000`（避免重复长表达式）；
+ *   null = 时间表达式内联进三元
  * @returns {{pre:string[], expr:string}}
  */
 export function compileCurve(raw, timeExpr = 'this.time', tVar = 'tt') {

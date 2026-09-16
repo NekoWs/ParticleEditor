@@ -46,7 +46,7 @@ function hashAt(seed, lane, idxExpr = 'i') {
 // 逐粒子随机 [-1,1)
 // 把 [0,1) 的三条 lane 变成单位球面上的一个方向（等面积分布，不像经纬网那样堆两极）。
 // 用 sqrt 做半径补偿、cos/sin 做方位，只用到 sqrt/cos/sin 与四则。
-function emitDir(aExpr, bExpr, cExpr) {
+function emitDir(aExpr, bExpr, _cExpr) {
   const aa = `(${aExpr} * 6.2831853)`;
   const bb = `(${bExpr} * 2 - 1)`;
   const rr = `sqrt(max(0, 1 - ${bb} * ${bb}))`;
@@ -57,31 +57,6 @@ function emitDir(aExpr, bExpr, cExpr) {
 function randomizeExpr(baseExpr, jitter, randExpr) {
   if (!(jitter > 0)) return baseExpr;
   return `((${baseExpr}) * (1 + ${F(jitter)} * (${randExpr} - 0.5) * 2))`;
-}
-
-/**
- * u/v/w 的精确逆映射增益：位置 → 占比 → 再乘回增益，得到「以排布中心为原点」的坐标。
- *
- * 为什么不能一律用 2：网格的位置是 `spanX·(i/(cols−1) − 0.5)`，反推出的占比是
- * `i/(cols−1)`，乘 2 得到的是 `2i/(cols−1)`——比手写脚本的 `i/49 − 0.5` 差了半格，
- * 波形整体错位。取 `cols/(cols−1)` 才能逐位还原。
- * 返回数组表示三轴各一套（网格 X/Z 用列/行数，Y 无意义）。
- */
-function uvGainOf(em, n) {
-  if (em.placement === 'grid') {
-    // 数组按 **u/v/w 分量**索引，不是按世界轴（轴→分量见 uvAxisMap）。
-    // 网格只有 X/Z 两个方向：uv.u 是 X 的占比、uv.v 是 Z 的占比（uv.w 恒 0）。
-    const cols = Math.max(1, em.cols | 0);
-    const rows = Math.max(1, Math.ceil(n / cols));
-    return [cols / Math.max(1, cols - 1), rows / Math.max(1, rows - 1), 1];
-  }
-  if (em.placement === 'line') return [n / Math.max(1, n - 1), 1, 1];
-  if (em.placement === 'lattice') {
-    // 点阵的 u/v/w 是 ix/iy/iz 的占比，增益都是 (side−1)
-    const d = Math.max(1, Math.max(2, em.n | 0) - 1);
-    return [d, d, d];
-  }
-  return [2, 2, 2];
 }
 
 /**
@@ -104,29 +79,6 @@ function placementSpan(em) {
   }
 }
 
-/**
- * x/y/z 三个世界轴分别落在 u/v/w 的哪一格。`-1` 表示这个排布在该轴上没有位置概念。
- *
- * 这张表和 `emitPlacement` 是一对：那边的 `u/v/w` 表达式**故意**按几何量命名
- * （球的半径、环的角度…），而不是硬套世界轴——因为「归一化坐标」对每种排布的含义本就不同。
- * 行为要的是「沿世界 X/Z 的位置」，所以必须显式查这张表，不能默认 u=X、v=Z。
- * 踩过的坑：网格的 Z 在 `v` 里，早先按 `w` 取，Z 增益永远作用在常量 0 上，
- * 波形整体错位（示例重做的逐粒子对账才暴露出来）。
- */
-function uvAxisMap(placement) {
-  switch (placement) {
-    case 'grid': return { x: 0, y: -1, z: 1 };
-    case 'line': return { x: 0, y: -1, z: -1 };
-    case 'ring': return { x: -1, y: -1, z: -1 };
-    case 'disc': return { x: 0, y: -1, z: 1 };
-    case 'sphere': return { x: 2, y: 1, z: 2 };
-    case 'lattice': return { x: 0, y: 1, z: 2 };
-    case 'cube':
-    case 'volume': return { x: 0, y: 1, z: 2 };
-    default: return { x: 0, y: 1, z: 2 };
-  }
-}
-
 // 数值参数：既可能是字面量，也可能是时序曲线。
 // 与粒子无关的（振幅、频率、速度…）一律在**循环外**求值一次，循环内只引用变量——
 // 否则每个粒子每帧都要重算一遍嵌套三元，白烧指令。
@@ -134,7 +86,9 @@ function uvAxisMap(placement) {
 function resolveNum(raw, ctx) {
   if (!isCurve(raw)) return { pre: [], expr: F(Number(raw) || 0) };
   const v = ctx.name('cv');
-  const { pre, expr } = compileCurve(raw, 'this.time', null);
+  // tVar 传 null = 时间表达式内联（不生成 `let tt = …` 的 pre）——这里要的是
+  // 「循环外求一次、循环内只引用变量」的形状，时间表达式内联进 let v = … 一次即可。
+  const { expr } = compileCurve(raw, 'this.time', null);
   return { pre: [`let ${v} = ${expr}`], expr: v };
 }
 
@@ -411,16 +365,15 @@ function emitBehavior(bhv, ctx) {
     return { pre, body };
   }
   if (bhv.type === 'spectrum') {
-    // 颜色 = base + 各通道摆幅 × 波形。三个通道的**相位来源不同**，这是谱色的定义：
+    // 颜色 = 0.5 + 各通道摆幅 × 波形。三个通道的**相位来源不同**，这是谱色的定义：
     //   R: u（沿排布 X 的归一化位置）   G: v（沿 Z）   B: 世界 Y（高度，于是波峰波谷不同色）
     // `spatial` 是位置→相位的倍率（波形疏密），`phase` 是整体相位偏移（对齐用）。
-    // 默认 `spatial=4, phase=0` 就是最经典的「流动光谱」。
+    // 默认 `spatial=4, phase=0` 就是最经典的「流动光谱」。底色固定 0.5（原子化瘦身，见 emitters.js）。
     const r = num('r'), g = num('g'), b = num('b'), speed = num('speed');
-    const baseR = num('baseR'), baseG = num('baseG'), baseB = num('baseB');
     const spatial = num('spatial'), phase = num('phase');
     const ph = name('ph');
     put(`let ${ph} = this.time / 400 * ${speed} + ${phase}`);
-    put(`p.color = [clamp(${baseR} + ${r} * sin(${posOf('x')} * ${spatial} + ${ph}), 0, 1), clamp(${baseG} + ${g} * cos(${posOf('z')} * ${spatial} - ${ph}), 0, 1), clamp(${baseB} + ${b} * sin(p.position.y), 0, 1), 1]`);
+    put(`p.color = [clamp(0.5 + ${r} * sin(${posOf('x')} * ${spatial} + ${ph}), 0, 1), clamp(0.5 + ${g} * cos(${posOf('z')} * ${spatial} - ${ph}), 0, 1), clamp(0.5 + ${b} * sin(p.position.y), 0, 1), 1]`);
     return { pre, body };
   }
 
@@ -442,17 +395,22 @@ function emitBehavior(bhv, ctx) {
   }
 
   if (bhv.type === 'gravity') {
-    const g = num('g'), drag = num('drag');
+    // 原子化：只做「向下的加速度 + 速度积分」，不掺阻力（阻力是独立的 drag 行为）。
+    const g = num('g');
     const dv = `(${g} * dt / 1000)`;
-    if (drag > 0) {
-      const k = name('dk');
-      // 阻尼用逐帧衰减因子：乘性衰减比线性减法稳定，damp≥1 时因子为 0，不会反向加速
-      put(`let ${k} = pow(max(0, 1 - ${F(drag)} * dt / 1000), 1)`);
-      put(`p.velocity = [p.velocity.x * ${k}, (p.velocity.y + ${dv}) * ${k}, p.velocity.z * ${k}]`);
-    } else {
-      put(`p.velocity = [p.velocity.x, p.velocity.y + ${dv}, p.velocity.z]`);
-    }
+    put(`p.velocity = [p.velocity.x, p.velocity.y + ${dv}, p.velocity.z]`);
     put('p.position = [p.position.x + p.velocity.x * dt / 1000, p.position.y + p.velocity.y * dt / 1000, p.position.z + p.velocity.z * dt / 1000]');
+    return { pre, body };
+  }
+
+  if (bhv.type === 'drag') {
+    // 原子化：只做「速度按帧衰减」。阻尼用逐帧衰减因子：乘性衰减比线性减法稳定，
+    // factor≥每秒一次时因子很快归 0，不会反向加速。要「重力 + 空气阻力」就把它排在
+    // gravity 后面（行为列表顺序 = 执行顺序）。
+    const factor = num('factor');
+    const k = name('dk');
+    put(`let ${k} = pow(max(0, 1 - ${factor} * dt / 1000), 1)`);
+    put(`p.velocity = [p.velocity.x * ${k}, p.velocity.y * ${k}, p.velocity.z * ${k}]`);
     return { pre, body };
   }
 
@@ -463,14 +421,13 @@ function emitBehavior(bhv, ctx) {
     // 为什么要显式存方向：bursts 模式下晚爆的批次在 setup 时只是「睡在批心的小点」，
     // 位置已经被挪到批心上了，靠位置反推方向会全部失效（都从原点往外）。
     //
-    // maxR 的判据用参数原值（曲线参数在这里只能拿到表达式，不能当数字用）
-    const rawMaxR = typeof p.maxR === 'number' ? p.maxR : 0;
-    const sp = num('speed'), spread = num('spread'), damp = num('damp');
+    // 原子化：只给径向初速并积分，不再掺阻尼（drag）与半径封顶（clampR）。
+    const sp = num('speed'), spread = num('spread');
     const center = ctx.center();
     const [cxe, cye, cze] = center;
     const cx = name('cx'), cy = name('cy'), cz = name('cz');
     const dx = name('dx'), dy = name('dy'), dz = name('dz');
-    const dl = name('dl'), k = name('dk');
+    const dl = name('dl');
     put(`let ${cx} = ${cxe}`);
     put(`let ${cy} = ${cye}`);
     put(`let ${cz} = ${cze}`);
@@ -480,17 +437,22 @@ function emitBehavior(bhv, ctx) {
     put(`let ${dy} = (p.dy == undefined ? p.position.y - ${cy} : p.dy) * (1 + ${spread} * ${jy})`);
     put(`let ${dz} = (p.dz == undefined ? p.position.z - ${cz} : p.dz) * (1 + ${spread} * ${jz})`);
     put(`let ${dl} = max(1e-6, sqrt(${dx} * ${dx} + ${dy} * ${dy} + ${dz} * ${dz}))`);
-    // 速度随时间衰减：k(t) = speed · max(0, 1 − damp·t秒)。`damp` 是「每秒衰减多少比例」，
-    // 1.0 表示 1 秒内降到 0。
-    put(`let ${k} = ${sp} * max(0, 1 - ${damp} * this.time / 1000)`);
-    put(`p.velocity = [${dx} / ${dl} * ${k}, ${dy} / ${dl} * ${k}, ${dz} / ${dl} * ${k}]`);
+    put(`p.velocity = [${dx} / ${dl} * ${sp}, ${dy} / ${dl} * ${sp}, ${dz} / ${dl} * ${sp}]`);
     put('p.position = [p.position.x + p.velocity.x * dt / 1000, p.position.y + p.velocity.y * dt / 1000, p.position.z + p.velocity.z * dt / 1000]');
-    // 半径封顶：避免阻尼没调好时整团飞到天边。
-    // 早先拿 `num()` 的返回值当判据（那是脚本片段，Number() 得 NaN），于是 maxR 明明设了 24
-    // 却生成 `clamp(x, -0, 0)`，粒子被钉死在批心上。
-    if (rawMaxR > 0) {
-      put(`p.position = [${cx} + clamp(p.position.x - ${cx}, -${F(rawMaxR)}, ${F(rawMaxR)}), ${cy} + clamp(p.position.y - ${cy}, -${F(rawMaxR)}, ${F(rawMaxR)}), ${cz} + clamp(p.position.z - ${cz}, -${F(rawMaxR)}, ${F(rawMaxR)})]`);
-    }
+    return { pre, body };
+  }
+
+  if (bhv.type === 'clampR') {
+    // 原子化：只做「位置封顶在批心周围 maxR 半径的球内」，避免阻尼没调好时整团飞到天边。
+    const rawMaxR = typeof p.maxR === 'number' ? p.maxR : 0;
+    if (!(rawMaxR > 0)) return { pre, body };
+    const center = ctx.center();
+    const [cxe, cye, cze] = center;
+    const cx = name('cx'), cy = name('cy'), cz = name('cz');
+    put(`let ${cx} = ${cxe}`);
+    put(`let ${cy} = ${cye}`);
+    put(`let ${cz} = ${cze}`);
+    put(`p.position = [${cx} + clamp(p.position.x - ${cx}, -${F(rawMaxR)}, ${F(rawMaxR)}), ${cy} + clamp(p.position.y - ${cy}, -${F(rawMaxR)}, ${F(rawMaxR)}), ${cz} + clamp(p.position.z - ${cz}, -${F(rawMaxR)}, ${F(rawMaxR)})]`);
     return { pre, body };
   }
 
@@ -542,13 +504,16 @@ function emitBehavior(bhv, ctx) {
  * 逐粒子序号用粒子自定义字段 `p.ix` 传递：位置在 process 里会被行为改掉，
  * 不能拿位置反推序号（早先 grid 的 index 表达式就是这么坏掉的）。
  *
- * @param {object} shape { placement/… ，或已 coerce 的发射器 }
- * @param {object[]} behaviors 行为数组（可空）
+ * @param {object} rawShape { placement/… ，或已 coerce 的发射器 }
+ * @param {object[]} rawBehaviors 行为数组（可空）
  * @returns {{ok:boolean, source?:string, reason?:string, stats?:object}}
  */
 export function compileEmitter(rawShape, rawBehaviors = []) {
   const em = coerceEmitter(rawShape);
-  const behaviors = rawBehaviors.map(coerceBehavior).filter(Boolean);
+  // 关掉的行为（on:false）不编译：导出侧本来会过滤（effect-export），这里再收口一次，
+  // 让**预览**这类直接传行为数组的调用方也吃同一套规则——「取消勾选后行为还生效」的
+  // 用户实测 bug 就是预览路径没过滤导致的。
+  const behaviors = rawBehaviors.filter(b => b && b.on !== false).map(coerceBehavior).filter(Boolean);
   const mode = em.mode;
 
   const duration = rawShape && Number(rawShape.duration) > 0 ? Number(rawShape.duration) : 6000;
@@ -599,7 +564,6 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
   const jitPos = Number(em.jitter) || 0;
   const spd = Number(em.speed) || 0;
   const jitSpd = Number(em.speedJitter) || 0;
-  const hasRand = jitScale > 0 || jitLife > 0 || jitPos > 0 || spd > 0;
 
   // 一个粒子该怎么 spawn。随机值一律由序号 `i` 决定，setup 与 tick 共用同一段。
   // `opts.restScaleExpr`：用给定的表达式当缩放（bursts 的「睡着」席位要压成 0）；
@@ -703,7 +667,7 @@ export function compileEmitter(rawShape, rawBehaviors = []) {
     // 这里的随机要用 `i`（tick 里 `let i = p.ix` 已经接上了），不能用 `p.ix`——
     // 这条语句在 `for (const p …)` 之外，`p` 不存在（`unknown variable 'p'`）。
     lines.push(`        p.scale = ${em.scale} * ${jitScale > 0 ? `(1 + ${F(jitScale)} * (${hashAt(em.seed, LANE.scale, 'i')} - 0.5) * 2)` : '1'}`);
-    lines.push('        p.velocity = [0, 0, 0]');;
+    lines.push('        p.velocity = [0, 0, 0]');
     lines.push('      }');
     lines.push('    }');
     lines.push('    bt = bt + 1');

@@ -11,7 +11,7 @@ src/
       effect-model.js      效果/层数据模型与校验（v19）
       effect-actions.js    效果级动作：插入模板/空白、选中、id
       effect-layers.js     层动作：增删/排序/开关/换排布
-      effect-behaviors.js  行为勾选式（setBehavior 等）
+      effect-behaviors.js  行为列表式（addBehavior/removeBehaviorAt/setBehaviorAt 等）
       effect-params.js     参数模式表：常用/高级分组、行为参数
       effect-templates.js  内置模板（魔法阵/护盾）
       effect-export.js     效果 → .pdrawc 导出骨架与编译链

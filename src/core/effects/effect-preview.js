@@ -12,6 +12,7 @@ import { evalEmitterPreview, quantizePreviewTime } from '../script/emitter-previ
 import { flatEmitterOf } from './effect-export.js';
 import { runProgramPreview } from '../script/preview-runtime.js';
 import { validateScriptSource } from './script-layer.js';
+import { PARTICLE_SIZE_FACTOR } from '../constants.js';
 
 // 每层预览点数上限（跑的是解释器，比烘焙路径慢得多）
 export const PREVIEW_LAYER_CAP = 4000;
@@ -78,7 +79,9 @@ export function previewEffect(effect, opts = {}) {
     // 层的发射参数 + 排布参数 → 编译链认的扁平形状；duration 用效果块的真实长度，
     // 这样 bursts 模式的批数与导出**完全一致**（预览与游戏对不上是最难查的一类问题）。
     const flat = flatEmitterOf(layer, effect);
-    const r = evalEmitterPreview({ emitter: flat, behaviors: layer.behaviors || [] }, { timeMs: local, maxParticles: cap });
+    // 关掉的行为（on:false）不参与预览：compileEmitter 也会过滤，但在这里把意图写明，
+    // 缓存键靠 layer.behaviors 的 JSON，改动同样会失效。
+    const r = evalEmitterPreview({ emitter: flat, behaviors: (layer.behaviors || []).filter(b => b && b.on !== false) }, { timeMs: local, maxParticles: cap });
     if (!r) continue;
     if (r.error) { errors.push((layer.name || '层') + '：' + r.error); continue; }
     if (r.count > 0) chunks.push(r);
@@ -114,7 +117,8 @@ function scriptChunk(particles) {
     positions.set(pos, i * 3);
     const c = p.color || [1, 1, 1, 1];
     colors[i * 4] = c[0]; colors[i * 4 + 1] = c[1]; colors[i * 4 + 2] = c[2]; colors[i * 4 + 3] = c[3];
-    const s = Number(p.scale) || 1;
+    // sizes = (宽, 高, 广告牌标志)；尺寸与发射器预览同源乘 PARTICLE_SIZE_FACTOR。
+    const s = (Number(p.scale) || 1) * PARTICLE_SIZE_FACTOR;
     sizes[i * 3] = s; sizes[i * 3 + 1] = s; sizes[i * 3 + 2] = p.billboard === false ? 0 : 1;
   }
   return { positions, colors, sizes, count: n };

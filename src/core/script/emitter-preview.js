@@ -23,6 +23,7 @@
 
 import { compileEmitter } from './emit-compile.js';
 import { runProgramPreview } from './preview-runtime.js';
+import { PARTICLE_SIZE_FACTOR } from '../constants.js';
 
 // 预览点数上限：比 MAX_SAMPLE_POINTS 小一档，因为这条路径要跑 VM，慢得多
 export const MAX_EMITTER_PREVIEW = 8000;
@@ -107,9 +108,14 @@ export function evalEmitterPreview(obj, opts = {}) {
     const c = p.color || [1, 1, 1, 1];
     colors[i * 4] = c[0]; colors[i * 4 + 1] = c[1]; colors[i * 4 + 2] = c[2];
     colors[i * 4 + 3] = c.length > 3 ? c[3] : 1;
-    sizes[i * 3] = p.scale == null ? 1 : p.scale;
-    sizes[i * 3 + 1] = p.glow ? 1 : 0;
-    sizes[i * 3 + 2] = p.light == null ? 0 : p.light;
+    // sizes 三分量 = (四边形世界宽, 高, 广告牌标志)——与 render.setPointsGeometry 的约定一致。
+    // 早先这里写成 (scale, glow?1:0, light)：aSize.y=高度被 glow 置 0（不发光的层整体隐形，
+    // 「空白效果播放看不到」的实测 bug），aSize.z=广告牌标志被 light 占掉（非广告牌贴片
+    // 侧对相机）。尺寸乘 PARTICLE_SIZE_FACTOR 与旧粒子线同一套世界尺寸语义。
+    const s = (p.scale == null ? 1 : Number(p.scale)) * PARTICLE_SIZE_FACTOR;
+    sizes[i * 3] = s;
+    sizes[i * 3 + 1] = s;
+    sizes[i * 3 + 2] = 1;
   }
   return { positions, count: n, truncated: !!out.truncated, colors, sizes, method: 'emitter' };
 }

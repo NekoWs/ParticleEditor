@@ -18,7 +18,7 @@ import {
 import { addEmitterLayer, addScriptLayer, removeLayer, moveLayer, toggleLayer, changePlacement } from '../core/effects/effect-layers.js';
 import { validateScriptSource } from '../core/effects/script-layer.js';
 import { THUMB_TYPES, drawPlacementThumb } from '../core/effects/placement-thumbs.js';
-import { behaviorTypes, getBehavior, setBehavior, isBehaviorOn } from '../core/effects/effect-behaviors.js';
+import { behaviorTypes, addBehavior, removeBehaviorAt, setBehaviorAt } from '../core/effects/effect-behaviors.js';
 import { CURVE_PRESETS, applyCurvePreset, curveToNumber, isCurveParam } from '../core/effects/curve-presets.js';
 
 let host = null;
@@ -103,10 +103,6 @@ function paramRow(def, value, write) {
   // 数值：滑块 + 数字框（滑块给手感，数字框给精确值）
   const range = document.createElement('input');
   range.type = 'range';
-  range.min = String(def.min);
-  range.max = String(def.max);
-  range.step = String(def.step || 1);
-  range.value = String(value);
   const num = document.createElement('input');
   num.type = 'number';
   num.min = String(def.min);
@@ -114,18 +110,42 @@ function paramRow(def, value, write) {
   num.step = String(def.step || 1);
   num.value = String(value);
   num.className = 'eff-num';
-  const sync = (raw) => {
+
+  // 对数（三次方）映射：def.log 的参数（粒子数量这类跨几个数量级的整数）用滑块位置
+  // t∈[0,1] 映射到值 = min + (max−min)·t³——低段细腻、高段加速。用户实测：
+  // 线性 0..50000 的量程「随便一拖就是成百上千」，小数值根本没法用。
+  const LOG = def.log === true;
+  const clampV = (raw) => {
     let v = Number(raw);
     if (!Number.isFinite(v)) v = def.def;
     if (def.int) v = Math.round(v);
-    v = Math.min(def.max, Math.max(def.min, v));
-    range.value = String(v);
+    return Math.min(def.max, Math.max(def.min, v));
+  };
+  if (LOG) {
+    range.min = '0'; range.max = '1000'; range.step = '1';
+    const v0 = clampV(value);
+    range.value = String(Math.round(Math.cbrt((v0 - def.min) / (def.max - def.min)) * 1000));
+  } else {
+    range.min = String(def.min);
+    range.max = String(def.max);
+    range.step = String(def.step || 1);
+    range.value = String(clampV(value));
+  }
+  const vOf = (pos) => def.min + (def.max - def.min) * Math.pow(Math.max(0, Math.min(1000, Number(pos))) / 1000, 3);
+  const syncRange = () => {
+    const v = clampV(LOG ? vOf(range.value) : Number(range.value));
     num.value = String(v);
     write(v);
     changed();
   };
-  range.addEventListener('input', () => sync(range.value));
-  num.addEventListener('change', () => sync(num.value));
+  const syncNum = () => {
+    const v = clampV(Number(num.value));
+    range.value = LOG ? String(Math.round(Math.cbrt((v - def.min) / (def.max - def.min)) * 1000)) : String(v);
+    write(v);
+    changed();
+  };
+  range.addEventListener('input', syncRange);
+  num.addEventListener('change', syncNum);
   row.appendChild(range);
   row.appendChild(num);
   return row;
@@ -468,116 +488,191 @@ function renderPlacementPicker(box, layer) {
   box.appendChild(bar);
 }
 
-// —— 行为组件（阶段 3，合并版）：一个行为 = 一个组件——头部（勾选 + 名字 + 右侧展开钮），
-// 下方直接列参数。展开状态跨刷新保留（Set）；未启用不显示参数。 ——
-const bhvExpanded = new Set();
+// —— 行为列表（用户实测反馈「勾选式组合空间太小」后改为列表式）——
+// 一个行为 = 一张卡片：头部（开关 + 名字 + 右侧删除与展开钮）压在强调底色上，
+// 下方列参数；列表尾部一个「＋ 添加行为」按钮 → 弹出菜单选类型 → 追加一条。
+// 同类型可以**重复添加**（两个 spin、重力+阻力……），顺序就是执行顺序。
+// 开关 / 展开都在**原地改 DOM**，不整棵重建——重建会让面板滚动跳回顶部（实测 bug）。
+const bhvCollapsed = new Set();   // 记录「用户收起」的卡片下标；默认全部展开
+
+// 弹出的行为菜单（模块级唯一）：点别处收起，避免每次重建注册一份 document 监听。
+let bhvMenuEl = null;
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', () => {
+    if (bhvMenuEl) { bhvMenuEl.hidden = true; bhvMenuEl = null; }
+  });
+}
+
+function appendBehaviorParams(body, b) {
+  for (const def of behaviorParams(b.type)) {
+    const val = b.params ? b.params[def.key] : def.def;
+    const write = (v) => {
+      b.params = b.params || {};
+      b.params[def.key] = v;
+    };
+    if (def.type !== 'number') {
+      body.appendChild(paramRow(def, val, write));
+      continue;
+    }
+    // 数值行为参数：参数行 + 曲线预设（曲线只支持行为参数，def.curve 必为 true）
+    const wrap = document.createElement('div');
+    wrap.className = 'eff-bhv-param';
+    wrap.dataset.bhvParam = def.key;
+    wrap.appendChild(paramRow(def, val, write));
+
+    const curveSel = document.createElement('select');
+    curveSel.className = 'eff-curve-sel';
+    curveSel.title = t('eff.curve.add');
+    const ph = document.createElement('option');
+    ph.value = '';
+    ph.textContent = '＋ ' + t('eff.curve.add');
+    curveSel.appendChild(ph);
+    for (const p of CURVE_PRESETS) {
+      const o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = t(p.nameKey);
+      curveSel.appendChild(o);
+    }
+    curveSel.addEventListener('change', () => {
+      if (!curveSel.value) return;
+      applyCurvePreset(b, def.key, curveSel.value, def);
+      changed();
+      refreshEffectPanel();
+    });
+    wrap.appendChild(curveSel);
+
+    if (isCurveParam(val)) {
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'eff-curve-rm';
+      rm.textContent = '✕';
+      rm.title = t('eff.curve.remove');
+      rm.addEventListener('click', () => {
+        b.params[def.key] = curveToNumber(b.params[def.key], def.def);
+        changed();
+        refreshEffectPanel();
+      });
+      wrap.appendChild(rm);
+    }
+    body.appendChild(wrap);
+  }
+}
+
+function renderBehaviorCard(layer, b, i) {
+  const section = document.createElement('div');
+  section.className = 'eff-bhv';
+  section.dataset.behavior = b.type;
+  section.dataset.index = String(i);
+
+  const collapsed = bhvCollapsed.has(i);
+  const expanded = !collapsed;
+  const hd = document.createElement('div');
+  hd.className = 'eff-bhv-head';
+  const chk = document.createElement('input');
+  chk.type = 'checkbox';
+  chk.className = 'eff-bhv-chk';
+  chk.checked = b.on !== false;
+  chk.title = t('eff.layer.enable');
+  const label = document.createElement('span');
+  label.className = 'eff-bhv-label';
+  label.textContent = t('bhv.' + b.type);
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'eff-bhv-del';
+  del.textContent = '×';
+  del.title = t('eff.layer.delete');
+  const caret = document.createElement('button');
+  caret.type = 'button';
+  caret.className = 'eff-bhv-caret';
+  caret.setAttribute('aria-expanded', String(expanded));
+  caret.textContent = expanded ? '▾' : '▸';
+  hd.appendChild(chk);
+  hd.appendChild(label);
+  hd.appendChild(del);
+  hd.appendChild(caret);
+  section.appendChild(hd);
+
+  const body = document.createElement('div');
+  body.className = 'eff-bhv-params';
+  body.hidden = !(expanded && chk.checked);
+  appendBehaviorParams(body, b);
+  section.appendChild(body);
+
+  // 开关：原地翻转可见性——不重建，滚动位置与输入焦点都不丢
+  chk.addEventListener('change', () => {
+    setBehaviorAt(layer, i, chk.checked);
+    body.hidden = !(!bhvCollapsed.has(i) && chk.checked);
+    changed();
+  });
+  caret.addEventListener('click', () => {
+    if (bhvCollapsed.has(i)) bhvCollapsed.delete(i); else bhvCollapsed.add(i);
+    const now = !bhvCollapsed.has(i);
+    caret.textContent = now ? '▾' : '▸';
+    caret.setAttribute('aria-expanded', String(now));
+    body.hidden = !(now && chk.checked);
+  });
+  del.addEventListener('click', () => {
+    const r = removeBehaviorAt(layer, i);
+    if (r.ok) {
+      bhvCollapsed.clear();   // 下标整体平移，收起记忆作废 → 全展开最不意外
+      changed();
+      refreshEffectPanel();
+    }
+  });
+  return section;
+}
 
 function renderBehaviors(box, layer) {
   const head = document.createElement('div');
   head.className = 'eff-sub';
   head.textContent = t('eff.layer.behaviors');
   box.appendChild(head);
+
+  const list = document.createElement('div');
+  list.className = 'eff-bhv-list';
+  list.id = 'eff-bhv-list';
+  const behaviors = Array.isArray(layer.behaviors) ? layer.behaviors : (layer.behaviors = []);
+  behaviors.forEach((b, i) => {
+    list.appendChild(renderBehaviorCard(layer, b, i));
+  });
+
+  // ＋ 添加行为：按钮 + 弹出菜单（点类型追加一条到尾部）
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'eff-bhv-add';
+  add.id = 'btn-bhv-add';
+  add.textContent = '＋ ' + t('eff.bhv.add');
+  const menu = document.createElement('div');
+  menu.className = 'eff-bhv-menu';
+  menu.id = 'eff-bhv-menu';
+  menu.hidden = true;
   for (const type of behaviorTypes()) {
-    const on = isBehaviorOn(layer, type);
-    const expanded = bhvExpanded.has(type) || !bhvExpanded.has(type);   // 未显式收起时默认展开
-    const section = document.createElement('div');
-    section.className = 'eff-bhv';
-    section.dataset.behavior = type;
-
-    const hd = document.createElement('div');
-    hd.className = 'eff-bhv-head';
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.className = 'eff-bhv-chk';
-    chk.checked = on;
-    chk.addEventListener('change', () => {
-      setBehavior(layer, type, chk.checked);
-      changed();
-      refreshEffectPanel();   // 勾上/取消都要重排参数区
-    });
-    const label = document.createElement('span');
-    label.className = 'eff-bhv-label';
-    label.textContent = t('bhv.' + type);
-    const caret = document.createElement('button');
-    caret.type = 'button';
-    caret.className = 'eff-bhv-caret';
-    caret.setAttribute('aria-expanded', String(expanded));
-    caret.textContent = expanded ? '▾' : '▸';
-    caret.addEventListener('click', () => {
-      if (bhvExpanded.has(type)) bhvExpanded.delete(type); else bhvExpanded.add(type);
-      // 只翻转自身可见性，不整棵重建（参数滑块正在调的时候不会跳）
-      const now = bhvExpanded.has(type);
-      caret.setAttribute('aria-expanded', String(now));
-      caret.textContent = now ? '▾' : '▸';
-      body.hidden = !(now && chk.checked);
-    });
-    hd.appendChild(chk);
-    hd.appendChild(label);
-    hd.appendChild(caret);
-    section.appendChild(hd);
-
-    const body = document.createElement('div');
-    body.className = 'eff-bhv-params';
-    body.hidden = !(expanded && on);
-    if (on) {
-      const b = getBehavior(layer, type);
-      for (const def of behaviorParams(type)) {
-        const val = b && b.params ? b.params[def.key] : def.def;
-        const write = (v) => {
-          if (!b) return;
-          b.params = b.params || {};
-          b.params[def.key] = v;
-        };
-        if (def.type !== 'number') {
-          body.appendChild(paramRow(def, val, write));
-          continue;
-        }
-        // 数值行为参数：参数行 + 曲线预设（曲线只支持行为参数，def.curve 必为 true）
-        const wrap = document.createElement('div');
-        wrap.className = 'eff-bhv-param';
-        wrap.dataset.bhvParam = def.key;
-        wrap.appendChild(paramRow(def, val, write));
-
-        const curveSel = document.createElement('select');
-        curveSel.className = 'eff-curve-sel';
-        curveSel.title = t('eff.curve.add');
-        const ph = document.createElement('option');
-        ph.value = '';
-        ph.textContent = '＋ ' + t('eff.curve.add');
-        curveSel.appendChild(ph);
-        for (const p of CURVE_PRESETS) {
-          const o = document.createElement('option');
-          o.value = p.id;
-          o.textContent = t(p.nameKey);
-          curveSel.appendChild(o);
-        }
-        curveSel.addEventListener('change', () => {
-          if (!curveSel.value) return;
-          applyCurvePreset(b, def.key, curveSel.value, def);
-          changed();
-          refreshEffectPanel();
-        });
-        wrap.appendChild(curveSel);
-
-        if (isCurveParam(val)) {
-          const rm = document.createElement('button');
-          rm.type = 'button';
-          rm.className = 'eff-curve-rm';
-          rm.textContent = '✕';
-          rm.title = t('eff.curve.remove');
-          rm.addEventListener('click', () => {
-            b.params[def.key] = curveToNumber(b.params[def.key], def.def);
-            changed();
-            refreshEffectPanel();
-          });
-          wrap.appendChild(rm);
-        }
-        body.appendChild(wrap);
+    const mi = document.createElement('button');
+    mi.type = 'button';
+    mi.className = 'eff-bhv-menu-item';
+    mi.dataset.type = type;
+    mi.textContent = t('bhv.' + type);
+    mi.addEventListener('click', () => {
+      menu.hidden = true;
+      bhvMenuEl = null;
+      const r = addBehavior(layer, type);
+      if (r.ok) {
+        changed();
+        refreshEffectPanel();   // 结构变了才重建；滚动位置有快照还原，不跳顶
       }
-    }
-    section.appendChild(body);
-    box.appendChild(section);
+    });
+    menu.appendChild(mi);
   }
+  add.addEventListener('pointerdown', (ev) => ev.stopPropagation());   // 别触发 document 的收起监听
+  add.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    menu.hidden = !menu.hidden;
+    bhvMenuEl = menu.hidden ? null : menu;
+  });
+  menu.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+  list.appendChild(add);
+  list.appendChild(menu);
+  box.appendChild(list);
 }
 
 // —— 列表与模板 ——
@@ -666,8 +761,9 @@ function renderTemplates(box) {
 }
 
 /** 重绘整个面板（列表变化、选中变化、语言切换都调它） */
-// 面板刷新会整棵重建 DOM：记录宿主与可滚动祖先的滚动位置，重建后还原，
-// 否则改一个行为参数就跳回顶部（用户实测抓到）。
+// 面板刷新会整棵重建 DOM：真正的滚动容器是**面板自己**（.eff-panel overflow-y:auto），
+// 它是 host 的子元素、往祖先链上走根本碰不到——早先的快照只拍了祖先，重建后滚动跳回
+// 顶部（用户实测抓到）。现在把 .eff-panel 的 scrollTop 单独记下，重建后写回新实例。
 function scrollSnapshot() {
   const anchors = [];
   let el = host;
@@ -686,6 +782,8 @@ export function refreshEffectPanel() {
   if (!host) host = document.getElementById('pane-effects');
   if (!host) return;
   const saved = scrollSnapshot();
+  const scroller = host.querySelector('.eff-panel');
+  const savedTop = scroller ? scroller.scrollTop : 0;
   host.textContent = '';
 
   const wrap = document.createElement('div');
@@ -752,5 +850,6 @@ export function refreshEffectPanel() {
     wrap.appendChild(bar);
   }
   host.appendChild(wrap);
+  if (savedTop > 0) wrap.scrollTop = savedTop;   // 新 .eff-panel 接回原滚动位置
   scrollRestore(saved);
 }

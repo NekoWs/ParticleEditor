@@ -57,8 +57,11 @@ export const EFFECT_TEMPLATES = [
           { type: 'spin', on: true, params: { axis: 'y', speed: spd } },
           // 呼吸脉动：整圈一起变大变小（行为 pulse 作用于 scale）
           { type: 'pulse', on: true, params: { amt: pulseAmp, speed: pulseSpd } },
-          // 展开：高阻尼（0.96）+ 近目标半径，粒子贴圈扩散而不是飞走
-          { type: 'spray', on: true, params: { speed: ramp(expand * 0.06, expand * 0.7, duration), spread: 0.12, damp: 0.96, maxR: Math.max(3, r * 1.8) } },
+          // 原子化组合（行为列表式）：spray 给径向初速 → drag 衰减 → clampR 封顶在近目标半径，
+          // 粒子贴圈扩散而不是飞走（用户实测「魔法阵不够好看」的观感修正）。
+          { type: 'spray', on: true, params: { speed: ramp(expand * 0.06, expand * 0.7, duration), spread: 0.12 } },
+          { type: 'drag', on: true, params: { factor: 0.96 } },
+          { type: 'clampR', on: true, params: { maxR: Math.max(3, r * 1.8) } },
           // 收尾淡出：留 floor，不归零
           { type: 'fade', on: true, params: { period: duration, floor } },
         ],

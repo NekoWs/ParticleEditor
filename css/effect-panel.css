@@ -230,12 +230,22 @@
   border-color: var(--accent, #5b9dff);
 }
 
-/* —— 行为组件（合并版）：头部（勾选 + 名字 + 右侧展开钮）+ 参数体 —— */
+/* —— 行为列表（列表式）：一张卡片 = 一个行为 ——
+   用户指定观感：整个控件有边框和底色；头部（开关+名字+右侧按钮）同行显示、
+   标题压在强调背景色上；参数在下方列表里。 */
+.eff-bhv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .eff-bhv {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 3px 0;
+  border: 1px solid var(--line, #3a3f4b);
+  border-radius: 8px;
+  background: var(--bg-deep, #1a1e27);
+  overflow: hidden;
   font-size: 13px;
 }
 
@@ -243,35 +253,103 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 6px 8px;
+  background: var(--bg-raise, #232733);   /* 强调背景：区分「头部」与「参数区」 */
+  border-bottom: 1px solid var(--line, #3a3f4b);
 }
 
 .eff-bhv-label {
   flex: 1 1 auto;
-  font-weight: var(--fw-strong);
+  font-weight: var(--fw-strong, 600);
 }
 
-.eff-bhv-caret {
+.eff-bhv-caret,
+.eff-bhv-del {
+  flex: 0 0 auto;
   width: 22px;
   height: 22px;
-  border: 0;
   border-radius: 5px;
+  border: 1px solid var(--line, #3a3f4b);
   background: transparent;
   color: inherit;
   font-size: 12px;
+  line-height: 1;
   cursor: pointer;
+}
+
+.eff-bhv-caret {
+  border: 0;
 }
 
 .eff-bhv-caret:hover {
   background: var(--panel);
 }
 
+.eff-bhv-del:hover {
+  border-color: #d9534f;
+  color: #d9534f;
+}
+
 .eff-bhv-params {
-  margin: 2px 0 6px 22px;
-  padding: 6px 8px;
-  border-left: 2px solid var(--line, #3a3f4b);
+  padding: 6px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .eff-bhv-params[hidden] { display: none; }
+
+/* 关掉的行为：整卡变暗，参数区仍可展开查看 */
+.eff-bhv:has(> .eff-bhv-head .eff-bhv-chk:not(:checked)) {
+  opacity: 0.6;
+}
+
+/* ＋ 添加行为：列表尾部的虚线按钮 + 弹出菜单 */
+.eff-bhv-add {
+  align-self: flex-start;
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 7px;
+  border: 1px dashed var(--line, #3a3f4b);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.eff-bhv-add:hover {
+  border-color: var(--accent, #5b9dff);
+}
+
+.eff-bhv-menu {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--line, #3a3f4b);
+  border-radius: 8px;
+  background: var(--bg-raise, #232733);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  padding: 4px;
+  gap: 2px;
+}
+
+.eff-bhv-menu[hidden] { display: none; }
+
+.eff-bhv-menu-item {
+  text-align: left;
+  padding: 7px 10px;
+  font-size: 13px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.eff-bhv-menu-item:hover {
+  background: var(--bg-deep, #1a1e27);
+  color: var(--accent, #5b9dff);
+}
 
 .eff-bhv-param {
   display: flex;

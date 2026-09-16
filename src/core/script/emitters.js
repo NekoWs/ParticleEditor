@@ -25,20 +25,20 @@ export const PLACEMENT_PARAMS = {
     spanZ: { def: 8, min: 0, max: 256, step: 0.1 },
   },
   line: {
-    count: { def: 32, min: 1, max: 50000, step: 1, int: true },
+    count: { def: 32, min: 1, max: 4096, step: 1, int: true, log: true },
     length: { def: 8, min: 0, max: 256, step: 0.1 },
   },
   ring: {
-    count: { def: 64, min: 1, max: 50000, step: 1, int: true },
+    count: { def: 64, min: 1, max: 4096, step: 1, int: true, log: true },
     radius: { def: 2, min: 0, max: 128, step: 0.05 },
     y: { def: 0, min: -128, max: 128, step: 0.1 },
   },
   disc: {
-    count: { def: 128, min: 1, max: 50000, step: 1, int: true },
+    count: { def: 128, min: 1, max: 4096, step: 1, int: true, log: true },
     radius: { def: 2, min: 0, max: 128, step: 0.05 },
   },
   sphere: {
-    count: { def: 512, min: 1, max: 50000, step: 1, int: true },
+    count: { def: 512, min: 1, max: 4096, step: 1, int: true, log: true },
     radius: { def: 2, min: 0, max: 128, step: 0.05 },
     // 球面上的分布方式：
     //   hash   —— 逐点 hash 均匀撒（默认；看起来最「随机」）
@@ -56,15 +56,15 @@ export const PLACEMENT_PARAMS = {
     size: { def: 4, min: 0, max: 256, step: 0.05 },
   },
   cube: {
-    count: { def: 512, min: 1, max: 50000, step: 1, int: true },
+    count: { def: 512, min: 1, max: 4096, step: 1, int: true, log: true },
     size: { def: 2, min: 0, max: 128, step: 0.05 },
   },
   volume: {
-    count: { def: 512, min: 1, max: 50000, step: 1, int: true },
+    count: { def: 512, min: 1, max: 4096, step: 1, int: true, log: true },
     size: { def: 2, min: 0, max: 128, step: 0.05 },
   },
   point: {
-    count: { def: 1, min: 1, max: 50000, step: 1, int: true },
+    count: { def: 1, min: 1, max: 4096, step: 1, int: true, log: true },
   },
 };
 
@@ -77,14 +77,16 @@ export const EMIT_MODES = ['all', 'bursts', 'spawn'];
 // —— 发射参数（所有排布共用） ——
 export const EMITTER_PARAMS = {
   mode: { def: 'all', type: 'enum', options: EMIT_MODES },
-  count: { def: 2500, min: 1, max: 50000, step: 1, int: true },
+  // 上限压到 4096 且标记 log：用户实测「随便一拖就是成百上千」——线性滑块 50000 的
+  // 量程对小数值没有手感；面板对 log 参数用三次方映射，低段细腻、高段加速。
+  count: { def: 2500, min: 1, max: 4096, step: 1, int: true, log: true },
   scale: { def: 1, min: 0.01, max: 32, step: 0.05 },
   glow: { def: false, type: 'bool' },
   light: { def: 0, min: 0, max: 15, step: 1, int: true },
   life: { def: -1, min: -1, max: 600000, step: 50, int: true },
   seed: { def: 0, min: -2147483648, max: 2147483647, step: 1, int: true },
   // bursts 模式：一批几个粒子、每批间隔多久
-  burstCount: { def: 256, min: 1, max: 50000, step: 1, int: true },
+  burstCount: { def: 256, min: 1, max: 4096, step: 1, int: true, log: true },
   burstMs: { def: 800, min: 1, max: 600000, step: 50, int: true },
   // spawn 模式：每隔多少毫秒补粒（0 = 每帧）
   intervalMs: { def: 0, min: 0, max: 60000, step: 10, int: true },
@@ -161,6 +163,13 @@ export function emitterCount(em) {
 
 // —— 行为 ——
 // 每个行为编译成一句 process 里的循环体。表达式只准用运行时已有的内建。
+//
+// 原子化设计（用户实测反馈「行为做太多事、又不能叠加，组合空间太小」）：
+// - 一个行为只干**一件事**：spin 只转、drift 只平移、gravity 只加向下的加速度、
+//   drag 只按帧衰减速度、spray 只给径向初速、clampR 只把位置封顶在球内……
+// - 「能做多件事」= 往列表里**叠多个行为**：重力 + 阻力、爆发 + 阻力 + 半径封顶，
+//   列表顺序就是执行顺序（见 effect-behaviors.addBehavior，行为可重复添加）。
+// 因此 spray 不再自带 damp/maxR、gravity 不再自带 drag，这三个参数独立成行为。
 export const BEHAVIORS = {
   wave: {
     label: 'bhv.wave',
@@ -196,13 +205,8 @@ export const BEHAVIORS = {
   spectrum: {
     label: 'bhv.spectrum',
     params: {
-      // 底色分通道：三个通道的节奏不同（R/G 跟着位置与时间走、B 跟着高度走），
-      // 底色自然也该分开——共用一个 base 时「R/G 对上了、B 就偏 0.2」。
-      // `base` 是给三通道相同的场合用的简写，具体取值在 coerceBehavior 里落到 baseR/G/B。
-      base: { def: 0.5, min: 0, max: 1, step: 0.02 },
-      baseR: { def: 0.5, min: 0, max: 1, step: 0.02 },
-      baseG: { def: 0.5, min: 0, max: 1, step: 0.02 },
-      baseB: { def: 0.7, min: 0, max: 1, step: 0.02 },
+      // 原子化瘦身：底色固定 0.5（三个通道的波形相位来源不同：R/G 跟着位置与时间、
+      // B 跟着高度），把 base/baseR/G/B 四个参数砍掉。要更深的底色控制就叠 axisColor。
       r: { def: 0.5, min: 0, max: 1, step: 0.05 },
       g: { def: 0.5, min: 0, max: 1, step: 0.05 },
       b: { def: 0.3, min: 0, max: 1, step: 0.05 },
@@ -224,7 +228,14 @@ export const BEHAVIORS = {
     params: {
       // g 参数键与 spectrum/axisColor 的 g（通道 G）共用——标签必须按行为区分
       g: { def: -9.8, min: -256, max: 256, step: 0.1, label: 'bhv.gravity.g' },
-      drag: { def: 0.6, min: 0, max: 8, step: 0.05 },
+    },
+  },
+  drag: {
+    label: 'bhv.drag',
+    params: {
+      // 每秒衰减比例：velocity *= max(0, 1 − factor·dt/1000)。要与重力叠加时，
+      // 把 drag 排在 gravity 后面（列表顺序 = 执行顺序）。
+      factor: { def: 0.6, min: 0, max: 8, step: 0.05 },
     },
   },
   spray: {
@@ -232,7 +243,11 @@ export const BEHAVIORS = {
     params: {
       speed: { def: 8, min: 0, max: 256, step: 0.1 },
       spread: { def: 0.25, min: 0, max: 2, step: 0.02 },
-      damp: { def: 0.8, min: 0, max: 4, step: 0.02 },
+    },
+  },
+  clampR: {
+    label: 'bhv.clampR',
+    params: {
       maxR: { def: 32, min: 0, max: 512, step: 0.5 },
     },
   },
@@ -275,13 +290,6 @@ export function coerceBehavior(raw) {
     const v = raw.params && raw.params[k] !== undefined ? raw.params[k] : d.def;
     if (d.type === 'enum') { params[k] = d.options.includes(v) ? v : d.def; continue; }
     params[k] = coerceNumParam(v, d);
-  }
-  // `base` 是三通道同底色时的简写：**没有显式给 baseR/G/B 的调用**才沿用它。
-  // 只在 JSON 里写了 base 的旧工程因此仍然得到「三通道同底色」的行为。
-  if (raw && raw.params && raw.params.base !== undefined) {
-    for (const ch of ['R', 'G', 'B']) {
-      if (raw.params['base' + ch] === undefined) params['base' + ch] = params.base;
-    }
   }
   return { type: raw.type, params };
 }

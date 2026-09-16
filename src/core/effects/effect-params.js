@@ -44,6 +44,8 @@ function defOf(key, def, group) {
     step: def.step,
     int: def.int === true,
     type: def.type || 'number',
+    // 对数滑块：数量这类跨数量级的参数（面板按三次方映射，低段细腻）
+    log: def.log === true,
     // 曲线可用性：只有行为参数能为 true（见文件头第 3 条）
     curve: group === 'behavior',
   };
