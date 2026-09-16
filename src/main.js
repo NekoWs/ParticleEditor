@@ -64,7 +64,7 @@ export function refreshEffectPreview() {
   const fx = activeEffect(state);
   if (!fx) { clearPreview(); return null; }
   const r = previewEffectCached(fx, state.time);
-  if (r.count > 0) setPreviewBuffers(r.positions, r.colors, r.sizes);
+  if (r.count > 0) setPreviewBuffers(r.positions, r.colors, r.sizes, r.blend);
   else clearPreview();
   return r;
 }

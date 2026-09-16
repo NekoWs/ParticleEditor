@@ -2,7 +2,7 @@
 // 并在 rebuildPoints 里统筹索引重建、UV 计算、gizmo/面板/树刷新。
 
 import { PARTICLE_SIZE_FACTOR, DEG2RAD, state, functionIndexCache, getFunction } from '../core/constants.js';
-import { points, selectedPoints, previewPoints, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
+import { points, selectedPoints, previewPoints, previewAdditiveMaterial, pointsMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
 import { cameraPoseAt } from '../core/cameras.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from '../interaction/gizmo.js';
@@ -586,9 +586,11 @@ export function clearPreview() { setPointsGeometry(previewPoints, new Float32Arr
 // 效果预览：直接吃 Float32Array 缓冲区（positions 3/点、colors 4/点、sizes 3/点），
 // 与 `core/effect-preview.js` 的输出同形——省掉「数组套数组」那一层转换，
 // 预览点数上千时那一层转换本身就够慢的。colors/sizes 缺省时给中性值（白色、尺寸 1）。
-export function setPreviewBuffers(positions, colors, sizes) {
+export function setPreviewBuffers(positions, colors, sizes, blend) {
   const n = Math.floor((positions ? positions.length : 0) / 3);
   if (n <= 0) { clearPreview(); return; }
+  // 混合模式跟随效果层（additive 用加法材质）：预览不能比游戏「更朴素」或「更亮」，那是骗人
+  previewPoints.material = blend === 'additive' ? previewAdditiveMaterial : pointsMaterial;
   const pos = positions instanceof Float32Array && positions.length === n * 3 ? positions : new Float32Array(positions || []);
   const col = (colors && colors.length >= n * 4) ? colors : new Float32Array(n * 4).fill(1);
   const siz = (sizes && sizes.length >= n * 3) ? sizes : new Float32Array(n * 3).fill(1);

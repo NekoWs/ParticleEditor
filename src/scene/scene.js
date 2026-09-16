@@ -447,6 +447,18 @@ export const selectedMaterial = new THREE.ShaderMaterial({
 export let points = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
 export let selectedPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), selectedMaterial, 1);
 export let previewPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
+
+// 预览用的加法混合材质：**与 pointsMaterial 共用同一份 uniforms**（图集等更新两边同时生效，
+// 否则会出现「预览的贴图和粒子不同步」这种很难查的假象）。效果的层选了 additive 时由
+// render.setPreviewBuffers 把 previewPoints.material 换成它——预览必须和播放端看到的一致。
+export const previewAdditiveMaterial = new THREE.ShaderMaterial({
+  uniforms: pointsMaterial.uniforms,
+  vertexShader: pointsMaterial.vertexShader,
+  fragmentShader: pointsMaterial.fragmentShader,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+});
 points.frustumCulled = false;       // 实例位置在自定义 attribute 中，包围球无法反映粒子分布
 selectedPoints.frustumCulled = false;
 previewPoints.frustumCulled = false;

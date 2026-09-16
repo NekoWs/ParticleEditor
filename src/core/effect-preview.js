@@ -19,14 +19,15 @@ export const PREVIEW_LAYER_CAP = 4000;
  * @param {object} effect 效果（effect-model 的形状）
  * @param {{timeMs?:number, layerCap?:number}} [opts] timeMs 不给则用 0
  * @returns {{positions:Float32Array, colors:Float32Array, sizes:Float32Array,
- *            count:number, truncated:boolean, time:number, layers:number, errors:string[]}}
+ *            count:number, truncated:boolean, time:number, layers:number, errors:string[],
+ *            blend:'normal'|'additive'}}
  */
 export function previewEffect(effect, opts = {}) {
   const time = quantizePreviewTime(opts.timeMs == null ? 0 : opts.timeMs);
   const cap = Math.max(1, opts.layerCap == null ? PREVIEW_LAYER_CAP : opts.layerCap | 0);
   const empty = {
     positions: new Float32Array(0), colors: new Float32Array(0), sizes: new Float32Array(0),
-    count: 0, truncated: false, time, layers: 0, errors: [],
+    count: 0, truncated: false, time, layers: 0, errors: [], blend: 'normal',
   };
   if (!effect || !Array.isArray(effect.layers)) return empty;
 
@@ -42,6 +43,7 @@ export function previewEffect(effect, opts = {}) {
   const errors = [];
   let truncated = false;
   let layers = 0;
+  let additive = false;
   for (const layer of effect.layers) {
     if (!layer || layer.enabled === false) continue;
     if (layer.kind === 'script') continue;   // 脚本层的预览要等阶段 4 接回（先如实跳过，不假装有）
@@ -53,6 +55,9 @@ export function previewEffect(effect, opts = {}) {
       continue;
     }
     layers++;
+    // 混合模式上报给视口（render.setPreviewBuffers 据此换加法材质）：
+    // 预览必须和播放端看到的一致——普通混着看和加法混着看是两个观感。
+    if (layer.blend === 'additive') additive = true;
     // 层的发射参数 + 排布参数 → 编译链认的扁平形状；duration 用效果块的真实长度，
     // 这样 bursts 模式的批数与导出**完全一致**（预览与游戏对不上是最难查的一类问题）。
     const flat = flatEmitterOf(layer, effect);
@@ -77,7 +82,7 @@ export function previewEffect(effect, opts = {}) {
     else sizes.fill(1, off * 3, (off + c.count) * 3);
     off += c.count;
   }
-  return { positions, colors, sizes, count: total, truncated, time, layers, errors };
+  return { positions, colors, sizes, count: total, truncated, time, layers, errors, blend: additive ? 'additive' : 'normal' };
 }
 
 /** 预览缓存键：层数据 + 量化后的时刻（参数变了或播放头跨过 50ms 才重跑） */
