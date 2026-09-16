@@ -10,11 +10,12 @@
 import { t } from '../core/i18n.js';
 import { state, setDirty } from '../core/constants.js';
 import { EFFECT_TEMPLATES } from '../core/effect-templates.js';
-import { layerParamGroups } from '../core/effect-params.js';
+import { layerParamGroups, behaviorParams } from '../core/effect-params.js';
 import {
   insertEffectFromTemplate, insertBlankEffect, removeEffect, selectEffect, activeEffect,
 } from '../core/effect-actions.js';
 import { addEmitterLayer, removeLayer, moveLayer, toggleLayer, soloLayer } from '../core/effect-layers.js';
+import { behaviorTypes, getBehavior, setBehavior, isBehaviorOn } from '../core/effect-behaviors.js';
 
 let host = null;
 let onChange = null;      // main.js 注入：刷新预览
@@ -227,6 +228,7 @@ function renderParams(box, fx, layerIndex) {
     for (const def of advanced) det.appendChild(paramRow(def, cur(def), writerFor(layer, def)));
     box.appendChild(det);
   }
+  renderBehaviors(box, layer);
 }
 
 // —— 层列表（阶段 3 多层）：每层一行（启用 / 选中 / 上移 / 下移 / 删除）+ 添加按钮 ——
@@ -315,6 +317,52 @@ function renderLayerList(box, fx) {
   list.appendChild(add);
 
   box.appendChild(list);
+}
+
+// —— 行为勾选式（阶段 3）：勾上 = 打开并显示参数；取消 = 关闭但保留参数 ——
+function renderBehaviors(box, layer) {
+  const head = document.createElement('div');
+  head.className = 'eff-sub';
+  head.textContent = t('eff.layer.behaviors');
+  box.appendChild(head);
+  for (const type of behaviorTypes()) {
+    const row = document.createElement('div');
+    row.className = 'eff-bhv';
+    row.dataset.behavior = type;
+    const on = isBehaviorOn(layer, type);
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.className = 'eff-bhv-chk';
+    chk.checked = on;
+    chk.addEventListener('change', () => {
+      setBehavior(layer, type, chk.checked);
+      changed();
+      refreshEffectPanel();   // 重新渲染：勾上才显示参数折叠
+    });
+    const label = document.createElement('span');
+    label.className = 'eff-bhv-label';
+    label.textContent = t('bhv.' + type);
+    row.appendChild(chk);
+    row.appendChild(label);
+    box.appendChild(row);
+
+    if (on) {
+      const b = getBehavior(layer, type);
+      const det = document.createElement('details');
+      det.className = 'eff-bhv-params';
+      const sum = document.createElement('summary');
+      sum.textContent = t('eff.panel.advanced');
+      det.appendChild(sum);
+      for (const def of behaviorParams(type)) {
+        det.appendChild(paramRow(def, b && b.params ? b.params[def.key] : def.def, (v) => {
+          if (!b) return;
+          b.params = b.params || {};
+          b.params[def.key] = v;
+        }));
+      }
+      box.appendChild(det);
+    }
+  }
 }
 
 // —— 列表与模板 ——
