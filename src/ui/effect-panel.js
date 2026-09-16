@@ -298,6 +298,18 @@ function renderScriptEditor(box, layer) {
     chk.checked = v.expose === true;
     chk.title = t('eff.layer.varExpose');
     chk.addEventListener('change', () => { v.expose = chk.checked; changed(); });
+    // 初始值（进容器的 vars.base；播放端 setParam 可运行时覆盖它）
+    const base = document.createElement('input');
+    base.type = 'number';
+    base.className = 'eff-var-base';
+    base.step = '0.1';
+    base.title = t('eff.layer.varBase');
+    base.value = String(Number(v.base) || 0);
+    base.addEventListener('change', () => {
+      v.base = Number(base.value) || 0;
+      base.value = String(v.base);
+      changed();
+    });
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'eff-layer-btn';
@@ -308,6 +320,7 @@ function renderScriptEditor(box, layer) {
       refreshEffectPanel();
     });
     row.appendChild(name);
+    row.appendChild(base);
     row.appendChild(chk);
     row.appendChild(del);
     varsBox.appendChild(row);

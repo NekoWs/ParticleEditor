@@ -99,7 +99,7 @@ export function normalizeLayer(raw) {
     out.enabled = raw.enabled !== false;
     if (typeof raw.source === 'string') out.source = raw.source;
     out.vars = Array.isArray(raw.vars)
-      ? raw.vars.filter(isObj).map(v => ({ name: str(v.name, 'v'), expose: v.expose === true }))
+      ? raw.vars.filter(isObj).map(v => ({ name: str(v.name, 'v'), expose: v.expose === true, base: Number(v.base) || 0 }))
       : [];
     return out;
   }
