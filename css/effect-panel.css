@@ -255,6 +255,43 @@
   cursor: pointer;
 }
 
+.eff-bhv-param {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.eff-bhv-param > .eff-row {
+  flex: 1 1 auto;
+}
+
+.eff-curve-sel {
+  flex: 0 0 auto;
+  max-width: 92px;
+  padding: 3px 4px;
+  font-size: 11px;
+  border-radius: 5px;
+  border: 1px solid var(--line, #3a3f4b);
+  background: var(--bg-raise, #232733);
+  color: inherit;
+}
+
+.eff-curve-rm {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--line, #3a3f4b);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.eff-curve-rm:hover {
+  border-color: #d9534f;
+  color: #d9534f;
+}
+
 /* —— 高级参数折叠 —— */
 .eff-adv summary {
   font-size: 12px;

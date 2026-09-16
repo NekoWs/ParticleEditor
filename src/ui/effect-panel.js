@@ -16,6 +16,7 @@ import {
 } from '../core/effect-actions.js';
 import { addEmitterLayer, removeLayer, moveLayer, toggleLayer, soloLayer } from '../core/effect-layers.js';
 import { behaviorTypes, getBehavior, setBehavior, isBehaviorOn } from '../core/effect-behaviors.js';
+import { CURVE_PRESETS, applyCurvePreset, curveToNumber, isCurveParam } from '../core/curve-presets.js';
 
 let host = null;
 let onChange = null;      // main.js 注入：刷新预览
@@ -354,11 +355,57 @@ function renderBehaviors(box, layer) {
       sum.textContent = t('eff.panel.advanced');
       det.appendChild(sum);
       for (const def of behaviorParams(type)) {
-        det.appendChild(paramRow(def, b && b.params ? b.params[def.key] : def.def, (v) => {
+        const val = b && b.params ? b.params[def.key] : def.def;
+        const write = (v) => {
           if (!b) return;
           b.params = b.params || {};
           b.params[def.key] = v;
-        }));
+        };
+        if (def.type !== 'number') {
+          det.appendChild(paramRow(def, val, write));
+          continue;
+        }
+        // 数值行为参数：参数行 + 曲线预设（曲线只支持行为参数，def.curve 必为 true）
+        const wrap = document.createElement('div');
+        wrap.className = 'eff-bhv-param';
+        wrap.dataset.bhvParam = def.key;
+        wrap.appendChild(paramRow(def, val, write));
+
+        const curveSel = document.createElement('select');
+        curveSel.className = 'eff-curve-sel';
+        curveSel.title = t('eff.curve.add');
+        const ph = document.createElement('option');
+        ph.value = '';
+        ph.textContent = '＋ ' + t('eff.curve.add');
+        curveSel.appendChild(ph);
+        for (const p of CURVE_PRESETS) {
+          const o = document.createElement('option');
+          o.value = p.id;
+          o.textContent = t(p.nameKey);
+          curveSel.appendChild(o);
+        }
+        curveSel.addEventListener('change', () => {
+          if (!curveSel.value) return;
+          applyCurvePreset(b, def.key, curveSel.value, def);
+          changed();
+          refreshEffectPanel();
+        });
+        wrap.appendChild(curveSel);
+
+        if (isCurveParam(val)) {
+          const rm = document.createElement('button');
+          rm.type = 'button';
+          rm.className = 'eff-curve-rm';
+          rm.textContent = '✕';
+          rm.title = t('eff.curve.remove');
+          rm.addEventListener('click', () => {
+            b.params[def.key] = curveToNumber(b.params[def.key], def.def);
+            changed();
+            refreshEffectPanel();
+          });
+          wrap.appendChild(rm);
+        }
+        det.appendChild(wrap);
       }
       box.appendChild(det);
     }
