@@ -245,6 +245,15 @@ object 系列 6 个中可独立删除的部分、`state/commands.js`、`core/exp
   旧粒子像素级不变；uMap/uTime 在两处更新点显式同步）。走查 K4 断言着色器编译通过 + `uCamFade` 生效。
 - ⬜ 还差：播放端 additive 管线（§5.3 第 2 条，在播放端仓库里）——阶段 2 在编辑器侧的活到此结束。
 
+**阶段 5 进度（滚动更新）**
+- ✅ **播放端 API 契约**（§5.4）：实例 = 同 id 前缀的函数对象组（`{effectId}:{layerIndex}`）、
+  生命周期只由 st/duration 表达、锚点覆盖 center、参数覆盖只对暴露变量（vars.base）、
+  结束回调（整组越过 duration）、blend bit7 不升版本。
+  编辑器侧承诺由 `test/player-api-contract.test.js`（5 项）钉死——播放端按同一份实现。
+- ✅ **作者指南**：`docs/author-guide.md`（工作流/脚本层/播放端 API 用法/常见问题），
+  面板「作者指南」按钮现读现开（不复制第二份文本）。走查 K12 验证弹窗内容与关闭。
+- ⬜ 还差：播放端仓库按 §5.4 实现（锚点/参数覆盖/回调 + additive 管线）+ 跨仓契约测试接入播放端 CI。
+
 **阶段 4 进度：脚本层接回**
 - ✅ **脚本层编辑**：`src/core/script-layer.js`（`validateScriptSource` 只做语法解析、不改语义；
   `varsToContainer` 变量映射）+ `effect-layers.addScriptLayer` + 面板脚本编辑器（源码 textarea +
@@ -361,3 +370,36 @@ object 系列 6 个中可独立删除的部分、`state/commands.js`、`core/exp
 上一轮（物体/编辑模式/拼图/面板等一系列改造）超出预期：整整一天多、约 15 亿 tokens。
 本轮的纪律：**一次做完一个阶段的整块，不做小步试探**；每阶段只跑一次完整验收；
 小问题就地修掉、不来回问；除非遇到方向性分歧，不再逐条确认。
+
+
+---
+
+## §5.4 播放端 API 契约（阶段 5，跨仓共享的唯一事实源）
+
+编辑器侧的落地承诺在 `test/player-api-contract.test.js`（每条都可运行验证）；播放端仓库按本节实现。
+
+### 实例与句柄
+- 一个「效果」导出成 **N 个函数对象**（每层一个），id 形状 `{effectId}:{layerIndex}`（如 `fx1:0`）。
+  播放端把同前缀的函数对象归为一组，**effectId 就是实例句柄**。
+- 生命周期只由容器字段表达：`st`（开始毫秒，全局时间 ≥ st 才启动）、`duration`（时长毫秒；
+  局部时间 t−st > duration 后该函数对象结束）。**播放端不许自己猜生命周期。**
+
+### 锚点
+- 函数对象带 `center: [x, y, z]`。播放端 API `anchor(effectId, x, y, z)` 每帧覆盖整组的 center
+  （实体跟随 = 每 tick 用实体坐标调 anchor）。编辑器默认导出 [0,0,0]。
+
+### 参数覆盖（只对「暴露变量」生效）
+- 脚本层 vars 映射成容器 `vars: { name: { base, kf } }`；发射器层恒为空对象。
+  `setParam(effectId, varName, value)` 覆盖 `vars[name].base`，并在**下一帧**对整组生效；
+  `getParam` 读回当前 base。覆盖未知变量 → 返回 false，不抛异常。
+- 参数变化回调：`onParamChanged(effectId, varName, value)`（本地覆盖触发；外部改也触发）。
+
+### 结束回调
+- `onEffectFinished(effectId)`：整组所有函数对象都结束（局部时间越过各自 duration）时触发一次。
+
+### 混合
+- `blend: 'additive'` 由函数对象 flags **bit7** 表达（容器 v17 不加字节）。播放端要新增
+  additive RenderPipeline 才看得到；没做之前该位被忽略（播放端不得因此崩溃或报错）。
+
+### 版本纪律
+- 容器版本号硬相等（v17），任何一边改格式都要**同时**升版本 + 改对方 + 跑跨仓契约测试。

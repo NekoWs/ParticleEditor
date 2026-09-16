@@ -9,6 +9,7 @@
 
 import { t } from '../core/i18n.js';
 import { state, setDirty } from '../core/constants.js';
+import { modalAlert } from './ui.js';
 import { EFFECT_TEMPLATES } from '../core/effect-templates.js';
 import { layerParamGroups, behaviorParams } from '../core/effect-params.js';
 import {
@@ -683,6 +684,24 @@ export function refreshEffectPanel() {
     impBtn.textContent = t('eff.pack.import');
     impBtn.addEventListener('click', () => { if (typeof onImportPack === 'function') onImportPack(); });
     bar.appendChild(impBtn);
+    // 作者指南（阶段 5）：从 docs/author-guide.md 现读现开，不复制第二份文本进代码
+    const guideBtn = document.createElement('button');
+    guideBtn.type = 'button';
+    guideBtn.className = 'eff-tpl';
+    guideBtn.id = 'btn-author-guide';
+    guideBtn.textContent = t('eff.guide.title');
+    guideBtn.addEventListener('click', () => {
+      void (async () => {
+        try {
+          const res = await fetch((window.__appUrl || ((p) => p))('/docs/author-guide.md'));
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          modalAlert(t('eff.guide.title'), await res.text());
+        } catch (e) {
+          modalAlert(t('eff.guide.title'), t('eff.guide.failed') + '\n' + String(e && e.message ? e.message : e));
+        }
+      })();
+    });
+    bar.appendChild(guideBtn);
     wrap.appendChild(bar);
   }
   host.appendChild(wrap);
