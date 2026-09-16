@@ -243,7 +243,11 @@ object 系列 6 个中可独立删除的部分、`state/commands.js`、`core/exp
 - ✅ **预览侧近景淡出（近似）**：按相机距离衰减 alpha（`uCamFade=[0.35,1.2]`），**不是软粒子**
   （没有深度缓冲，文档与 UI 都不叫软粒子，§5.2 判定规则）。只在预览材质上开（材质自带 uniforms，
   旧粒子像素级不变；uMap/uTime 在两处更新点显式同步）。走查 K4 断言着色器编译通过 + `uCamFade` 生效。
-- ⬜ 还差：播放端 additive 管线（§5.3 第 2 条，在播放端仓库里）——阶段 2 在编辑器侧的活到此结束。
+- ✅ **播放端 additive 管线已落地**（播放端仓库 4c095cd）：ADDITIVE_PARTICLE RenderPipeline
+  （配方对照 26.2 RenderPipelines 字节码，仅换 ColorTargetState 为 BlendFunction.ADDITIVE）+ flags bit7
+  全链路（PdrawcReader→FunctionObject→ParticleState→BridgeParticle.getLayer）+ 网络编解码。
+  跨仓契约测试 AdditiveFlagContractTest 读编辑器生成的 effect-additive.pdrawc fixture 断言 additive=true。
+  ——阶段 2 至此**全部完成**（编辑器侧 + 播放端侧）。
 
 **阶段 5 进度（滚动更新）**
 - ✅ **播放端 API 契约**（§5.4）：实例 = 同 id 前缀的函数对象组（`{effectId}:{layerIndex}`）、
@@ -252,7 +256,8 @@ object 系列 6 个中可独立删除的部分、`state/commands.js`、`core/exp
   编辑器侧承诺由 `test/player-api-contract.test.js`（5 项）钉死——播放端按同一份实现。
 - ✅ **作者指南**：`docs/author-guide.md`（工作流/脚本层/播放端 API 用法/常见问题），
   面板「作者指南」按钮现读现开（不复制第二份文本）。走查 K12 验证弹窗内容与关闭。
-- ⬜ 还差：播放端仓库按 §5.4 实现（锚点/参数覆盖/回调 + additive 管线）+ 跨仓契约测试接入播放端 CI。
+- ✅ 播放端已按 §5.4 落地 **additive 管线 + bit7 读取**（4c095cd + AdditiveFlagContractTest）。
+  - ⬜ 还差：播放端 API（anchor/setParam/onEffectFinished/onParamChanged）——下一轮按 §5.4 实现。
 
 **阶段 4 进度：脚本层接回**
 - ✅ **脚本层编辑**：`src/core/script-layer.js`（`validateScriptSource` 只做语法解析、不改语义；
