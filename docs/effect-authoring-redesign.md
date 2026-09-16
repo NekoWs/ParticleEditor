@@ -371,6 +371,11 @@ object 系列 6 个中可独立删除的部分、`state/commands.js`、`core/exp
    导出前必须做**能力检查**并逐条列出「这个效果里 vanilla 表达不了的东西」，明确建议用 mod 版。
    **绝不允许静默降级**——用户先试 vanilla、发现不行再转到 mod 是良好路径；反过来（先 mod、
    再发现 vanilla 导出糊弄）会直接毁掉对整个产品的印象（用户明确提出的风险）。
+8. **提交前检查所有项目的 warnings（代码清洁，用户明确要求）**：编辑器用 WebStorm MCP
+   `get_file_problems`（errorsOnly=false）扫本次改过的文件；播放端跑
+   `gradlew compileKotlin compileTestKotlin` 确认无 `w:`。本次工作引入的警告必须清零；
+   既有且不可避免的要有 `@Suppress` + 理由注释（如 ScriptRuntime 的解释器动态转换），
+   不许无声堆积。先清警告再提交。
 
 ## 7. 这一轮的时间预算教训（用户明确要求）
 
