@@ -232,19 +232,9 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 .tool-row:empty { display: none; }
 /* 工具之间一条细分隔线：图标之间距离很近，不分开会看成一组 */
 .tool-row .tool + .tool { margin-left: 1px; }
-/* 「待建图元」按钮：它不进 TOOLS 注册表（不在 state.tool 里），用加号角标区分 */
-.tool-create[hidden] { display: none; }
-.tool-create { position: relative; }
-.tool-create::after {
-  content: '+';
-  position: absolute;
-  right: 1px; bottom: 0;
-  font-size: 10px; line-height: 1;
-  color: var(--accent);
-}
 
 /* ---- 场景 / 摄像机选项卡 ---- */
-/* 视口抬头：左边是操作模式（§7.1），右边是模式状态提示。
+/* 视口抬头：模态操作读数（读数与角度盘见 modal-hud）。
    模式条常驻显示——它是「我现在在改什么」的唯一指示，藏起来会让人不知道 Tab 去了哪。 */
 .viewport-head {
   flex: none;
@@ -256,36 +246,6 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
-.mode-menu { flex: none; }
-.mode-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  height: 24px;
-  padding: 0 var(--sp-4);
-  background: var(--panel-3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
-}
-.mode-btn:hover { background: var(--hover); }
-.mode-menu.open .mode-btn { border-color: var(--accent); color: var(--accent); }
-/* 编辑类模式整体换个色调，一眼能看出「现在不是在改物体」 */
-.mode-menu.edit-mode .mode-btn { border-color: var(--accent); color: var(--accent); }
-.mode-caret { width: 10px; height: 6px; opacity: 0.7; }
-.mode-status {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: var(--fs-sm);
-}
-.mode-status[hidden] { display: none; }
-.mode-status.warn { color: var(--danger); }
 .mode-item .dd-check { margin-left: auto; }
 
 /* ---- 模态操作 HUD（§13.1.1）----

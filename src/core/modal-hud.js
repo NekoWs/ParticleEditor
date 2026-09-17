@@ -153,7 +153,7 @@ export function dialNeedle(deg, radius, inner = 0.14) {
 }
 
 // —— 读数规格 ——
-// 返回结构化结果（i18n 键 + 参数），由 UI 层翻译——和 `modes.js` 的拒绝原因同一套做法。
+// 返回结构化结果（i18n 键 + 参数），由 UI 层翻译——提示文案不该写死在核心层。
 
 /** 数值的小数位：吸附时给整数（读数要稳定），自由拖动时给足精度 */
 function digitsFor(kind, snapped) {

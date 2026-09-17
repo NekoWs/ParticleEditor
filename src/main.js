@@ -7,14 +7,13 @@ import { setTheme, getTheme, applyThemeDom } from './core/theme.js';
 import { hasCoarsePointer } from './core/device.js';
 import { state, FUNCTION_PRESETS, updateTopbarTitle, clearObjectState, setDirty } from './core/constants.js';
 import { setShiftHeld, setCtrlHeld } from './interaction/input-state.js';
-import { showAboutModal, hexToRgba, rgbaGradientCss, modalAlert } from './ui/ui.js';
+import { showAboutModal, modalAlert } from './ui/ui.js';
 import { easeInOut } from './core/script/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
 import { customSelect, refreshCustomSelect } from './ui/select.js';
 import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers } from './scene/scene.js';
 import { rebuildPoints, rebuildPointsTime, maxMs, updateAnimatedUV, updateCameraWidgets } from './core/animation.js';
-import { editSelectionUniform, editSelectionRotationUniform } from './core/edit.js';
-import { pushUndo, undo, redo, beginContinuous, endContinuous } from './state/undo.js';
+import { pushUndo, undo, redo } from './state/undo.js';
 import { deleteSelected, selectAll } from './interaction/interaction.js';
 import { createGroup } from './ui/tree.js';
 import { createFunctionObject } from './core/generators.js';
@@ -32,7 +31,6 @@ import { initWorkspace } from './ui/workspace.js';
 import { initTitleBar } from './ui/titlebar.js';
 import { initPresetPanel, refreshPresetPanel } from './ui/preset-panel.js';
 import { initGuide, maybeAutoStartTour } from './ui/guide.js';
-import { initModeBar, refreshModeBar } from './ui/mode-bar.js';
 import { initModalHud } from './ui/modal-hud.js';
 import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
 import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelExportHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
@@ -338,7 +336,6 @@ export function initUI() {
     refreshCameraTabs();
     refreshPresetPanel();
     refreshPropPanel();
-    refreshModeBar();
   });
   // 主题切换（亮/暗配色）
   applyThemeDom();
@@ -445,8 +442,6 @@ export function initUI() {
     camTabs.scrollLeft += dx;
   }, { passive: false });
   refreshCameraTabs();
-  // 操作模式条：视口抬头显示当前模式。
-  initModeBar();
   // 模态操作 HUD：角度盘 + 读数，节点在第一次拖拽时按需建
   initModalHud();
 
@@ -556,62 +551,6 @@ export function clearAll() {
   refreshCameraTabs();
 }
 
-// 读取三个数值输入框组成的向量；任一框为空/非法时返回 null。
-export function readVec3Inputs(ids) {
-  const v = ids.map(id => parseFloat(document.getElementById(id).value));
-  return v.some(Number.isNaN) ? null : v;
-}
-
-// 为三个向量输入框统一绑定 input（连续编辑）与 change（结束连续编辑）。
-export function bindVec3Inputs(ids, apply) {
-  ids.forEach(id => {
-    document.getElementById(id).addEventListener('input', () => { beginContinuous(); apply(); });
-    document.getElementById(id).addEventListener('change', endContinuous);
-  });
-}
-
-export function applyColorFromInputs() {
-  const rgba = hexToRgba(document.getElementById('prop-color').value);
-  if (!rgba) return;
-  editSelectionUniform('col', rgba);
-}
-
-export function updatePropColorSwatch() {
-  const rgba = hexToRgba(document.getElementById('prop-color').value);
-  if (rgba) {
-    document.getElementById('prop-color-btn').style.background = rgbaGradientCss(rgba);
-  }
-}
-
-export function applyPositionFromInputs() {
-  const v = readVec3Inputs(['prop-posx', 'prop-posy', 'prop-posz']);
-  if (v) editSelectionUniform('pos', v);
-}
-
-export function applyScaleFromInputs() {
-  // 粒子缩放只有 X/Y；函数对象整体缩放才有 Z
-  const ids = state.selectedFunction
-    ? ['prop-scale-x', 'prop-scale-y', 'prop-scale-z']
-    : ['prop-scale-x', 'prop-scale-y'];
-  const v = readVec3Inputs(ids);
-  if (v) editSelectionUniform('scl', v);
-}
-
-export function applySpinFromInputs() {
-  const v = readVec3Inputs(['prop-spin-x', 'prop-spin-y', 'prop-spin-z']);
-  if (v) editSelectionRotationUniform('spin', v);
-}
-
-export function applyOrbitFromInputs() {
-  const v = readVec3Inputs(['prop-rot-x', 'prop-rot-y', 'prop-rot-z']);
-  if (v) editSelectionRotationUniform('rot', v);
-}
-
-export function applyCenterFromInputs() {
-  const v = readVec3Inputs(['prop-center-x', 'prop-center-y', 'prop-center-z']);
-  if (v) editSelectionRotationUniform('center', v);
-}
-
 // 侧边区域宽度 / 底部坞高度调整由 workspace.js 管理。
 
 export function resize() {
@@ -620,9 +559,7 @@ export function resize() {
   renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  if (!document.body.classList.contains('puzzle-mode')) {
-    drawTimeline();
-  }
+  drawTimeline();
 }
 window.addEventListener('resize', resize);
 resize();
@@ -762,16 +699,15 @@ import('./io/tauri-bridge.js').then(m => m.installCloseGuard()).catch(() => {});
 //   这里要的只是「同一个实例」，不是代码分割，属预期噪声。）
 if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
   void Promise.all([
-    import('./core/modes.js'),
     import('./core/constants.js'),
     import('./scene/scene.js'),
     import('./interaction/interaction.js'),
     import('./interaction/gizmo.js'),
     import('./ui/prop-panel.js'),
     import('./state/undo.js'),
-  ]).then(([modes, constants, sceneMod, inter, gizmo, pp, undoMod]) => {
+  ]).then(([constants, sceneMod, inter, gizmo, pp, undoMod]) => {
     window.__pe = {
-      modes, state: constants.state, scene: sceneMod, inter, gizmo, pp, undo: undoMod,
+      state: constants.state, scene: sceneMod, inter, gizmo, pp, undo: undoMod,
       // 效果线（阶段 2）：走查与调试用同一套入口——插入模板后立刻能看到预览点
       effects: {
         insertTemplate: (id, opts) => {

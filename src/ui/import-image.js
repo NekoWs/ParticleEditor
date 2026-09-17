@@ -6,7 +6,7 @@
 
 import { t, tf } from '../core/i18n.js';
 import { state, EASING_NONE, PARTICLE_SIZE_FACTOR } from '../core/constants.js';
-import { resampleRGBA } from '../core/geom/resample.js';
+import { resampleRGBA } from '../core/resample.js';
 import { addParticle, autoGroup } from '../core/edit.js';
 import { pushUndo } from '../state/undo.js';
 import { rebuildPoints } from '../core/animation.js';

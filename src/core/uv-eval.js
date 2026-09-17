@@ -1,8 +1,8 @@
 // UV 字段表达式求值：uvStart/uvSize/uvStep/fps/maxFrame 支持 script-lang 表达式。
 // 逐粒子求值，解析/运行错误或结果非有限数时回退到数值字段，错误消息记下来给面板红字提示。
 
-import { createExpressionRunner } from '../script/script-lang.js';
-import { gridCount } from '../constants.js';
+import { createExpressionRunner } from './script/script-lang.js';
+import { gridCount } from './constants.js';
 
 const runnerCache = new Map();   // expr -> { runner } | { error }
 const errorCache = new Map();    // expr -> 错误消息（面板显示用）

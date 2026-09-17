@@ -115,8 +115,8 @@ export function spinGizmoQuaternion() {
  * 变换控制器的落点。
  */
 export function updateGizmo() {
-  // 拼图模式 / 非移动、旋转工具：隐藏控制器
-  if (document.body.classList.contains('puzzle-mode') || !TRANSFORM_TOOLS.includes(state.tool)) {
+  // 非移动、旋转类工具：隐藏控制器
+  if (!TRANSFORM_TOOLS.includes(state.tool)) {
     gizmoGroup.visible = false;
     resetWorldAxisState();
     return;

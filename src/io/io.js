@@ -9,13 +9,12 @@ import { rebuildPoints } from '../core/animation.js';
 import { updateLoopIndicator, refreshFunctionPanel } from '../ui/panels.js';
 import { updateTimeUI, refreshCameraTabs } from '../main.js';
 import { rebuildFunctionObject, createFunctionObject } from '../core/generators.js';
-import { rotToTarget } from '../core/geom/cam-math.js';
+import { rotToTarget } from '../core/cam-math.js';
 import { refreshLoadedTextures, refreshTexturePanel } from '../ui/texture-editor.js';
 import { buildModal, modalPrompt, modalAlert } from '../ui/ui.js';
 import { generateKeyPair, KEY_ALG, base64ToBytes, bytesToBase64 } from '../core/format/crypto.js';
 import { buildPdrawc } from '../core/format/pdrawc.js';
 import { LIB_VERSION, parseLibrary, serializeLibrary, mergeLibrary, checkRequirements, libraryIndex } from '../core/asset-library.js';
-import { resetModes } from '../core/modes.js';
 import { exportEffectAsPdrawc, collectExportIssues } from '../core/effects/effect-export.js';
 import { buildEffectPack, importEffectPack } from '../core/effects/effect-pack.js';
 import { selectEffect } from '../core/effects/effect-actions.js';
@@ -481,10 +480,6 @@ export async function importProject(obj) {
   const libParsed = obj.lib ? parseLibrary(obj.lib) : { ok: true, lib: { v: LIB_VERSION, name: '资产库', author: '', items: [] } };
   if (libParsed.ok) state.assetLib = libParsed.lib;
   else console.warn('工程里的资产库无法解析，已置空：' + libParsed.reason);
-  state.selectedObject = null;
-  // 模式是编辑器 UI 状态，不写进 .pdraw：打开/新建工程一律回到物体模式。
-  // 放在这里而不是靠「反正没选中就进不了编辑模式」——选中会在导入后被别处恢复。
-  resetModes();
   // 效果模型（v19）：effects 是主线数据（已由 parseProjectDoc 归一化过）。
   // 旧工程不会走到这里——版本闸门已经在函数开头拒绝了。
   state.effects = parsed.project.effects;

@@ -6,7 +6,6 @@ import { baseComponent, findTrackByPr, rebuildPoints, ownerMemberIds, trackValue
 import { groupCentroidValue, ownerCentroidValue, ownerCurrentCentroid } from '../ui/tree.js';
 import { pushUndo } from '../state/undo.js';
 import { selectedGroupName } from '../interaction/interaction.js';
-import { getObject } from './objects.js';
 
 // 普通粒子某属性的可编辑分量列表（粒子 scl 仅 X/Y，无 Z）。
 function particleComps(prop) { return prop === 'scl' ? PARTICLE_SCALE_COMPS : TRACK_COMPS[prop]; }
@@ -44,15 +43,7 @@ export function baseValueFor(id, prop, comp) {
     if (prop === 'target') return (cam.target || [0, 0, 0])[COMP_INDEX[comp]];
     return 0;
   }
-  // v18 物体：变换存在 obj.transform 上（粒子是求值产物，物体才是源）
-  if (id.startsWith('o:')) {
-    const obj = getObject(id.slice(2));
-    if (!obj || !obj.transform) return 0;
-    if (prop === 'pos') return obj.transform.pos[COMP_INDEX[comp]];
-    if (prop === 'rot') return obj.transform.rot[COMP_INDEX[comp]];
-    if (prop === 'scl') return obj.transform.scl[COMP_INDEX[comp]];
-    return 0;
-  }
+  // v18 物体线已删除：不再有 'o:' 前缀的轨道属主
   const p = getParticle(id);
   return p ? baseComponent(p, prop, comp) : 0;
 }
@@ -149,16 +140,6 @@ export function editComponentBase(id, prop, comp, value) {
     if (prop === 'target' && cam) { (cam.target || (cam.target = [0, 0, 0]))[COMP_INDEX[comp]] = value; return; }
     if (prop === 'fov' && cam) { cam.fov = value; return; }
     kf0Set(); // rot：无基础存储
-    return;
-  }
-  // v18 物体：写物体自己的 transform（可撤销路径走 state/commands.js 的 cmdSetTransform，
-  // 这里兜住时间轴/属性面板里通过轨道建帧的调用）
-  if (id.startsWith('o:')) {
-    const obj = getObject(id.slice(2));
-    if (!obj || !obj.transform) return;
-    const ci = COMP_INDEX[comp];
-    if (prop === 'pos' || prop === 'rot' || prop === 'scl') { obj.transform[prop][ci] = value; return; }
-    kf0Set();
     return;
   }
   const p = getParticle(id);

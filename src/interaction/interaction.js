@@ -23,7 +23,6 @@ import { nextCameraId, nextCameraName } from '../core/constants.js';
 import { paletteNum } from '../core/palette.js';
 import { createCameraAt, camOrientationQuaternion, cameraPoseAt } from '../core/cameras.js';
 import { buildTextObject } from '../core/text-objects.js';
-import { refreshModeBar } from '../ui/mode-bar.js';
 import { snapHeld } from './input-state.js';
 import { hudSpec, snapScale } from '../core/modal-hud.js';
 import { showModalHud, updateModalHud, hideModalHud } from '../ui/modal-hud.js';

@@ -17,7 +17,6 @@
 // 工具会一直留着（Blender 也是「用一次不自动换回」），Esc / 右键 / 点别的工具都取消它。
 
 import { t } from '../core/i18n.js';
-import { onModeChanged } from '../core/modes.js';
 
 // 工具注册表：id → { labelKey, icon, onPick? }
 //
@@ -90,13 +89,6 @@ export function refreshToolButton() {
   }
 }
 
-/** 当前工具列里显示的工具 id（走查用） */
-export function toolListItems() {
-  return host ? [...host.querySelectorAll('.tool[data-tool]')]
-    .filter(b => !b.hidden)
-    .map(b => b.dataset.tool) : [];
-}
-
 /**
  * 装配工具条。
  * @param {{getCurrentTool:()=>string, onPickTool:(id:string)=>void}} opts
@@ -128,5 +120,4 @@ export function initToolList(opts = {}) {
   });
 
   refreshToolButton();
-  onModeChanged(() => refreshToolButton());
 }

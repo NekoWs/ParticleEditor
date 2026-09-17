@@ -40,11 +40,6 @@
   .transport .tl-time-group { height: 30px; }
 
   .tl-tree { flex: 0 0 40vw; min-width: 104px; max-width: 46vw; }
-
-  #puzzle-toolbar { gap: var(--sp-2); padding: 0 var(--sp-4); overflow-x: auto; scrollbar-width: none; }
-  #puzzle-toolbar::-webkit-scrollbar { display: none; }
-  #puzzle-toolbar .pz-title { font-size: var(--fs-sm); }
-  #puzzle-toolbar .pz-fx { display: none; }
 }
 
 /* 触屏：加大主要交互目标并抑制原生触摸行为 */
@@ -57,9 +52,7 @@
   #tl-layers-canvas,
   #axis-gizmo,
   #tex-canvas,
-  #tex-canvas-wrap,
-  #puzzle-palette-canvas,
-  #puzzle-workspace-canvas {
+  #tex-canvas-wrap {
     touch-action: none;
   }
   /* 悬浮窗标题栏拖动 / 八向缩放 / 缓动曲线点拖动：禁止浏览器滚动接管手势 */
@@ -92,9 +85,6 @@
   .fwin-btn { width: 34px; height: 34px; }
   .ui-modal-btn { height: 40px; font-size: var(--fs-md); }
   .ui-modal-input { min-height: 40px; font-size: 16px; }
-  .puzzle-dd-item { min-height: 40px; font-size: var(--fs-md); }
-  #puzzle-toolbar .btn,
-  .puzzle-taskbar-btn { height: 40px; padding: 0 var(--sp-5); }
   .tt-del-var { width: 26px; height: 26px; }
   /* 触屏没有 hover：全屏按钮常驻显示 */
   .tex-fullscreen-btn { opacity: 0.85; pointer-events: auto; }

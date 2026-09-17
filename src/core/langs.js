@@ -319,17 +319,13 @@ export var LANGS = {
     // —— 物体类型与参数 ——
     // {0} = 序号。**必须留占位符**：去掉它之后每个自动命名的物体在结构树/时间轴里
     // 都显示成同一个「物体」，一排行看起来完全一样、分不出谁是谁（走查时截图发现的）。
-    'obj.defaultName': '物体 {0}',
-    // —— 网格资产（§4.4）——
-    // —— 可编辑网格（编辑模式，§7.1.3）——
-    'mode.elements': '已选 {0} 个{1}',
-    'mode.noGeometryToEdit': '这个物体没有顶点可编辑（点云 / 摄像机）',
-    'mode.bakeFailed': '无法进入编辑模式：烘不出网格',
+    // —— 网格资产——
+    // —— 可编辑网格（编辑模式）——
     'obj.sec.transform': '变换',
     'obj.sec.look': '外观',
     // 面板右缘的分类标签（Blender 的属性标签页，位置放到右侧）
-    'pp.tab.object': '物体', 'pp.tab.modifiers': '修改器', 'pp.tab.emitter': '发射器', 'pp.tab.library': '资产库',
-    // —— 资产库（§9）——
+    'pp.tab.object': '物体', 'pp.tab.library': '资产库',
+    // —— 资产库——
     'menu.libExport': '导出资产库…', 'menu.libImport': '导入资产库…',
     'lib.title': '资产库', 'lib.summary': '共 {0} 条',
     'lib.sigNone': '未签名',
@@ -346,24 +342,13 @@ export var LANGS = {
     'lib.exported': '已导出 {0} 条资产',
     'lib.nothingToExport': '资产库是空的：先选中物体导出，或先导入别人的库',
     'lib.tagEmitter': '发射器', 'lib.tagGraph': '图', 'lib.tagMesh': '{0} 顶点网格',
-    // —— 复制与阵列（§4.3 实例化的前置）——
-    // —— 实例（§4.3）——
-    'obj.instance': '实例',
-    'obj.instanceOf': '定义：{0}',
+    // —— 复制与阵列（实例化的前置）——
+    // —— 实例——
     // 图元名对齐 Blender 的中文用词（长方体/经纬球/棱角球…）：用户看到的菜单、面板
     // 下拉、图节点参数都读这几个键，改名只需改这一处。
     // —— 发射器与行为（Phase 1）——
-    // —— 操作模式（§7.1）——
-    'mode.object': '物体模式', 'mode.edit': '编辑模式',
-    'mode.label': '模式', 'mode.toggleHint': 'Tab 切换物体/编辑模式',
-    'mode.needSelection': '先选中一个物体再按 Tab',
-    'mode.unknown': '未知模式：{0}',
-    'mode.switchTitle': '切换模式',
-    'mode.locked': '物体已锁定，无法进入编辑',
-    'mode.noGeometry': '{0} 没有可编辑的几何',
-    'mode.editing': '正在编辑 {0}',
-    'mode.points': '已选 {0} 个点',
-    // —— 模态操作 HUD（§13.1.1）——
+    // —— 操作模式——
+    // —— 模态操作 HUD——
     'hud.move': '移动 {0}', 'hud.moveAxis': '沿 {0} 移动 {1}',
     'hud.rotate': '旋转 {0}°', 'hud.rotateAxis': '绕 {0} 轴旋转 {1}°',
     'hud.scale': '缩放 {0}', 'hud.scaleAxis': '沿 {0} 轴缩放 {1}×',
@@ -383,13 +368,9 @@ export var LANGS = {
     'hud.hintConfirm': '回车/左键确认',
     'hud.hintCancel': '右键/Esc 取消',
     // —— 时序曲线编辑器 ——
-    'curve.editTitle': '时序曲线：让这个参数随时间变化',
-    'curve.hint': '拖关键帧改时间与取值；双击删掉一个；类型里可换成常量或正弦',
-    'curve.addKey': '加关键帧',
-    'curve.type.const': '常量', 'curve.type.keys': '关键帧', 'curve.type.smooth': '平滑', 'curve.type.sine': '正弦',
     'bhv.wave': '波形起伏', 'bhv.spin': '自转', 'bhv.gravity': '重力', 'bhv.drag': '阻力', 'bhv.spray': '径向迸发',
     'bhv.spectrum': '谱色',
-    // —— 修改器栈（单链图的 UI 视图，§5.1）——
+    // —— 修改器栈（单链图的 UI 视图）——
     // 节点参数名（面板按 `obj.param.<键>` 找文案；图节点与发射器共用这个命名空间）
     // —— 文字对象 ——
     'textObj.createTitle': '新建文字', 'textObj.renameTitle': '重命名文字对象',
@@ -877,18 +858,14 @@ export var LANGS = {
     // —— 默认命名 ——
     'default.particleName': 'Particle', 'default.groupName': 'Group', 'default.cameraName': 'Camera', 'default.textName': 'Text',
     // —— 物体类型与参数 ——
-    'obj.defaultName': 'Object {0}',
-    // —— Mesh assets (§4.4) ——
-    // —— 可编辑网格（编辑模式，§7.1.3）——
-    'mode.elements': '{0} {1}(s) selected',
-    'mode.noGeometryToEdit': 'This object has no vertices to edit (point cloud / camera)',
-    'mode.bakeFailed': 'Cannot enter edit mode: could not bake a mesh',
+    // —— Mesh assets ——
+    // —— 可编辑网格（编辑模式）——
     'obj.sec.transform': 'Transform',
     // 面板右缘的分类标签（Blender 的属性标签页，位置放到右侧）
-    'pp.tab.object': 'Object', 'pp.tab.modifiers': 'Modifiers', 'pp.tab.emitter': 'Emitter', 'pp.tab.library': 'Library',
+    'pp.tab.object': 'Object', 'pp.tab.library': 'Library',
     // —— Emitter & behaviors (Phase 1) ——
     'obj.sec.look': 'Appearance',
-    // —— Asset library (§9) ——
+    // —— Asset library ——
     'menu.libExport': 'Export asset library…', 'menu.libImport': 'Import asset library…',
     'lib.title': 'Asset library', 'lib.summary': '{0} item(s)',
     'lib.sigNone': 'Unsigned',
@@ -906,20 +883,9 @@ export var LANGS = {
     'lib.nothingToExport': 'The asset library is empty: pack an object first, or import a library',
     'lib.tagEmitter': 'emitter', 'lib.tagGraph': 'graph', 'lib.tagMesh': '{0}-vertex mesh',
     // —— Duplicate & array ——
-    // —— Instances (§4.3) ——
-    'obj.instance': 'instance',
-    'obj.instanceOf': 'Definition: {0}',
-    // —— Operation modes (§7.1) ——
-    'mode.object': 'Object Mode', 'mode.edit': 'Edit Mode',
-    'mode.label': 'Mode', 'mode.toggleHint': 'Tab toggles object/edit mode',
-    'mode.needSelection': 'Select an object before pressing Tab',
-    'mode.unknown': 'Unknown mode: {0}',
-    'mode.switchTitle': 'Switch mode',
-    'mode.locked': 'Object is locked; cannot enter edit mode',
-    'mode.noGeometry': '{0} has no editable geometry',
-    'mode.editing': 'Editing {0}',
-    'mode.points': '{0} points selected',
-    // —— Modal operation HUD (§13.1.1) ——
+    // —— Instances ——
+    // —— Operation modes ——
+    // —— Modal operation HUD ——
     'hud.move': 'Move {0}', 'hud.moveAxis': 'Move {1} along {0}',
     'hud.rotate': 'Rotate {0}°', 'hud.rotateAxis': 'Rotate {1}° around {0}',
     'hud.scale': 'Scale {0}', 'hud.scaleAxis': 'Scale {1}× along {0}',
@@ -938,13 +904,9 @@ export var LANGS = {
     'hud.hintConfirm': 'Enter/click to confirm',
     'hud.hintCancel': 'RMB/Esc to cancel',
     // —— Time curve editor ——
-    'curve.editTitle': 'Time curve: make this parameter change over time',
-    'curve.hint': 'Drag keyframes to change time and value; double-click removes one; switch type for constant or sine',
-    'curve.addKey': 'Add keyframe',
-    'curve.type.const': 'Constant', 'curve.type.keys': 'Keyframes', 'curve.type.smooth': 'Smooth', 'curve.type.sine': 'Sine',
     'bhv.wave': 'Wave', 'bhv.spin': 'Spin', 'bhv.gravity': 'Gravity', 'bhv.drag': 'Drag', 'bhv.spray': 'Radial burst',
     'bhv.spectrum': 'Spectrum',
-    // —— Modifier stack (UI view of the single-chain graph, §5.1) ——
+    // —— Modifier stack (UI view of the single-chain graph) ——
     // Node param names (the panel looks up `obj.param.<key>`; graph nodes share this namespace with emitters)
     // —— 文字对象 ——
     'textObj.createTitle': 'New Text', 'textObj.renameTitle': 'Rename Text Object',

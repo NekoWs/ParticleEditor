@@ -120,14 +120,6 @@
         <div class="tool-row" id="tool-row"></div>
       </div>
       <div class="viewport-head">
-        <div class="menu mode-menu" id="mode-menu">
-          <button class="menu-btn mode-btn" data-menu="mode" id="btn-mode" data-i18n-title="mode.switchTitle" title="切换模式">
-            <span id="mode-name" data-i18n="mode.object">物体模式</span>
-            <svg class="mode-caret" viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M1 1.5L5 4.8 9 1.5"/></svg>
-          </button>
-          <div class="dropdown" id="menu-mode"></div>
-        </div>
-        <span class="mode-status" id="mode-status" hidden></span>
         <span class="modal-readout" id="modal-readout" hidden></span>
       </div>
       <div class="cam-tabs" id="camera-tabs"></div>
@@ -238,7 +230,6 @@
   <input id="file-import" type="file" accept=".pdraw,.json" hidden />
   <input id="file-import-lib" type="file" accept=".pdrawlib,.json" hidden />
   <input id="import-file" type="file" hidden />
-  <div class="drawer-backdrop" id="drawer-backdrop"></div>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

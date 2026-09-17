@@ -5,7 +5,6 @@
 // 面板重建只在选中对象/启用集/语言变化时进行；文字样式与其他非轨道字段在刷新时轻量回显。
 
 import { t, tf, LANG } from '../core/i18n.js';
-import { onModeChanged } from '../core/modes.js';
 import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../core/constants.js';
 import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../core/animation.js';
 import { currentSelected, selectedGroupName } from '../interaction/interaction.js';
@@ -1190,7 +1189,7 @@ function COMP_LABELS_INDEX(comp) {
 // （也就是「结构变了、要重写粒子缓冲」的时候）。所以凡是「让面板内容该变、但没重写缓冲」
 // 的动作都得自己喊一声，否则面板会停在旧内容上。
 // 订阅只调 `updatePropPanel`（签名没变就不重建），所以开销 = 一次签名比较。
-onModeChanged(() => updatePropPanel());
+// 早先这里还订阅了模式变化（编辑模式的元素/控制点选择变了要重画）——物体线删除后没有第二个触发源了。
 
 // 主入口（render.js 里 writePointBuffers 调用）
 export function updatePropPanel() {

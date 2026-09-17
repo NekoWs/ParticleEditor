@@ -16,7 +16,7 @@
 
 import { coerceEmitter, emitterCount, coerceBehavior, AXIS_INDEX } from './emitters.js';
 import { isCurve, compileCurve } from './curves.js';
-import { HASH_LANE_COUNT } from '../geom/rand.js';
+import { HASH_LANE_COUNT } from '../rand.js';
 
 const F = (v) => {
   if (!Number.isFinite(v)) return '0';
