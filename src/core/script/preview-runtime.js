@@ -116,7 +116,9 @@ export function newPreviewParticle(index) {
 /**
  * 跑一段生成程序并把它铺出来的粒子收下来（**不碰 state**）。
  *
- * 时间推进：`timeMs` 之前按 `stepMs` 一步跑 `tick` + `process`（两者都要喂 `delta`）。
+ * 时间推进：`timeMs` 之前按 `stepMs` 一步跑 `tick` + `process`（两者都要喂 `delta`），
+ * 最后在精确的 `timeMs` 处再跑一帧 `process`（剩余步长）——这样关键帧/曲线在任意
+ * 非整 50ms 的时刻也取得到值，而不是只落在量化桶下界。
  * 不推进的话 `bursts`/`spawn` 的席位还「睡在批心」，预览会看到一团挤在中心的点。
  *
  * @param {string} source 生成程序源码
@@ -126,12 +128,33 @@ export function newPreviewParticle(index) {
 export function runProgramPreview(source, opts = {}) {
   const src = String(source || '').trim();
   if (!src) return { particles: [], truncated: false };
+  const runner = createPreviewRunner(src, opts);
+  if (!runner) return { particles: [], truncated: false };
+  const target = Math.max(0, opts.timeMs == null ? 0 : Number(opts.timeMs) || 0);
+  const out = runner.advanceTo(target);
+  return { particles: out.particles, truncated: out.truncated };
+}
+
+/**
+ * 常驻预览运行时：同一份程序跨帧**增量推进**，而不是每帧从 0 重跑一遍。
+ *
+ * 为什么：从 0 重跑的成本随播放头位置线性增长（时刻 T 要跑 T/50 帧），播放时每帧
+ * 都重跑会拖到连 20 帧都稳不住；播放端本来就是「每渲染帧跑一次 process、每 50ms 跑
+ * 一次 tick」，这里镜像同一套推进模型，每帧只算增量，预览才能满帧跑。
+ * 时刻倒退（往回拖播放头/scrub）时重建：重跑 setup 再推进到目标时刻。
+ *
+ * 使用方（effect-preview）把 runner 存在「结构指纹」槽位里，结构变了重建、
+ * 时刻前进才推进，同一时刻直接复用上一帧结果。
+ */
+export function createPreviewRunner(source, opts = {}) {
+  const src = String(source || '').trim();
+  if (!src) return null;
   const program = parseProgram(src);
-  const objState = createObjectState(opts.seed | 0);
   const cap = Math.max(1, opts.maxParticles == null ? 20000 : opts.maxParticles | 0);
   const stepMs = Math.max(1, opts.stepMs == null ? 50 : opts.stepMs | 0);
   const particles = [];
   let truncated = false;
+  let objState = null;
   const spawn = (config) => {
     const w = newPreviewParticle(particles.length);
     // 生成的发射器程序带自定义字段（dx/dy/dz/ix），预览这条路要放行
@@ -145,17 +168,43 @@ export function runProgramPreview(source, opts = {}) {
     t: 0, st: 0, dt: 0, delta: 0, duration: 0, maxMs: 0, vars: {},
     particles, spawn, get: () => null, print: () => {},
   };
-  runTopLevel(program, objState, env);
-  runSetup(program, objState, env);
-  // 播放端每个渲染帧都跑一次 process，t=0 就有一帧：镜像过来（delta 记 0，与播放端首帧一致；
-  // 编译出来的发射器程序自己按 __fxLastT 的初值把首帧 dt 记成 50ms——效果从 0 时刻就应用行为）。
-  if (program.process) runProcessFrame(program, objState, env);
-  const target = Math.max(0, opts.timeMs == null ? 0 : Number(opts.timeMs) || 0);
-  for (let t = stepMs; t <= target; t += stepMs) {
-    env.t = t;
-    env.delta = stepMs;
-    if (program.tick) runTick(program, objState, env);
+  let lastTick = 0;
+  let lastProcessT = -1;
+  let lastT = 0;
+  const reset = () => {
+    particles.length = 0;
+    truncated = false;
+    // 顶层可变全局（__fxLastT/__rotPrevX…）会被推进改掉，重建必须换新对象级状态，
+    // runTopLevel 对已存在的全局名会报 duplicate global。
+    objState = createObjectState(opts.seed | 0);
+    runTopLevel(program, objState, env);
+    runSetup(program, objState, env);
+    // 播放端每个渲染帧都跑一次 process、t=0 就有一帧：镜像过来（delta 记 0，与播放端
+    // 首帧一致；编译出来的发射器程序自己按 __fxLastT 的初值把首帧 dt 记成 50ms）。
+    env.t = 0; env.delta = 0;
     if (program.process) runProcessFrame(program, objState, env);
-  }
-  return { particles, truncated };
+    lastTick = 0; lastProcessT = 0; lastT = 0;
+  };
+  reset();
+  return {
+    /** 推进到 timeMs；≥ 上次时刻增量推进，倒退则重建。返回 { particles, truncated }。 */
+    advanceTo(timeMs) {
+      const T = Math.max(0, Number(timeMs) || 0);
+      if (T < lastT) reset();
+      // tick 走 20Hz 网格（与播放端一致）
+      while (lastTick + stepMs <= T) {
+        lastTick += stepMs;
+        env.t = lastTick; env.delta = stepMs;
+        if (program.tick) runTick(program, objState, env);
+      }
+      // process 在**精确时刻**补一帧（剩余步长），关键帧插值不落在 50ms 桶下界
+      if (T !== lastProcessT) {
+        env.t = T; env.delta = T - lastProcessT;
+        if (program.process) runProcessFrame(program, objState, env);
+        lastProcessT = T;
+      }
+      lastT = T;
+      return { particles, truncated };
+    },
+  };
 }

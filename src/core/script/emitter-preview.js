@@ -48,7 +48,7 @@ export function defaultPreviewTime() {
 
 // 欧拉角（度，内旋 XYZ）→ 四元数（预览粒子自转的朝向；billboard 分支在着色器里
 // 拿它转相机右/上轴，于是自转行为在广告牌上也看得见）。
-function eulerQuat(xDeg, yDeg, zDeg) {
+export function eulerQuat(xDeg, yDeg, zDeg) {
   const d = Math.PI / 360;
   const x = xDeg * d, y = yDeg * d, z = zDeg * d;
   const cx = Math.cos(x), sx = Math.sin(x);
@@ -60,6 +60,35 @@ function eulerQuat(xDeg, yDeg, zDeg) {
     cx * cy * sz - sx * sy * cz,
     cx * cy * cz + sx * sy * sz,
   ];
+}
+
+/**
+ * 运行时粒子 → 视口缓冲区的同形转换（发射器层专用；字段约定与 render.setPointsGeometry 一致）。
+ * effect-preview 的常驻路径与 evalEmitterPreview 共用这一份，防止两处换算漂移。
+ */
+export function emitterParticlesChunk(particles) {
+  const n = particles.length;
+  const positions = new Float32Array(n * 3);
+  const colors = new Float32Array(n * 4);
+  const sizes = new Float32Array(n * 3);
+  const quats = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const p = particles[i];
+    positions[i * 3] = p.pos[0]; positions[i * 3 + 1] = p.pos[1]; positions[i * 3 + 2] = p.pos[2];
+    const c = p.color || [1, 1, 1, 1];
+    colors[i * 4] = c[0]; colors[i * 4 + 1] = c[1]; colors[i * 4 + 2] = c[2];
+    colors[i * 4 + 3] = c.length > 3 ? c[3] : 1;
+    // sizes 三分量 = (四边形世界宽, 高, 广告牌标志)——与 render.setPointsGeometry 的约定一致。
+    const s = (p.scale == null ? 1 : Number(p.scale)) * PARTICLE_SIZE_FACTOR;
+    sizes[i * 3] = s;
+    sizes[i * 3 + 1] = s;
+    sizes[i * 3 + 2] = 1;
+    // 自转行为写 p.rotation（度）：四元数给着色器的 billboard 分支转相机平面
+    const rot = Array.isArray(p.rotation) ? p.rotation : [0, 0, 0];
+    const q = eulerQuat(Number(rot[0]) || 0, Number(rot[1]) || 0, Number(rot[2]) || 0);
+    quats[i * 4] = q[0]; quats[i * 4 + 1] = q[1]; quats[i * 4 + 2] = q[2]; quats[i * 4 + 3] = q[3];
+  }
+  return { positions, colors, sizes, quats, count: n };
 }
 
 /**
@@ -112,28 +141,8 @@ export function evalEmitterPreview(obj, opts = {}) {
       colors: null, sizes: null, method: 'emitter', error: e && e.message ? e.message : String(e),
     };
   }
-  const n = out.particles.length;
-  const positions = new Float32Array(n * 3);
-  const colors = new Float32Array(n * 4);
-  const sizes = new Float32Array(n * 3);
-  const quats = new Float32Array(n * 4);
-  for (let i = 0; i < n; i++) {
-    const p = out.particles[i];
-    positions[i * 3] = p.pos[0]; positions[i * 3 + 1] = p.pos[1]; positions[i * 3 + 2] = p.pos[2];
-    const c = p.color || [1, 1, 1, 1];
-    colors[i * 4] = c[0]; colors[i * 4 + 1] = c[1]; colors[i * 4 + 2] = c[2];
-    colors[i * 4 + 3] = c.length > 3 ? c[3] : 1;
-    // sizes 三分量 = (四边形世界宽, 高, 广告牌标志)——与 render.setPointsGeometry 的约定一致。
-    const s = (p.scale == null ? 1 : Number(p.scale)) * PARTICLE_SIZE_FACTOR;
-    sizes[i * 3] = s;
-    sizes[i * 3 + 1] = s;
-    sizes[i * 3 + 2] = 1;
-    // 自转行为写 p.rotation（度）：四元数给着色器的 billboard 分支转相机平面
-    const rot = Array.isArray(p.rotation) ? p.rotation : [0, 0, 0];
-    const q = eulerQuat(Number(rot[0]) || 0, Number(rot[1]) || 0, Number(rot[2]) || 0);
-    quats[i * 4] = q[0]; quats[i * 4 + 1] = q[1]; quats[i * 4 + 2] = q[2]; quats[i * 4 + 3] = q[3];
-  }
-  return { positions, count: n, truncated: !!out.truncated, colors, sizes, quats, method: 'emitter' };
+  const chunk = emitterParticlesChunk(out.particles);
+  return { ...chunk, truncated: !!out.truncated, method: 'emitter' };
 }
 
 /** 预览签名要用的指纹：发射器 + 行为（预览时刻由调用方拼进签名） */

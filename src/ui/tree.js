@@ -3,7 +3,7 @@
 // 旧的粒子树节点渲染与 .comp-timeline 分量时间轴已删除（由 timeline-layers.js 承担）。
 
 import { t, tf } from '../core/i18n.js';
-import { state, COMP_LABELS, compPr, splitCompPr, getParticle, isDerivedParticle, nextGroupName, EASING_NONE } from '../core/constants.js';
+import { state, COMP_LABELS, compPr, splitCompPr, getParticle, isDerivedParticle, nextGroupName } from '../core/constants.js';
 import { modalAlert } from './ui.js';
 import { baseValue, componentValueAt, particleValueAt, trackValueAt, findTrackByPr, zeroArray, rebuildPoints } from '../core/animation.js';
 import { removeGroupAndTracks, baseValueFor } from '../core/edit.js';
@@ -377,7 +377,7 @@ export function removeVarKeyframe(fx, name, ms) {
 
 // —— 效果属性关键帧编辑弹窗（时间轴菱形右键「编辑」）——
 // 与普通轨道关键帧同款：时间 / 值 / 缓动曲线；emit.color 的 kf 值是 [r,g,b]，拆成三格。
-// kf 元组统一成 [ms, value, easing]（旧数据没有第三位，编辑时补 EASING_NONE）。
+// kf 元组第三位缓动缺省（undefined）= 线性，用户在弹窗里选曲线后写进 kf[2]。
 export function openEffKeyframeEditor(canvas, row, ms, clientX, clientY, onCommit) {
   const owner = row && row.obj;
   const target = row && row.target;
@@ -386,7 +386,9 @@ export function openEffKeyframeEditor(canvas, row, ms, clientX, clientY, onCommi
   if (!kf) return;
   closeContextMenu();
   closeKeyframeEditor(true);
-  if (kf.length < 3) kf[2] = EASING_NONE;
+  // 第三位缓动缺省 = 线性（undefined 即可）。**不要**补 EASING_NONE：阶跃保持会让整段插值
+  // 停在左端点、到下一帧才跳变——用户实测「编辑器用过之后关键帧像失效了一样」，
+  // 且缓动弹窗会以 none 打开、贝塞尔输入与画布拖拽全被禁用（等于设不了曲线）。
   const orig = [kf[0], kf[1], kf[2]];
   const isColor = Array.isArray(kf[1]);
   const colorVal = isColor ? [kf[1][0], kf[1][1], kf[1][2]] : [0, 0, 0];

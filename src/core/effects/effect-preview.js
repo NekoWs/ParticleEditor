@@ -1,19 +1,27 @@
 // 效果预览：把「导出后会是什么样」算出来给视口用。
 //
 // 与 `emitter-preview.js` 的分工：那边只管**一个发射器**，这边负责**一条效果的多层合成**——
-// 逐层用 `flatEmitterOf` 还原成编译用的扁平形状、跑同一个程序（`evalEmitterPreview`），
+// 逐层用 `flatEmitterOf` 还原成编译用的扁平形状、跑同一个程序（compileEmitter + 常驻运行时），
 // 再把各层的点合到一份缓冲区里。**不在这里重新实现排布或行为**：两份公式迟早会漂，
 // 漂了之后预览会一本正经地骗人（这条原则见 emitter-preview.js 的文件头）。
 //
-// 第三轮重构新增的输入：
+// 求值模型（第 67 轮改）：
+// - 时刻是**精确毫秒**，不再量化到 50ms 桶——旧实现每 0.05s 才换一帧，关键帧曲线看着是
+//   一格一格跳的；现在播放/拖时间轴逐帧推进（createPreviewRunner 的增量模型），跑满帧。
+// - 每个效果一条**常驻槽**（按结构指纹复用）：结构没变、时刻前进就只推增量；时刻倒退
+//   （往回拖播放头）或结构变化就重建。同一时刻直接复用上一帧结果对象。
+// - 时间门控（局部时间 = t − start，超出 duration 不显示）与混合分组不变。
+//
+// 输入：
 // - layer.tracks（属性关键帧轨道）与 layer.colorPoints（场景上色点）——两者都**编译进脚本**，
 //   预览跑的仍然是导出的同一段程序；
 // - effect.center + layer.offset：编译进位移伪行为/函数对象 center，这里只做**编辑器侧的
 //   静态中心偏移**（offset 的动态部分由脚本算，不能在这里重复加）。
 
-import { evalEmitterPreview, quantizePreviewTime } from '../script/emitter-preview.js';
+import { compileEmitter } from '../script/emit-compile.js';
+import { emitterParticlesChunk, MAX_EMITTER_PREVIEW_MOVING } from '../script/emitter-preview.js';
+import { createPreviewRunner } from '../script/preview-runtime.js';
 import { flatEmitterOf } from './effect-export.js';
-import { runProgramPreview } from '../script/preview-runtime.js';
 import { validateScriptSource } from './script-layer.js';
 import { PARTICLE_SIZE_FACTOR } from '../constants.js';
 
@@ -30,111 +38,31 @@ export const PREVIEW_LAYER_CAP = 4000;
  *            count:number, truncated:boolean, time:number, layers:number, errors:string[], gated?:boolean}}
  */
 export function previewEffectGrouped(effect, opts = {}) {
-  const time = quantizePreviewTime(opts.timeMs == null ? 0 : opts.timeMs);
-  const cap = Math.max(1, opts.layerCap == null ? PREVIEW_LAYER_CAP : opts.layerCap | 0);
-  const emptyGroup = () => ({
+  const time = Math.max(0, opts.timeMs == null ? 0 : Number(opts.timeMs) || 0);
+  if (!effect || !Array.isArray(effect.layers)) return emptyAt(time);
+  return evalSlotAt(buildSlot(effect, opts.layerCap), effect, time);
+}
+
+/**
+ * 单效果合并缓冲（旧接口：预览两条路都得能用）。多效果共存请用 previewEffectGrouped。
+ */
+export function previewEffect(effect, opts = {}) {
+  return mergeGrouped(previewEffectGrouped(effect, opts));
+}
+
+// —— 空结果与分组合并 ——
+
+function emptyGroup() {
+  return {
     positions: new Float32Array(0), colors: new Float32Array(0), sizes: new Float32Array(0), quats: new Float32Array(0),
     count: 0,
-  });
-  const empty = () => ({
+  };
+}
+function emptyAt(time) {
+  return {
     normal: emptyGroup(), additive: emptyGroup(), count: 0,
     truncated: false, time, layers: 0, errors: [],
-  });
-  if (!effect || !Array.isArray(effect.layers)) return empty();
-
-  // 效果块的时间门控：播放端按函数对象的 st/duration 决定可见性（局部时间 = t − st），
-  // 预览必须用同一套规则——否则「把起始拖到 1500ms」在预览里毫无变化，而游戏里前 1.5 秒是空的。
-  const start = Number(effect.start) || 0;
-  const local = time - start;
-  if (local < 0 || (Number(effect.duration) > 0 && local > Number(effect.duration))) {
-    return { ...empty(), gated: true };
-  }
-  const center = Array.isArray(effect.center) ? effect.center : [0, 0, 0];
-
-  const groups = { normal: [], additive: [] };
-  const errors = [];
-  let truncated = false;
-  let layers = 0;
-  for (const layer of effect.layers) {
-    if (!layer || layer.enabled === false) continue;
-    const bucket = layer.blend === 'additive' ? 'additive' : 'normal';
-    // 脚本层（阶段 4 接回）：用同一个运行时真跑（runProgramPreview），跑不动就如实报错
-    if (layer.kind === 'script') {
-      layers++;
-      const src = String(layer.source || '').trim();
-      if (!src) { errors.push((layer.name || '层') + '：脚本为空'); continue; }
-      const check = validateScriptSource(src);
-      if (!check.ok) { errors.push((layer.name || '层') + '：脚本错误 ' + (check.error || '')); continue; }
-      try {
-        const r = runProgramPreview(src, { seed: 0, timeMs: local, maxParticles: cap });
-        if (r.particles.length > 0) groups[bucket].push(scriptChunk(r.particles));
-        if (r.truncated) truncated = true;
-      } catch (e) {
-        errors.push((layer.name || '层') + '：脚本运行错误 ' + String(e && e.message ? e.message : e));
-      }
-      continue;
-    }
-    // mesh 排布还没实现：**必须在预览里显式报错**，不能交给 compileEmitter——
-    // `coerceEmitter` 对不认识的排布会回退成 'grid'，那样预览会一本正经地画出一个网格，
-    // 而导出侧是明确报错的（两边不一致比没有预览更糟）。
-    if (layer.placement && layer.placement.type === 'mesh') {
-      errors.push((layer.name || '层') + '：mesh 排布暂不支持预览（导出也会报错）');
-      continue;
-    }
-    layers++;
-    // 层的发射参数 + 排布参数 → 编译链认的扁平形状；duration 用效果块的真实长度（轨道曲线按 this.time 走）。
-    const flat = flatEmitterOf(layer, effect);
-    // 关掉的行为（on:false）不参与预览：compileEmitter 也会过滤，但在这里把意图写明，
-    // 缓存键靠 layer.behaviors 的 JSON，改动同样会失效。
-    const r = evalEmitterPreview({
-      emitter: flat,
-      behaviors: (layer.behaviors || []).filter(b => b && b.on !== false),
-      tracks: layer.tracks || {},
-      colorPoints: layer.colorPoints || [],
-      rot: layer.rot || [0, 0, 0],
-      centerTracks: (effect && effect.tracks) || {},
-      centerBase: (effect && effect.center) || [0, 0, 0],
-    }, { timeMs: local, maxParticles: cap });
-    if (!r) continue;
-    if (r.error) { errors.push((layer.name || '层') + '：' + r.error); continue; }
-    if (r.count > 0) groups[bucket].push(r);
-    if (r.truncated) truncated = true;
-  }
-
-  const out = { ...empty(), truncated, layers, errors };
-  for (const bucket of ['normal', 'additive']) {
-    const chunks = groups[bucket];
-    const total = chunks.reduce((n, c) => n + c.count, 0);
-    const g = emptyGroup();
-    g.count = total;
-    if (total > 0) {
-      g.positions = new Float32Array(total * 3);
-      g.colors = new Float32Array(total * 4);
-      g.sizes = new Float32Array(total * 3);
-      g.quats = new Float32Array(total * 4);
-      let off = 0;
-      for (const c of chunks) {
-        g.positions.set(c.positions.subarray(0, c.count * 3), off * 3);
-        // 效果中心（静态整体位移）：导出时映射成函数对象的 center，预览必须同款
-        for (let i = 0; i < c.count; i++) {
-          g.positions[off * 3 + i * 3] += center[0];
-          g.positions[off * 3 + i * 3 + 1] += center[1];
-          g.positions[off * 3 + i * 3 + 2] += center[2];
-        }
-        // 颜色/大小缺失时给中性值：预览不该因为某个层没给颜色就整片变黑
-        if (c.colors) g.colors.set(c.colors.subarray(0, c.count * 4), off * 4);
-        else g.colors.fill(1, off * 4, (off + c.count) * 4);
-        if (c.sizes) g.sizes.set(c.sizes.subarray(0, c.count * 3), off * 3);
-        else g.sizes.fill(1, off * 3, (off + c.count) * 3);
-        if (c.quats) g.quats.set(c.quats.subarray(0, c.count * 4), off * 4);
-        else { for (let i = 0; i < c.count; i++) g.quats[(off + i) * 4 + 3] = 1; }
-        off += c.count;
-      }
-    }
-    out[bucket] = g;
-  }
-  out.count = out.normal.count + out.additive.count;
-  return out;
+  };
 }
 
 // 分组结果 → 单缓冲旧形状（单效果路径：positions/colors/sizes/quats/count/blend）。
@@ -164,13 +92,6 @@ function mergeGrouped(g) {
   };
 }
 
-/**
- * 单效果合并缓冲（旧接口：预览两条路都得能用）。多效果共存请用 previewEffectGrouped。
- */
-export function previewEffect(effect, opts = {}) {
-  return mergeGrouped(previewEffectGrouped(effect, opts));
-}
-
 // 脚本层运行时粒子 → 视口缓冲区的同形转换（字段名与 newPreviewParticle 一致）
 function scriptChunk(particles) {
   const n = particles.length;
@@ -192,43 +113,176 @@ function scriptChunk(particles) {
   return { positions, colors, sizes, quats, count: n };
 }
 
-/** 预览缓存键：层数据 + 效果级轨道 + 量化后的时刻（参数/轨道变了或播放头跨过 50ms 才重跑）。
- *  effect.tracks 必须进键：面板 ◆ 建轨/删轨只写 tracks、不碰 center，不进键会在同一 50ms 桶内命中旧缓存。 */
-export function previewEffectKey(effect, timeMs) {
-  if (!effect) return 'none';
-  return JSON.stringify([effect.id, effect.start, effect.duration, effect.center, effect.tracks, effect.layers || [], quantizePreviewTime(timeMs)]);
+// —— 常驻槽：结构指纹 + 每层一个增量运行时 ——
+
+// 结构指纹：层数据 + 效果级轨道（参数/轨道变了或播放头倒退才重建/重跑）
+function structKey(fx) {
+  return JSON.stringify([fx.id, fx.start, fx.duration, fx.center, fx.tracks, fx.layers || []]);
 }
 
-// 每个效果一条缓存槽（多个效果共存时各存各的），上限 24 条防无界增长。
-const cacheMap = new Map();
+/** 一层的编译产物：runner 跨帧推进；编译/解析失败时给 error（预览如实报，不静默没点）。 */
+function buildLayerEntry(fx, layer, cap) {
+  const name = layer.name || '层';
+  const bucket = layer.blend === 'additive' ? 'additive' : 'normal';
+  if (layer.kind === 'script') {
+    const src = String(layer.source || '').trim();
+    if (!src) return { name, bucket, kind: 'script', error: name + '：脚本为空' };
+    const check = validateScriptSource(src);
+    if (!check.ok) return { name, bucket, kind: 'script', error: name + '：脚本错误 ' + (check.error || '') };
+    try {
+      return { name, bucket, kind: 'script', runner: createPreviewRunner(src, { seed: 0, maxParticles: cap }) };
+    } catch (e) {
+      return { name, bucket, kind: 'script', error: name + '：脚本运行错误 ' + String(e && e.message ? e.message : e) };
+    }
+  }
+  // mesh 排布还没实现：**必须在预览里显式报错**，不能交给 compileEmitter——
+  // `coerceEmitter` 对不认识的排布会回退成 'grid'，那样预览会一本正经地画出一个网格，
+  // 而导出侧是明确报错的（两边不一致比没有预览更糟）。
+  if (layer.placement && layer.placement.type === 'mesh') {
+    return { name, bucket, kind: 'emitter', error: name + '：mesh 排布暂不支持预览（导出也会报错）' };
+  }
+  const flat = flatEmitterOf(layer, fx);
+  const built = compileEmitter(
+    // duration 用效果块的真实长度：轨道曲线按 this.time 走，需要它
+    { ...flat, duration: Number(fx.duration) > 0 ? Number(fx.duration) : 0 },
+    // 关掉的行为（on:false）不参与预览：compileEmitter 也会过滤，但在这里把意图写明
+    (layer.behaviors || []).filter(b => b && b.on !== false),
+    {
+      tracks: layer.tracks || {},
+      colorPoints: layer.colorPoints || [],
+      rot: layer.rot || [0, 0, 0],
+      centerTracks: (fx && fx.tracks) || {},
+      centerBase: (fx && fx.center) || [0, 0, 0],
+    },
+  );
+  if (!built || !built.ok || !built.source) {
+    return { name, bucket, kind: 'emitter', error: name + '：' + ((built && built.reason) || '发射器编译失败') };
+  }
+  try {
+    return {
+      name, bucket, kind: 'emitter',
+      runner: createPreviewRunner(built.source, { seed: 0, maxParticles: Math.min(cap, MAX_EMITTER_PREVIEW_MOVING) }),
+    };
+  } catch (e) {
+    return { name, bucket, kind: 'emitter', error: name + '：' + String(e && e.message ? e.message : e) };
+  }
+}
 
-/** 带缓存的分组预览（多效果共存路径用）。命中缓存时返回**同一个对象**，调用方可以直接比较引用。 */
+function buildSlot(fx, layerCap) {
+  const cap = Math.max(1, layerCap == null ? PREVIEW_LAYER_CAP : layerCap | 0);
+  const entries = [];
+  let layers = 0;
+  for (const layer of fx.layers || []) {
+    if (!layer || layer.enabled === false) continue;
+    layers++;
+    entries.push(buildLayerEntry(fx, layer, cap));
+  }
+  return { key: structKey(fx), layers, entries, time: -1, value: null, merged: null, mergedTime: -1 };
+}
+
+/** 把槽推进到精确时刻并组装结果（时间门控与播放端同一套规则）。 */
+function evalSlotAt(slot, fx, timeMs) {
+  const time = Math.max(0, Number(timeMs) || 0);
+  // 效果块的时间门控：播放端按函数对象的 st/duration 决定可见性（局部时间 = t − st），
+  // 预览必须用同一套规则——否则「把起始拖到 1500ms」在预览里毫无变化，而游戏里前 1.5 秒是空的。
+  const start = Number(fx.start) || 0;
+  const local = time - start;
+  if (local < 0 || (Number(fx.duration) > 0 && local > Number(fx.duration))) {
+    return { ...emptyAt(time), gated: true };
+  }
+  const center = Array.isArray(fx.center) ? fx.center : [0, 0, 0];
+  const chunks = { normal: [], additive: [] };
+  const out = emptyAt(time);
+  out.layers = slot.layers;
+  for (const entry of slot.entries) {
+    if (entry.error) { out.errors.push(entry.error); continue; }
+    let r;
+    try { r = entry.runner.advanceTo(local); }
+    catch (e) {
+      out.errors.push(entry.name + '：' + String(e && e.message ? e.message : e));
+      continue;
+    }
+    if (r.truncated) out.truncated = true;
+    const chunk = entry.kind === 'script' ? scriptChunk(r.particles) : emitterParticlesChunk(r.particles);
+    if (chunk.count > 0) chunks[entry.bucket].push(chunk);
+  }
+
+  for (const bucket of ['normal', 'additive']) {
+    const list = chunks[bucket];
+    const total = list.reduce((n, c) => n + c.count, 0);
+    const g = emptyGroup();
+    g.count = total;
+    if (total > 0) {
+      g.positions = new Float32Array(total * 3);
+      g.colors = new Float32Array(total * 4);
+      g.sizes = new Float32Array(total * 3);
+      g.quats = new Float32Array(total * 4);
+      let off = 0;
+      for (const c of list) {
+        g.positions.set(c.positions.subarray(0, c.count * 3), off * 3);
+        // 效果中心（静态整体位移）：导出时映射成函数对象的 center，预览必须同款
+        for (let i = 0; i < c.count; i++) {
+          g.positions[off * 3 + i * 3] += center[0];
+          g.positions[off * 3 + i * 3 + 1] += center[1];
+          g.positions[off * 3 + i * 3 + 2] += center[2];
+        }
+        // 颜色/大小缺失时给中性值：预览不该因为某个层没给颜色就整片变黑
+        if (c.colors) g.colors.set(c.colors.subarray(0, c.count * 4), off * 4);
+        else g.colors.fill(1, off * 4, (off + c.count) * 4);
+        if (c.sizes) g.sizes.set(c.sizes.subarray(0, c.count * 3), off * 3);
+        else g.sizes.fill(1, off * 3, (off + c.count) * 3);
+        if (c.quats) g.quats.set(c.quats.subarray(0, c.count * 4), off * 4);
+        else { for (let i = 0; i < c.count; i++) g.quats[(off + i) * 4 + 3] = 1; }
+        off += c.count;
+      }
+    }
+    out[bucket] = g;
+  }
+  out.count = out.normal.count + out.additive.count;
+  return out;
+}
+
+// 每个效果一条常驻槽（多个效果共存时各存各的），上限 24 条防无界增长。
+const liveMap = new Map();
+
+/** 带缓存的**精确时刻**分组预览（多效果共存路径用；播放时逐帧增量推进，跑满帧）。 */
 export function previewEffectGroupedCached(effect, timeMs) {
   if (!effect) return null;
-  const key = previewEffectKey(effect, timeMs);
-  const hit = cacheMap.get(effect.id);
-  if (hit && hit.key === key) return hit.value;
-  const value = previewEffectGrouped(effect, { timeMs });
-  cacheMap.set(effect.id, { key, value });
-  if (cacheMap.size > 24) cacheMap.delete(cacheMap.keys().next().value);
+  const t = Math.max(0, Number(timeMs) || 0);
+  const key = structKey(effect);
+  let slot = liveMap.get(effect.id);
+  if (!slot || slot.key !== key) {
+    slot = buildSlot(effect);
+    liveMap.set(effect.id, slot);
+    if (liveMap.size > 24) liveMap.delete(liveMap.keys().next().value);
+  }
+  // 同一时刻（暂停/未动）→ 同一个对象（调用方可比引用，不重复跑）
+  if (slot.time === t && slot.value) return slot.value;
+  const value = evalSlotAt(slot, effect, t);
+  slot.value = value;
+  slot.time = t;
   return value;
 }
 
 /** 带缓存的合并预览（单效果路径用；返回 positions/colors/sizes/quats/count/blend 旧形状）。 */
-const mergedCacheMap = new Map();
 export function previewEffectCached(effect, timeMs) {
   if (!effect) return null;
-  const key = previewEffectKey(effect, timeMs);
-  const hit = mergedCacheMap.get(effect.id);
-  if (hit && hit.key === key) return hit.value;
-  const value = mergeGrouped(previewEffectGrouped(effect, { timeMs }));
-  mergedCacheMap.set(effect.id, { key, value });
-  if (mergedCacheMap.size > 24) mergedCacheMap.delete(mergedCacheMap.keys().next().value);
-  return value;
+  const g = previewEffectGroupedCached(effect, timeMs);
+  if (!g) return null;
+  const slot = liveMap.get(effect.id);
+  if (slot && slot.mergedTime === slot.time) return slot.merged;
+  const merged = mergeGrouped(g);
+  if (slot) { slot.merged = merged; slot.mergedTime = slot.time; }
+  return merged;
 }
 
-/** 测速/调试用：清掉缓存（改了预览上限之类的全局量之后调用） */
+/** 预览缓存键：层数据 + 效果级轨道 + 精确时刻（参数/轨道变了或时刻变了就重算）。 */
+export function previewEffectKey(effect, timeMs) {
+  if (!effect) return 'none';
+  return JSON.stringify([effect.id, effect.start, effect.duration, effect.center, effect.tracks, effect.layers || [], Math.max(0, Number(timeMs) || 0)]);
+}
+
+/** 测速/调试用：清掉常驻槽（改了预览上限之类的全局量之后调用） */
 export function clearEffectPreviewCache() {
-  cacheMap.clear();
-  mergedCacheMap.clear();
+  liveMap.clear();
 }
