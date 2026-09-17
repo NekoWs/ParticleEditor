@@ -2,7 +2,7 @@
 // 并在 rebuildPoints 里统筹索引重建、UV 计算、gizmo/面板/树刷新。
 
 import { PARTICLE_SIZE_FACTOR, DEG2RAD, state, functionIndexCache, getFunction } from '../core/constants.js';
-import { points, selectedPoints, previewPoints, previewAdditiveMaterial, previewNormalMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
+import { points, selectedPoints, previewPoints, previewAdditivePoints, previewAdditiveMaterial, previewNormalMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
 import { cameraPoseAt } from '../core/cameras.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from '../interaction/gizmo.js';
@@ -587,10 +587,13 @@ export const NEAR_FADE_RANGE = [0.35, 1.2];   // [开始衰减的距离, 完全�
 
 export function clearPreview() {
   setPointsGeometry(previewPoints, new Float32Array(0), new Float32Array(0), new Float32Array(0));
-  // 预览没了就把材质与淡出恢复成默认（uCamFade 默认值 = 完全关闭）
+  setPointsGeometry(previewAdditivePoints, new Float32Array(0), new Float32Array(0), new Float32Array(0));
+  // 预览没了就把材质与淡出恢复成默认（uCamFade [0,0] = 关闭；关闭必须显式跳过乘法，
+  // 写成 [0,1e9] 会让 smoothstep 数值上 ≈0，把所有粒子 alpha 压没）
   previewPoints.material = previewNormalMaterial;
-  previewNormalMaterial.uniforms.uCamFade.value = [0.0, 1e9];
-  previewAdditiveMaterial.uniforms.uCamFade.value = [0.0, 1e9];
+  previewAdditivePoints.material = previewAdditiveMaterial;
+  previewNormalMaterial.uniforms.uCamFade.value = [0.0, 0.0];
+  previewAdditiveMaterial.uniforms.uCamFade.value = [0.0, 0.0];
 }
 
 // 效果预览：直接吃 Float32Array 缓冲区（positions 3/点、colors 4/点、sizes 3/点、quats 4/点），
@@ -614,6 +617,28 @@ export function setPreviewBuffers(positions, colors, sizes, blend, quats) {
     uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
     uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),
   });
+}
+
+// 多效果共存预览：普通/加法两组缓冲各画一个 InstancedMesh（加法帧混合与顺序无关，
+// 普通组按时间轴顺序画在其后）。{normal, additive} 都是 {positions, colors, sizes, quats, count}。
+export function setPreviewGrouped(groups) {
+  const write = (mesh, material, g) => {
+    const n = Math.floor((g && g.positions ? g.positions.length : 0) / 3);
+    if (n <= 0) {
+      setPointsGeometry(mesh, new Float32Array(0), new Float32Array(0), new Float32Array(0));
+      material.uniforms.uCamFade.value = [0.0, 0.0];
+      return;
+    }
+    mesh.material = material;
+    material.uniforms.uCamFade.value = NEAR_FADE_RANGE.slice();
+    setPointsGeometry(mesh, g.positions, g.colors, g.sizes, g.quats);
+    setPointUVAttributes(mesh.geometry, {
+      uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
+      uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),
+    });
+  };
+  write(previewPoints, previewNormalMaterial, groups.normal);
+  write(previewAdditivePoints, previewAdditiveMaterial, groups.additive);
 }
 
 // —— 摄像机可视化更新（每帧） ——

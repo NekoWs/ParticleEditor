@@ -13,8 +13,8 @@ import { findTrackByPr } from '../core/animation-eval.js';
 import { removeKeyframe } from '../core/edit.js';
 import { applyTimeChange, syncPlayButton } from '../main.js';
 import { pushUndo } from '../state/undo.js';
-import { refreshTimelineTree, tlTreeFlatRows, TL_TREE_ROW_H } from './timeline-tree.js';
-import { openKeyframeEditor, openVarKeyframeEditor, removeVarKeyframe, showContextMenu, drawDiamond } from './tree.js';
+import { refreshTimelineTree, tlTreeFlatRows, TL_TREE_ROW_H, showEffectRowMenu } from './timeline-tree.js';
+import { openKeyframeEditor, openVarKeyframeEditor, openEffKeyframeEditor, removeVarKeyframe, showContextMenu, drawDiamond } from './tree.js';
 import { fitCanvasDpr } from './canvas-fit.js';
 import { selectEffect } from '../core/effects/effect-actions.js';
 import { clampEffectStart, clampEffectDuration, hitEffectLane } from '../core/effects/timeline-effects.js';
@@ -47,7 +47,7 @@ function effectLaneHitAt(clientX, clientY) {
   return null;
 }
 
-/** 效果行块绘制：accent 色带 + 名称（AE 式轨道块）。 */
+/** 效果行块绘制：实心色带（名字只在左侧标签轨显示），右缘画拉长手柄。 */
 function drawEffectLane(ctx, row, y, w, rowH, X) {
   const fx = row.fx;
   const s = Number(fx.start) || 0;
@@ -58,16 +58,16 @@ function drawEffectLane(ctx, row, y, w, rowH, X) {
   const bw = Math.max(1, x1 - x0);
   const by = y + 2;
   const bh = rowH - 4;
-  ctx.fillStyle = paletteRgba('accent', 0.30);
+  const sel = state.selectedEffectId === fx.id;
+  ctx.fillStyle = palette(sel ? 'accentActive' : 'accent');
   ctx.fillRect(x0, by, bw, bh);
-  ctx.strokeStyle = palette('accent');
-  ctx.strokeRect(x0 + 0.5, by + 0.5, bw - 1, bh - 1);
-  if (bw > 26) {
-    ctx.fillStyle = palette('text');
-    ctx.font = '10px sans-serif';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(fx.name || fx.id, x0 + 4, by + bh / 2);
+  // 右缘拉长手柄：6px 亮条，看得见才拉得着（FX_EDGE_PX 命中带与它重合）
+  if (bw > 14) {
+    ctx.fillStyle = palette('accentHover');
+    ctx.fillRect(x1 - 6, by, 6, bh);
   }
+  ctx.strokeStyle = palette(sel ? 'accentHover' : 'accentActive');
+  ctx.strokeRect(x0 + 0.5, by + 0.5, bw - 1, bh - 1);
 }
 
 // —— 效果属性关键帧轨道（第三轮重构）：菱形 + 拖拽 + 点空处建帧 ——
@@ -75,7 +75,7 @@ let effKfHits = [];   // 每次 drawTimelineLayers 重建的菱形命中表
 
 function drawEffKfLane(ctx, row, y, w, rowH, X) {
   const fx = row.fx;
-  const track = row.layer.tracks[row.target];
+  const track = row.obj.tracks[row.target];
   const kf = track && Array.isArray(track.kf) ? track.kf : [];
   const cy = y + rowH / 2;
   const sel = tlLayerState.selectedKf;
@@ -86,16 +86,16 @@ function drawEffKfLane(ctx, row, y, w, rowH, X) {
     effKfHits.push({ row, ms: k[0], x, y, rowH });
     ctx.fillStyle = palette(isSel && sel.ms === k[0] ? 'accent' : 'kfDefault');
     ctx.beginPath();
-    ctx.moveTo(x, cy - 5);
-    ctx.lineTo(x + 5, cy);
-    ctx.lineTo(x, cy + 5);
-    ctx.lineTo(x - 5, cy);
+    ctx.moveTo(x, cy - 6);
+    ctx.lineTo(x + 6, cy);
+    ctx.lineTo(x, cy + 6);
+    ctx.lineTo(x - 6, cy);
     ctx.closePath();
     ctx.fill();
   }
 }
 
-/** 菱形命中（画布 CSS 坐标）。 */
+/** 菱形命中（画布 CSS 坐标）：垂直容差放宽到整行高——行有 28px，原来只给 ±7px 太浪费空间 */
 function effKfHitAt(clientX, clientY) {
   const canvas = document.getElementById('tl-layers-canvas');
   if (!canvas) return null;
@@ -103,7 +103,7 @@ function effKfHitAt(clientX, clientY) {
   const px = clientX - rect.left;
   const py = clientY - rect.top;
   for (const h of effKfHits) {
-    if (Math.abs(px - h.x) <= 7 && Math.abs(py - (h.y + h.rowH / 2)) <= 7) return h;
+    if (Math.abs(px - h.x) <= 8 && Math.abs(py - (h.y + h.rowH / 2)) <= h.rowH / 2 + 1) return h;
   }
   return null;
 }
@@ -604,9 +604,9 @@ export function tlInitLayerEvents() {
     const ekRow = effKfRowHitAt(ev.clientX, ev.clientY);
     if (ekRow) {
       const ms = Math.max(0, Math.round(ekRow.localMs));
-      const val = effTrackValueAt(ekRow.row.layer, ekRow.row.target, ms);
+      const val = effTrackValueAt(ekRow.row.obj, ekRow.row.target, ms);
       pushUndo();
-      effTrackSetKf(ekRow.row.layer, ekRow.row.target, ms, val);
+      effTrackSetKf(ekRow.row.obj, ekRow.row.target, ms, val);
       try { canvas.setPointerCapture(ev.pointerId); } catch (_) { /* 合成事件忽略 */ }
       tlLayerState.selectedKf = { kind: 'effkf', rowKey: ekRow.row.key, ms };
       tlLayerState.drag = { kind: 'effkf', row: ekRow.row, ms, undoPushed: true };
@@ -720,11 +720,11 @@ export function tlInitLayerEvents() {
       if (ms !== d.ms) {
         if (!d.undoPushed) { pushUndo(); d.undoPushed = true; }
         // 换时刻：删旧帧加新帧（值不变）
-        const tr = d.row.layer.tracks[d.row.target];
+        const tr = d.row.obj.tracks[d.row.target];
         const old = (tr.kf || []).find(k => k[0] === d.ms);
-        const val = old ? old[1] : effTrackValueAt(d.row.layer, d.row.target, d.ms);
-        effTrackSetKf(d.row.layer, d.row.target, ms, val);
-        if (old) effTrackDelKf(d.row.layer, d.row.target, d.ms);
+        const val = old ? old[1] : effTrackValueAt(d.row.obj, d.row.target, d.ms);
+        effTrackSetKf(d.row.obj, d.row.target, ms, val);
+        if (old) effTrackDelKf(d.row.obj, d.row.target, d.ms);
         d.ms = ms;
         tlLayerState.selectedKf = { kind: 'effkf', rowKey: d.row.key, ms };
         if (typeof onEffectDrag === 'function') onEffectDrag();
@@ -737,6 +737,8 @@ export function tlInitLayerEvents() {
       const kf = hitKeyframeAt(ev.clientX, ev.clientY);
       if (kf) { canvas.style.cursor = 'pointer'; return; }
       if (effKfHitAt(ev.clientX, ev.clientY)) { canvas.style.cursor = 'pointer'; return; }
+      const eh = effectLaneHitAt(ev.clientX, ev.clientY);
+      if (eh) { canvas.style.cursor = eh.mode === 'effdur' ? 'ew-resize' : 'grab'; return; }
       const res = tlLayerHitAt(ev.clientX, ev.clientY);
       if (!res) { canvas.style.cursor = 'default'; return; }
       if (res.zone !== 'body') { canvas.style.cursor = 'ew-resize'; return; }
@@ -881,11 +883,19 @@ export function tlInitLayerEvents() {
       drawTimelineLayers();
       showContextMenu(clientX, clientY, [
         {
+          label: t('tree.edit'),
+          action: () => openEffKeyframeEditor(canvas, ek.row, ek.ms, clientX, clientY, () => {
+            if (typeof onEffectDrag === 'function') onEffectDrag();
+            refreshTimelineTree();
+            drawTimelineLayers();
+          }),
+        },
+        {
           label: t('common.delete'),
           danger: true,
           action: () => {
             pushUndo();
-            effTrackDelKf(ek.row.layer, ek.row.target, ek.ms);
+            effTrackDelKf(ek.row.obj, ek.row.target, ek.ms);
             tlLayerState.selectedKf = null;
             if (typeof onEffectDrag === 'function') onEffectDrag();
             refreshTimelineTree();
@@ -896,7 +906,16 @@ export function tlInitLayerEvents() {
       return;
     }
     const kfHit = hitKeyframeAt(clientX, clientY);
-    if (!kfHit) return;
+    if (!kfHit) {
+      // 效果块右键 → 与左侧标签轨同一套行菜单（重命名/复制/删除/导出）
+      const eHit = effectLaneHitAt(clientX, clientY);
+      if (eHit) {
+        selectEffect(state, eHit.fx.id);
+        refreshTimelineTree(true);
+        showEffectRowMenu(eHit.fx.id, clientX, clientY);
+      }
+      return;
+    }
     if (kfHit.kind === 'var') {
       tlLayerState.selectedKf = { kind: 'var', fxId: kfHit.fxId, name: kfHit.name, ms: kfHit.ms };
       drawTimelineLayers();

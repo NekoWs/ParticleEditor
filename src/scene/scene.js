@@ -71,8 +71,38 @@ export function setColorPointMarkers(points, center = [0, 0, 0]) {
     }
     const p = Array.isArray(cp.pos) ? cp.pos : [0, 0, 0];
     m.position.set(p[0] + (center[0] || 0), p[1] + (center[1] || 0), p[2] + (center[2] || 0));
-    if (m instanceof THREE.Mesh) m.material.color.set(cp.color || '#ffffff');
+    if (m instanceof THREE.Mesh) {
+      m.material.color.set(cp.color || '#ffffff');
+      // 框选选中的上色点放大一圈（拾取条目与标记同序，上一帧的条目可用）
+      const e = cpPickEntries[i];
+      const key = e ? e.effectId + ':' + e.layerIndex + ':' + e.cpIndex : null;
+      m.scale.setScalar(key && cpSelectedKeys.has(key) ? 1.7 : 1);
+    }
   });
+}
+
+// —— 效果线视口拾取数据（interaction 用）：效果预览粒子与上色点的「点选用」镜像 ——
+let effectPickPositions = new Float32Array(0);
+let effectPickIds = [];
+let cpPickEntries = [];
+let cpSelectedKeys = new Set();
+
+export function setEffectPickPoints(positions, ids) {
+  effectPickPositions = positions || new Float32Array(0);
+  effectPickIds = ids || [];
+}
+export function effectPickData() {
+  return { positions: effectPickPositions, ids: effectPickIds };
+}
+export function setColorPointPickEntries(entries) {
+  cpPickEntries = entries || [];
+}
+export function colorPointPickEntries() {
+  return cpPickEntries;
+}
+/** 框选选中的上色点 key 集（effectId:layerIndex:cpIndex）——标记按它放大高亮 */
+export function setColorPointSelectedKeys(keys) {
+  cpSelectedKeys = keys instanceof Set ? keys : new Set(keys || []);
 }
 export const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
 camera.position.set(12, 8, 14);
@@ -252,8 +282,9 @@ export const pointsMaterial = new THREE.ShaderMaterial({
   uniforms: {
     uMap: { value: makeSquareTexture() }, uOpacity: { value: 1.0 }, uTime: { value: 0.0 },
     // 近景淡出（近似）：粒子接近相机时 alpha 衰减（按相机距离，不是深度缓冲——诚实命名，不是软粒子）。
-    // 默认 [0, 1e9] = 完全关闭，旧粒子像素级不变；只有效果预览会打开（render.setPreviewBuffers）。
-    uCamFade: { value: [0.0, 1e9] },
+    // 默认 [0,0] = 关闭；x < y 才生效。不能用 [0,1e9] 之类的「大范围」关闭值：
+    // smoothstep(0, 1e9, 距离) 在浮点下 ≈ 0，所有粒子 alpha 都会被压没然后被 discard。
+    uCamFade: { value: [0.0, 0.0] },
   },
   vertexShader: `
     attribute vec4 aColor;
@@ -342,8 +373,11 @@ export const pointsMaterial = new THREE.ShaderMaterial({
         vec4 tex = texture2D(uMap, atlasCoord);
         gl_FragColor = vec4(vColor.rgb, vColor.a) * tex * uOpacity;
       }
-      // 近景淡出（近似）：粒子接近相机时按距离衰减 alpha。默认 uCamFade=[0,1e9] 完全关闭。
-      gl_FragColor.a *= smoothstep(uCamFade.x, uCamFade.y, vCamDist);
+      // 近景淡出（近似）：粒子接近相机时按距离衰减 alpha。x < y 才生效；
+      // 关闭态 [0,0] 直接跳过——写成 [0,1e9] 时 smoothstep 数值上 ≈0，会把所有粒子 discard 掉。
+      if (uCamFade.y > uCamFade.x) {
+        gl_FragColor.a *= smoothstep(uCamFade.x, uCamFade.y, vCamDist);
+      }
       // 全透明像素直接丢弃：discard 的片元不写深度，
       // 否则 transparent+depthWrite 会让贴图的透明区域遮挡其后的粒子（透明部分看起来不透明）
       if (gl_FragColor.a < 0.003) discard;
@@ -500,6 +534,7 @@ export const selectedMaterial = new THREE.ShaderMaterial({
 export let points = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
 export let selectedPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), selectedMaterial, 1);
 export let previewPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
+export let previewAdditivePoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
 
 // 预览专用材质（普通 / 加法）：**用自己的 uniforms**——uCamFade（近景淡出近似）只在预览上开，
 // 不污染旧粒子。代价是 uMap/uTime 要在更新点显式同步到这两份材质（rebuildAtlas 与 main.js 的
@@ -510,7 +545,7 @@ function makePreviewMaterial(blending) {
       uMap: { value: pointsMaterial.uniforms.uMap.value },
       uOpacity: { value: 1.0 },
       uTime: { value: 0.0 },
-      uCamFade: { value: [0.0, 1e9] },
+      uCamFade: { value: [0.0, 0.0] },
     },
     vertexShader: pointsMaterial.vertexShader,
     fragmentShader: pointsMaterial.fragmentShader,
@@ -524,12 +559,15 @@ export const previewAdditiveMaterial = makePreviewMaterial(THREE.AdditiveBlendin
 points.frustumCulled = false;       // 实例位置在自定义 attribute 中，包围球无法反映粒子分布
 selectedPoints.frustumCulled = false;
 previewPoints.frustumCulled = false;
+previewAdditivePoints.frustumCulled = false;
 points.renderOrder = 0;
 selectedPoints.renderOrder = 1;
 previewPoints.renderOrder = 0;
+previewAdditivePoints.renderOrder = 0;
 scene.add(points);
 scene.add(selectedPoints);
 scene.add(previewPoints);
+scene.add(previewAdditivePoints);
 
 // 隐藏的点集仅用于射线拾取（Raycaster 的 Points 阈值逻辑）。render.js 会把它
 // 的 position attribute 指向 points 的同一份实例位置缓冲，使拾取与渲染完全同源。

@@ -70,12 +70,14 @@ export function defaultEmitterLayer(name = '发射器') {
     uv: defaultUv(),
     behaviors: [],
     curves: [],
-    // 属性关键帧轨道（第三轮重构）：{ [目标]: { kf: [[ms, value], …] } }
+    // 属性关键帧轨道（第三轮重构）：{ [目标]: { kf: [[ms, value, easing?], …] } }
     tracks: {},
-    // 场景上色点（按位置上色的替代）：{ pos:[x,y,z], color:'#rrggbb', radius }[]
+    // 场景上色点（按位置上色的替代）：{ pos:[x,y,z], color:'#rrggbb', radius, strength, blend }[]
     colorPoints: [],
     // 层位移（offset.x/y/z 轨道写的就是它）
     offset: [0, 0, 0],
+    // 层整体旋转（绕层中心，度）：rot.x/y/z 轨道与视口旋转工具写它
+    rot: [0, 0, 0],
   };
 }
 
@@ -85,8 +87,9 @@ export function defaultScriptLayer(name = '脚本') {
 
 // 效果：时间轴上就是一个块（start/duration，单位毫秒，与时间轴同一套）。
 // center = 整体位移（移动工具/面板改它；导出映射成函数对象的 center，播放端原位渲染）。
+// tracks = 效果级关键帧轨道（当前只有 center.x/y/z：中心点动画）。
 export function defaultEffect(name = '效果', id = 'fx1') {
-  return { id: str(id, 'fx1'), name: str(name, '效果'), start: 0, duration: 2000, center: [0, 0, 0], layers: [defaultEmitterLayer()] };
+  return { id: str(id, 'fx1'), name: str(name, '效果'), start: 0, duration: 2000, center: [0, 0, 0], tracks: {}, layers: [defaultEmitterLayer()] };
 }
 
 export function defaultTimeline() {
@@ -99,6 +102,20 @@ export function defaultProject() {
 }
 
 // —— 归一化：把任意输入收成合法结构（缺字段补缺省、类型不对就回退），不抛异常 ——
+
+// 关键帧轨道归一化（层轨道与效果级 center 轨道共用）：非法条目直接丢（不静默造轨道）；
+// kf 元组 [ms, value, easing?]，easing 原样保留（缺省 undefined = 线性）。
+export function normalizeTrackKfs(rawTracks) {
+  return isObj(rawTracks)
+    ? Object.fromEntries(Object.entries(rawTracks)
+      .filter(([k, tr]) => k && isObj(tr) && Array.isArray(tr.kf))
+      .map(([k, tr]) => [k, {
+        kf: tr.kf.filter(x => Array.isArray(x) && x.length >= 2 && Number.isFinite(Number(x[0])))
+          .map(x => [Number(x[0]), x[1], x[2]]),
+      }]))
+    : {};
+}
+
 export function normalizeLayer(raw) {
   if (!isObj(raw)) return defaultEmitterLayer();
   if (raw.kind === 'script') {
@@ -148,24 +165,27 @@ export function normalizeLayer(raw) {
       target: str(c.target, ''), curve: isObj(c.curve) ? { ...c.curve } : { type: 'const', v: 0 },
     })).filter(c => c.target)
     : [];
-  // 属性关键帧轨道：{ 目标: { kf: [[ms, value]] } }，非法条目直接丢（不静默造轨道）
-  out.tracks = isObj(raw.tracks)
-    ? Object.fromEntries(Object.entries(raw.tracks)
-      .filter(([k, tr]) => k && isObj(tr) && Array.isArray(tr.kf))
-      .map(([k, tr]) => [k, {
-        kf: tr.kf.filter(x => Array.isArray(x) && x.length >= 2 && Number.isFinite(Number(x[0])))
-          .map(x => [Number(x[0]), x[1]]),
-      }]))
-    : {};
-  // 场景上色点：{ pos:[x,y,z], color:'#rrggbb', radius }（颜色必须是合法 hex，否则丢）
+  // 属性关键帧轨道：{ 目标: { kf: [[ms, value, easing?]] } }，非法条目直接丢（不静默造轨道）
+  out.tracks = normalizeTrackKfs(raw.tracks);
+  // 场景上色点：{ pos:[x,y,z], color:'#rrggbb', radius, strength, blend }
+  // （颜色必须是合法 hex，否则丢；strength = 影响强度 0..∞，blend = 覆盖(mix)/叠加(add)）
   out.colorPoints = Array.isArray(raw.colorPoints)
     ? raw.colorPoints.slice(0, 16).filter(isObj).filter(cp =>
       Array.isArray(cp.pos) && cp.pos.length >= 3 &&
       /^#[0-9a-fA-F]{6}$/.test(String(cp.color || '')))
-      .map(cp => ({ pos: cp.pos.slice(0, 3).map(Number), color: cp.color, radius: Math.max(0.001, Number(cp.radius) || 2) }))
+      .map(cp => ({
+        pos: cp.pos.slice(0, 3).map(Number),
+        color: cp.color,
+        radius: Math.max(0.001, Number(cp.radius) || 2),
+        strength: Math.max(0, num(cp.strength, 1)),
+        blend: oneOf(cp.blend, ['mix', 'add'], 'mix'),
+      }))
     : [];
   out.offset = Array.isArray(raw.offset) && raw.offset.length >= 3
     ? raw.offset.slice(0, 3).map(Number)
+    : [0, 0, 0];
+  out.rot = Array.isArray(raw.rot) && raw.rot.length >= 3
+    ? raw.rot.slice(0, 3).map(Number)
     : [0, 0, 0];
   return out;
 }
@@ -180,6 +200,8 @@ export function normalizeEffect(raw, index = 0) {
   out.center = Array.isArray(raw.center) && raw.center.length >= 3
     ? raw.center.slice(0, 3).map(Number)
     : [0, 0, 0];
+  // 效果级轨道（中心点动画）：与层轨道同一套归一化
+  out.tracks = normalizeTrackKfs(raw.tracks);
   out.layers = Array.isArray(raw.layers)
     ? raw.layers.slice(0, MAX_LAYERS).map(normalizeLayer)
     : [defaultEmitterLayer()];

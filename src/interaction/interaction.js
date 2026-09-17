@@ -2,36 +2,40 @@
 // 快捷键与绘制数量编辑。
 
 import * as THREE from 'three';
-import { t } from '../core/i18n.js';
-import { hasTouch, addLongPress } from '../core/device.js';
 import { state, getParticle, getFunction, getCamera, isDerivedParticle, RAD2DEG, DEG2RAD, nextGroupName, DEFAULT_CAMERA_ID } from '../core/constants.js';
 import { shiftHeld } from './input-state.js';
-import { camera, renderer, controls, raycaster, pointer, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoScaleHandles, gizmoScalePlanes, GIZMO_SCALE_PLANE_DEFS, AXIS_RING_COLORS, GIZMO_FACE_DEFS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, resetWorldAxisState, focalLengthPx, setMatColor } from '../scene/scene.js';
-import { currentVisual, componentValueAt, rebuildPoints, setPreview, clearPreview, rotVectorAt, spinVectorAt, orbitCenterAt, trackValueAt, findTrackByPr, groupScaleAt, spinMatrix, mat3VecArray, applyLocalSpinRotation, applyLocalSpinRotationVec, applyLocalOrbitRotation, applyLocalOrbitRotationVec, eulerNearPrevDeg, ownerSpinSpace, ownerRotSpace } from '../core/animation.js';
-import { screenToNdc, planePointAt, worldToUV, viewToWorld, snapValue, pickParticleAt, particleAt, projectToScreen, distToSegment, selectionCentroid, updateGizmo, updateGizmoFrame, pickPointInCloud } from './gizmo.js';
+import { camera, renderer, controls, raycaster, pointer, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoScaleHandles, gizmoScalePlanes, GIZMO_SCALE_PLANE_DEFS, AXIS_RING_COLORS, GIZMO_FACE_DEFS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, resetWorldAxisState, focalLengthPx, setMatColor, effectPickData, colorPointPickEntries, setColorPointSelectedKeys } from '../scene/scene.js';
+import { currentVisual, componentValueAt, rebuildPoints, clearPreview, rotVectorAt, spinVectorAt, orbitCenterAt, trackValueAt, findTrackByPr, groupScaleAt, spinMatrix, mat3VecArray, applyLocalSpinRotation, applyLocalSpinRotationVec, applyLocalOrbitRotation, applyLocalOrbitRotationVec, eulerNearPrevDeg, ownerSpinSpace, ownerRotSpace } from '../core/animation.js';
+import { screenToNdc, viewToWorld, pickParticleAt, particleAt, projectToScreen, distToSegment, selectionCentroid, updateGizmo, updateGizmoFrame, pickPointInCloud } from './gizmo.js';
 import { ARROW_HIT_LEN, AXIS_HIT_PX, RING_HIT_PX, RING_RADIUS, VIEW_RING_RADIUS, SCALE_PLANE_AXES } from '../core/gizmo-layout.js';
 import { ownerCurrentCentroid, deleteGroup, createGroup } from '../ui/tree.js';
 import { refreshFunctionPanel } from '../ui/panels.js';
 import { refreshTimelineTree, syncSelectionClasses } from '../ui/timeline-tree.js';
-import { editRotationVector, editScaleVector, editOwnerPosMove, editValueAtPlayheadInner, editParticles, addParticle, autoGroup, removeGroupAndTracks } from '../core/edit.js';
-import { pushUndo, popUndo, restore, undoStack, undo, redo } from '../state/undo.js';
+import { editRotationVector, editScaleVector, editOwnerPosMove, editValueAtPlayheadInner, editParticles, addParticle, removeGroupAndTracks } from '../core/edit.js';
+import { pushUndo, restore, undoStack, undo, redo } from '../state/undo.js';
 import { deleteFunctionObject } from '../core/generators.js';
 import { texUndo, texRedo, texActive } from '../ui/texture-editor.js';
-import { togglePlay, refreshCameraTabs } from '../main.js';
+import { togglePlay, refreshCameraTabs, refreshEffectPreview } from '../main.js';
 import { saveFile, openFile, newFile } from '../io/io.js';
 import { nextCameraId, nextCameraName } from '../core/constants.js';
 import { paletteNum } from '../core/palette.js';
 import { createCameraAt, camOrientationQuaternion, cameraPoseAt } from '../core/cameras.js';
 import { buildTextObject } from '../core/text-objects.js';
 import { snapHeld } from './input-state.js';
+import { effTrackWrite, effTrackValueAt } from '../core/effects/effect-kf.js';
+import { selectEffect } from '../core/effects/effect-actions.js';
 import { hudSpec, snapScale } from '../core/modal-hud.js';
 import { showModalHud, updateModalHud, hideModalHud } from '../ui/modal-hud.js';
-import { showAngleDial, updateAngleDial, hideAngleDial, updateAngleDialFrame } from '../scene/angle-dial.js';
+import { showAngleDial, updateAngleDial, hideAngleDial } from '../scene/angle-dial.js';
 
 export let drag = null;
 export let modal = null;
 export let boxSel = null;
 export const lastMouse = { x: 0, y: 0 };
+
+// 框选选中的上色点 key 集（'effectId:layerIndex:cpIndex'）；拖动其中任一点 = 整组一起移
+export const selectedColorPoints = new Set();
+function syncColorPointSelection() { setColorPointSelectedKeys(selectedColorPoints); }
 
 // 视口工具：与 ui/tool-list.js 的注册表一一对应。放在这里是因为交互分派
 // 要按工具决定「拖 gizmo 的哪一件、拖空白处是否框选」——用一个常量而不是散落的
@@ -271,6 +275,25 @@ export function enterGrab(clientX, clientY, axis, face) {
     controls.enabled = false;
     return;
   }
+  // 效果线：选中效果时移动 = 拖效果中心；面板选中了层 = 拖该层位移（都走 kf 意识写入）
+  const efx = activeEffectFx();
+  if (efx) {
+    pushUndo();
+    const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
+    const layer = li >= 0 ? (efx.layers || [])[li] : null;
+    const c = effectToolPoint(efx);
+    modal = {
+      type: 'eff-grab',
+      effectId: efx.id,
+      layerIndex: layer && layer.kind === 'emitter' ? li : -1,
+      targets: layer && layer.kind === 'emitter' ? ['offset.x', 'offset.y', 'offset.z'] : ['center.x', 'center.y', 'center.z'],
+      startBase: (layer && layer.kind === 'emitter' && Array.isArray(layer.offset) ? layer.offset : (Array.isArray(efx.center) ? efx.center : [0, 0, 0])).slice(),
+      centroid: c, axis: axis || null, axisKey: axis, face: face || null,
+    };
+    setDragAxisHighlight();
+    controls.enabled = false;
+    return;
+  }
   const gname = beginSelectionTransform(() => enterGrab(clientX, clientY, axis, face));
   if (gname === undefined) return;
   // 快照粒子当前的分量级 pos 值（base → set 覆盖 → op 增量，不含组/自转/公转变换）：
@@ -303,6 +326,22 @@ export function enterScale(clientX, clientY, axisKey, faceKey, opts = {}) {
   if (fx) {
     pushUndo();
     modal = { type: 'fx-scale', fxId: fx.id, startScale: fxScaleValueAt(fx.id, Math.round(state.time)), startClient: { x: clientX, y: clientY }, ...common };
+    controls.enabled = false;
+    return;
+  }
+  // 效果线：缩放 = 改作用层的 emit.scale（kf 意识：有轨道时在播放头打帧）
+  const efx = activeEffectFx();
+  const elayer = effectToolLayer(efx);
+  if (efx && elayer) {
+    pushUndo();
+    const T = Math.round(state.time);
+    modal = {
+      type: 'eff-scale',
+      effectId: efx.id,
+      layerIndex: (efx.layers || []).indexOf(elayer),
+      startScale: Number(effTrackValueAt(elayer, 'emit.scale', T)) || 1,
+      startClient: { x: clientX, y: clientY }, ...common,
+    };
     controls.enabled = false;
     return;
   }
@@ -588,6 +627,65 @@ export function fxCurrentPos(fxId, T) {
   return [fx.center[0] + d[0], fx.center[1] + d[1], fx.center[2] + d[2]];
 }
 
+// —— 效果线交互目标 ——
+// 选中的效果；没显式选中退回列表第一条（与 activeEffect 同规则，但不依赖 effect-actions 的 state 判断）
+function activeEffectFx() {
+  const list = state.effects || [];
+  if (state.selectedEffectId) {
+    const hit = list.find(e => e && e.id === state.selectedEffectId);
+    if (hit) return hit;
+  }
+  return list[0] || null;
+}
+
+// 工具作用层：面板选中的发射器层，否则第一条开着的发射器层（旋转/缩放必须有一个层）
+function effectToolLayer(fx) {
+  const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
+  const layers = fx && Array.isArray(fx.layers) ? fx.layers : [];
+  if (li >= 0) {
+    const l = layers[li];
+    if (l && l.kind === 'emitter') return l;
+  }
+  return layers.find(l => l && l.kind === 'emitter' && l.enabled !== false) || layers.find(l => l && l.kind === 'emitter') || null;
+}
+
+// gizmo 落点（世界坐标）：选中层时 = 中心 + 层位移；否则效果中心
+function effectToolPoint(fx) {
+  const center = Array.isArray(fx.center) ? fx.center : [0, 0, 0];
+  const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
+  const layer = li >= 0 ? (fx.layers || [])[li] : null;
+  const off = layer && layer.kind === 'emitter' && Array.isArray(layer.offset) ? layer.offset : [0, 0, 0];
+  return [center[0] + off[0], center[1] + off[1], center[2] + off[2]];
+}
+
+// 效果改动后的轻量刷新（拖动期间只刷预览，结构刷新放到拖完）
+function refreshEffectsUI(light) {
+  refreshEffectPreview();
+  if (light) return;
+  refreshTimelineTree(true);
+  import('../ui/effect-panel.js').then(m => { if (m.refreshEffectPanel) m.refreshEffectPanel(); }).catch(() => {});
+}
+
+// 上色点屏幕近邻点选（12px 容差）：球标记没有拾取网格，按投影距离选最近
+function pickColorPointAt(clientX, clientY) {
+  const entries = colorPointPickEntries();
+  if (!entries.length) return -1;
+  const positions = new Float32Array(entries.length * 3);
+  for (let i = 0; i < entries.length; i++) {
+    positions[i * 3] = entries[i].world[0];
+    positions[i * 3 + 1] = entries[i].world[1];
+    positions[i * 3 + 2] = entries[i].world[2];
+  }
+  return pickPointInCloud(positions, entries.length, clientX, clientY, 12);
+}
+
+// 效果预览粒子屏幕近邻点选：命中即选中该效果
+function pickEffectAt(clientX, clientY) {
+  const d = effectPickData();
+  if (!d || !d.ids || d.ids.length === 0) return -1;
+  return pickPointInCloud(d.positions, d.ids.length, clientX, clientY, 10);
+}
+
 // 函数对象自转/公转快照（旋转值与空间），轴环拖拽与视图环拖拽共用。
 function fxSpinSnapshot(fx) {
   const T = Math.round(state.time);
@@ -655,6 +753,30 @@ export function enterRotate(clientX, clientY, axis) {
     const p0 = rayOnAxisPlane(clientX, clientY, axArr, c);
     const startAngle = p0 ? angleInBasis(p0, c, u, v) : 0;
     modal = { type: 'fx-rotate', fxId: fx.id, centroid: c, axis: axArr, axisKey: axis, axisIndex: AXIS_INDEX[axis] ?? 1, startRot, startSpin, rotMode: state.rotMode, spinSpace, rotSpace, u, v, startAngle };
+    setDragAxisHighlight();
+    controls.enabled = false;
+    return;
+  }
+  // 效果线：旋转 = 改作用层的 rot（度，kf 意识）。绕 gizmo 点（层位移点）公转式旋转。
+  const efx = activeEffectFx();
+  const elayer = effectToolLayer(efx);
+  if (efx && elayer) {
+    pushUndo();
+    const T = Math.round(state.time);
+    const c = effectToolPoint(efx);
+    const startRot = [
+      Number(effTrackValueAt(elayer, 'rot.x', T)) || 0,
+      Number(effTrackValueAt(elayer, 'rot.y', T)) || 0,
+      Number(effTrackValueAt(elayer, 'rot.z', T)) || 0,
+    ];
+    const { axArr, u, v } = rotationBasis(axis);
+    const p0 = rayOnAxisPlane(clientX, clientY, axArr, c);
+    const startAngle = p0 ? angleInBasis(p0, c, u, v) : 0;
+    modal = {
+      type: 'eff-rotate', effectId: efx.id, layerIndex: (efx.layers || []).indexOf(elayer),
+      centroid: c, axis: axArr, axisKey: axis, axisIndex: AXIS_INDEX[axis] ?? 1,
+      startRot, u, v, startAngle,
+    };
     setDragAxisHighlight();
     controls.enabled = false;
     return;
@@ -864,6 +986,7 @@ export function cancelModal() {
 }
 
 export function confirmModal() {
+  const wasEffectModal = modal && (modal.type === 'eff-grab' || modal.type === 'eff-scale' || modal.type === 'eff-rotate' || modal.type === 'cp-grab');
   modal = null;
   controls.enabled = true;
   resetWorldAxisState();
@@ -871,6 +994,8 @@ export function confirmModal() {
   hideAngleDial();
   updateGizmoFrame();
   setGizmoHover(null, null, null, false); // 恢复拖拽高亮为基色
+  // 效果线拖动结束：结构/行标签可能变了（轨道帧数、值），做一次完整刷新
+  if (wasEffectModal) refreshEffectsUI(false);
 }
 
 // 面移动器：面法线方向 + 面内两轴
@@ -911,7 +1036,7 @@ export function grabDelta(clientX, clientY, m) {
 
 export function updateGrab(clientX, clientY) {
   const m = modal;
-  if (!m || (m.type !== 'grab' && m.type !== 'fx-grab' && m.type !== 'camera-grab')) return;
+  if (!m || (m.type !== 'grab' && m.type !== 'fx-grab' && m.type !== 'camera-grab' && m.type !== 'eff-grab' && m.type !== 'cp-grab')) return;
   const fxMode = m.type === 'fx-grab';
   const typed = m.__typed != null && Number.isFinite(Number(m.__typed));
   let d;
@@ -940,6 +1065,33 @@ export function updateGrab(clientX, clientY) {
     });
     rebuildPoints();
     refreshTimelineTree();
+    return;
+  }
+  if (m.type === 'eff-grab') {
+    // 效果中心 / 层位移：kf 意识写入（有轨道时在播放头打帧）
+    const fx = state.effects.find(e => e.id === m.effectId);
+    const owner = m.layerIndex >= 0 && fx ? (fx.layers || [])[m.layerIndex] : fx;
+    if (!owner) return;
+    const T = Math.round(state.time);
+    for (let i = 0; i < 3; i++) {
+      effTrackWrite(owner, m.targets[i], m.startBase[i] + d[i], T);
+    }
+    refreshEffectsUI(true);
+    return;
+  }
+  if (m.type === 'cp-grab') {
+    // 上色点拖拽：世界位移 − 各点所属效果中心 = 层局部坐标；框选多选时整组一起移
+    for (const c of m.cps || []) {
+      const fx = state.effects.find(x => x && x.id === c.effectId);
+      const layer = fx && (fx.layers || [])[c.layerIndex];
+      const cp = layer && Array.isArray(layer.colorPoints) && layer.colorPoints[c.cpIndex];
+      if (!cp) continue;
+      const center = Array.isArray(fx.center) ? fx.center : [0, 0, 0];
+      cp.pos[0] = c.startPos[0] + d[0] - center[0];
+      cp.pos[1] = c.startPos[1] + d[1] - center[1];
+      cp.pos[2] = c.startPos[2] + d[2] - center[2];
+    }
+    refreshEffectsUI(true);
     return;
   }
   if (fxMode) {
@@ -973,7 +1125,7 @@ function scaleAxesFrom(m, factor) {
 
 export function updateScale(clientX, clientY) {
   const m = modal;
-  if (!m || (m.type !== 'scale' && m.type !== 'fx-scale')) return;
+  if (!m || (m.type !== 'scale' && m.type !== 'fx-scale' && m.type !== 'eff-scale')) return;
   let factor;
   if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
     factor = Number(m.__typed);
@@ -994,6 +1146,17 @@ export function updateScale(clientX, clientY) {
     editScaleVector('f:' + m.fxId, [Math.max(0.02, s * k[0]), Math.max(0.02, s * k[1]), Math.max(0.02, s * k[2])]);
     return;
   }
+  if (m.type === 'eff-scale') {
+    // 层大小倍率：只改 x（效果层是等比缩放，emit.scale 一个值）
+    const fx = state.effects.find(e => e.id === m.effectId);
+    const layer = fx && (fx.layers || [])[m.layerIndex];
+    if (!layer) return;
+    const T = Math.round(state.time);
+    const s = Math.max(0.02, m.startScale * k[0]);
+    effTrackWrite(layer, 'emit.scale', s, T);
+    refreshEffectsUI(true);
+    return;
+  }
   if (m.groupName) {
     const base = m.startScale || [1, 1, 1];
     const ns = base.map((v, i) => Math.max(0.02, v * k[i]));
@@ -1005,7 +1168,7 @@ export function updateScale(clientX, clientY) {
 
 export function updateRotate(clientX, clientY) {
   const m = modal;
-  if (!m || (m.type !== 'rotate' && m.type !== 'group-rotate' && m.type !== 'fx-rotate' && m.type !== 'camera-rotate')) return;
+  if (!m || (m.type !== 'rotate' && m.type !== 'group-rotate' && m.type !== 'fx-rotate' && m.type !== 'camera-rotate' && m.type !== 'eff-rotate')) return;
   let rawDeg;
   if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
     rawDeg = Number(m.__typed);
@@ -1039,6 +1202,20 @@ export function updateRotate(clientX, clientY) {
       newRot[m.axisIndex] += angle * RAD2DEG;
     }
     editRotationVector(m.type === 'fx-rotate' ? 'f:' + m.fxId : m.gname, prop, newRot);
+    return;
+  }
+  if (m.type === 'eff-rotate') {
+    // 层整体旋转：绕世界轴累加角度（rot 语义 = 绕层中心的 X→Y→Z 外旋）
+    const fx = state.effects.find(e => e.id === m.effectId);
+    const layer = fx && (fx.layers || [])[m.layerIndex];
+    if (!layer) return;
+    const T = Math.round(state.time);
+    const newRot = m.startRot.slice();
+    newRot[m.axisIndex] += angle * RAD2DEG;
+    for (const [i, ax] of ['x', 'y', 'z'].entries()) {
+      effTrackWrite(layer, 'rot.' + ax, newRot[i], T);
+    }
+    refreshEffectsUI(true);
     return;
   }
   // 普通粒子：写各自的公转轨道（绕各自 center 旋转），不再直接改位置。
@@ -1515,6 +1692,34 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
     }
     // 模态开始了就立刻亮 HUD（角度盘/读数），不等第一次 pointermove
     if (handled && modal) afterModalStart();
+    // 上色点拖拽（移动/变换工具）：优先于点选粒子——点在粒子上空时要拖得动它。
+    // 框选选中了多个点时，拖其中任一点 = 整组一起移。
+    if (!handled && isMove) {
+      const ci = pickColorPointAt(ev.clientX, ev.clientY);
+      if (ci >= 0) {
+        const e = colorPointPickEntries()[ci];
+        const key = e ? e.effectId + ':' + e.layerIndex + ':' + e.cpIndex : '';
+        const multi = selectedColorPoints.has(key) && selectedColorPoints.size > 1;
+        const keys = multi ? [...selectedColorPoints] : [key];
+        const cps = [];
+        for (const k of keys) {
+          const [fxId, li, ci2] = k.split(':');
+          const f = state.effects.find(x => x && x.id === fxId);
+          const l = f && (f.layers || [])[Number(li)];
+          const cp = l && Array.isArray(l.colorPoints) && l.colorPoints[Number(ci2)];
+          if (cp) cps.push({ effectId: fxId, layerIndex: Number(li), cpIndex: Number(ci2), startPos: cp.pos.slice() });
+        }
+        if (cps.length > 0) {
+          pushUndo();
+          modal = {
+            type: 'cp-grab', cps, centroid: e ? e.world.slice() : [0, 0, 0],
+            axis: null, axisKey: null, face: null,
+          };
+          controls.enabled = false;
+          handled = true;
+        }
+      }
+    }
     // 点选粒子
     if (!handled) {
       const idx = pickParticleAt(ev.clientX, ev.clientY);
@@ -1543,6 +1748,22 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
         }
       }
     }
+    // 点效果预览粒子 → 选中该效果（五种工具通用；效果预览是唯一入口之外的第二条选中路径）
+    if (!handled) {
+      const ei = pickEffectAt(ev.clientX, ev.clientY);
+      if (ei >= 0) {
+        const d = effectPickData();
+        const id = d.ids[ei];
+        if (id) {
+          selectEffect(state, id);
+          state.selectedLayerIndex = -1;
+          selectedColorPoints.clear();
+          syncColorPointSelection();
+          refreshEffectsUI(true);
+          handled = true;
+        }
+      }
+    }
     // 空白：框选（五种工具共用——Blender 里任何工具下拖空白都是框选）
     if (!handled) {
       boxSel = { x0: ev.clientX, y0: ev.clientY, x1: ev.clientX, y1: ev.clientY, shift: ev.shiftKey };
@@ -1550,7 +1771,6 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
       document.getElementById('box-overlay').style.display = 'block';
       updateBoxOverlay();
     }
-    return;
   }
 });
 
@@ -1563,16 +1783,17 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
   }
 
   if (modal) {
-    if (modal.type === 'grab' || modal.type === 'fx-grab' || modal.type === 'camera-grab') updateGrab(ev.clientX, ev.clientY);
-    else if (modal.type === 'scale' || modal.type === 'fx-scale') updateScale(ev.clientX, ev.clientY);
+    if (modal.type === 'grab' || modal.type === 'fx-grab' || modal.type === 'camera-grab' || modal.type === 'eff-grab' || modal.type === 'cp-grab') updateGrab(ev.clientX, ev.clientY);
+    else if (modal.type === 'scale' || modal.type === 'fx-scale' || modal.type === 'eff-scale') updateScale(ev.clientX, ev.clientY);
     else if (modal.type === 'view-rotate' || modal.type === 'group-view-rotate' || modal.type === 'fx-view-rotate' || modal.type === 'camera-view-rotate') updateViewRotate(ev.clientX, ev.clientY);
+    else if (modal.type === 'rotate' || modal.type === 'group-rotate' || modal.type === 'fx-rotate' || modal.type === 'camera-rotate' || modal.type === 'eff-rotate') updateRotate(ev.clientX, ev.clientY);
     return;
   }
   if (boxSel) { boxSel.x1 = ev.clientX; boxSel.y1 = ev.clientY; updateBoxOverlay(); return; }
   if (!drag) {
     // 悬停高亮：按当前工具点亮对应的把手。只有实际显示出来的那一件会被判，
     // 所以「变换」工具下三件共存也不会互相点亮。
-    if (VIEW_TOOLS.includes(state.tool) && state.tool !== 'select' && (hasSelection() || !!getCamera(state.selectedCamera))) {
+    if (VIEW_TOOLS.includes(state.tool) && state.tool !== 'select' && (hasSelection() || !!getCamera(state.selectedCamera) || !!activeEffectFx())) {
       const hoverMove = state.tool === 'move' || state.tool === 'transform';
       const hoverRotate = state.tool === 'rotate' || state.tool === 'transform';
       const hoverScale = state.tool === 'scale' || state.tool === 'transform';
@@ -1598,7 +1819,6 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
       setGizmoHover(null, null, null, false, null);
     }
     clearPreview();
-    return;
   }
 });
 
@@ -1782,6 +2002,54 @@ export function applyBoxSelection() {
   const rect = renderer.domElement.getBoundingClientRect();
   const x0 = Math.min(boxSel.x0, boxSel.x1) - rect.left, y0 = Math.min(boxSel.y0, boxSel.y1) - rect.top;
   const x1 = Math.max(boxSel.x0, boxSel.x1) - rect.left, y1 = Math.max(boxSel.y0, boxSel.y1) - rect.top;
+
+  // 框选范围里的上色点：优先于效果/粒子（点比粒子小，框到点了就该选点），选中后整组可拖
+  const cpEntries = colorPointPickEntries();
+  if (cpEntries.length > 0) {
+    const cpKeys = new Set();
+    for (let i = 0; i < cpEntries.length; i++) {
+      const e = cpEntries[i];
+      const s = projectToScreen(e.world[0], e.world[1], e.world[2]);
+      if (s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1) {
+        cpKeys.add(e.effectId + ':' + e.layerIndex + ':' + e.cpIndex);
+      }
+    }
+    if (cpKeys.size > 0) {
+      selectedColorPoints.clear();
+      for (const k of cpKeys) selectedColorPoints.add(k);
+      syncColorPointSelection();
+      return;
+    }
+  }
+
+  // 效果预览粒子：框内点最多的效果被选中（框选选中效果后可整体移动）
+  const ep = effectPickData();
+  if (ep && ep.ids && ep.ids.length > 0) {
+    const effHits = new Map();
+    for (let i = 0; i < ep.ids.length; i++) {
+      const s = projectToScreen(ep.positions[i * 3], ep.positions[i * 3 + 1], ep.positions[i * 3 + 2]);
+      if (s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1) {
+        effHits.set(ep.ids[i], (effHits.get(ep.ids[i]) || 0) + 1);
+      }
+    }
+    if (effHits.size > 0) {
+      let bestId = null, bestN = -1;
+      for (const [id, n] of effHits) if (n > bestN) { bestN = n; bestId = id; }
+      selectEffect(state, bestId);
+      state.selectedLayerIndex = -1;
+      selectedColorPoints.clear();
+      syncColorPointSelection();
+      state.selected.clear();
+      state.selectedGroup = null;
+      state.selectedFunction = null;
+      state.selectedText = null;
+      state.selectedAudio = null;
+      state.selectedCamera = null;
+      syncSelectionClasses();
+      refreshEffectsUI(true);
+      return;
+    }
+  }
 
   const sel = new Set();
   const derivedFx = new Set();

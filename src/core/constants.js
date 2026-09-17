@@ -196,6 +196,7 @@ export const state = {
   // 这里写字面量而不是 import effect-model：constants 是最底层模块，不引入新依赖避免环。
   effects: [],
   selectedEffectId: null,   // 当前选中的效果 id（面板/时间轴块高亮跟着它）
+  selectedLayerIndex: -1,   // 当前在面板选中的层（-1 = 效果级；视口 gizmo 按它决定写 center 还是层字段）
   timeline: { blocks: [] },  // 效果块由 effects[] 自己描述；这里放关键帧等时间轴数据
 };
 

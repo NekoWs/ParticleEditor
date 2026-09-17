@@ -368,7 +368,55 @@
 
 ---
 
-## 8. 缓动预设表（`EASINGS` 下标）
+## 8. 效果创作线 `effects[]`（v19）
+
+工程顶层的 `effects` 数组是效果创作线的主数据（v19；字段与归一化规则见 `AGENT.md` §3，
+这里只记 JSON 形状）。`timeline` 目前只有 `{ "blocks": [] }` 占位——效果块由 `effects[]` 自己
+的 `start`/`duration` 描述。
+
+```jsonc
+{
+  "id": "fx1", "name": "魔法阵", "start": 0, "duration": 2000,
+  "center": [0, 0, 0],                       // 整体位移（函数对象 center 的基值）
+  "tracks": {                                // 效果级轨道（中心点动画）
+    "center.x": { "kf": [[0, 0, -1], [1000, 3, 3]] }   // [ms, value, easing?]
+  },
+  "layers": [
+    {
+      "kind": "emitter", "name": "发射器", "enabled": true,
+      "blend": "normal",                     // "normal" | "additive"（容器 flags bit7）
+      "placement": { "type": "ring", "params": { "count": 96, "radius": 3 } },
+      "emit": { "count": 96, "life": 1000, "speed": 0, "size": 1, "color": "#ffffff", "opacity": 1, "scale": 1, "seed": 0, "glow": false, "light": 0, "scaleJitter": 0, "lifeJitter": 0, "speedJitter": 0, "jitter": 0 },
+      "uv": { "texture": "", "mode": "static", "cols": 1, "rows": 1, "fps": 12 },
+      "behaviors": [ { "type": "spin", "on": true, "params": { "axis": "y", "speed": 30 } } ],
+      "curves": [],                          // 占位字段：导出侧全部拒绝（见 AGENT.md §2.5）
+      "tracks": {                            // 层属性轨道；kf 值 = 模型原始值
+        "emit.count": { "kf": [[0, 96, -1], [800, 40, 3]] },
+        "placement.radius": { "kf": [[0, 3, 3], [1000, 6]] },
+        "rot.z": { "kf": [[0, 0], [2000, 90]] }
+      },
+      "colorPoints": [
+        { "pos": [1, 0, 0], "color": "#ff8fd0", "radius": 2, "strength": 1, "blend": "mix" }
+        // blend: "mix" = 覆盖粒子色（加权平均）| "add" = 叠加到粒子色
+      ],
+      "offset": [0, 0, 0],
+      "rot": [0, 0, 0]                       // 层整体旋转（度，绕层中心）
+    },
+    { "kind": "script", "name": "脚本", "enabled": true,
+      "source": "func setup() {\n}\n", "vars": [ { "name": "amp", "expose": true, "base": 1 } ] }
+  ]
+}
+```
+
+- 层轨道目标：`emit.count/scale/opacity/color`、`placement.radius`（仅带半径参数的排布）、
+  `offset.x/y/z`、`rot.x/y/z`、`bhv.<类型>.<参数>`（仅开着的行为）；效果级只有 `center.x/y/z`。
+- kf 元组第三位是缓动（`EASINGS` 下标 / 自定义贝塞尔 / 缺省 = 线性 / `-1` = 阶跃保持）；
+  编译进生成脚本时用查表近似，编辑器与播放端跑同一段程序，逐位一致。
+- 上色点 `strength` 是影响强度（≥0），`blend` 决定覆盖/叠加；`radius` 是最小 0.001 的影响半径。
+
+---
+
+## 9. 缓动预设表（`EASINGS` 下标）
 
 | 下标 | 名称 | 贝塞尔 |
 |---|---|---|
@@ -389,7 +437,7 @@
 
 ---
 
-## 9. 兼容性摘要
+## 10. 兼容性摘要
 
 - 解析端保持宽容：缺失字段回退默认值；旧变量格式（`"amp": "2"` 或 `{expr}`）仍可读。
 - 加载判定：文件名以 `.pdraw` 结尾、或存在 `obj.f`、或 `obj.v >= 2` → 按工程导入；其余按非工程文件提示拒绝。

@@ -12,10 +12,11 @@
 // 存 [r,g,b]，三个通道共用同一组时间点。
 
 import { varKfValue } from '../script/easing.js';
-import { BEHAVIORS } from '../script/emitters.js';
+import { BEHAVIORS, PLACEMENT_PARAMS } from '../script/emitters.js';
 import { quantizePreviewTime } from '../script/emitter-preview.js';
 
-// 轨道目标清单（面板「建轨」菜单与时间轴行都用它）
+// 轨道目标清单（面板「建轨」菜单与时间轴行都用它）。
+// 新增轨道必须能编译（emit-compile 有对应消费方），否则就是给用户一个假入口。
 export function layerTrackTargets(layer) {
   const out = [];
   const emit = [
@@ -25,9 +26,18 @@ export function layerTrackTargets(layer) {
     ['emit.color', 'eff.param.color', 'color'],
   ];
   for (const [target, labelKey, kind] of emit) out.push({ target, labelKey, kind });
+  // 半径：只有带 radius 参数的排布才有意义（setup 按单位半径铺点、process 缩放，见 emit-compile __radius）
+  const pt = layer.placement && layer.placement.type;
+  if (pt && PLACEMENT_PARAMS[pt] && Object.prototype.hasOwnProperty.call(PLACEMENT_PARAMS[pt], 'radius')) {
+    out.push({ target: 'placement.radius', labelKey: 'eff.param.radius', kind: 'radius' });
+  }
   out.push({ target: 'offset.x', labelKey: 'eff.param.x', kind: 'offset' });
   out.push({ target: 'offset.y', labelKey: 'eff.param.y', kind: 'offset' });
   out.push({ target: 'offset.z', labelKey: 'eff.param.z', kind: 'offset' });
+  // 层整体旋转（绕层中心，度）
+  out.push({ target: 'rot.x', labelKey: 'eff.param.rotX', kind: 'rot' });
+  out.push({ target: 'rot.y', labelKey: 'eff.param.rotY', kind: 'rot' });
+  out.push({ target: 'rot.z', labelKey: 'eff.param.rotZ', kind: 'rot' });
   // 行为参数（只有开着的行为的参数才允许建轨——行为关了轨道没有宿主）
   for (const b of layer.behaviors || []) {
     if (b.on === false || !BEHAVIORS[b.type]) continue;
@@ -38,87 +48,127 @@ export function layerTrackTargets(layer) {
   return out;
 }
 
+// 效果级轨道（当前只有中心点）
+export function effectTrackTargets() {
+  return [
+    { target: 'center.x', labelKey: 'eff.param.x', kind: 'center' },
+    { target: 'center.y', labelKey: 'eff.param.y', kind: 'center' },
+    { target: 'center.z', labelKey: 'eff.param.z', kind: 'center' },
+  ];
+}
+
+// 轨道宿主统一约定：layer / effect 都有 .tracks 字段，下列函数对两者通用。
 /** 轨道是否存在且有帧 */
-export function effTrackOf(layer, target) {
-  const t = layer && layer.tracks ? layer.tracks[target] : null;
+export function effTrackOf(owner, target) {
+  const t = owner && owner.tracks ? owner.tracks[target] : null;
   return t && Array.isArray(t.kf) ? t.kf : null;
 }
 
-export function effTrackExists(layer, target) {
-  const kf = effTrackOf(layer, target);
+export function effTrackExists(owner, target) {
+  const kf = effTrackOf(owner, target);
   return !!(kf && kf.length > 0);
 }
 
 /** 建轨（空轨道 = 无帧时不算有轨；面板用「有帧」判定） */
-export function effTrackEnsure(layer, target) {
-  if (!layer.tracks) layer.tracks = {};
-  if (!layer.tracks[target]) layer.tracks[target] = { kf: [] };
-  return layer.tracks[target];
+export function effTrackEnsure(owner, target) {
+  if (!owner.tracks) owner.tracks = {};
+  if (!owner.tracks[target]) owner.tracks[target] = { kf: [] };
+  return owner.tracks[target];
 }
 
-export function effTrackRemove(layer, target) {
-  if (layer && layer.tracks) delete layer.tracks[target];
+export function effTrackRemove(owner, target) {
+  if (owner && owner.tracks) delete owner.tracks[target];
 }
 
-/** 在 ms 处打一帧（已有时刻覆盖；按时刻排序） */
-export function effTrackSetKf(layer, target, ms, value) {
-  const t = effTrackEnsure(layer, target);
+/** 在 ms 处打一帧（已有时刻覆盖；按时刻排序；沿用已有帧的缓动位） */
+export function effTrackSetKf(owner, target, ms, value) {
+  const t = effTrackEnsure(owner, target);
   const i = t.kf.findIndex(k => k[0] === ms);
-  if (i >= 0) t.kf[i][1] = value;
-  else {
+  if (i >= 0) {
+    t.kf[i][1] = value;
+  } else {
     t.kf.push([ms, value]);
     t.kf.sort((a, b) => a[0] - b[0]);
   }
   return t.kf;
 }
 
-export function effTrackDelKf(layer, target, ms) {
-  const t = effTrackOf(layer, target);
+export function effTrackDelKf(owner, target, ms) {
+  const t = effTrackOf(owner, target);
   if (!t) return;
   const i = t.findIndex(k => k[0] === ms);
   if (i >= 0) t.splice(i, 1);
 }
 
 /** 轨道在 ms 处的值；无轨道回退到基础值。 */
-export function effTrackValueAt(layer, target, ms) {
-  const kf = effTrackOf(layer, target);
+export function effTrackValueAt(owner, target, ms) {
+  const kf = effTrackOf(owner, target);
   if (kf && kf.length > 0) return varKfValue(kf, ms);
-  return effBaseValue(layer, target);
+  return effBaseValue(owner, target);
 }
 
-/** 属性的基础值（轨道外的模型值） */
-export function effBaseValue(layer, target) {
-  if (!layer) return 0;
-  if (target === 'offset.x') return (layer.offset || [0, 0, 0])[0];
-  if (target === 'offset.y') return (layer.offset || [0, 0, 0])[1];
-  if (target === 'offset.z') return (layer.offset || [0, 0, 0])[2];
+/** 属性的基础值（轨道外的模型值；layer 与 effect 通用） */
+export function effBaseValue(owner, target) {
+  if (!owner) return 0;
+  if (target === 'offset.x') return (owner.offset || [0, 0, 0])[0];
+  if (target === 'offset.y') return (owner.offset || [0, 0, 0])[1];
+  if (target === 'offset.z') return (owner.offset || [0, 0, 0])[2];
+  if (target === 'rot.x') return (owner.rot || [0, 0, 0])[0];
+  if (target === 'rot.y') return (owner.rot || [0, 0, 0])[1];
+  if (target === 'rot.z') return (owner.rot || [0, 0, 0])[2];
+  if (target === 'center.x') return (owner.center || [0, 0, 0])[0];
+  if (target === 'center.y') return (owner.center || [0, 0, 0])[1];
+  if (target === 'center.z') return (owner.center || [0, 0, 0])[2];
+  if (target === 'placement.radius') return owner.placement && owner.placement.params ? owner.placement.params.radius : 0;
+  if (target === 'emit.count') {
+    // 数量与排布同源：UI 上只有一条「数量」行（排布优先），它的轨道挂在 emit.count 上
+    if (owner.placement && owner.placement.params && Object.prototype.hasOwnProperty.call(owner.placement.params, 'count')) {
+      return owner.placement.params.count;
+    }
+    return owner.emit ? owner.emit.count : 0;
+  }
   if (target.startsWith('emit.')) {
     const k = target.slice(5);
-    return layer.emit ? layer.emit[k] : 0;
+    return owner.emit ? owner.emit[k] : 0;
   }
   if (target.startsWith('bhv.')) {
     const m = /^bhv\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$/.exec(target);
-    const b = layer.behaviors ? layer.behaviors.find(x => x.type === m[1]) : null;
+    const b = owner.behaviors ? owner.behaviors.find(x => x.type === m[1]) : null;
     return b && b.params ? b.params[m[2]] : 0;
   }
   return 0;
 }
 
 /** 把「有轨道时改参数」的值写进当前时间（50ms 量化）；无轨道时写基础值。 */
-export function effTrackWrite(layer, target, value, timeMs) {
-  const kf = effTrackOf(layer, target);
+export function effTrackWrite(owner, target, value, timeMs) {
+  const kf = effTrackOf(owner, target);
   if (kf && kf.length > 0) {
-    effTrackSetKf(layer, target, quantizePreviewTime(timeMs), value);
+    effTrackSetKf(owner, target, quantizePreviewTime(timeMs), value);
     return true;
   }
   // 无轨道 → 基础值
-  if (target === 'offset.x') layer.offset[0] = value;
-  else if (target === 'offset.y') layer.offset[1] = value;
-  else if (target === 'offset.z') layer.offset[2] = value;
-  else if (target.startsWith('emit.')) layer.emit[target.slice(5)] = value;
+  if (target === 'offset.x') owner.offset[0] = value;
+  else if (target === 'offset.y') owner.offset[1] = value;
+  else if (target === 'offset.z') owner.offset[2] = value;
+  else if (target === 'rot.x') owner.rot[0] = value;
+  else if (target === 'rot.y') owner.rot[1] = value;
+  else if (target === 'rot.z') owner.rot[2] = value;
+  else if (target === 'center.x') owner.center[0] = value;
+  else if (target === 'center.y') owner.center[1] = value;
+  else if (target === 'center.z') owner.center[2] = value;
+  else if (target === 'placement.radius') owner.placement.params.radius = value;
+  else if (target === 'emit.count') {
+    // 与排布同源：写基础值也写排布那份（编译侧扁平形状按排布参数覆盖 emit）
+    if (owner.placement && owner.placement.params && Object.prototype.hasOwnProperty.call(owner.placement.params, 'count')) {
+      owner.placement.params.count = value;
+    } else {
+      owner.emit.count = value;
+    }
+  }
+  else if (target.startsWith('emit.')) owner.emit[target.slice(5)] = value;
   else if (target.startsWith('bhv.')) {
     const m = /^bhv\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$/.exec(target);
-    const b = layer.behaviors.find(x => x.type === m[1]);
+    const b = owner.behaviors.find(x => x.type === m[1]);
     if (b) { b.params = b.params || {}; b.params[m[2]] = value; }
   }
   return false;

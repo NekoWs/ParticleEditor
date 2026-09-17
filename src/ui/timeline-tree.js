@@ -28,8 +28,9 @@ import { camTrackId, unlockCamera } from '../core/cameras.js';
 import { refreshCameraTabs } from '../main.js';
 import { updateGizmo } from '../interaction/gizmo.js';
 import { getRowH } from './row-scale.js';
-import { selectEffect } from '../core/effects/effect-actions.js';
-import { effTrackRemove, layerTrackTargets } from '../core/effects/effect-kf.js';
+import { selectEffect, renameEffect, duplicateEffect, removeEffect } from '../core/effects/effect-actions.js';
+import { effTrackRemove, layerTrackTargets, effectTrackTargets } from '../core/effects/effect-kf.js';
+import { refreshEffectPanel } from './effect-panel.js';
 
 // 行高由 ui/row-scale.js 统一管理（Ctrl+滚轮缩放；桌面默认 28，触屏默认 32），
 // 标签轨与右侧 lane 画布共用同一个值，避免两边错位。
@@ -87,6 +88,14 @@ function toggleKey(key) {
   if (tlTreeState.expanded.has(key)) tlTreeState.expanded.delete(key);
   else tlTreeState.expanded.add(key);
   refreshTimelineTree();
+}
+
+/** 保证某行展开（效果建轨后展开效果行，让新轨道行立刻可见） */
+export function ensureExpanded(key) {
+  if (!tlTreeState.expanded.has(key)) {
+    tlTreeState.expanded.add(key);
+    refreshTimelineTree(true);
+  }
 }
 
 // 切换自转空间（world/local）。id 为 'g:组名' 或 'f:fxId'。
@@ -204,15 +213,25 @@ function pushPropRows(rows, id, prop, depth, readOnly) {
 export function tlTreeFlatRows() {
   const rows = [];
 
-  // 效果行（阶段 2 起的新模型，AE 式轨道：每条效果一行，块画在 #tl-layers-canvas 对应行）
+  // 效果行（阶段 2 起的新模型，AE 式轨道：每条效果一行，块画在 #tl-layers-canvas 对应行）。
+  // 行首 ▾ 展开后显示该效果的中心点轨道与各层的属性关键帧轨道（与函数对象行同一套折叠交互）。
   for (const fx of state.effects || []) {
-    rows.push({ key: 'eff:' + fx.id, kind: 'effect', fx, depth: 0 });
+    const ekey = 'eff:' + fx.id;
+    const eexpanded = tlTreeState.expanded.has(ekey);
+    rows.push({ key: ekey, kind: 'effect', fx, depth: 0, expanded: eexpanded });
+    if (!eexpanded) continue;
+    // 效果级轨道（中心点动画）
+    for (const target of Object.keys(fx.tracks || {})) {
+      const tr = fx.tracks[target];
+      if (!tr || !Array.isArray(tr.kf) || tr.kf.length === 0) continue;
+      rows.push({ key: 'effkf:' + fx.id + '::' + target, kind: 'effkf', fx, obj: fx, target, ownerKind: 'effect', depth: 1 });
+    }
     // 属性关键帧轨道（第三轮重构）：每条已建轨的属性一行，菱形画在 lane 画布
     (fx.layers || []).forEach((layer, li) => {
       for (const target of Object.keys(layer.tracks || {})) {
         const tr = layer.tracks[target];
         if (!tr || !Array.isArray(tr.kf) || tr.kf.length === 0) continue;
-        rows.push({ key: 'effkf:' + fx.id + ':' + li + ':' + target, kind: 'effkf', fx, layer, layerIndex: li, target, depth: 1 });
+        rows.push({ key: 'effkf:' + fx.id + ':' + li + ':' + target, kind: 'effkf', fx, obj: layer, layerIndex: li, target, ownerKind: 'layer', depth: 1 });
       }
     });
   }
@@ -320,6 +339,7 @@ function renderFlatRow(row) {
       div.dataset.selkind = 'effect';
       div.dataset.effectId = row.fx.id;
       if (state.selectedEffectId === row.fx.id) div.classList.add('selected');
+      div.appendChild(makeArrow(row.key, expanded));
       const label = el('span', 'tt-label');
       label.textContent = row.fx.name;
       label.title = row.fx.name;
@@ -536,19 +556,22 @@ function renderFlatRow(row) {
     case 'effkf': {
       div.dataset.selkind = 'effkf';
       div.dataset.effectId = row.fx.id;
-      div.dataset.layerIndex = String(row.layerIndex);
+      div.dataset.ownerKind = row.ownerKind || 'layer';
+      if (row.layerIndex != null) div.dataset.layerIndex = String(row.layerIndex);
       div.dataset.target = row.target;
       div.appendChild(makeSpacer());
       const icon = el('span', 'tt-kf-icon');
       icon.textContent = '◆';
       div.appendChild(icon);
       const label = el('span', 'tt-plabel');
-      const meta = layerTrackTargets(row.layer).find(x => x.target === row.target);
-      label.textContent = (row.layer.name || '层') + ' · ' + t(meta ? meta.labelKey : row.target) + (meta && meta.paramKey ? '.' + meta.paramKey : '');
+      const owner = row.obj;
+      const meta = (row.ownerKind === 'effect' ? effectTrackTargets() : layerTrackTargets(owner)).find(x => x.target === row.target);
+      const ownerName = row.ownerKind === 'effect' ? (row.fx.name || row.fx.id) : (owner.name || '层');
+      label.textContent = ownerName + ' · ' + t(meta ? meta.labelKey : row.target) + (meta && meta.paramKey ? '.' + meta.paramKey : '');
       label.title = row.target;
       div.appendChild(label);
       const cnt = el('span', 'tt-count');
-      cnt.textContent = String(row.layer.tracks[row.target].kf.length);
+      cnt.textContent = String(owner.tracks[row.target].kf.length);
       div.appendChild(cnt);
       break;
     }
@@ -904,6 +927,13 @@ function onTreeDblClick(ev) {
         return;
       }
     }
+    if (selkind === 'effect' && rowEl.dataset.effectId) {
+      const fx = state.effects.find(e => e && e.id === rowEl.dataset.effectId);
+      if (fx) {
+        startRename(nameLabel, (v) => renameEffectUI(fx, v), () => refreshTimelineTree(true));
+        return;
+      }
+    }
     if (selkind === 'camera' && rowEl.dataset.camid) {
       const cam = getCamera(rowEl.dataset.camid);
       if (cam) {
@@ -954,6 +984,9 @@ export function syncSelectionClasses() {
   });
   root.querySelectorAll('.tt-audio').forEach(r => {
     r.classList.toggle('selected', state.selectedAudio === r.dataset.audid);
+  });
+  root.querySelectorAll('.tt-effect').forEach(r => {
+    r.classList.toggle('selected', state.selectedEffectId === r.dataset.effectId);
   });
 }
 
@@ -1056,6 +1089,45 @@ function buildRowMenu(rowEl) {
     ];
   }
 
+  if (kind === 'effect' && rowEl.dataset.effectId) {
+    const fx = state.effects.find(e => e && e.id === rowEl.dataset.effectId);
+    if (!fx) return null;
+    return [
+      renameItem(label, (v) => renameEffectUI(fx, v)),
+      {
+        label: t('eff.menu.duplicate'),
+        action: () => {
+          pushUndo();
+          const r = duplicateEffect(state.effects, fx.id, { suffix: t('eff.menu.copySuffix') });
+          if (r.ok) {
+            selectEffect(state, r.effect.id);
+            refreshTimelineTree(true);
+            refreshEffectPanel();
+            import('../main.js').then(m => { if (m.refreshEffectPreview) m.refreshEffectPreview(); }).catch(() => {});
+          }
+        },
+      },
+      {
+        label: t('eff.export.button'),
+        action: () => { void import('../io/io.js').then(m => m.exportEffectFile(fx.id)); },
+      },
+      null,
+      {
+        label: t('eff.menu.delete'),
+        danger: true,
+        action: () => confirmed(t('eff.menu.delete'), tf('objectTree.confirmDelete', fx.name), () => {
+          pushUndo();
+          removeEffect(state.effects, fx.id);
+          if (state.selectedEffectId === fx.id) selectEffect(state, null);
+          refreshTimelineTree(true);
+          refreshEffectPanel();
+          import('../main.js').then(m => { if (m.refreshEffectPreview) m.refreshEffectPreview(); }).catch(() => {});
+          import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
+        }),
+      },
+    ];
+  }
+
   if (kind === 'fx') {
     const fx = getFunction(rowEl.dataset.fxid);
     if (!fx) return null;
@@ -1129,17 +1201,19 @@ function buildRowMenu(rowEl) {
     ];
   }
 
-  // 效果属性轨道行：移除轨道（与面板 ◆ 熄灭同一条路径）
+  // 效果轨道行（层属性 或 效果中心）：移除轨道（与面板 ◆ 熄灭同一条路径）
   if (kind === 'effkf' && rowEl.dataset.target) {
     const fx = state.effects.find(e => e.id === rowEl.dataset.effectId);
-    const layer = fx && (fx.layers || [])[Number(rowEl.dataset.layerIndex)];
-    if (!layer) return null;
+    const owner = fx && rowEl.dataset.ownerKind === 'effect'
+      ? fx
+      : fx && (fx.layers || [])[Number(rowEl.dataset.layerIndex)];
+    if (!owner) return null;
     return [
       {
         label: t('eff.kf.remove'),
         danger: true,
         action: () => {
-          effTrackRemove(layer, rowEl.dataset.target);
+          effTrackRemove(owner, rowEl.dataset.target);
           setDirty(true);
           refreshTimelineTree(true);
           import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
@@ -1170,6 +1244,13 @@ function openRowContextMenu(rowEl, x, y) {
   if (!items) return false;
   showContextMenu(x, y, items);
   return true;
+}
+
+/** 效果块的右键/长按菜单走标签轨同一套行菜单（lane 画布没有行 DOM，按效果 id 找行） */
+export function showEffectRowMenu(effectId, x, y) {
+  const rowEl = document.querySelector('.tt-row.tt-effect[data-effect-id="' + effectId + '"]');
+  if (!rowEl) return false;
+  return openRowContextMenu(rowEl, x, y);
 }
 
 function onTreeContextMenu(ev) {
@@ -1276,6 +1357,16 @@ function renameFunctionUI(fx, raw) {
   fx.name = nn;
   refreshTimelineTree(true);
   refreshFunctionPanel();
+}
+
+// 重命名效果（id 不变，仅改显示名）
+function renameEffectUI(fx, raw) {
+  const nn = (raw || '').trim();
+  if (!nn || nn === fx.name) { refreshTimelineTree(true); return; }
+  pushUndo();
+  renameEffect(state.effects, fx.id, nn);
+  refreshTimelineTree(true);
+  refreshEffectPanel();
 }
 
 // 重命名摄像机（id 不变，仅改显示名；视口顶部选项卡同步刷新）

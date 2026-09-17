@@ -11,7 +11,7 @@ import { showAboutModal, modalAlert } from './ui/ui.js';
 import { easeInOut } from './core/script/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
 import { customSelect, refreshCustomSelect } from './ui/select.js';
-import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers } from './scene/scene.js';
+import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries } from './scene/scene.js';
 import { rebuildPoints, rebuildPointsTime, maxMs, updateAnimatedUV, updateCameraWidgets } from './core/animation.js';
 import { pushUndo, undo, redo } from './state/undo.js';
 import { deleteSelected, selectAll } from './interaction/interaction.js';
@@ -36,8 +36,8 @@ import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
 import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelExportHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
 import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './core/effects/effect-pack.js';
 import { updateAngleDialFrame } from './scene/angle-dial.js';
-import { setPreviewBuffers, clearPreview } from './scene/render.js';
-import { previewEffectCached } from './core/effects/effect-preview.js';
+import { setPreviewGrouped, clearPreview } from './scene/render.js';
+import { previewEffectGroupedCached } from './core/effects/effect-preview.js';
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './core/effects/effect-actions.js';
 import { effectLaneRect, hitEffectLane } from './core/effects/timeline-effects.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectFile, exportEffectPackFile, importEffectPackFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
@@ -57,27 +57,88 @@ export function applyTimeChange() {
 }
 
 // —— 效果预览 ——
-// 把「当前效果在播放头时刻长什么样」接到视口：跑的是导出的同一段程序（core/effects/effect-preview.js），
-// 所以预览与游戏里一致。没有效果时清空预览（不要留上一版残影）。
-// 缓存按「层数据 + 量化时刻」命中，所以每帧调用也不会重跑解释器。
+// 把「每个效果在播放头时刻长什么样」接到视口：跑的是导出的同一段程序（core/effects/effect-preview.js），
+// 所以预览与游戏里一致。**全部效果一起预览**（游戏里多个效果本来就共存），按层混合模式分成
+// 普通/加法两组缓冲各画一个 InstancedMesh。没有效果时清空预览（不要留上一版残影）。
+// 缓存按「层数据 + 量化时刻 + 效果」命中，所以每帧调用也不会重跑解释器。
 export function refreshEffectPreview() {
-  const fx = activeEffect(state);
-  if (!fx) {
-    clearPreview();
-    setColorPointMarkers([]);
-    return null;
-  }
-  const r = previewEffectCached(fx, state.time);
-  if (r.count > 0) setPreviewBuffers(r.positions, r.colors, r.sizes, r.blend, r.quats);
-  else clearPreview();
-  // 场景上色点标记：跟随当前效果的层数据（位置是效果局部坐标 → 平移到中心）
+  const groups = {
+    normal: { positions: null, colors: null, sizes: null, quats: null, count: 0 },
+    additive: { positions: null, colors: null, sizes: null, quats: null, count: 0 },
+  };
+  const errors = [];
   const cps = [];
-  for (const layer of fx.layers || []) {
-    if (!layer || layer.enabled === false || !Array.isArray(layer.colorPoints)) continue;
-    for (const cp of layer.colorPoints) cps.push(cp);
+  const cpsPick = [];
+  const pickChunks = { normal: [], additive: [] };   // 视口点选用：每个效果的点段与所属效果 id
+  let total = 0;
+  let layers = 0;
+  for (const fx of state.effects || []) {
+    if (!fx || !Array.isArray(fx.layers)) continue;
+    const r = previewEffectGroupedCached(fx, state.time);
+    if (!r || r.gated) continue;
+    for (const bucket of ['normal', 'additive']) {
+      const src = r[bucket];
+      if (!src || src.count <= 0) continue;
+      const start = groups[bucket].count;
+      groups[bucket] = concatPreviewGroup(groups[bucket], src);
+      pickChunks[bucket].push({ id: fx.id, start, count: src.count });
+    }
+    errors.push(...(r.errors || []));
+    layers += r.layers || 0;
+    total += r.count || 0;
+    // 场景上色点标记：跟随效果层数据（点是效果局部坐标 → 提前平移到各自效果中心）
+    const center = Array.isArray(fx.center) ? fx.center : [0, 0, 0];
+    for (const layer of fx.layers) {
+      if (!layer || layer.enabled === false || !Array.isArray(layer.colorPoints)) continue;
+      const li = (fx.layers || []).indexOf(layer);
+      for (let ci = 0; ci < layer.colorPoints.length; ci++) {
+        const cp = layer.colorPoints[ci];
+        const world = [cp.pos[0] + center[0], cp.pos[1] + center[1], cp.pos[2] + center[2]];
+        cps.push({ ...cp, pos: world });
+        // 视口拖拽用条目：带归属信息（layerIndex 对应 fx.layers 原始下标）
+        cpsPick.push({ effectId: fx.id, layerIndex: li, cpIndex: ci, world, pos: cp.pos });
+      }
+    }
   }
-  setColorPointMarkers(cps, Array.isArray(fx.center) ? fx.center : [0, 0, 0]);
-  return r;
+  if (total === 0) clearPreview();
+  else setPreviewGrouped(groups);
+  setColorPointMarkers(cps, [0, 0, 0]);
+  // 点选镜像：普通组在前、加法组在后（与两个 mesh 的绘制顺序一致），逐点记录所属效果
+  {
+    const pos = new Float32Array(total * 3);
+    const ids = new Array(total).fill(null);
+    let off = 0;
+    for (const bucket of ['normal', 'additive']) {
+      for (const ch of pickChunks[bucket]) {
+        const src = groups[bucket].positions.subarray(ch.start * 3, (ch.start + ch.count) * 3);
+        pos.set(src, off * 3);
+        for (let i = 0; i < ch.count; i++) ids[off + i] = ch.id;
+        off += ch.count;
+      }
+    }
+    setEffectPickPoints(pos, ids);
+    setColorPointPickEntries(cpsPick);
+  }
+  return { count: total, errors, layers, normal: groups.normal, additive: groups.additive };
+}
+
+// 预览组缓冲拼接（普通/加法各一份；组为空时传 null 缓冲，由 setPreviewGrouped 清空对应 mesh）
+function concatPreviewGroup(dst, src) {
+  const n0 = dst.count || 0;
+  const n1 = src.count || 0;
+  const positions = new Float32Array((n0 + n1) * 3);
+  const colors = new Float32Array((n0 + n1) * 4);
+  const sizes = new Float32Array((n0 + n1) * 3);
+  const quats = new Float32Array((n0 + n1) * 4);
+  if (dst.positions) positions.set(dst.positions, 0);
+  if (dst.colors) colors.set(dst.colors, 0);
+  if (dst.sizes) sizes.set(dst.sizes, 0);
+  if (dst.quats) quats.set(dst.quats, 0);
+  positions.set(src.positions, n0 * 3);
+  colors.set(src.colors, n0 * 4);
+  sizes.set(src.sizes, n0 * 3);
+  quats.set(src.quats, n0 * 4);
+  return { positions, colors, sizes, quats, count: n0 + n1 };
 }
 
 export function updateTimeUI() {

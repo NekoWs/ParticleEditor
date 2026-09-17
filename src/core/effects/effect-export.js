@@ -149,7 +149,13 @@ export function compileEffectLayers(effect, ctx = {}) {
     }
     const flat = applyCurves(flatEmitterOf(layer, effect), layer.curves, path, issues);
     const behaviors = (layer.behaviors || []).filter(b => b && b.on !== false).map(b => ({ type: b.type, params: b.params }));
-    const r = compileEmitter(flat, behaviors, { tracks: layer.tracks || {}, colorPoints: layer.colorPoints || [] });
+    const r = compileEmitter(flat, behaviors, {
+      tracks: layer.tracks || {},
+      colorPoints: layer.colorPoints || [],
+      rot: layer.rot || [0, 0, 0],
+      centerTracks: (effect && effect.tracks) || {},
+      centerBase: (effect && effect.center) || [0, 0, 0],
+    });
     if (!r || !r.ok) {
       issues.push({ path, code: 'emit-compile-failed', level: 'error', detail: (r && r.reason) || '未知原因' });
       return;

@@ -132,18 +132,30 @@ export function updateGizmo() {
     const pose = cameraPoseAt(cam.id, state.time);
     if (pose) c = pose.pos;
   } else {
-    const fx = getFunction(state.selectedFunction);
-    if (fx) {
-      // 函数对象：gizmo 跟随整体位置（center + 当前 pos 增量），随拖动/时间轴移动
-      c = fxCurrentPos(fx.id, state.time);
+    // 效果线：选中效果时 gizmo 落在效果中心；面板选中了具体层时落在「中心 + 层位移」点
+    const efx = state.effects && state.selectedEffectId
+      ? state.effects.find(e => e && e.id === state.selectedEffectId)
+      : null;
+    if (efx) {
+      const center = Array.isArray(efx.center) ? efx.center : [0, 0, 0];
+      const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
+      const layer = li >= 0 ? (efx.layers || [])[li] : null;
+      const off = layer && layer.kind === 'emitter' && Array.isArray(layer.offset) ? layer.offset : [0, 0, 0];
+      c = [center[0] + off[0], center[1] + off[1], center[2] + off[2]];
     } else {
-      const oid = selectedOwnerId();
-      if (oid && (oid.startsWith('g:') || oid.startsWith('t:'))) c = ownerCurrentCentroid(oid, 'pos');
-      else if (selectionHasDerived()) {
-        // 派生粒子选中：gizmo 显示在所属函数对象中心
-        const fxId = derivedFxIdFromSelection();
-        if (fxId) c = fxCurrentPos(fxId, state.time);
-      } else c = selectionCentroid();
+      const fx = getFunction(state.selectedFunction);
+      if (fx) {
+        // 函数对象：gizmo 跟随整体位置（center + 当前 pos 增量），随拖动/时间轴移动
+        c = fxCurrentPos(fx.id, state.time);
+      } else {
+        const oid = selectedOwnerId();
+        if (oid && (oid.startsWith('g:') || oid.startsWith('t:'))) c = ownerCurrentCentroid(oid, 'pos');
+        else if (selectionHasDerived()) {
+          // 派生粒子选中：gizmo 显示在所属函数对象中心
+          const fxId = derivedFxIdFromSelection();
+          if (fxId) c = fxCurrentPos(fxId, state.time);
+        } else c = selectionCentroid();
+      }
     }
   }
   if (!c) { gizmoGroup.visible = false; return; }

@@ -1,566 +1,483 @@
-/* 效果面板：模板按钮 + 效果列表 + 参数滑块。
-   配色只吃 tokens（见 css/tokens.css），不写死颜色——主题切换要跟着走。 */
+/* 效果面板：配色与尺度全部走主题/设计令牌，风格对齐属性面板（prop-panel）。
+   分区 = .eff-sec/.eff-sec-head（可折叠标题条）；行 = .eff-row 三列网格
+   [标签右对齐 | 控件 minmax(0,1fr) | 图标]，标签宽 --pp-label-w、行高 --row-h。 */
 
 .eff-panel {
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--sp-1) var(--sp-1) var(--sp-4);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 12px 18px;
-  overflow-y: auto;
-  height: 100%;
-  box-sizing: border-box;
+  gap: var(--sp-2);
 }
 
-.eff-sub {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fg-dim, #9aa4b2);
-  margin-top: 4px;
+/* —— 分区（与 .pp-sec 同款观感） —— */
+.eff-sec {
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  flex: none;
+}
+.eff-sec-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: calc(var(--row-h) - 2px);
+  padding: 0 var(--sp-2);
+  border: none;
+  background: var(--panel-3);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-strong);
+  text-align: left;
+  cursor: pointer;
+}
+.eff-sec-head:hover { background: var(--panel-4); }
+.eff-sec-head:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.eff-sec-caret { width: 1em; color: var(--muted); font-size: var(--fs-xs); transition: transform var(--dur-1) var(--ease); }
+.eff-sec.collapsed .eff-sec-caret { transform: rotate(-90deg); }
+.eff-sec-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eff-sec-body { padding: var(--sp-2); display: flex; flex-direction: column; gap: var(--sp-1); }
+.eff-sec.collapsed .eff-sec-body { display: none; }
+
+.eff-head-name {
+  font-weight: var(--fw-strong);
+  font-size: var(--fs-md);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 var(--sp-1);
 }
 
+/* —— 行：三列网格 —— */
+.eff-row {
+  display: grid;
+  grid-template-columns: var(--pp-label-w) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--row-h);
+  margin: 0;
+}
+.eff-label {
+  text-align: right;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eff-ctrl {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.eff-icons {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+/* 控件底色（凹进）与高宽对齐属性面板 */
+.eff-row > .eff-ctrl > input[type='text'],
+.eff-row > .eff-ctrl > input[type='number'],
+.eff-row > .eff-ctrl > select,
+.eff-row > .eff-ctrl .pp-color {
+  min-width: 0;
+  height: calc(var(--row-h) - 8px);
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  padding: 0 var(--sp-1);
+}
+.eff-row > .eff-ctrl > select { max-width: 100%; }
+.eff-row input[type='number'] { font-variant-numeric: tabular-nums; text-align: right; }
+.eff-row input:focus, .eff-row select:focus { outline: var(--focus-ring); border-color: var(--accent); }
+
+/* 滑块 + 数字框：数字框固定宽 */
+.eff-range {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  flex: 1;
+}
+.eff-range input[type='range'] { flex: 1; min-width: 0; }
+.eff-num { width: var(--w-field-num); flex: none; }
+
+/* 颜色：hex 文本（9ch）+ 取色器色块，与属性面板 colorRow 同款 */
+.eff-color {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  flex: 1;
+}
+.eff-color .pp-color { width: 9ch; flex: none; }
+.eff-row .color-swatch {
+  width: var(--row-h);
+  height: calc(var(--row-h) - 8px);
+  flex: none;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  padding: 0;
+}
+
+/* ◆ 建轨按钮 */
+.eff-kf-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.eff-kf-btn:hover { background: var(--hover); color: var(--text); }
+.eff-kf-btn.on { color: var(--accent); }
+
+/* 提示行 */
 .eff-hint {
-  font-size: 12px;
-  color: var(--fg-dim, #9aa4b2);
-  line-height: 1.6;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  padding: 0 var(--sp-1);
 }
 
-/* —— 模板按钮 —— */
+/* —— 模板 —— */
 .eff-tpl-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-1);
 }
-
 .eff-tpl {
   flex: 1 1 auto;
-  min-width: 84px;
-  padding: 8px 10px;
-  font-size: 13px;
-  border-radius: 8px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: var(--bg-raise, #232733);
-  color: inherit;
-  cursor: pointer;
-}
-
-.eff-tpl:hover {
-  border-color: var(--accent, #5b9dff);
-}
-
-/* —— 效果列表 —— */
-.eff-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.eff-item {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-}
-
-.eff-item.active {
-  border-color: var(--accent, #5b9dff);
-  background: var(--bg-raise, #232733);
-}
-
-.eff-name {
-  flex: 1 1 auto;
-  text-align: left;
-  padding: 7px 9px;
-  font-size: 13px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.eff-del {
-  flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
-  margin-right: 4px;
-  border-radius: 6px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.eff-del:hover {
-  border-color: #d9534f;
-  color: #d9534f;
-}
-
-/* —— 参数行：标签 / 滑块 / 数字框 —— */
-.eff-row {
-  display: grid;
-  grid-template-columns: 84px 1fr 62px;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-}
-
-/* 关键帧意识行：末尾多一列 ◆ 建轨按钮 */
-.eff-row.kf {
-  grid-template-columns: 84px 1fr 62px 22px;
-}
-
-.eff-kf-btn {
-  width: 20px;
-  height: 20px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--fg-dim, #9aa4b2);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.eff-kf-btn:hover {
-  color: var(--accent, #5b9dff);
-}
-
-.eff-kf-btn.on {
-  color: var(--accent, #5b9dff);
-}
-
-/* —— 关键帧轨道区 —— */
-.eff-track-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 0;
-}
-
-.eff-track-label {
-  flex: 1 1 auto;
-  font-size: 12px;
-  color: var(--fg-dim, #9aa4b2);
-}
-
-.eff-loop-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 0 6px 8px;
-}
-
-.eff-loop-inp {
-  width: 68px;
-  padding: 3px 4px;
-  font-size: 12px;
-  border-radius: 5px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: var(--bg-raise, #232733);
-  color: inherit;
-}
-
-/* —— 场景上色点 —— */
-.eff-cp-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 6px;
-}
-
-.eff-cp-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.eff-cp-color {
-  flex: 0 0 auto;
-  width: 26px;
-  height: 22px;
-  padding: 0 1px;
-  border-radius: 5px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: var(--bg-raise, #232733);
-}
-
-.eff-cp-num {
-  width: 56px;
   min-width: 0;
-  padding: 3px 4px;
-  font-size: 12px;
-  border-radius: 5px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: var(--bg-raise, #232733);
-  color: inherit;
-}
-
-.eff-label {
-  color: var(--fg-dim, #9aa4b2);
+  height: var(--h-input-sm);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.eff-tpl:hover { background: var(--hover); border-color: var(--accent); }
+.eff-tpl:focus-visible { outline: var(--focus-ring); }
 
-.eff-row input[type='range'] {
-  width: 100%;
-  min-width: 0;
-}
-
-.eff-num {
-  width: 100%;
-  min-width: 0;
-  padding: 3px 4px;
-  font-size: 12px;
-  border-radius: 5px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: var(--bg-raise, #232733);
-  color: inherit;
-}
-
-.eff-row select,
-.eff-row input[type='text'] {
-  grid-column: 2 / span 2;
-  min-width: 0;
-  padding: 4px 6px;
-  font-size: 12px;
-  border-radius: 5px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: var(--bg-raise, #232733);
-  color: inherit;
-}
-
-.eff-row input[type='color'] {
-  grid-column: 2 / span 2;
-  width: 100%;
-  height: 26px;
-  padding: 0 2px;
-  border-radius: 5px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: var(--bg-raise, #232733);
-}
-
-/* 效果块的起始/时长：只有数字框，占掉滑块那两列 */
-.eff-row[data-field='start'] input,
-.eff-row[data-field='duration'] input {
-  grid-column: 2 / span 2;
-}
-
-/* —— 层列表（阶段 3 多层）—— */
+/* —— 层列表 —— */
 .eff-layer-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
 }
-
 .eff-layer {
   display: flex;
   align-items: center;
-  gap: 4px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 2px 4px;
+  gap: var(--sp-1);
+  min-height: var(--row-h);
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel);
 }
-
-.eff-layer.active {
-  border-color: var(--accent, #5b9dff);
-  background: var(--bg-raise, #232733);
-}
-
-.eff-layer-enable {
-  flex: 0 0 auto;
-}
-
+.eff-layer.active { border-color: var(--accent); background: var(--selected); }
 .eff-layer-name {
-  flex: 1 1 auto;
-  text-align: left;
-  font-size: 13px;
-  border: 0;
+  flex: 1;
+  min-width: 0;
+  border: none;
   background: transparent;
-  color: inherit;
+  color: var(--text);
+  font-size: var(--fs-xs);
+  text-align: left;
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .eff-layer-btn {
-  flex: 0 0 auto;
   width: 22px;
   height: 22px;
-  border-radius: 5px;
-  border: 1px solid var(--line, #3a3f4b);
+  flex: none;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
   background: transparent;
-  color: inherit;
+  color: var(--muted);
   cursor: pointer;
-  font-size: 12px;
-  line-height: 1;
+  font-size: var(--fs-sm);
 }
-
-.eff-layer-btn:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-.eff-layer-btn:hover:not(:disabled) {
-  border-color: var(--accent, #5b9dff);
-}
-
+.eff-layer-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.eff-layer-btn:disabled { opacity: 0.35; cursor: default; }
+.eff-layer-btn:focus-visible { outline: var(--focus-ring); }
 .eff-layer-add {
-  align-self: flex-start;
-  padding: 5px 10px;
-  font-size: 12px;
-  border-radius: 7px;
-  border: 1px dashed var(--line, #3a3f4b);
+  min-height: var(--h-input-sm);
+  padding: 0 var(--sp-2);
+  border: 1px dashed var(--border);
+  border-radius: var(--r-sm);
   background: transparent;
-  color: inherit;
+  color: var(--muted);
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
+.eff-layer-add:hover { border-color: var(--accent); color: var(--accent); background: var(--hover); }
 
-.eff-layer-add:hover {
-  border-color: var(--accent, #5b9dff);
-}
-
-/* —— 行为列表（列表式）：一张卡片 = 一个行为 ——
-   用户指定观感：整个控件有边框和底色；头部（开关+名字+右侧按钮）同行显示、
-   标题压在强调背景色上；参数在下方列表里。 */
-.eff-bhv-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.eff-bhv {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--line, #3a3f4b);
-  border-radius: 8px;
-  background: var(--bg-deep, #1a1e27);
-  overflow: hidden;
-  font-size: 13px;
-}
-
-.eff-bhv-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  background: var(--bg-raise, #232733);   /* 强调背景：区分「头部」与「参数区」 */
-  border-bottom: 1px solid var(--line, #3a3f4b);
-}
-
-.eff-bhv-label {
-  flex: 1 1 auto;
-  font-weight: var(--fw-strong, 600);
-}
-
-.eff-bhv-caret,
-.eff-bhv-del {
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: transparent;
-  color: inherit;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.eff-bhv-caret {
-  border: 0;
-}
-
-.eff-bhv-caret:hover {
-  background: var(--panel);
-}
-
-.eff-bhv-del:hover {
-  border-color: #d9534f;
-  color: #d9534f;
-}
-
-.eff-bhv-params {
-  padding: 6px 8px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.eff-bhv-params[hidden] { display: none; }
-
-/* 关掉的行为：整卡变暗，参数区仍可展开查看 */
-.eff-bhv:has(> .eff-bhv-head .eff-bhv-chk:not(:checked)) {
-  opacity: 0.6;
-}
-
-/* ＋ 添加行为：列表尾部的虚线按钮 + 弹出菜单 */
-.eff-bhv-add {
-  align-self: flex-start;
-  padding: 5px 10px;
-  font-size: 12px;
-  border-radius: 7px;
-  border: 1px dashed var(--line, #3a3f4b);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.eff-bhv-add:hover {
-  border-color: var(--accent, #5b9dff);
-}
-
-.eff-bhv-menu {
-  display: flex;
-  flex-direction: column;
-  max-height: 240px;
-  overflow-y: auto;
-  border: 1px solid var(--line, #3a3f4b);
-  border-radius: 8px;
-  background: var(--bg-raise, #232733);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-  padding: 4px;
-  gap: 2px;
-}
-
-.eff-bhv-menu[hidden] { display: none; }
-
-.eff-bhv-menu-item {
-  text-align: left;
-  padding: 7px 10px;
-  font-size: 13px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.eff-bhv-menu-item:hover {
-  background: var(--bg-deep, #1a1e27);
-  color: var(--accent, #5b9dff);
-}
-
-.eff-bhv-param {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.eff-bhv-param > .eff-row {
-  flex: 1 1 auto;
-}
-
-.eff-curve-sel {
-  flex: 0 0 auto;
-  max-width: 92px;
-  padding: 3px 4px;
-  font-size: 11px;
-  border-radius: 5px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: var(--bg-raise, #232733);
-  color: inherit;
-}
-
-.eff-curve-rm {
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.eff-curve-rm:hover {
-  border-color: #d9534f;
-  color: #d9534f;
-}
-
-/* —— 脚本层编辑器（阶段 4）—— */
-.eff-script-src {
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 96px;
-  padding: 6px 8px;
-  font: 12px/1.5 ui-monospace, Consolas, monospace;
-  border-radius: 7px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: var(--bg-deep, #1a1e27);
-  color: inherit;
-  resize: vertical;
-}
-
-.eff-script-err {
-  min-height: 16px;
-  margin: 2px 0 6px;
-  font-size: 11px;
-  color: #d9534f;
-  white-space: pre-wrap;
-}
-
-.eff-var-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 0;
-}
-
-.eff-var-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 3px 6px;
-  font-size: 12px;
-  border-radius: 5px;
-  border: 1px solid var(--line, #3a3f4b);
-  background: var(--bg-raise, #232733);
-  color: inherit;
-}
-
-/* —— 排布缩略图选择器 —— */
+/* —— 排布缩略图 —— */
 .eff-placement-bar {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 6px;
-  margin: 4px 0 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--sp-1);
 }
-
 .eff-placement {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  padding: 4px 2px;
-  border-radius: 8px;
-  border: 1px solid var(--line, #3a3f4b);
+  gap: 2px;
+  padding: var(--sp-1) 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: var(--fs-2xs);
+}
+.eff-placement.active { border-color: var(--accent); color: var(--accent); background: var(--selected); }
+.eff-placement canvas { width: 28px; height: 22px; }
+.eff-placement-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+
+/* —— 行为卡片 —— */
+.eff-bhv-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.eff-bhv {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  overflow: hidden;
+}
+.eff-bhv-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--row-h);
+  padding: 0 var(--sp-1);
+  background: var(--panel-3);
+}
+.eff-bhv-label { flex: 1; color: var(--text); font-size: var(--fs-xs); font-weight: var(--fw-strong); }
+.eff-bhv-chk { margin: 0; }
+.eff-bhv-del, .eff-bhv-caret {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
   background: transparent;
-  color: inherit;
+  color: var(--muted);
   cursor: pointer;
 }
-
-.eff-placement.active {
-  border-color: var(--accent, #5b9dff);
-  background: var(--bg-raise, #232733);
+.eff-bhv-del:hover { color: var(--danger); background: var(--danger-soft); }
+.eff-bhv-caret:hover { background: var(--hover); color: var(--text); }
+.eff-bhv-params {
+  padding: var(--sp-1) var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
 }
-
-.eff-placement-label {
-  font-size: 10px;
-  color: var(--fg-dim, #9aa4b2);
-}
-
-.eff-placement.active .eff-placement-label {
-  color: var(--accent, #5b9dff);
-}
-
-/* —— 高级参数折叠 —— */
-.eff-adv summary {
-  font-size: 12px;
-  color: var(--fg-dim, #9aa4b2);
+.eff-bhv-add {
+  min-height: var(--h-input-sm);
+  padding: 0 var(--sp-2);
+  border: 1px dashed var(--border);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
   cursor: pointer;
-  padding: 4px 0;
+}
+.eff-bhv-add:hover { border-color: var(--accent); color: var(--accent); background: var(--hover); }
+.eff-bhv-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-3);
+  padding: var(--sp-1);
+}
+.eff-bhv-menu-item {
+  min-height: var(--h-input-sm);
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+  padding: 0 var(--sp-2);
+}
+.eff-bhv-menu-item:hover { background: var(--hover); color: var(--accent); }
+
+/* —— 轨道区 —— */
+.eff-track-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--row-h);
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+.eff-track-label { flex: 1; min-width: 0; color: var(--text); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eff-loop-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-1) var(--sp-1);
+}
+.eff-loop-inp {
+  width: var(--w-field-num);
+  height: var(--h-input-sm);
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-2xs);
+  padding: 0 var(--sp-1);
 }
 
-.eff-adv > .eff-row {
-  margin-top: 6px;
+/* —— 上色点 —— */
+.eff-cp-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
 }
+.eff-cp-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'color nums del';
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+.eff-cp-row .eff-color { grid-area: color; flex: none; }
+.eff-cp-row .eff-color .pp-color { width: 8ch; }
+.eff-cp-nums {
+  grid-area: nums;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.eff-cp-row .eff-cp-num {
+  min-width: 0;
+  width: 100%;
+  height: var(--h-input-sm);
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-2xs);
+  padding: 0 2px;
+  font-variant-numeric: tabular-nums;
+}
+.eff-cp-row .eff-cp-blend {
+  grid-area: nums;
+  min-width: 0;
+  width: 100%;
+  height: var(--h-input-sm);
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-2xs);
+}
+.eff-cp-row > .eff-layer-btn { grid-area: del; }
+
+/* —— 脚本层 —— */
+.eff-script-src {
+  width: 100%;
+  min-height: 120px;
+  resize: vertical;
+  background: var(--code-bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--fs-xs);
+  padding: var(--sp-2);
+  box-sizing: border-box;
+}
+.eff-script-err { color: var(--danger); font-size: var(--fs-2xs); min-height: 1em; }
+.eff-var-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.eff-var-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.eff-var-name {
+  flex: 1;
+  min-width: 0;
+  height: var(--h-input-sm);
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  padding: 0 var(--sp-1);
+}
+.eff-var-base {
+  width: var(--w-field-num);
+  height: var(--h-input-sm);
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-xs);
+}
+
+/* —— 导出条 —— */
+.eff-export-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin-top: var(--sp-1);
+}
+.eff-export-bar button {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--h-input-sm);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eff-export-bar button:hover { background: var(--hover); border-color: var(--accent); }
+.eff-export-bar button:focus-visible { outline: var(--focus-ring); }

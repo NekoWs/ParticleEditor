@@ -52,6 +52,30 @@ export function removeEffect(effects, id) {
   return list.splice(i, 1)[0];
 }
 
+/** 重命名一条效果（空名不改，返回新名） */
+export function renameEffect(effects, id, name) {
+  const fx = (Array.isArray(effects) ? effects : []).find(e => e && e.id === id);
+  if (!fx) return null;
+  const v = String(name == null ? '' : name).trim();
+  if (!v) return fx.name;
+  fx.name = v.slice(0, 64);
+  return fx.name;
+}
+
+/** 复制一条效果：深拷贝 + 新 id + 名字加「副本」后缀；找不到/列表不可用返回 {ok:false} */
+export function duplicateEffect(effects, id, opts = {}) {
+  const list = Array.isArray(effects) ? effects : null;
+  if (!list) return { ok: false, error: '效果列表不可用' };
+  const src = list.find(e => e && e.id === id);
+  if (!src) return { ok: false, error: '没有这个效果：' + id };
+  const copy = normalizeEffect(JSON.parse(JSON.stringify(src)));
+  copy.id = nextEffectId(list);
+  copy.name = String(opts.name == null ? (src.name || src.id) + ' ' + opts.suffix : opts.name).slice(0, 64);
+  const at = list.indexOf(src);
+  list.splice(at + 1, 0, copy);
+  return { ok: true, effect: copy, index: at + 1 };
+}
+
 /** 模板参数的缺省值（面板首次渲染用；模板不存在时给空对象） */
 export function templateParamDefaults(templateId) {
   const tpl = findTemplate(templateId);

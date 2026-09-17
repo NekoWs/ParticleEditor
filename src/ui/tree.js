@@ -3,7 +3,7 @@
 // 旧的粒子树节点渲染与 .comp-timeline 分量时间轴已删除（由 timeline-layers.js 承担）。
 
 import { t, tf } from '../core/i18n.js';
-import { state, COMP_LABELS, compPr, splitCompPr, getParticle, isDerivedParticle, nextGroupName } from '../core/constants.js';
+import { state, COMP_LABELS, compPr, splitCompPr, getParticle, isDerivedParticle, nextGroupName, EASING_NONE } from '../core/constants.js';
 import { modalAlert } from './ui.js';
 import { baseValue, componentValueAt, particleValueAt, trackValueAt, findTrackByPr, zeroArray, rebuildPoints } from '../core/animation.js';
 import { removeGroupAndTracks, baseValueFor } from '../core/edit.js';
@@ -12,6 +12,7 @@ import { pushUndo, popUndo } from '../state/undo.js';
 import { makeEasingBtn, easingCurveSVG } from './easing-editor.js';
 import { r3 } from '../io/io.js';
 import { TL_PX_PER_MS, compTimelineViewStart, commitFunctionRebuild } from './panels.js';
+import { effTrackLabel } from '../core/effects/effect-kf.js';
 
 // —— 组操作 ——
 
@@ -372,4 +373,109 @@ export function removeVarKeyframe(fx, name, ms) {
   pushUndo();
   v.kf = v.kf.filter(k => k[0] !== ms);
   commitFunctionRebuild(fx);
+}
+
+// —— 效果属性关键帧编辑弹窗（时间轴菱形右键「编辑」）——
+// 与普通轨道关键帧同款：时间 / 值 / 缓动曲线；emit.color 的 kf 值是 [r,g,b]，拆成三格。
+// kf 元组统一成 [ms, value, easing]（旧数据没有第三位，编辑时补 EASING_NONE）。
+export function openEffKeyframeEditor(canvas, row, ms, clientX, clientY, onCommit) {
+  const owner = row && row.obj;
+  const target = row && row.target;
+  const tr = owner && owner.tracks && owner.tracks[target];
+  const kf = tr && Array.isArray(tr.kf) && tr.kf.find(k => k[0] === ms);
+  if (!kf) return;
+  closeContextMenu();
+  closeKeyframeEditor(true);
+  if (kf.length < 3) kf[2] = EASING_NONE;
+  const orig = [kf[0], kf[1], kf[2]];
+  const isColor = Array.isArray(kf[1]);
+  const colorVal = isColor ? [kf[1][0], kf[1][1], kf[1][2]] : [0, 0, 0];
+
+  const box = document.createElement('div');
+  box.id = 'kf-editor-pop';
+  box.className = 'kf-editor';
+  const titleEl = document.createElement('div');
+  titleEl.className = 'ke-title';
+  titleEl.textContent = effTrackLabel(owner, target) || t('tree.edit');
+  box.appendChild(titleEl);
+
+  const mkLabel = (text) => { const s = document.createElement('span'); s.className = 'ke-label'; s.textContent = text; return s; };
+
+  const tRow = document.createElement('div');
+  tRow.className = 'row';
+  tRow.appendChild(mkLabel(t('tree.time')));
+  const tIn = document.createElement('input');
+  tIn.type = 'number'; tIn.min = '0'; tIn.value = kf[0];
+  tRow.appendChild(tIn);
+  box.appendChild(tRow);
+
+  const vIn = [];
+  const vRow = document.createElement('div');
+  vRow.className = 'row';
+  vRow.appendChild(mkLabel(t('tree.value')));
+  if (isColor) {
+    const labels = ['R', 'G', 'B'];
+    for (let i = 0; i < 3; i++) {
+      const seg = document.createElement('div');
+      seg.className = 'vec3-seg';
+      const lab = document.createElement('span');
+      lab.textContent = labels[i];
+      seg.appendChild(lab);
+      const inp = document.createElement('input');
+      inp.type = 'number'; inp.step = '0.01'; inp.min = '0'; inp.max = '1';
+      inp.value = r3(colorVal[i]);
+      seg.appendChild(inp);
+      vRow.appendChild(seg);
+      vIn.push(inp);
+    }
+    vRow.classList.add('vec3');
+  } else {
+    const inp = document.createElement('input');
+    inp.type = 'number'; inp.step = '0.01'; inp.value = r3(kf[1]);
+    vRow.appendChild(inp);
+    vIn.push(inp);
+  }
+  box.appendChild(vRow);
+
+  const eRow = document.createElement('div');
+  eRow.className = 'row';
+  eRow.appendChild(mkLabel(t('tree.easingLabel')));
+  const easeBtn = makeEasingBtn(kf[2], (nv) => { kf[2] = nv; easeBtn.innerHTML = easingCurveSVG(nv); });
+  eRow.appendChild(easeBtn);
+  box.appendChild(eRow);
+
+  const btnRow = document.createElement('div');
+  btnRow.className = 'ke-btns';
+  const okBtn = document.createElement('button');
+  okBtn.textContent = t('common.ok');
+  okBtn.onclick = () => {
+    pushUndo();
+    kf[0] = Math.max(0, parseInt(tIn.value) || 0);
+    if (isColor) {
+      kf[1] = vIn.map((inp) => Math.min(1, Math.max(0, parseFloat(inp.value) || 0)));
+    } else {
+      kf[1] = parseFloat(vIn[0].value) || 0;
+    }
+    tr.kf.sort((a, b) => a[0] - b[0]);
+    closeKeyframeEditor();
+    if (typeof onCommit === 'function') onCommit();
+  };
+  const cancelBtn = document.createElement('button');
+  cancelBtn.textContent = t('common.cancel');
+  cancelBtn.onclick = () => {
+    kf[0] = orig[0]; kf[1] = orig[1]; kf[2] = orig[2];
+    closeKeyframeEditor();
+    if (typeof onCommit === 'function') onCommit();
+  };
+  btnRow.appendChild(okBtn); btnRow.appendChild(cancelBtn);
+  box.appendChild(btnRow);
+
+  document.body.appendChild(box);
+  if (clientX != null && clientY != null) {
+    box.style.left = Math.min(Math.max(8, clientX + 8), window.innerWidth - box.offsetWidth - 8) + 'px';
+    box.style.top = Math.min(Math.max(8, clientY + 8), window.innerHeight - box.offsetHeight - 8) + 'px';
+  }
+  keyframeEditorInputs = { tIn, vIn, kf };
+  keyframeEditorBox = box;
+  setTimeout(() => document.addEventListener('pointerdown', onKfDocPointerDown), 0);
 }

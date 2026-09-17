@@ -61,6 +61,10 @@ export function snapshot() {
     texts: cloneTexts(state.texts),
     selectedText: state.selectedText,
     tlEnabled: JSON.parse(JSON.stringify(state.tlEnabled || {})),
+    // 效果线（v19）：效果与时间轴都是纯 JSON，直接深拷贝即可（改了参数/层/块都该能撤销）
+    effects: JSON.parse(JSON.stringify(state.effects || [])),
+    timeline: JSON.parse(JSON.stringify(state.timeline || {})),
+    selectedEffectId: state.selectedEffectId || null,
   };
 }
 
@@ -83,11 +87,18 @@ export function restore(s) {
   state.texts = cloneTexts(s.texts);
   state.selectedText = s.selectedText || null;
   state.tlEnabled = JSON.parse(JSON.stringify(s.tlEnabled || {}));
+  state.effects = JSON.parse(JSON.stringify(s.effects || []));
+  state.timeline = JSON.parse(JSON.stringify(s.timeline || { blocks: [] }));
+  state.selectedEffectId = s.selectedEffectId || null;
   document.getElementById('tl-loop').checked = state.loop;
   updateLoopIndicator();
   rebuildPoints();
   if (typeof refreshFunctionPanel === 'function') refreshFunctionPanel();
   if (typeof refreshCameraTabs === 'function') refreshCameraTabs();
+  // 效果线 UI 跟着快照恢复（动态加载避免与 main/panel 的静态环）
+  import('../ui/timeline-tree.js').then(m => { if (m.refreshTimelineTree) m.refreshTimelineTree(true); }).catch(() => {});
+  import('../ui/effect-panel.js').then(m => { if (m.refreshEffectPanel) m.refreshEffectPanel(); }).catch(() => {});
+  import('../main.js').then(m => { if (m.refreshEffectPreview) m.refreshEffectPreview(); }).catch(() => {});
 }
 
 export function pushUndo() {

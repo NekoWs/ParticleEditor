@@ -67,8 +67,8 @@ export function onRowScaleChange(fn) {
   return () => listeners.delete(fn);
 }
 
-/** 指针是否位于表格区之上（时间轴左轨/lane/属性面板/函数对象面板）。 */
-const TABLE_SELECTOR = '#tl-tree, .tl-main, #pane-props, #prop-panel, #pane-fx, .tl-tree-resize';
+/** 指针是否位于表格区之上（时间轴左轨/lane/属性面板/函数对象面板/效果面板）。 */
+const TABLE_SELECTOR = '#tl-tree, .tl-main, #pane-props, #prop-panel, #pane-fx, #pane-effects, .tl-tree-resize';
 
 export function inTableArea(target) {
   if (!target || !target.closest) return false;

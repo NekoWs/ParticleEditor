@@ -21,41 +21,43 @@ import { PARTICLE_SIZE_FACTOR } from '../constants.js';
 export const PREVIEW_LAYER_CAP = 4000;
 
 /**
- * 一条效果在某个时刻的预览点。
+ * 一条效果在某个时刻的预览点，按**层混合模式**分成普通/加法两组
+ * （多个效果共存时也要按组画，普通和加法不能共用一种材质）。
  * @param {object} effect 效果（effect-model 的形状）
  * @param {{timeMs?:number, layerCap?:number}} [opts] timeMs 不给则用 0
- * @returns {{positions:Float32Array, colors:Float32Array, sizes:Float32Array, quats:Float32Array,
- *            count:number, truncated:boolean, time:number, layers:number, errors:string[],
- *            blend:'normal'|'additive'}}
+ * @returns {{normal:{positions:Float32Array, colors:Float32Array, sizes:Float32Array, quats:Float32Array, count:number},
+ *            additive:{positions:Float32Array, colors:Float32Array, sizes:Float32Array, quats:Float32Array, count:number},
+ *            count:number, truncated:boolean, time:number, layers:number, errors:string[], gated?:boolean}}
  */
-export function previewEffect(effect, opts = {}) {
+export function previewEffectGrouped(effect, opts = {}) {
   const time = quantizePreviewTime(opts.timeMs == null ? 0 : opts.timeMs);
   const cap = Math.max(1, opts.layerCap == null ? PREVIEW_LAYER_CAP : opts.layerCap | 0);
-  const empty = {
+  const emptyGroup = () => ({
     positions: new Float32Array(0), colors: new Float32Array(0), sizes: new Float32Array(0), quats: new Float32Array(0),
-    count: 0, truncated: false, time, layers: 0, errors: [], blend: 'normal',
-  };
-  if (!effect || !Array.isArray(effect.layers)) return empty;
+    count: 0,
+  });
+  const empty = () => ({
+    normal: emptyGroup(), additive: emptyGroup(), count: 0,
+    truncated: false, time, layers: 0, errors: [],
+  });
+  if (!effect || !Array.isArray(effect.layers)) return empty();
 
   // 效果块的时间门控：播放端按函数对象的 st/duration 决定可见性（局部时间 = t − st），
   // 预览必须用同一套规则——否则「把起始拖到 1500ms」在预览里毫无变化，而游戏里前 1.5 秒是空的。
   const start = Number(effect.start) || 0;
   const local = time - start;
   if (local < 0 || (Number(effect.duration) > 0 && local > Number(effect.duration))) {
-    return { ...empty, time, gated: true };
+    return { ...empty(), gated: true };
   }
   const center = Array.isArray(effect.center) ? effect.center : [0, 0, 0];
 
-  const chunks = [];
+  const groups = { normal: [], additive: [] };
   const errors = [];
   let truncated = false;
   let layers = 0;
-  let additive = false;
   for (const layer of effect.layers) {
     if (!layer || layer.enabled === false) continue;
-    // 混合模式上报给视口（render.setPreviewBuffers 据此换加法材质）：
-    // 预览必须和播放端看到的一致——普通混着看和加法混着看是两个观感。
-    if (layer.blend === 'additive') additive = true;
+    const bucket = layer.blend === 'additive' ? 'additive' : 'normal';
     // 脚本层（阶段 4 接回）：用同一个运行时真跑（runProgramPreview），跑不动就如实报错
     if (layer.kind === 'script') {
       layers++;
@@ -65,7 +67,7 @@ export function previewEffect(effect, opts = {}) {
       if (!check.ok) { errors.push((layer.name || '层') + '：脚本错误 ' + (check.error || '')); continue; }
       try {
         const r = runProgramPreview(src, { seed: 0, timeMs: local, maxParticles: cap });
-        if (r.particles.length > 0) chunks.push(scriptChunk(r.particles));
+        if (r.particles.length > 0) groups[bucket].push(scriptChunk(r.particles));
         if (r.truncated) truncated = true;
       } catch (e) {
         errors.push((layer.name || '层') + '：脚本运行错误 ' + String(e && e.message ? e.message : e));
@@ -89,37 +91,84 @@ export function previewEffect(effect, opts = {}) {
       behaviors: (layer.behaviors || []).filter(b => b && b.on !== false),
       tracks: layer.tracks || {},
       colorPoints: layer.colorPoints || [],
+      rot: layer.rot || [0, 0, 0],
+      centerTracks: (effect && effect.tracks) || {},
+      centerBase: (effect && effect.center) || [0, 0, 0],
     }, { timeMs: local, maxParticles: cap });
     if (!r) continue;
     if (r.error) { errors.push((layer.name || '层') + '：' + r.error); continue; }
-    if (r.count > 0) chunks.push(r);
+    if (r.count > 0) groups[bucket].push(r);
     if (r.truncated) truncated = true;
   }
 
-  const total = chunks.reduce((n, c) => n + c.count, 0);
+  const out = { ...empty(), truncated, layers, errors };
+  for (const bucket of ['normal', 'additive']) {
+    const chunks = groups[bucket];
+    const total = chunks.reduce((n, c) => n + c.count, 0);
+    const g = emptyGroup();
+    g.count = total;
+    if (total > 0) {
+      g.positions = new Float32Array(total * 3);
+      g.colors = new Float32Array(total * 4);
+      g.sizes = new Float32Array(total * 3);
+      g.quats = new Float32Array(total * 4);
+      let off = 0;
+      for (const c of chunks) {
+        g.positions.set(c.positions.subarray(0, c.count * 3), off * 3);
+        // 效果中心（静态整体位移）：导出时映射成函数对象的 center，预览必须同款
+        for (let i = 0; i < c.count; i++) {
+          g.positions[off * 3 + i * 3] += center[0];
+          g.positions[off * 3 + i * 3 + 1] += center[1];
+          g.positions[off * 3 + i * 3 + 2] += center[2];
+        }
+        // 颜色/大小缺失时给中性值：预览不该因为某个层没给颜色就整片变黑
+        if (c.colors) g.colors.set(c.colors.subarray(0, c.count * 4), off * 4);
+        else g.colors.fill(1, off * 4, (off + c.count) * 4);
+        if (c.sizes) g.sizes.set(c.sizes.subarray(0, c.count * 3), off * 3);
+        else g.sizes.fill(1, off * 3, (off + c.count) * 3);
+        if (c.quats) g.quats.set(c.quats.subarray(0, c.count * 4), off * 4);
+        else { for (let i = 0; i < c.count; i++) g.quats[(off + i) * 4 + 3] = 1; }
+        off += c.count;
+      }
+    }
+    out[bucket] = g;
+  }
+  out.count = out.normal.count + out.additive.count;
+  return out;
+}
+
+// 分组结果 → 单缓冲旧形状（单效果路径：positions/colors/sizes/quats/count/blend）。
+function mergeGrouped(g) {
+  const empty = {
+    positions: new Float32Array(0), colors: new Float32Array(0), sizes: new Float32Array(0), quats: new Float32Array(0),
+    count: 0, truncated: false, time: g.time, layers: 0, errors: [], blend: 'normal',
+  };
+  if (g.gated) return { ...empty, gated: true };
+  const total = g.count;
   const positions = new Float32Array(total * 3);
   const colors = new Float32Array(total * 4);
   const sizes = new Float32Array(total * 3);
   const quats = new Float32Array(total * 4);
   let off = 0;
-  for (const c of chunks) {
-    positions.set(c.positions.subarray(0, c.count * 3), off * 3);
-    // 效果中心（静态整体位移）：导出时映射成函数对象的 center，预览必须同款
-    for (let i = 0; i < c.count; i++) {
-      positions[off * 3 + i * 3] += center[0];
-      positions[off * 3 + i * 3 + 1] += center[1];
-      positions[off * 3 + i * 3 + 2] += center[2];
-    }
-    // 颜色/大小缺失时给中性值：预览不该因为某个层没给颜色就整片变黑
-    if (c.colors) colors.set(c.colors.subarray(0, c.count * 4), off * 4);
-    else colors.fill(1, off * 4, (off + c.count) * 4);
-    if (c.sizes) sizes.set(c.sizes.subarray(0, c.count * 3), off * 3);
-    else sizes.fill(1, off * 3, (off + c.count) * 3);
-    if (c.quats) quats.set(c.quats.subarray(0, c.count * 4), off * 4);
-    else { quats[off * 4 + 3] = 1; for (let i = 1; i < c.count; i++) quats[(off + i) * 4 + 3] = 1; }
-    off += c.count;
+  for (const src of [g.normal, g.additive]) {
+    if (src.count === 0) continue;
+    positions.set(src.positions, off * 3);
+    colors.set(src.colors, off * 4);
+    sizes.set(src.sizes, off * 3);
+    quats.set(src.quats, off * 4);
+    off += src.count;
   }
-  return { positions, colors, sizes, quats, count: total, truncated, time, layers, errors, blend: additive ? 'additive' : 'normal' };
+  return {
+    positions, colors, sizes, quats, count: total, truncated: g.truncated, time: g.time,
+    layers: g.layers, errors: g.errors, blend: g.additive.count > 0 ? 'additive' : 'normal',
+  };
+}
+
+/**
+ * 单效果合并缓冲（旧接口：预览两条路都得能用）。多效果共存请用 previewEffectGrouped。
+ */
+export function previewEffect(effect, opts = {}) {
+  return mergeGrouped(previewEffectGrouped(effect, opts));
 }
 
 // 脚本层运行时粒子 → 视口缓冲区的同形转换（字段名与 newPreviewParticle 一致）
@@ -149,20 +198,36 @@ export function previewEffectKey(effect, timeMs) {
   return JSON.stringify([effect.id, effect.start, effect.duration, effect.center, effect.layers || [], quantizePreviewTime(timeMs)]);
 }
 
-let cacheKey = null;
-let cacheValue = null;
+// 每个效果一条缓存槽（多个效果共存时各存各的），上限 24 条防无界增长。
+const cacheMap = new Map();
 
-/** 带缓存的预览（视口每帧调用它）。命中缓存时返回**同一个对象**，调用方可以直接比较引用。 */
-export function previewEffectCached(effect, timeMs) {
+/** 带缓存的分组预览（多效果共存路径用）。命中缓存时返回**同一个对象**，调用方可以直接比较引用。 */
+export function previewEffectGroupedCached(effect, timeMs) {
+  if (!effect) return null;
   const key = previewEffectKey(effect, timeMs);
-  if (key === cacheKey && cacheValue) return cacheValue;
-  cacheKey = key;
-  cacheValue = previewEffect(effect, { timeMs });
-  return cacheValue;
+  const hit = cacheMap.get(effect.id);
+  if (hit && hit.key === key) return hit.value;
+  const value = previewEffectGrouped(effect, { timeMs });
+  cacheMap.set(effect.id, { key, value });
+  if (cacheMap.size > 24) cacheMap.delete(cacheMap.keys().next().value);
+  return value;
+}
+
+/** 带缓存的合并预览（单效果路径用；返回 positions/colors/sizes/quats/count/blend 旧形状）。 */
+const mergedCacheMap = new Map();
+export function previewEffectCached(effect, timeMs) {
+  if (!effect) return null;
+  const key = previewEffectKey(effect, timeMs);
+  const hit = mergedCacheMap.get(effect.id);
+  if (hit && hit.key === key) return hit.value;
+  const value = mergeGrouped(previewEffectGrouped(effect, { timeMs }));
+  mergedCacheMap.set(effect.id, { key, value });
+  if (mergedCacheMap.size > 24) mergedCacheMap.delete(mergedCacheMap.keys().next().value);
+  return value;
 }
 
 /** 测速/调试用：清掉缓存（改了预览上限之类的全局量之后调用） */
 export function clearEffectPreviewCache() {
-  cacheKey = null;
-  cacheValue = null;
+  cacheMap.clear();
+  mergedCacheMap.clear();
 }

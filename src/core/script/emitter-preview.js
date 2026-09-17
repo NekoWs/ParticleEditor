@@ -77,7 +77,13 @@ export function evalEmitterPreview(obj, opts = {}) {
     // duration 由调用方给就用它：效果块的真实长度（轨道曲线按 this.time 走，需要它）
     { ...obj.emitter, duration: Number(obj.emitter.duration) > 0 ? Number(obj.emitter.duration) : 0 },
     Array.isArray(obj.behaviors) ? obj.behaviors : [],
-    { tracks: obj.tracks || {}, colorPoints: obj.colorPoints || [] },
+    {
+      tracks: obj.tracks || {},
+      colorPoints: obj.colorPoints || [],
+      rot: obj.rot || [0, 0, 0],
+      centerTracks: obj.centerTracks || {},
+      centerBase: obj.centerBase || [0, 0, 0],
+    },
   );
   if (!built || !built.ok || !built.source) {
     return {

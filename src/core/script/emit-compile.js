@@ -97,8 +97,9 @@ function resolveNum(raw, ctx) {
   const v = ctx.name('cv');
   // tVar 传 null = 时间表达式内联（不生成 `let tt = …` 的 pre）——这里要的是
   // 「循环外求一次、循环内只引用变量」的形状，时间表达式内联进 let v = … 一次即可。
-  const { expr } = compileCurve(raw, 'this.time', null);
-  return { pre: [`let ${v} = ${expr}`], expr: v };
+  // 曲线自己可能带查表 pre（缓动 LUT），一并透传。
+  const { pre, expr } = compileCurve(raw, 'this.time', null, (base) => ctx.name(base));
+  return { pre: [...pre, `let ${v} = ${expr}`], expr: v };
 }
 
 /**
@@ -306,14 +307,14 @@ function emitPlacement(em, n) {
 }
 
 // 关键帧轨道 → 曲线对象（编译侧统一入口：一段轨道要么是常量，要么是 keys 曲线）。
-// kf: [[ms, value], …]，已排序；单帧 = 常量，多帧 = 线性 keys 曲线。
+// kf: [[ms, value, easing?], …]，已排序；单帧 = 常量，多帧 = keys 曲线（缓动看第 3 位）。
 export function trackToCurve(kf) {
   const keys = Array.isArray(kf)
     ? kf.filter(k => Array.isArray(k) && k.length >= 2 && Number.isFinite(Number(k[0]))).sort((a, b) => a[0] - b[0])
     : [];
   if (keys.length === 0) return null;
   if (keys.length === 1) return keys[0][1];
-  return { type: 'keys', keys: keys.map(k => [k[0], k[1]]) };
+  return { type: 'keys', keys: keys.map(k => [k[0], k[1], k[2]]) };
 }
 
 // 行为 → process 循环体里的语句。
@@ -458,25 +459,110 @@ function emitBehavior(bhv, ctx) {
     return { pre, body };
   }
   if (bhv.type === '__colorPoints') {
-    // 场景上色点：颜色 = Σ(c_i·w_i)/Σw_i，w_i = max(0, 1 − dist/radius)；
-    // 所有点范围外（Σw = 0）保持原色。
+    // 场景上色点：mix 点 = 加权平均（覆盖粒子色）；add 点 = 叠加到粒子色上。
+    // 权重 w = max(0, 1 − dist/radius) · strength。所有点范围外（Σw = 0）保持原色。
     const points = p.points || [];
-    let tw = '';
-    const sums = ['0', '0', '0'];
+    let tw = '';                       // mix 点的权重和
+    const sums = ['0', '0', '0'];      // mix 点的加权色和
+    const adds = ['0', '0', '0'];      // add 点的加权色和
     points.forEach((cp) => {
       const r = Math.max(0.001, Number(cp.radius) || 2);
+      const strength = Number.isFinite(Number(cp.strength)) ? Number(cp.strength) : 1;
       const cr = cp._rgb[0], cg = cp._rgb[1], cb = cp._rgb[2];
       const dx = `(p.position.x - ${F(cp.pos[0])})`;
       const dy = `(p.position.y - ${F(cp.pos[1])})`;
       const dz = `(p.position.z - ${F(cp.pos[2])})`;
       const w = name('cw');
-      put(`let ${w} = max(0, 1 - sqrt(${dx} * ${dx} + ${dy} * ${dy} + ${dz} * ${dz}) / ${F(r)})`);
-      tw = tw ? `(${tw} + ${w})` : w;
-      sums[0] = `(${sums[0]} + ${w} * ${F(cr)})`;
-      sums[1] = `(${sums[1]} + ${w} * ${F(cg)})`;
-      sums[2] = `(${sums[2]} + ${w} * ${F(cb)})`;
+      const wExpr = strength !== 1 ? ` * ${F(strength)}` : '';
+      put(`let ${w} = max(0, 1 - sqrt(${dx} * ${dx} + ${dy} * ${dy} + ${dz} * ${dz}) / ${F(r)})${wExpr}`);
+      if (cp.blend === 'add') {
+        adds[0] = `(${adds[0]} + ${w} * ${F(cr)})`;
+        adds[1] = `(${adds[1]} + ${w} * ${F(cg)})`;
+        adds[2] = `(${adds[2]} + ${w} * ${F(cb)})`;
+      } else {
+        tw = tw ? `(${tw} + ${w})` : w;
+        sums[0] = `(${sums[0]} + ${w} * ${F(cr)})`;
+        sums[1] = `(${sums[1]} + ${w} * ${F(cg)})`;
+        sums[2] = `(${sums[2]} + ${w} * ${F(cb)})`;
+      }
     });
-    put(`p.color = [${tw} > 0 ? (${sums[0]} / max(1e-6, ${tw})) : p.color.r, ${tw} > 0 ? (${sums[1]} / max(1e-6, ${tw})) : p.color.g, ${tw} > 0 ? (${sums[2]} / max(1e-6, ${tw})) : p.color.b, p.color.a]`);
+    const mixed = tw ? `(${sums[0]} / max(1e-6, ${tw}))` : null;
+    if (points.length > 0) {
+      const rExpr = mixed ? `(${mixed} + ${adds[0]})` : `(p.color.r + ${adds[0]})`;
+      const gExpr = mixed ? `((${sums[1]} / max(1e-6, ${tw})) + ${adds[1]})` : `(p.color.g + ${adds[1]})`;
+      const bExpr = mixed ? `((${sums[2]} / max(1e-6, ${tw})) + ${adds[2]})` : `(p.color.b + ${adds[2]})`;
+      put(`p.color = [clamp(${rExpr}, 0, 1), clamp(${gExpr}, 0, 1), clamp(${bExpr}, 0, 1), p.color.a]`);
+    }
+    return { pre, body };
+  }
+  if (bhv.type === '__radius') {
+    // 半径轨道：setup 按基础半径铺点（位置存进 p.bx/by/bz），这里每帧按 radius(t)/r0 缩放
+    // 回基础排布再交行为——绝对赋值，不与行为的位移累积打架。
+    const rr = resolveNum(p.v, ctx);
+    for (const s of rr.pre) pre.push('  ' + s);
+    const k = name('rk');
+    pre.push(`  let ${k} = (${rr.expr}) / ${F(p.r0 > 0 ? p.r0 : 1)}`);
+    put(`p.position = [p.bx * ${k}, p.by * ${k}, p.bz * ${k}]`);
+    return { pre, body };
+  }
+  if (bhv.type === '__center') {
+    // 效果中心轨道：位置 += (center(t) − 基础 center)——容器里的 center 仍是静态基础值，
+    // 动画部分由脚本算（播放端无需新字段）。
+    const dx = name('cdx'), dy = name('cdy'), dz = name('cdz');
+    const c = (key, base, varName) => {
+      const r = resolveNum(p[key], ctx);
+      for (const s of r.pre) pre.push('  ' + s);
+      pre.push(`  let ${varName} = (${r.expr}) - ${F(base)}`);
+    };
+    c('x', p.bx || 0, dx);
+    c('y', p.by || 0, dy);
+    c('z', p.bz || 0, dz);
+    put(`p.position = [p.position.x + ${dx}, p.position.y + ${dy}, p.position.z + ${dz}]`);
+    return { pre, body };
+  }
+  if (bhv.type === '__layerRot') {
+    // 层整体旋转：绕层的中心点（= offset 当前位置）把粒子位置转一圈。
+    // 顺序 X→Y→Z（外旋）。只转位置、不动 p.rotation——自转行为管的是粒子自己的广告牌朝向，
+    // 层旋转与它正交，不会双重旋转。
+    const axes = ['x', 'y', 'z'];
+    const rad = {}, s = {}, c = {};
+    for (const a of axes) {
+      const curve = p[a] != null ? p[a] : 0;
+      const rr = resolveNum(curve, ctx);
+      for (const s0 of rr.pre) pre.push('  ' + s0);
+      const rn = name('rr' + a), sn = name('s' + a), cn = name('c' + a);
+      rad[a] = rn; s[a] = sn; c[a] = cn;
+      pre.push(`  let ${rn} = (${rr.expr}) * 0.0174532925199433`);
+      pre.push(`  let ${sn} = sin(${rn})`);
+      pre.push(`  let ${cn} = cos(${rn})`);
+    }
+    // 旋转中心 = offset 当前值（偏移后的层中心）
+    const oc = {};
+    for (const a of axes) {
+      const curve = p['o' + a] != null ? p['o' + a] : 0;
+      const rr = resolveNum(curve, ctx);
+      for (const s0 of rr.pre) pre.push('  ' + s0);
+      const on = name('oc' + a);
+      oc[a] = on;
+      pre.push(`  let ${on} = ${rr.expr}`);
+    }
+    const x0 = name('rx0'), y0 = name('ry0'), z0 = name('rz0');
+    put(`let ${x0} = p.position.x - ${oc.x}`);
+    put(`let ${y0} = p.position.y - ${oc.y}`);
+    put(`let ${z0} = p.position.z - ${oc.z}`);
+    // Rx
+    const y1 = name('ry1'), z1 = name('rz1');
+    put(`let ${y1} = ${y0} * ${c.x} - ${z0} * ${s.x}`);
+    put(`let ${z1} = ${y0} * ${s.x} + ${z0} * ${c.x}`);
+    // Ry
+    const x2 = name('rx2'), z2 = name('rz2');
+    put(`let ${x2} = ${x0} * ${c.y} + ${z1} * ${s.y}`);
+    put(`let ${z2} = -${x0} * ${s.y} + ${z1} * ${c.y}`);
+    // Rz
+    const x3 = name('rx3'), y3 = name('ry3');
+    put(`let ${x3} = ${x2} * ${c.z} - ${y1} * ${s.z}`);
+    put(`let ${y3} = ${x2} * ${s.z} + ${y1} * ${c.z}`);
+    put(`p.position = [${x3} + ${oc.x}, ${y3} + ${oc.y}, ${z2} + ${oc.z}]`);
     return { pre, body };
   }
 
@@ -493,7 +579,8 @@ function emitBehavior(bhv, ctx) {
  *
  * @param {object} rawShape { placement/… ，或已 coerce 的发射器 }
  * @param {object[]} rawBehaviors 行为数组（可空；on:false 的会被过滤）
- * @param {{tracks?:object, colorPoints?:object[]}} [opts] 关键帧轨道与上色点
+ * @param {{tracks?:object, colorPoints?:object[], rot?:number[], centerTracks?:object, centerBase?:number[]}} [opts]
+ *   关键帧轨道、上色点、层旋转（度）、效果级中心轨道与其基值
  * @returns {{ok:boolean, source?:string, reason?:string, stats?:object}}
  */
 export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
@@ -515,8 +602,11 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
   }
 
   let n = emitterCount(em);
+  const prePseudo = [];
   const pseudo = [];
   const kfOf = (target) => trackToCurve(tracks[target] ? tracks[target].kf : null);
+  const centerTracks = opts.centerTracks || {};
+  const kfOfCenter = (target) => trackToCurve(centerTracks[target] ? centerTracks[target].kf : null);
   // 数量/大小轨道合并成一个门控伪行为 '__gate'：
   //   p.scale = p.sx · 大小曲线 · (p.ix < 数量曲线(t) ? 1 : 0)
   // p.sx 是 spawn 时存进自定义字段的**基础缩放**（含随机），门控用「绝对赋值」而不是乘法——
@@ -548,7 +638,7 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
   // 颜色：有轨道按通道曲线，否则面板设的基础色也要真生效（否则「颜色」参数是装饰品）
   const colorTrack = tracks['emit.color'];
   if (colorTrack) {
-    const ch = (i) => trackToCurve((colorTrack.kf || []).map(k => [k[0], Array.isArray(k[1]) ? k[1][i] : 1]));
+    const ch = (i) => trackToCurve((colorTrack.kf || []).map(k => [k[0], Array.isArray(k[1]) ? k[1][i] : 1, k[2]]));
     const r = ch(0), g = ch(1), b = ch(2);
     if (r != null) pseudo.push({ type: '__color', params: { r, g, b } });
   } else if (typeof rawShape.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(rawShape.color) && rawShape.color.toLowerCase() !== '#ffffff') {
@@ -561,18 +651,8 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       },
     });
   }
-  const off = { x: kfOf('offset.x'), y: kfOf('offset.y'), z: kfOf('offset.z') };
-  if (off.x != null || off.y != null || off.z != null) {
-    pseudo.push({
-      type: '__offset',
-      params: {
-        x: off.x == null ? 0 : off.x,
-        y: off.y == null ? 0 : off.y,
-        z: off.z == null ? 0 : off.z,
-      },
-    });
-  }
-  // 上色点（layer.colorPoints）：编译成逐粒子加权混色
+  // 上色点（layer.colorPoints）：编译成逐粒子加权混色/叠加（mix/add 按点选）。
+  // 必须在位移/旋转**之前**：点坐标是层局部坐标，粒子的距离要在层局部空间算。
   const colorPoints = (opts.colorPoints || []).filter(c => c && Array.isArray(c.pos) && c.pos.length >= 3 && /^#[0-9a-fA-F]{6}$/.test(c.color));
   if (colorPoints.length > 0) {
     pseudo.push({
@@ -581,13 +661,65 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
         points: colorPoints.map(cp => ({
           pos: cp.pos,
           radius: Math.max(0.001, Number(cp.radius) || 2),
+          strength: Number.isFinite(Number(cp.strength)) ? Number(cp.strength) : 1,
+          blend: cp.blend === 'add' ? 'add' : 'mix',
           _rgb: [parseInt(cp.color.slice(1, 3), 16) / 255, parseInt(cp.color.slice(3, 5), 16) / 255, parseInt(cp.color.slice(5, 7), 16) / 255],
         })),
       },
     });
   }
+  const off = { x: kfOf('offset.x'), y: kfOf('offset.y'), z: kfOf('offset.z') };
+  const offCurves = {
+    x: off.x == null ? 0 : off.x,
+    y: off.y == null ? 0 : off.y,
+    z: off.z == null ? 0 : off.z,
+  };
+  if (off.x != null || off.y != null || off.z != null) {
+    pseudo.push({ type: '__offset', params: offCurves });
+  }
+  // 层整体旋转（rot.x/y/z 轨道 或 静态 layer.rot）：绕层中心（offset 当前位置）旋转
+  const rotCurves = { x: kfOf('rot.x'), y: kfOf('rot.y'), z: kfOf('rot.z') };
+  const rotBase = Array.isArray(opts.rot) ? opts.rot : [0, 0, 0];
+  const rotActive = rotCurves.x != null || rotCurves.y != null || rotCurves.z != null
+    || (Number(rotBase[0]) || 0) !== 0 || (Number(rotBase[1]) || 0) !== 0 || (Number(rotBase[2]) || 0) !== 0;
+  if (rotActive) {
+    pseudo.push({
+      type: '__layerRot',
+      params: {
+        x: rotCurves.x == null ? (Number(rotBase[0]) || 0) : rotCurves.x,
+        y: rotCurves.y == null ? (Number(rotBase[1]) || 0) : rotCurves.y,
+        z: rotCurves.z == null ? (Number(rotBase[2]) || 0) : rotCurves.z,
+        ox: offCurves.x, oy: offCurves.y, oz: offCurves.z,
+      },
+    });
+  }
+  // 效果中心轨道（效果级 center.x/y/z）：位置加 (center(t) − 基础 center)。
+  // 必须是**最后一步**——纯平移若排在旋转前面，中心偏移会被层旋转一起转走（实测踩过）。
+  const centerBase = Array.isArray(opts.centerBase) ? opts.centerBase : [0, 0, 0];
+  const ctr = { x: kfOfCenter('center.x'), y: kfOfCenter('center.y'), z: kfOfCenter('center.z') };
+  if (ctr.x != null || ctr.y != null || ctr.z != null) {
+    pseudo.push({
+      type: '__center',
+      params: {
+        x: ctr.x == null ? centerBase[0] : ctr.x, bx: centerBase[0],
+        y: ctr.y == null ? centerBase[1] : ctr.y, by: centerBase[1],
+        z: ctr.z == null ? centerBase[2] : ctr.z, bz: centerBase[2],
+      },
+    });
+  }
+  // 半径轨道（placement.radius）：setup 按基础半径铺点，process 每帧按 radius(t)/r0 缩放
+  const radiusCurve = kfOf('placement.radius');
+  const hasRadius = radiusCurve != null;
+  if (hasRadius) {
+    prePseudo.push({
+      type: '__radius',
+      params: { v: radiusCurve, r0: Number(em.radius) > 0 ? Number(em.radius) : 1 },
+    });
+  }
 
-  const allBehaviors = [...behaviors, ...pseudo];
+  // 执行顺序：半径缩放（还原基础排布）→ 用户行为 → 显隐/透明度/颜色 → 上色点（层局部空间）
+  // → 层位移 → 层整体旋转（绕位移后的层中心）→ 效果中心平移
+  const allBehaviors = [...prePseudo, ...behaviors, ...pseudo];
 
   const pl = emitPlacement(em, n);
   const lines = [];
@@ -606,13 +738,19 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
     const p = ' '.repeat(indent);
     out.push(`${p}this.spawn({`);
     const posExprs = pl.pos('u', 'v', 'w');
+    let px = posExprs[0], py = posExprs[1], pz = posExprs[2];
     if (jitPos > 0) {
       // 初始位置抖动：沿随机单位方向偏移最多 jitter 格（球面/环排布上就是「有厚度」）
       const dir = emitDir(hashAt(em.seed, LANE.theta), hashAt(em.seed, LANE.phi), hashAt(em.seed, LANE.r));
       const rr = `(${F(jitPos)} * ${hashAt(em.seed, LANE.jx)}${em.placement === 'sphere' || em.placement === 'ring' || em.placement === 'ball' ? ` * (${hashAt(em.seed, LANE.jy)} * 2 - 1)` : ''})`;
-      out.push(`${p}  position: [${posExprs[0]} + ${dir[0]} * ${rr}, ${posExprs[1]} + ${dir[1]} * ${rr}, ${posExprs[2]} + ${dir[2]} * ${rr}],`);
-    } else {
-      out.push(`${p}  position: [${posExprs[0]}, ${posExprs[1]}, ${posExprs[2]}],`);
+      px = `${posExprs[0]} + ${dir[0]} * ${rr}`;
+      py = `${posExprs[1]} + ${dir[1]} * ${rr}`;
+      pz = `${posExprs[2]} + ${dir[2]} * ${rr}`;
+    }
+    out.push(`${p}  position: [${px}, ${py}, ${pz}],`);
+    if (hasRadius) {
+      // 半径轨道用：存一份**基础排布位置**（含抖动），process 里每帧按 radius(t)/r0 缩放它
+      out.push(`${p}  bx: ${px}, by: ${py}, bz: ${pz},`);
     }
     if (spd > 0) {
       // 初速：与基础方向同源，只是多乘一个带随机的速度大小
