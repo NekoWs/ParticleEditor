@@ -819,6 +819,14 @@ export function maxMs() {
     const end = (fx.st || 0) + extent;
     if (end > m) m = end;
   }
+  // 效果（v19 效果线）：时间轴块 start + duration 计入动画总长
+  for (const e of state.effects || []) {
+    if (!e) continue;
+    const s = Number(e.start) || 0;
+    if (s > m) m = s;
+    const end = s + (Number(e.duration) || 0);
+    if (end > m) m = end;
+  }
   // 文字对象与音频资产也计入动画总长（时间轴顶层资产行）
   for (const tx of state.texts) {
     const s = tx.st || 0;

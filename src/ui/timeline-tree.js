@@ -827,7 +827,11 @@ function onTreeClick(ev) {
     const eid = rowEl.dataset.effectId;
     if (!eid) return;
     selectEffect(state, eid);
-    refreshTimelineTree(true);
+    // 只轻量同步高亮，不重建 DOM：重建会让双击的两下落在两个不同元素上，
+    // 浏览器把 dblclick 派发到已摘除的节点、事件到不了根上——双击重命名就失效了。
+    syncSelectionClasses();
+    refreshEffectPanel();
+    import('./timeline-layers.js').then(m => { if (m.drawTimelineLayers) m.drawTimelineLayers(); }).catch(() => {});
     return;
   }
   if (selkind === 'group') {
@@ -874,7 +878,7 @@ function onTreeClick(ev) {
     tlTreeAnchor = { kind: 'camera', id: camid };
     // 展开该摄像机属性行，便于直接编辑
     tlTreeState.expanded.add('c:' + camid);
-    refreshTimelineTree(true);
+    refreshTimelineTree();
     refreshPropPanel();
     syncSelectionClasses();
     // 选中摄像机后立即刷新 gizmo（旋转工具下在看向目标点显示旋转环）
@@ -1103,7 +1107,10 @@ function buildRowMenu(rowEl) {
             selectEffect(state, r.effect.id);
             refreshTimelineTree(true);
             refreshEffectPanel();
-            import('../main.js').then(m => { if (m.refreshEffectPreview) m.refreshEffectPreview(); }).catch(() => {});
+            import('../main.js').then(m => {
+              if (m.refreshEffectPreview) m.refreshEffectPreview();
+              if (m.updateAnimationDuration) m.updateAnimationDuration();
+            }).catch(() => {});
           }
         },
       },
@@ -1121,7 +1128,10 @@ function buildRowMenu(rowEl) {
           if (state.selectedEffectId === fx.id) selectEffect(state, null);
           refreshTimelineTree(true);
           refreshEffectPanel();
-          import('../main.js').then(m => { if (m.refreshEffectPreview) m.refreshEffectPreview(); }).catch(() => {});
+          import('../main.js').then(m => {
+              if (m.refreshEffectPreview) m.refreshEffectPreview();
+              if (m.updateAnimationDuration) m.updateAnimationDuration();
+            }).catch(() => {});
           import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
         }),
       },
@@ -1217,7 +1227,10 @@ function buildRowMenu(rowEl) {
           setDirty(true);
           refreshTimelineTree(true);
           import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
-          import('../main.js').then(m => { if (m.refreshEffectPreview) m.refreshEffectPreview(); }).catch(() => {});
+          import('../main.js').then(m => {
+              if (m.refreshEffectPreview) m.refreshEffectPreview();
+              if (m.updateAnimationDuration) m.updateAnimationDuration();
+            }).catch(() => {});
         },
       },
     ];

@@ -98,7 +98,10 @@ export function restore(s) {
   // 效果线 UI 跟着快照恢复（动态加载避免与 main/panel 的静态环）
   import('../ui/timeline-tree.js').then(m => { if (m.refreshTimelineTree) m.refreshTimelineTree(true); }).catch(() => {});
   import('../ui/effect-panel.js').then(m => { if (m.refreshEffectPanel) m.refreshEffectPanel(); }).catch(() => {});
-  import('../main.js').then(m => { if (m.refreshEffectPreview) m.refreshEffectPreview(); }).catch(() => {});
+  import('../main.js').then(m => {
+    if (m.refreshEffectPreview) m.refreshEffectPreview();
+    if (m.updateAnimationDuration) m.updateAnimationDuration();
+  }).catch(() => {});
 }
 
 export function pushUndo() {

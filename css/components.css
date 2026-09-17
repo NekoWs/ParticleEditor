@@ -226,6 +226,33 @@ body:has(> .easing-editor) > .csel-list {
   background: var(--panel-2);
 }
 
+/* ---- 关键帧编辑弹窗（时间 / 值 / 缓动曲线；tree.js 挂到 body 下、行内定位） ----
+   容器样式 0b 清理时随旧面板一起没了：弹窗退化成 body 末尾一段无样式内容（用户实测抓到）。 */
+.kf-editor {
+  position: fixed; z-index: var(--z-popover); width: 224px; padding: var(--sp-5);
+  display: flex; flex-direction: column; gap: var(--sp-3);
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--r-md); box-shadow: var(--shadow);
+}
+.kf-editor .ke-title {
+  color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-strong);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.kf-editor .row { margin: 0; min-height: 0; }
+.kf-editor .ke-label { flex: none; width: 56px; color: var(--muted); font-size: var(--fs-sm); }
+.kf-editor .row input[type="number"] { height: var(--h-input-sm); max-width: none; font-size: var(--fs-sm); }
+.kf-editor .vec3 { height: var(--h-input-sm); flex: 1 1 auto; }
+.kf-editor .vec3-seg { padding: 0 var(--sp-2); }
+.kf-editor .vec3 input { width: 100%; font-size: var(--fs-xs); }
+.kf-editor .ke-btns { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+.kf-editor .ke-btns button {
+  padding: var(--sp-1) var(--sp-4); background: var(--panel-3);
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text); font-size: var(--fs-sm); cursor: pointer;
+}
+.kf-editor .ke-btns button:hover { background: var(--panel-4); border-color: var(--border-strong); }
+.kf-editor .ke-btns button:active { background: var(--panel-2); }
+
 /* ---- 时序曲线按钮与编辑器（ui/curve-editor.js）---- */
 /* 与缓动按钮同形：窄栏里也要放得下，所以固定 26px 宽 */
 .curve-btn {

@@ -835,6 +835,12 @@ export function tlInitLayerEvents() {
 
   const endDrag = () => { tlLayerState.drag = null; state.scrubbing = false; };
 
+  // 效果块拖动结束后刷新面板字段（起始/时长在面板上有数值行，拖完不刷就是旧值）
+  const refreshEffectPanelAfterDrag = (d) => {
+    if (!d || (d.kind !== 'effmove' && d.kind !== 'effdur')) return;
+    import('./effect-panel.js').then(m => { if (m.refreshEffectPanel) m.refreshEffectPanel(); }).catch(() => {});
+  };
+
   const endTouchPointer = (ev) => {
     if (ev.pointerType !== 'touch' || !touchGest.pointers.has(ev.pointerId)) return;
     touchGest.pointers.delete(ev.pointerId);
@@ -858,8 +864,8 @@ export function tlInitLayerEvents() {
       }
     }
   };
-  canvas.addEventListener('pointerup', (ev) => { endTouchPointer(ev); endDrag(); });
-  canvas.addEventListener('pointercancel', (ev) => { endTouchPointer(ev); endDrag(); });
+  canvas.addEventListener('pointerup', (ev) => { endTouchPointer(ev); const d = tlLayerState.drag; refreshEffectPanelAfterDrag(d); endDrag(); });
+  canvas.addEventListener('pointercancel', (ev) => { endTouchPointer(ev); refreshEffectPanelAfterDrag(tlLayerState.drag); endDrag(); });
 
   const handleLaneDblClick = (ev) => {
     const res = tlLayerHitAt(ev.clientX, ev.clientY);

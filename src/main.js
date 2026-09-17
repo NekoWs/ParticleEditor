@@ -12,7 +12,7 @@ import { easeInOut } from './core/script/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
 import { customSelect, refreshCustomSelect } from './ui/select.js';
 import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries } from './scene/scene.js';
-import { rebuildPoints, rebuildPointsTime, maxMs, updateAnimatedUV, updateCameraWidgets } from './core/animation.js';
+import { rebuildPoints, rebuildPointsTime, maxMs, invalidateMaxMsCache, updateAnimatedUV, updateCameraWidgets } from './core/animation.js';
 import { pushUndo, undo, redo } from './state/undo.js';
 import { deleteSelected, selectAll } from './interaction/interaction.js';
 import { createGroup } from './ui/tree.js';
@@ -54,6 +54,14 @@ export function applyTimeChange() {
   rebuildPoints(false);
   syncVarInputs();
   refreshEffectPreview();
+}
+
+// 动画总时长（#tl-max 标签）刷新：效果/对象结构变化后调用一次。
+// 播放/拖动期间不调：maxMs 有缓存，每帧失效会让「播放时复用缓存」落空（见 animation-eval）。
+export function updateAnimationDuration() {
+  invalidateMaxMsCache();
+  const el = document.getElementById('tl-max');
+  if (el) el.textContent = (maxMs() / 1000).toFixed(3);
 }
 
 // —— 效果预览 ——
@@ -464,7 +472,7 @@ export function initUI() {
 
   // 效果面板（阶段 2 的正面入口）：插入模板/改参数/删效果之后立刻刷新预览——
   // 预览是唯一的反馈，等下一次重绘再更新会让人以为「改了没反应」
-  setEffectPanelChangeHandler(() => { refreshEffectPreview(); });
+  setEffectPanelChangeHandler(() => { refreshEffectPreview(); updateAnimationDuration(); });
   setEffectPanelExportHandler((id) => { void exportEffectFile(id); });
   // 效果包（.pdpack）：导出走 io 写盘；导入用隐藏 file input（.pdpack 是二进制，拖拽打开的入口在 setupDragDrop 里统一处理 .pdraw/.json，这里只管面板按钮）
   setEffectPanelPackHandlers({
@@ -475,12 +483,12 @@ export function initUI() {
       inp.accept = '.pdpack';
       inp.addEventListener('change', async () => {
         const f = inp.files && inp.files[0];
-        if (f) { await importEffectPackFile(f); refreshEffectPreview(); refreshEffectPanel(); }
+        if (f) { await importEffectPackFile(f); refreshEffectPreview(); refreshEffectPanel(); updateAnimationDuration(); }
       });
       inp.click();
     },
   });
-  initEffectPanel({ onChange: () => { refreshEffectPreview(); } });
+  initEffectPanel({ onChange: () => { refreshEffectPreview(); updateAnimationDuration(); } });
 
   // 工具条：五个工具**平铺**在工具条上。选中动作统一走 selectTool，
   // 面板/快捷键/结构树的任何工具切换都从这里过，避免「有的地方刷新了图标、有的地方没刷」。
@@ -529,7 +537,7 @@ export function initUI() {
   document.getElementById('tl-loop').addEventListener('change', (ev) => { state.loop = ev.target.checked; updateLoopIndicator(); });
   tlInitLayerEvents();
   initTimelineTree();
-  setEffectDragHandler(() => { refreshEffectPreview(); setDirty(true); });   // 效果块拖动时刷新预览
+  setEffectDragHandler(() => { refreshEffectPreview(); updateAnimationDuration(); setDirty(true); });   // 效果块拖动时刷新预览与总时长
 
   // 文件导入
   document.getElementById('file-import').addEventListener('change', (ev) => {
@@ -773,7 +781,7 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
       effects: {
         insertTemplate: (id, opts) => {
           const r = insertEffectFromTemplate(state.effects, id, opts || {});
-          if (r.ok) { selectEffect(state, r.effect.id); refreshEffectPreview(); setDirty(true); }
+          if (r.ok) { selectEffect(state, r.effect.id); refreshEffectPreview(); updateAnimationDuration(); setDirty(true); }
           return r;
         },
         select: (id) => { selectEffect(state, id); return refreshEffectPreview(); },

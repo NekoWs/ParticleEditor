@@ -521,20 +521,27 @@ function emitBehavior(bhv, ctx) {
     return { pre, body };
   }
   if (bhv.type === '__layerRot') {
-    // 层整体旋转：绕层的中心点（= offset 当前位置）把粒子位置转一圈。
-    // 顺序 X→Y→Z（外旋）。只转位置、不动 p.rotation——自转行为管的是粒子自己的广告牌朝向，
-    // 层旋转与它正交，不会双重旋转。
+    // 层整体旋转：绕层的中心点（= offset 当前位置）把粒子位置转一圈，顺序 X→Y→Z（外旋）。
+    // 轨道值是**绝对角度**（度），而 process 逐帧增量执行、p.position 会保留上一帧的结果——
+    // 直接按绝对角度转，等于把「已经转过的位置」再转一遍，旋转量与帧数成正比
+    // （设 0→45° 会转出很多圈）。这里与 __offset 同款：每帧只转「本帧与上一帧的角度差」，
+    // 上一帧角度放在顶层可变全局 __rotPrevX/Y/Z；第一帧差 = 当前角度（一次到位），
+    // 此后累计差值恰好等于绝对角度。只转位置、不动 p.rotation——自转行为管的是粒子自己的
+    // 广告牌朝向，层旋转与它正交，不会双重旋转。
     const axes = ['x', 'y', 'z'];
     const rad = {}, s = {}, c = {};
     for (const a of axes) {
       const curve = p[a] != null ? p[a] : 0;
       const rr = resolveNum(curve, ctx);
       for (const s0 of rr.pre) pre.push('  ' + s0);
-      const rn = name('rr' + a), sn = name('s' + a), cn = name('c' + a);
+      const rn = name('rr' + a), sn = name('s' + a), cn = name('c' + a), dn = name('dr' + a);
+      const prev = '__rotPrev' + a.toUpperCase();
       rad[a] = rn; s[a] = sn; c[a] = cn;
       pre.push(`  let ${rn} = (${rr.expr}) * 0.0174532925199433`);
-      pre.push(`  let ${sn} = sin(${rn})`);
-      pre.push(`  let ${cn} = cos(${rn})`);
+      pre.push(`  let ${dn} = ${prev} < -9000 ? ${rn} : (${rn} - ${prev})`);
+      pre.push(`  ${prev} = ${rn}`);
+      pre.push(`  let ${sn} = sin(${dn})`);
+      pre.push(`  let ${cn} = cos(${dn})`);
     }
     // 旋转中心 = offset 当前值（偏移后的层中心）
     const oc = {};
@@ -786,6 +793,12 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       lines.push('let __offPrevX = -99999');
       lines.push('let __offPrevY = -99999');
       lines.push('let __offPrevZ = -99999');
+    }
+    if (rotActive) {
+      // 层旋转的「上一帧角度」（__layerRot 用差值做增量旋转，见该行为注释）
+      lines.push('let __rotPrevX = -99999');
+      lines.push('let __rotPrevY = -99999');
+      lines.push('let __rotPrevZ = -99999');
     }
   }
 

@@ -862,9 +862,10 @@ async function resetProjectState(name) {
   updateLoopIndicator();
 }
 
-// 项目结构整体变化后刷新底部标签轨（按需动态加载）。
+// 项目结构整体变化后刷新底部标签轨与动画总时长（按需动态加载）。
 function refreshTreePanels() {
   import('../ui/timeline-tree.js').then((m) => { if (m.refreshTimelineTree) m.refreshTimelineTree(); }).catch(() => {});
+  import('../main.js').then((m) => { if (m.updateAnimationDuration) m.updateAnimationDuration(); }).catch(() => {});
 }
 
 // 以给定名称创建空白动画（不询问、不确认，只执行新建）。
