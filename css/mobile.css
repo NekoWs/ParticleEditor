@@ -15,7 +15,8 @@
   /* 窄屏由图标栏承担面板开关，顶栏不再显示工程名 */
   #topbar-title { display: none; }
 
-  .fwin { max-width: 96vw; max-height: 70vh; }
+  .fwin:not(.tex-fwin-fullscreen) { max-width: 96vw; max-height: 70vh; }
+  .tex-fwin-fullscreen { max-width: none; max-height: none; border-radius: 0; }
 
   /* 视口列：工具条与场景选项卡横向滚动，播放控制条允许换行 */
   .toolbar { gap: var(--sp-1); padding: 0 var(--sp-3); overflow-x: auto; scrollbar-width: none; }

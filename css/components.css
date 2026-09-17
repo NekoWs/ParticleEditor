@@ -259,6 +259,92 @@ body:has(> .easing-editor) > .csel-list {
 .kf-editor .ke-btns button:hover { background: var(--panel-4); border-color: var(--border-strong); }
 .kf-editor .ke-btns button:active { background: var(--panel-2); }
 
+/* ---- 悬浮窗（ui/float-window.js：贴图编辑器窗口模式）----
+   窗口本体/标题栏/内容区/八向缩放手柄的统一样式；贴图编辑器进入窗口模式时把
+   .tex-editor/.tex-list/.tex-io 移进 .fwin-body，这里保证窗框观感与面板一致。 */
+.fwin {
+  position: fixed;
+  z-index: var(--z-float);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+}
+.fwin-titlebar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--row-h);
+  padding: 0 var(--sp-2) 0 var(--sp-4);
+  background: var(--panel-3);
+  border-bottom: 1px solid var(--border-soft);
+  cursor: move;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.fwin-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-strong);
+}
+.fwin-btns { flex: none; display: flex; gap: var(--sp-1); }
+.fwin-btn {
+  width: var(--h-btn-sm);
+  height: calc(var(--row-h) - 8px);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.fwin-btn:hover { background: var(--hover); color: var(--text); }
+.fwin-close:hover { background: var(--danger-soft); color: var(--danger); }
+.fwin-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  overflow: hidden;
+  background: var(--panel);
+}
+.fwin-minimized .fwin-body { display: none; }
+/* 八向缩放手柄：贴窗边 6px 热区，按方向给光标 */
+.fwin-rsz { position: absolute; z-index: 3; }
+.fwin-rsz-n { top: 0; left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
+.fwin-rsz-s { bottom: 0; left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
+.fwin-rsz-e { right: 0; top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+.fwin-rsz-w { left: 0; top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+.fwin-rsz-ne { top: 0; right: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+.fwin-rsz-nw { top: 0; left: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+.fwin-rsz-se { bottom: 0; right: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+.fwin-rsz-sw { bottom: 0; left: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+
+/* 贴图编辑器窗口模式：编辑器区域填满内容区（面板里的固定 200px 高度在这里撑满） */
+.tex-fwin .fwin-body { overflow: hidden; }
+.tex-fwin .tex-editor { flex: 1; height: auto; min-height: 0; }
+.tex-fwin .tex-list { flex: none; margin-top: 0; }
+.tex-fwin .tex-io { flex: none; margin-top: 0; }
+
 /* ---- 时序曲线按钮与编辑器（ui/curve-editor.js）---- */
 /* 与缓动按钮同形：窄栏里也要放得下，所以固定 26px 宽 */
 .curve-btn {

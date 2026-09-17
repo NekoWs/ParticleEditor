@@ -1,5 +1,5 @@
 // 悬浮窗框架：Windows 式窗口（标题栏拖动、八向缩放、最小化、点击置顶）。
-// 唯一的调用者是贴图编辑器的全屏窗；停靠系统的浮窗是另一套实现（workspace.js 的 createFloat）。
+// 唯一的调用者是贴图编辑器的窗口模式；停靠系统的浮窗是另一套实现（workspace.js 的 createFloat）。
 
 
 import { t } from '../core/i18n.js';

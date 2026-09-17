@@ -790,7 +790,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   font-size: var(--fs-xs);
   pointer-events: none;
 }
-/* 右下角全屏按钮：默认隐藏，悬停编辑器时显示 */
+/* 右下角窗口模式按钮（历史 id/类名仍叫 tex-fullscreen）：默认隐藏，悬停编辑器时显示 */
 .tex-fullscreen-btn {
   position: absolute;
   right: var(--sp-4);

@@ -590,7 +590,8 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Alt' && texActive) { 
 window.addEventListener('keyup', (e) => { if (e.key === 'Alt') { e.preventDefault(); texAltPreview(false); } });
 window.addEventListener('blur', () => texAltPreview(false));
 
-// —— 贴图编辑器全屏窗口：把编辑器（除 UV 面板外）移入悬浮窗 ——
+// —— 贴图编辑器窗口模式：把编辑器（除 UV 面板外）移入悬浮窗 ——
+// （id/类名沿用 tex-fullscreen 的历史命名，界面文案已改为「窗口模式」）
 function texFullscreenParts() {
   const pane = document.getElementById('pane-tex-editor');
   if (!pane) return [];
