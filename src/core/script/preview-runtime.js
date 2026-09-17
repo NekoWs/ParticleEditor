@@ -1,7 +1,7 @@
 // 一次性预览运行时：跑一段生成程序、把 spawn 出来的粒子收下来，**不碰 state、不碰 DOM**。
 //
-// 从 `generators.js` 里抽出来，是为了让「发射器预览」（§19.2）能用它而**不把 UI 依赖
-// 拖进纯数据层**：`object-eval.js` 承诺「不含渲染、不含 DOM，可在 Node 下裸测」，
+// 从 `generators.js` 里抽出来，是为了让「发射器预览」能用它而**不把 UI 依赖
+// 拖进纯数据层**：预览那条链承诺「不含渲染、不含 DOM，可在 Node 下裸测」，
 // 一旦它 import 了 `generators.js`（后者静态引入 `ui/ui.js`、`ui/panels.js`），
 // 那份承诺就作废了——实测就是几个纯逻辑测试套件整片挂掉（`document.createElementNS is not a function`）。
 //

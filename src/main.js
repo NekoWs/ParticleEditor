@@ -368,7 +368,7 @@ export function initUI() {
   document.getElementById('btn-saveas').addEventListener('click', () => { closeMenus(); void saveFileAs(); });
   document.getElementById('btn-export').addEventListener('click', () => { closeMenus(); void exportAnimation(); });
 
-  // 资产库（§9）：导出当前库 / 导入别人的库
+  // 资产库：导出当前库 / 导入别人的库
   document.getElementById('btn-lib-export').addEventListener('click', () => {
     closeMenus();
     const r = exportLibraryFile({});
@@ -424,7 +424,7 @@ export function initUI() {
   });
   initEffectPanel({ onChange: () => { refreshEffectPreview(); } });
 
-  // 工具条：五个工具**平铺**在工具条上（§13.1.3）。选中动作统一走 selectTool，
+  // 工具条：五个工具**平铺**在工具条上。选中动作统一走 selectTool，
   // 面板/快捷键/结构树的任何工具切换都从这里过，避免「有的地方刷新了图标、有的地方没刷」。
   initToolList({
     getCurrentTool: () => state.tool,
@@ -445,9 +445,9 @@ export function initUI() {
     camTabs.scrollLeft += dx;
   }, { passive: false });
   refreshCameraTabs();
-  // 操作模式条（§7.1）：视口抬头显示当前模式。
+  // 操作模式条：视口抬头显示当前模式。
   initModeBar();
-  // 模态操作 HUD（§13.1.1）：角度盘 + 读数，节点在第一次拖拽时按需建
+  // 模态操作 HUD：角度盘 + 读数，节点在第一次拖拽时按需建
   initModalHud();
 
   // 选项卡切换、停靠与分窗由 workspace.js 管理（initWorkspace 在 initUI 之前运行）。

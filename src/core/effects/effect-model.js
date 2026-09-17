@@ -1,6 +1,6 @@
 // 效果创作模型（v19）：工程 = effects[]；效果 = layers[]；层 = 参数化发射器 或 脚本层。
 //
-// 设计出处：docs/effect-authoring-redesign.md §2（数据模型）与 §5.3（播放端硬约束）。
+// 设计出处：AGENT.md §3（数据模型）与 §5.2（播放端硬约束）。
 // 本文件是**纯数据层**：只做缺省值 / 归一化 / 校验，不碰 DOM、不碰全局 state、不编译。
 // 它被 io.js（存读）、导出骨架、参数面板共用，所以必须保持可单测、无副作用。
 //
@@ -19,7 +19,7 @@ export const PLACEMENT_TYPES = [...BASE_PLACEMENTS, 'mesh'];
 
 export const UV_MODES = ['static', 'fill', 'animated'];
 
-// 混合模式：additive 需要播放端注册加法管线（§5.3 第 2 条）。
+// 混合模式：additive 需要播放端注册加法管线（AGENT.md §5.2 第 2 条）。
 // 容器是纯二进制、无未知字段容忍，字段怎么塞必须与播放端一起决策，所以这里只登记取值。
 export const BLEND_MODES = ['normal', 'additive'];
 
@@ -42,7 +42,7 @@ function pickDefaults(defs) {
 
 // 发射参数（所有排布共用）+ 观感字段。
 // size/color 不在 emitters.js 的参数表里（旧的粒子颜色/大小走轨道曲线），
-// 但效果层必须能独立描述观感，所以在这里登记；导出时映射不上要**显式报错**（§6 硬规则 7 的精神）。
+// 但效果层必须能独立描述观感，所以在这里登记；导出时映射不上要**显式报错**（硬规则 7 的精神）。
 export function defaultEmit() {
   return { ...pickDefaults(EMITTER_PARAMS), size: 1, color: '#ffffff', opacity: 1 };
 }

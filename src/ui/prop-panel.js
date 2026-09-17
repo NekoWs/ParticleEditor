@@ -290,7 +290,7 @@ function plainRow(body, labelText, ctrl) {
   return row;
 }
 
-// —— 分区（Blender 式折叠面板，§13.6）——
+// —— 分区（Blender 式折叠面板）——
 //
 // 面板信息密度的关键不是「把字改小」，而是**分类 + 折叠**：
 // 一屏只留用户此刻要看的那几类，其余折成一行标题。
@@ -834,7 +834,7 @@ function buildCameraSection(body) {
 }
 
 
-// —— 资产库（§9）：工程级 ——
+// —— 资产库：工程级 ——
 //
 // 只在「没选中物体」时出现（那时面板本来就是空的）。每行一个条目：名字 + 版本 + 规模，
 // 右边三个动作：插入（新物体）、更新（把物体换成这个版本）、删除（从库里移除）。
@@ -846,7 +846,7 @@ function buildAssetLibrarySection(panel) {
   const head = el('p', 'hint');
   head.textContent = tf('lib.summary', items.length);
 
-  // 签名状态（§9.3 B2）：库是人分享的，「谁做的、有没有被改过」要一眼看见。
+  // 签名状态：库是人分享的，「谁做的、有没有被改过」要一眼看见。
   // 校验是异步的（WebCrypto），所以先把行搭出来、验完再填字。
   {
     const sigRow = el('div', 'prow pp-lib-sig pp-row-head');
@@ -983,7 +983,7 @@ function rebuildPropPanel(panel) {
     const hint = el('p', 'hint');
     hint.textContent = t('propPanel.noSelection');
     panel.appendChild(hint);
-    // 没选中物体时是**工程级**信息的位置：资产库（§9）就该在这里——
+    // 没选中物体时是**工程级**信息的位置：资产库就该在这里——
     // 它是跨物体、跨工程的东西，挂在某个物体下面会让人以为「只属于这个物体」。
     buildAssetLibrarySection(panel);
     panel.dataset.kind = 'none';

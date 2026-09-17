@@ -163,7 +163,7 @@ export const state = {
   selectedFunction: null,
   rotMode: 'spin',    // 旋转 gizmo 编辑目标：默认自转；按住 R 时临时改为公转(orbit)
   tool: 'select',
-  // 「待建图元」：添加菜单选中后进入的创建工具（§7.3）。它是**待用状态**而不是物体——
+  // 「待建图元」：添加菜单选中后进入的创建工具。它是**待用状态**而不是物体——
   // 只有视口里左键按下才真的建物体（用户要求，对齐 Blender 的 Add Cube 工具）。
   createPrimitive: null,
   selected: new Set(),
@@ -190,13 +190,13 @@ export const state = {
   selectedText: null,    // 在底部时间轴树选中的文字对象 id
   audios: [],            // 音频资产数组（见 core/audio-assets.js：原始字节 + 量化特征列 + 拍点表）
   selectedAudio: null,   // 在底部时间轴树选中的音频资产 id
-  // 网格资产（§4.4）：导入的模型，量化后的坐标随工程存。效果层的 mesh 排布要用（设计文档 §2）
+  // 网格资产：导入的模型，量化后的坐标随工程存。效果层的 mesh 排布要用（当前未实现）。
   meshAssets: [],
-  // 资产库（§9）：本工程导入/制作的库条目。**随工程存**（内联语义）——
+  // 资产库：本工程导入/制作的库条目。**随工程存**（内联语义）——
   // 条目要能单独在别的工程里用，不必额外文件。
   assetLib: { v: 1, name: '资产库', author: '', items: [] },
   tlEnabled: {},         // 下拉时间轴启用集：对象键（'p0' | 'g:名' | 'f:fx0' | 'c:cam1' | 't:txt1'）→ [prop...]
-  // 效果创作模型（v19，见 core/effects/effect-model.js 与 docs/effect-authoring-redesign.md §2）：
+  // 效果创作模型（v19，见 core/effects/effect-model.js 与 AGENT.md §3）：
   // 一个工程 = 若干效果；效果 = 若干层；效果在时间轴上的位置 = start/duration。
   // 这里写字面量而不是 import effect-model：constants 是最底层模块，不引入新依赖避免环。
   effects: [],
@@ -240,10 +240,10 @@ export function clearObjectState() {
   state.cameras = []; state.activeCamera = null; state.selectedCamera = null;
   state.texts = []; state.selectedText = null;
   state.audios = []; state.selectedAudio = null;
-  // 网格资产（§4.4）：也是工程级数据，清空工程时一起丢
+  // 网格资产：也是工程级数据，清空工程时一起丢
   if (Array.isArray(state.meshAssets)) state.meshAssets.length = 0;
   else state.meshAssets = [];
-  // 资产库同理（§9）
+  // 资产库同理
   state.assetLib = { v: 1, name: '资产库', author: '', items: [] };
   state.tlEnabled = {};
   // 效果模型（v19）：新建工程 = 没有效果、空时间轴

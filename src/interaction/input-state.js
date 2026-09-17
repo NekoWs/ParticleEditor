@@ -4,7 +4,7 @@
 export let shiftHeld = false;
 export function setShiftHeld(value) { shiftHeld = value; }
 
-// Ctrl：模态操作的**吸附**修饰键（§13.1.1、§13.1 的「`Ctrl` 吸附」）。
+// Ctrl：模态操作的**吸附**修饰键。
 // 单独记一份是因为键盘事件在 main.js 里，而用它的地方在 interaction.js——
 // 读取发生在任意 pointermove，不能靠事件对象的修饰键（拖动中不产生键盘事件）。
 export let ctrlHeld = false;

@@ -1,17 +1,17 @@
-// 内置图元：几何源。
+// 内置图元：几何源（旧物体线）。
 //
 // 每个图元产出「三角形带索引的顶点位置」，面积与顶点分布都要正确且**确定性**。
 // 这里只做几何，不做点云——变成粒子是 sampling.js 的事，两者的参数互相独立
-// （低模笼子 + 独立采样密度，见 docs/editor-v18-design.md D17）。
+// （低模笼子 + 独立采样密度）。
 //
-// 坐标约定：Y-up，+Z 为「前」（与 Minecraft 一致，见设计文档 §7）。
+// 坐标约定：Y-up，+Z 为「前」（与 Minecraft 一致）。
 // 所有图元以原点为中心，单位是「格」。
 
 import { mulberry32 } from '../script/fastmath.js';
 
 export const PRIMITIVES = ['box', 'plane', 'uvSphere', 'icoSphere', 'cylinder', 'cone', 'torus', 'curve'];
 
-// 工具栏「+」按钮的快速清单（§13.1.3）：只列最常用的五种几何体。
+// 工具栏「+」按钮的快速清单：只列最常用的五种几何体。
 // 完整清单（含平面/环体/曲线 + 文本/点云/摄像机）在 Shift+A 的「添加」菜单里。
 // 放这里而不是 UI 里，是为了让它可被单测（UI 模块顶层会碰 DOM，node 下 import 不了）。
 export const QUICK_PRIMITIVES = ['box', 'cone', 'cylinder', 'uvSphere', 'icoSphere'];

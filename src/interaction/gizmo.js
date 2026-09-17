@@ -69,7 +69,7 @@ export function orbitGizmoTarget() {
 }
 
 // —— 变换控制器（gizmo） ——
-// 五种视口工具各自的控制器（§13.1.3）：
+// 五种视口工具各自的控制器：
 //   move      → 三轴箭头 + 面移动器
 //   rotate    → 三轴环 + 视图环
 //   scale     → 三轴小方块（Blender 的缩放把手）+ 面手柄（同时缩该面内的两个轴）

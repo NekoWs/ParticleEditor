@@ -3,7 +3,7 @@
 // 为什么单独一个文件：**读工程是唯一能污染全局 state 的入口**，也是最容易「悄悄降级」的地方。
 // 所以把「版本判定」抽成纯函数，让 io.js 只负责把结果接到 UI，测试可以直接断言判定结果。
 //
-// 硬规则（docs/effect-authoring-redesign.md §1 共识 11、§6）：
+// 硬规则（AGENT.md §2.2 共识 11、§7.3）：
 // - 新格式从 v19 起（effects/layers 模型）。
 // - **旧工程一律拒绝，不做迁移**：v<19 报 version-too-old，v>19 报 version-too-new。
 //   两者都给结构化原因（code/version/required），UI 必须把版本号如实显示给用户。

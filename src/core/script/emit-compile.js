@@ -5,7 +5,7 @@
 //   process()：逐粒子按行为改位置/颜色/缩放（用 this.time 驱动，或累积速度）
 //
 // 只用播放端已有内建（sin/cos/floor/abs/min/max/sqrt/pow、四则与 this.time），
-// 不用 random() —— 见 docs/editor-v18-design.md §6.4。
+// 不用 random()：播放端内建白名单里没有可复现的随机源，逐粒子随机一律走 hash(seed, i*8+lane)。
 //
 // 发射方式只留「一次铺满」：分批爆发 / 持续补粒已按用户实测反馈删除，
 // 「随时间显示更多粒子」= emit.count 的关键帧轨道 → `p.ix < count(t)` 的逐粒子显隐门控，
@@ -29,7 +29,7 @@ const F = (v) => {
 };
 
 // —— 确定性随机 ——
-// 生成程序里**不准用 random()**（§6.4），但随机感是烟花/碎裂这类效果的核心。
+// 生成程序里**不准用 random()**（底层是 Math.random()，不可复现），但随机感是烟花/碎裂这类效果的核心。
 // 答案是用播放端已有的 `hash(seed, salt)`（MurmurHash3 终结器，返回 [0,1)）：
 // 逐粒子取 hash(seed, i·k + lane)，两端逐位一致，同一颗种子每次播放完全一样——
 // 比 random() 更适合特效（同一段动画不会每次看都不一样）。
@@ -380,7 +380,7 @@ function emitBehavior(bhv, ctx) {
     return { pre, body };
   }
 
-  // —— 随机类行为：随机源是 `hash(seed, index*8+lane)`，不是 random()（§6.4）——
+  // —— 随机类行为：随机源是 `hash(seed, index*8+lane)`，不是 random() ——
   const irand = (lane) => hashAt(ctx.seed, LANE[lane], ctx.idx);
   const srand = (lane) => `(${irand(lane)} * 2 - 1)`;
 
@@ -487,7 +487,7 @@ function emitBehavior(bhv, ctx) {
  * 编译「形状 + 发射器 + 行为 + 关键帧轨道 + 上色点」为一段生成程序。
  *
  * 发射方式只有 `all`（setup 一次性铺满）。「随时间显示更多粒子」走 emit.count 轨道。
- * 逐粒子随机一律用 `hash(seed, i*8+lane)`，不用 random()（§6.4）。
+ * 逐粒子随机一律用 `hash(seed, i*8+lane)`，不用 random()。
  * 逐粒子序号用粒子自定义字段 `p.ix` 传递：位置在 process 里会被行为改掉，
  * 不能拿位置反推序号。
  *

@@ -34,7 +34,7 @@ export let modal = null;
 export let boxSel = null;
 export const lastMouse = { x: 0, y: 0 };
 
-// 视口工具（§13.1.3）：与 ui/tool-list.js 的注册表一一对应。放在这里是因为交互分派
+// 视口工具：与 ui/tool-list.js 的注册表一一对应。放在这里是因为交互分派
 // 要按工具决定「拖 gizmo 的哪一件、拖空白处是否框选」——用一个常量而不是散落的
 // `state.tool === 'x' || state.tool === 'y'`，新增工具时不会漏掉某一处分支。
 export const VIEW_TOOLS = ['select', 'move', 'rotate', 'scale', 'transform'];
@@ -317,7 +317,7 @@ export function enterScale(clientX, clientY, axisKey, faceKey, opts = {}) {
 export const AXIS_VECTORS = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] };
 export const AXIS_INDEX = { X: 0, Y: 1, Z: 2 };
 
-// —— 模态操作 HUD（§13.1.1）——
+// —— 模态操作 HUD ——
 // 拖动期间每次 update* 都推一次读数，绘制交给 ui/modal-hud.js。
 // 分工的理由：模态算子里已经有「camera/fx/group/粒子」四种分支，再混进绘制逻辑，
 // 出问题时分不清是「拽错了」还是「画错了」。
@@ -1707,7 +1707,7 @@ window.addEventListener('keydown', (ev) => {
     }
     return;
   }
-  // Blender 式算子入口（§13.2 键位表）：G 移动 / R 旋转 / S 缩放。
+  // Blender 式算子入口：G 移动 / R 旋转 / S 缩放。
   // 公转-自转切换让位给 `Shift+R`（旧语义是单独的 R，与「R = 旋转算子」冲突）。
   if (k === 'r' && ev.shiftKey && state.tool === 'rotate') {
     state.rotMode = 'orbit'; // 按住 Shift+R 期间为公转

@@ -282,7 +282,7 @@ gizmoCanvas.addEventListener('pointerup', (ev) => {
 });
 
 // 中键自由旋转（与 gizmo 共用 turntable，方向一致）；**Shift+中键平移视线**。
-// 右键让给上下文菜单（§13.2 的键位表：Blender 的右键是菜单，平移在 Shift+中键），
+// 右键让给上下文菜单（对齐 Blender：右键是菜单，平移在 Shift+中键），
 // 所以这里不再有右键拖动平移——早先那条路径与「右键弹菜单」抢同一个按键。
 // 摄像机视角（activeCamera）下禁用中键旋转/平移：视角由关键帧驱动，不在此手动改姿态。
 renderer.domElement.addEventListener('pointerdown', (ev) => {

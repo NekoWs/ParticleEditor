@@ -582,7 +582,7 @@ export function setPreview(positions) {
 }
 
 // 近景淡出（近似）：粒子接近相机时按距离衰减 alpha。**不是软粒子**——没有深度缓冲，
-// 这里只是「离相机越近越透明」的距离近似（文档 §5.2 的判定规则：做不到真软粒子就如实命名）。
+// 这里只是「离相机越近越透明」的距离近似（做不到真软粒子就如实命名，别写成软粒子）。
 export const NEAR_FADE_RANGE = [0.35, 1.2];   // [开始衰减的距离, 完全透明的距离]，世界单位
 
 export function clearPreview() {

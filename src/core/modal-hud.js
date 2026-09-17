@@ -1,4 +1,4 @@
-// 模态操作的 HUD：吸附规则 + 角度盘几何（设计依据 docs/editor-v18-design.md §13.1.1）。
+// 模态操作的 HUD：吸附规则 + 角度盘几何。
 //
 // 为什么要单独一层：`interaction.js` 里的模态算子已经很长（grab/scale/rotate 各有
 // camera/fx/group/粒子四种分支），如果 HUD 的绘制与吸附规则也塞进去，会同时出现

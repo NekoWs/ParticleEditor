@@ -1,5 +1,5 @@
 // 内置程序贴图库：不依赖 canvas，直接算 RGBA 像素——所以能在 Node 里单测，
-// 也能在导出时原样转成 PNG（播放端把贴图 PNG 内嵌进 .pdrawc，见文档 §5.3 第 4 条）。
+// 也能在导出时原样转成 PNG（播放端把贴图 PNG 内嵌进 .pdrawc）。
 //
 // 约定（与 scene.js 的 makeSquareTexture 一致，非常重要）：
 //   **RGB 恒为 255（纯白），形状只编码在 alpha 里**。

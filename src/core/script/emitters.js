@@ -1,14 +1,14 @@
-// 发射器与行为：可视化特效的参数定义与代码生成（设计依据 docs/editor-v18-design.md §4/§5）。
+// 发射器与行为：可视化特效的参数定义与代码生成。
 //
 // 不写代码就要做出示例工程那种效果，关键是**发射器 + 行为**这两层：
-// - 形状给点（几何体/图元/网格排布）
+// - 形状给点（图元/排布/网格排布）
 // - 发射器决定「生多少、以什么初始状态生」
 // - 行为决定「生出来之后每帧怎么走」
 //
 // 三者都编译成同一份 pdraw 脚本（setup 里 spawn、process 里逐帧改），
 // 所以播放端一行都不用改。
 //
-// 硬约束（§6.4）：表达式的取子集必须落在播放端已有内建里——只用
+// 硬约束：表达式的取子集必须落在播放端已有内建里——只用
 // sin/cos/floor/abs/min/max/sqrt、四则运算与 this.time，不引入 random()。
 
 import { coerceCurve, isCurve } from './curves.js';
@@ -97,7 +97,7 @@ export const EMITTER_PARAMS = {
   // 寿命：-1 = 无限。面板按秒显示（三位小数），滑块上限 = 当前效果的持续时间。
   life: { def: -1, min: -1, max: 600000, step: 50, int: true },
   seed: { def: 0, min: -2147483648, max: 2147483647, step: 1, int: true },
-  // 逐粒子随机（确定性，用 hash 而不是 random——§6.4）
+  // 逐粒子随机（确定性，用 hash 而不是 random）
   scaleJitter: { def: 0, min: 0, max: 1, step: 0.02 },
   lifeJitter: { def: 0, min: 0, max: 1, step: 0.02 },
   speed: { def: 0, min: 0, max: 256, step: 0.1 },

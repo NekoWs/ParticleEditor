@@ -396,7 +396,7 @@ export function exportProject() {
       if (a.data && a.data.length) result.audioData[a.name] = bytesToBase64(a.data);
     }
   }
-  // 资产库（§9）：条目随工程走（内联语义）。空库不写，免得每个工程都多一段。
+  // 资产库：条目随工程走（内联语义）。空库不写，免得每个工程都多一段。
   if (state.assetLib && state.assetLib.items && state.assetLib.items.length) {
     result.lib = serializeLibrary(state.assetLib);
   }
@@ -463,7 +463,7 @@ export function parseParticlesTracks(obj) {
 }
 
 export async function importProject(obj) {
-  // 版本闸门：旧工程直接拒绝，不做迁移（§1 共识 11）。
+  // 版本闸门：旧工程直接拒绝，不做迁移（AGENT.md §2.2 共识 11）。
   // 放在 pushUndo 之前——被拒绝的文件不允许在 undo 栈里留下任何痕迹。
   const parsed = parseProjectDoc(obj);
   if (!parsed.ok) {
@@ -477,12 +477,12 @@ export async function importProject(obj) {
   parseParticlesTracks(obj);
   await applyProjectKey(obj);
   state.functions = (obj.f || []).map(parseFunction);
-  // 资产库（§9）：随工程走（内联语义）。缺字段时给空库，别让旧文件把 state 弄成 undefined。
+  // 资产库：随工程走（内联语义）。缺字段时给空库，别让旧文件把 state 弄成 undefined。
   const libParsed = obj.lib ? parseLibrary(obj.lib) : { ok: true, lib: { v: LIB_VERSION, name: '资产库', author: '', items: [] } };
   if (libParsed.ok) state.assetLib = libParsed.lib;
   else console.warn('工程里的资产库无法解析，已置空：' + libParsed.reason);
   state.selectedObject = null;
-  // 模式是编辑器 UI 状态，不写进 .pdraw（§7.1）：打开/新建工程一律回到物体模式。
+  // 模式是编辑器 UI 状态，不写进 .pdraw：打开/新建工程一律回到物体模式。
   // 放在这里而不是靠「反正没选中就进不了编辑模式」——选中会在导入后被别处恢复。
   resetModes();
   // 效果模型（v19）：effects 是主线数据（已由 parseProjectDoc 归一化过）。
@@ -554,7 +554,7 @@ export function download(json, filename) {
   downloadBlob(json, 'application/json', filename);
 }
 
-// —— 资产库文件（§9）：`.pdrawlib` ——
+// —— 资产库文件：`.pdrawlib` ——
 //
 // 一个库文件可以只装**选中的物体**（导出时问一句），也可以整库导出。
 // 文件名默认取库名，符号全部换成 `-`（文件名不该因为库名里有空格就各种转义）。
