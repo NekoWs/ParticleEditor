@@ -233,11 +233,25 @@ export function orbitCamera(dx, dy) {
   turntableRotate(dx, dy);
 }
 
-// 点击轴球切视图：首次（或跨轴后回来）→ 该轴正视图；连续再点同轴 → 反方向视图
+// 点击轴球切视图：连续再点同轴 → 反方向视图；中途离开过轴视图（转动视角、切摄像机等）
+// → 重新回到该轴正视图。判定看**当前视线是否还对着上一轴视图**，而不是只翻 navOriented
+// 标志——切摄像机/过渡被打断这类路径不经过标志位，旧实现会在「点 Y → 转走 → 再点 Y」
+// 时跳到 -Y。
+function stillOnAxisView(axis, sign) {
+  // orientToAxis 把相机放到 target − axis·sign 的一侧，所以「还在该轴视图」
+  // 判的是**相机偏移**与 −axis·sign 对齐（点积接近 1），不是视线方向。
+  const offset = camera.position.clone().sub(controls.target).normalize();
+  const want = AXIS_DIRS[axis].clone().multiplyScalar(-sign);
+  return offset.dot(want) > 0.98;
+}
+
 export function clickAxis(def) {
   let sign;
-  if (lastAxis && lastAxis.axis === def.axis) sign = -lastAxis.sign;
-  else sign = +1;
+  if (lastAxis && lastAxis.axis === def.axis && stillOnAxisView(def.axis, lastAxis.sign)) {
+    sign = -lastAxis.sign;
+  } else {
+    sign = +1;
+  }
   lastAxis = { axis: def.axis, sign };
   orientToAxis(AXIS_DIRS[def.axis].clone().multiplyScalar(sign));
 }
