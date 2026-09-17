@@ -192,10 +192,11 @@ function scriptChunk(particles) {
   return { positions, colors, sizes, quats, count: n };
 }
 
-/** 预览缓存键：层数据 + 量化后的时刻（参数变了或播放头跨过 50ms 才重跑） */
+/** 预览缓存键：层数据 + 效果级轨道 + 量化后的时刻（参数/轨道变了或播放头跨过 50ms 才重跑）。
+ *  effect.tracks 必须进键：面板 ◆ 建轨/删轨只写 tracks、不碰 center，不进键会在同一 50ms 桶内命中旧缓存。 */
 export function previewEffectKey(effect, timeMs) {
   if (!effect) return 'none';
-  return JSON.stringify([effect.id, effect.start, effect.duration, effect.center, effect.layers || [], quantizePreviewTime(timeMs)]);
+  return JSON.stringify([effect.id, effect.start, effect.duration, effect.center, effect.tracks, effect.layers || [], quantizePreviewTime(timeMs)]);
 }
 
 // 每个效果一条缓存槽（多个效果共存时各存各的），上限 24 条防无界增长。

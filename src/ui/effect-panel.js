@@ -4,6 +4,8 @@
 // - 参数分「常用 / 高级」两层，常用区同屏不超过 12 个（effect-params.js 的 MAX_COMMON_PARAMS，
 //   测试里有断言）。面板只按模式表渲染，不自己拼键名、不自己定范围。
 // - 参数改动直接写回 state.effects，然后通知外部（main.js）刷新预览——预览是唯一的反馈。
+// - 面板里的模型改动都走撤销栈：离散动作改之前 pushUndo()；拖动/逐字输入用
+//   beginContinuous()/endContinuous() 合并成一步（与 prop-panel 同一套约定）。
 // - 模板是「插入一个普通效果」：插入后和手搭的效果完全一样（可以改、可以删、可以导出）。
 // - 视觉对齐属性面板（prop-panel）那套：可折叠分区标题条（.eff-sec）、三列行网格
 //   （标签右对齐 | 控件 | 图标）、颜色走 hex + 取色器、全部颜色/尺度吃主题令牌。
@@ -223,13 +225,13 @@ function paramRow(def, value, write, opts = {}) {
       if (o.value === value) op.selected = true;
       sel.appendChild(op);
     }
-    sel.addEventListener('change', () => { write(sel.value); changed(); });
+    sel.addEventListener('change', () => { pushUndo(); write(sel.value); changed(); });
     control = sel;
   } else if (def.type === 'text') {
     const inp = document.createElement('input');
     inp.type = 'text';
     inp.value = value == null ? '' : String(value);
-    inp.addEventListener('change', () => { write(inp.value); changed(); });
+    inp.addEventListener('change', () => { pushUndo(); write(inp.value); changed(); });
     control = inp;
   } else {
     // 数值：滑块 + 数字框（滑块给手感，数字框给精确值）
@@ -274,8 +276,9 @@ function paramRow(def, value, write, opts = {}) {
       write(v);
       changed();
     };
-    range.addEventListener('input', syncRange);
-    num.addEventListener('change', syncNum);
+    range.addEventListener('input', () => { beginContinuous(); syncRange(); });
+    range.addEventListener('change', endContinuous);
+    num.addEventListener('change', () => { pushUndo(); syncNum(); });
     wrap.appendChild(range);
     wrap.appendChild(num);
     control = wrap;
@@ -304,7 +307,7 @@ function renderLayerFields(box, fx, layer) {
       if (o.value === current) op.selected = true;
       sel.appendChild(op);
     }
-    sel.addEventListener('change', () => { write(sel.value); changed(); });
+    sel.addEventListener('change', () => { pushUndo(); write(sel.value); changed(); });
     const row = effRow(t(labelKey), sel, null);
     row.dataset.field = labelKey;
     return row;
@@ -331,6 +334,7 @@ function renderLayerFields(box, fx, layer) {
     box.appendChild(paramRow({ type: 'number', labelKey, key: 'rot' + axis.toUpperCase(), min: -3600, max: 3600, step: 1, def: 0 }, val, write, {
       kf: true, kfOn: hasKf,
       kfToggle: () => {
+        pushUndo();
         if (hasKf) effTrackRemove(layer, target);
         else effTrackSetKf(layer, target, quantizePreviewTime(localT()), layer.rot[i]);
         changed();
@@ -350,6 +354,7 @@ function renderEffectTiming(box, fx) {
     num.min = String(min); num.max = String(max); num.step = String(step);
     num.value = String(fx[key]);
     num.addEventListener('change', () => {
+      pushUndo();
       let v = Number(num.value);
       if (!Number.isFinite(v)) v = fx[key];
       fx[key] = Math.min(max, Math.max(min, Math.round(v)));
@@ -375,6 +380,7 @@ function renderEffectTiming(box, fx) {
     box.appendChild(paramRow({ type: 'number', labelKey, key: axis, min: -100000, max: 100000, step: 0.05, def: 0 }, val, write, {
       kf: true, kfOn: hasKf,
       kfToggle: () => {
+        pushUndo();
         if (hasKf) effTrackRemove(fx, target);
         else effTrackSetKf(fx, target, quantizePreviewTime(localT()), fx.center[i]);
         // 效果级轨道行在时间轴左轨的效果行下面：确保展开，别让用户「建了轨却看不见」
@@ -418,6 +424,7 @@ function renderParams(box, fx, layerIndex) {
       kf: true,
       kfOn: hasKf,
       kfToggle: () => {
+        pushUndo();
         if (hasKf) effTrackRemove(layer, target);
         else {
           const base = def.type === 'color' ? rgbOf(cur(def)) : (Number.isFinite(Number(cur(def))) ? Number(cur(def)) : cur(def));
@@ -487,8 +494,9 @@ function renderLifeRow(box, fx, layer) {
     num.value = String(v);
     changed();
   };
-  range.addEventListener('input', () => sync(range.value));
-  num.addEventListener('change', () => sync(num.value));
+  range.addEventListener('input', () => { beginContinuous(); sync(range.value); });
+  range.addEventListener('change', endContinuous);
+  num.addEventListener('change', () => { pushUndo(); sync(num.value); });
   wrap.appendChild(range);
   wrap.appendChild(num);
   const row = effRow(t('eff.param.life'), wrap, null);
@@ -514,10 +522,12 @@ function renderScriptEditor(box, layer) {
   };
   setErr(validateScriptSource(ta.value));
   ta.addEventListener('input', () => {
+    beginContinuous();
     layer.source = ta.value;
     setErr(validateScriptSource(ta.value));
     changed();   // 预览实时刷新：脚本有错时预览会如实报错误条目
   });
+  ta.addEventListener('change', endContinuous);
   srcBody.appendChild(ta);
   srcBody.appendChild(err);
 
@@ -535,6 +545,7 @@ function renderScriptEditor(box, layer) {
     name.placeholder = t('eff.layer.varName');
     name.value = v.name || '';
     name.addEventListener('change', () => {
+      pushUndo();
       v.name = name.value.trim();
       changed();
       refreshEffectPanel();
@@ -544,7 +555,7 @@ function renderScriptEditor(box, layer) {
     chk.className = 'eff-var-expose';
     chk.checked = v.expose === true;
     chk.title = t('eff.layer.varExpose');
-    chk.addEventListener('change', () => { v.expose = chk.checked; changed(); });
+    chk.addEventListener('change', () => { pushUndo(); v.expose = chk.checked; changed(); });
     // 初始值（进容器的 vars.base；播放端 setParam 可运行时覆盖它）
     const base = document.createElement('input');
     base.type = 'number';
@@ -553,6 +564,7 @@ function renderScriptEditor(box, layer) {
     base.title = t('eff.layer.varBase');
     base.value = String(Number(v.base) || 0);
     base.addEventListener('change', () => {
+      pushUndo();
       v.base = Number(base.value) || 0;
       base.value = String(v.base);
       changed();
@@ -562,6 +574,7 @@ function renderScriptEditor(box, layer) {
     del.className = 'eff-layer-btn';
     del.textContent = '×';
     del.addEventListener('click', () => {
+      pushUndo();
       vars.splice(i, 1);
       changed();
       refreshEffectPanel();
@@ -578,6 +591,7 @@ function renderScriptEditor(box, layer) {
   addVar.id = 'btn-var-add';
   addVar.textContent = '＋ ' + t('eff.layer.addVar');
   addVar.addEventListener('click', () => {
+    pushUndo();
     vars.push({ name: '', expose: false });
     changed();
     refreshEffectPanel();
@@ -604,7 +618,7 @@ function renderLayerList(box, fx) {
     chk.className = 'eff-layer-enable';
     chk.checked = layer.enabled !== false;
     chk.title = t('eff.layer.enable');
-    chk.addEventListener('change', () => { toggleLayer(fx, i, chk.checked); changed(); });
+    chk.addEventListener('change', () => { pushUndo(); toggleLayer(fx, i, chk.checked); changed(); });
 
     const name = document.createElement('button');
     name.type = 'button';
@@ -619,6 +633,7 @@ function renderLayerList(box, fx) {
     up.title = t('eff.layer.up');
     up.disabled = i === 0;
     up.addEventListener('click', () => {
+      pushUndo();
       if (moveLayer(fx, i, i - 1).ok) { layerSel = i - 1; refreshEffectPanel(); changed(); }
     });
 
@@ -629,6 +644,7 @@ function renderLayerList(box, fx) {
     down.title = t('eff.layer.down');
     down.disabled = i === layers.length - 1;
     down.addEventListener('click', () => {
+      pushUndo();
       if (moveLayer(fx, i, i + 1).ok) { layerSel = i + 1; refreshEffectPanel(); changed(); }
     });
 
@@ -639,6 +655,7 @@ function renderLayerList(box, fx) {
     del.title = t('eff.layer.delete');
     del.disabled = layers.length <= 1;
     del.addEventListener('click', () => {
+      pushUndo();
       if (removeLayer(fx, i).ok) {
         if (layerSel >= fx.layers.length) layerSel = fx.layers.length - 1;
         refreshEffectPanel();
@@ -660,6 +677,7 @@ function renderLayerList(box, fx) {
   add.id = 'btn-layer-add';
   add.textContent = '＋ ' + t('eff.layer.add');
   add.addEventListener('click', () => {
+    pushUndo();
     const r = addEmitterLayer(fx);
     if (r.ok) { layerSel = r.index; refreshEffectPanel(); changed(); }
   });
@@ -671,6 +689,7 @@ function renderLayerList(box, fx) {
   addScript.id = 'btn-script-add';
   addScript.textContent = '＋ ' + t('eff.layer.addScript');
   addScript.addEventListener('click', () => {
+    pushUndo();
     const r = addScriptLayer(fx);
     if (r.ok) { layerSel = r.index; refreshEffectPanel(); changed(); }
   });
@@ -700,6 +719,7 @@ function renderPlacementPicker(box, layer) {
     label.textContent = t('eff.placement.' + type);
     item.appendChild(label);
     item.addEventListener('click', () => {
+      pushUndo();
       if (changePlacement(layer, type).ok) { changed(); refreshEffectPanel(); }
     });
     bar.appendChild(item);
@@ -731,6 +751,7 @@ function appendBehaviorParams(body, layer, b, localT) {
       kf: true,
       kfOn: hasKf,
       kfToggle: () => {
+        pushUndo();
         if (hasKf) effTrackRemove(layer, target);
         else {
           const base = b.params && b.params[def.key] !== undefined ? b.params[def.key] : def.def;
@@ -786,6 +807,7 @@ function renderBehaviorCard(layer, fx, b, i) {
 
   // 开关：原地翻转可见性——不重建，滚动位置与输入焦点都不丢
   chk.addEventListener('change', () => {
+    pushUndo();
     setBehaviorAt(layer, i, chk.checked);
     body.hidden = !(!bhvCollapsed.has(i) && chk.checked);
     changed();
@@ -798,6 +820,7 @@ function renderBehaviorCard(layer, fx, b, i) {
     body.hidden = !(now && chk.checked);
   });
   del.addEventListener('click', () => {
+    pushUndo();
     const r = removeBehaviorAt(layer, i);
     if (r.ok) {
       bhvCollapsed.clear();   // 下标整体平移，收起记忆作废 → 全展开最不意外
@@ -837,6 +860,7 @@ function renderBehaviors(box, fx, layer) {
     mi.addEventListener('click', () => {
       menu.hidden = true;
       bhvMenuEl = null;
+      pushUndo();
       const r = addBehavior(layer, type);
       if (r.ok) {
         changed();
@@ -879,6 +903,7 @@ function renderTrackSection(box, fx, layer) {
     del.textContent = '×';
     del.title = t('eff.kf.remove');
     del.addEventListener('click', () => {
+      pushUndo();
       effTrackRemove(layer, target.target);
       changed();
       refreshEffectPanel();
@@ -905,6 +930,7 @@ function renderTrackSection(box, fx, layer) {
     apply.className = 'eff-layer-add';
     apply.textContent = t('eff.kf.loop.apply');
     apply.addEventListener('click', () => {
+      pushUndo();
       const base = effBaseValue(layer, target.target);
       const baseNum = Number.isFinite(Number(base)) ? Number(base) : 0;
       const ampNum = Number(amp.value) || 0;
@@ -950,6 +976,7 @@ function renderColorPoints(box, layer) {
       inp.value = String(v);
       inp.title = label;
       inp.addEventListener('change', () => {
+        pushUndo();
         const n = Number(inp.value);
         write(Number.isFinite(n) ? n : v);
         changed();
@@ -972,7 +999,7 @@ function renderColorPoints(box, layer) {
       blend.appendChild(op);
     }
     blend.title = t('eff.cp.blend');
-    blend.addEventListener('change', () => { cp.blend = blend.value; changed(); });
+    blend.addEventListener('change', () => { pushUndo(); cp.blend = blend.value; changed(); });
     nums.appendChild(blend);
     row.appendChild(nums);
 
@@ -982,6 +1009,7 @@ function renderColorPoints(box, layer) {
     del.textContent = '×';
     del.title = t('eff.action.delete');
     del.addEventListener('click', () => {
+      pushUndo();
       points.splice(i, 1);
       changed();
       refreshEffectPanel();
@@ -998,6 +1026,7 @@ function renderColorPoints(box, layer) {
   add.id = 'btn-cp-add';
   add.textContent = t('eff.cp.add');
   add.addEventListener('click', () => {
+    pushUndo();
     points.push({ pos: [0, 0, 0], color: '#ff8fd0', radius: 2, strength: 1, blend: 'mix' });
     changed();
     refreshEffectPanel();
