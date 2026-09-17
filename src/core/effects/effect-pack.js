@@ -119,19 +119,20 @@ export async function parseEffectPack(bytes) {
   return { ok: true, effect, meta, signed, verify, by };
 }
 
-// 读回 textures.json（RGBA 原始字节）
+// 读回 textures.json（RGBA 原始字节）。解析失败必须显式报错——静默返回空表会
+// 让导入的贴图凭空消失，直到导出才报 texture-missing（「绝不静默读一半」）。
 function packTextures(entries) {
   const raw = entries.get('textures.json');
-  if (!raw) return {};
+  if (!raw) return { ok: true, textures: {} };
   try {
     const obj = JSON.parse(td.decode(raw));
     const out = {};
     for (const [name, t] of Object.entries(obj)) {
       out[name] = { width: t.width, height: t.height, data: base64ToBytes(t.dataBase64) };
     }
-    return out;
+    return { ok: true, textures: out };
   } catch (e) {
-    return {};
+    return { ok: false, code: 'textures-invalid', error: 'textures.json 解析失败：' + (e && e.message ? e.message : String(e)) };
   }
 }
 
@@ -155,7 +156,9 @@ export async function importEffectPack(state, bytes) {
   if (!parsed.ok) return parsed;
 
   const entries = parseZip(bytes);
-  const packedTex = packTextures(entries);
+  const texResult = packTextures(entries);
+  if (!texResult.ok) return texResult;
+  const packedTex = texResult.textures;
 
   // 贴图合并：同名同内容复用；同名不同内容重命名（name-2、name-3…）并改写效果里的引用
   const rename = {};

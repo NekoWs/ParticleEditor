@@ -146,10 +146,10 @@ count × {
   center                    3 × float32：[x,y,z]
   sourceLen                 varint
   source                    sourceLen 字节 UTF-8（完整脚本源码：func setup/tick/process + 自定义函数）
-  seed                      varint：随机种子（有符号截断后按 int 解释）
+  seed                      varint：随机种子（编辑器钳制为非负；varint 是无符号编码）
   duration                  varint：时长（毫秒）
   st                        varint：入场时间（毫秒）
-  flags                     1 byte：bit0=hasEnt, bit1=hasUV, bit2=fastMath, bit3=hasFuncs（v12 起 `funcs` 已并入 `source`，该位不再有实际数据）, bit4=spinLocal, bit5=rotLocal, bit6=frameSync
+  flags                     1 byte：bit0=hasEnt, bit1=hasUV, bit2=fastMath, bit3=hasFuncs（v12 起 `funcs` 已并入 `source`，该位不再有实际数据）, bit4=spinLocal, bit5=rotLocal, bit6=frameSync, bit7=blend additive（1=加法混合；复用空闲位，不升版本号）
   [ent]                     仅 flags.hasEnt 时存在：见 §3.2
   [uv]                      仅 flags.hasUV 时存在：见 §3.1
   varCount                  varint
@@ -391,7 +391,11 @@ index                       varint：对应数组的 0-based 索引
 
 ## 7. 版本与拒绝语义
 
-- 魔数不是 `PDC1`、版本不是 17、或数据截断/越界 → **拒绝**。
+- 魔数不是 `PDC1`、版本低于 17、或数据截断/越界 → **拒绝**（段布局在 v15/v16/v17 多次追加，
+  解码器只认当前布局，低于 17 的包不再尝试解读）。
+- 版本高于 17：编辑器解码端**照读已知段、忽略尾部未知段**（返回里标记 newer）；
+  播放端仍是硬相等——比 17 新的包在旧播放端上整体拒绝（新字段必须走「复用空闲位」或
+  「两端同时升版本」两条路之一，见 AGENT.md §5.2）。
 - 签名验证失败 → **拒绝播放**。
 - raw DEFLATE 解压失败 → **拒绝**。
 - 未知 `pr` 枚举、未知 UV mode、未知 easing tag 等 → 视为损坏数据拒绝。

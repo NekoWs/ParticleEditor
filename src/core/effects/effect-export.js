@@ -153,6 +153,7 @@ export function compileEffectLayers(effect, ctx = {}) {
       tracks: layer.tracks || {},
       colorPoints: layer.colorPoints || [],
       rot: layer.rot || [0, 0, 0],
+      offset: layer.offset || [0, 0, 0],
       centerTracks: (effect && effect.tracks) || {},
       centerBase: (effect && effect.center) || [0, 0, 0],
     });

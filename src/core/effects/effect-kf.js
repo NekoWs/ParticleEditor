@@ -98,6 +98,9 @@ export function effTrackDelKf(owner, target, ms) {
   if (!t) return;
   const i = t.findIndex(k => k[0] === ms);
   if (i >= 0) t.splice(i, 1);
+  // 删光最后一帧就把整条轨道拿掉：留 {kf:[]} 会被归一化保留并写盘，
+  // 行/面板都按「有帧」判定，用户看不见也清不掉。
+  if (t.length === 0 && owner.tracks && owner.tracks[target]) delete owner.tracks[target];
 }
 
 /** 轨道在 ms 处的值；无轨道回退到基础值。 */
@@ -176,7 +179,7 @@ export function effTrackWrite(owner, target, value, timeMs) {
 
 /**
  * 循环关键帧生成器（「呼吸」的替代工具）：在效果时长内铺一组正弦环，
- * 值 = base + amp·sin(2π·t/period)。返回 {kf, base, amp}。
+ * 值 = base + amp·sin(2π·t/period)。返回 kf 数组 [[ms, value], …]（直接可写进轨道）。
  */
 export function effLoopKeys(base, amp, periodMs, durationMs) {
   const period = Math.max(50, Number(periodMs) || 1000);

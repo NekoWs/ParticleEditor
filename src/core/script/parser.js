@@ -357,7 +357,7 @@ class Parser {
 
   validateParamName(tok) {
     const name = tok.value;
-    if (KEYWORDS.has(name) || name === CTX_NAME || CONSTANTS.has(name)) {
+    if (KEYWORDS.has(name) || name === CTX_NAME || CONSTANTS.has(name) || BUILTIN_FUNCTIONS.has(name)) {
       this.errorAt(tok, `reserved name cannot be used as parameter: '${name}'`);
     }
   }
@@ -571,7 +571,9 @@ class Parser {
 
   validateDeclName(tok) {
     const name = tok.value;
-    if (KEYWORDS.has(name) || name === CTX_NAME || CONSTANTS.has(name)) {
+    // 内建名也不能声明：调用点永远优先解析成内建（AST 与 VM 两条路都是），
+    // `let sin = …` 读得到、调不到，与其允许一个半成品声明，不如在解析时就拒绝。
+    if (KEYWORDS.has(name) || name === CTX_NAME || CONSTANTS.has(name) || BUILTIN_FUNCTIONS.has(name)) {
       this.errorAt(tok, `reserved name cannot be declared: '${name}'`);
     }
   }
@@ -703,7 +705,7 @@ class Parser {
     return left;
   }
 
-  // 幂：优先级高于一元（§5），右结合。
+  // 幂：右结合。一元运算符优先级**高于**幂（§7：-2^2 按 (-2)^2 算），所以左操作数先走 parseUnary。
   parsePower() {
     let left = this.parseUnary();
     while (!this.nlBefore() && this.match('^')) {

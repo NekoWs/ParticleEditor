@@ -136,8 +136,8 @@ function bindNumInput(inp, kind, key, prop, comp) {
   inp.dataset.key = key || '';
   inp.dataset.prop = prop;
   inp.dataset.comp = comp;
-  inp.addEventListener('input', () => { beginContinuous(); applyNumInput(inp); });
-  inp.addEventListener('change', () => endContinuous());
+  inp.addEventListener('input', () => { inp._contTok = beginContinuous(inp._contTok); applyNumInput(inp); });
+  inp.addEventListener('change', () => endContinuous(inp._contTok));
 }
 function applyNumInput(inp) {
   const v = parseFloat(inp.value);
@@ -253,8 +253,8 @@ function colorRow(body, kind, key, title, keys, diamondTitle, onColor) {
       ? 'linear-gradient(' + rgbaToHex(...rgba) + ', ' + rgbaToHex(...rgba) + '), ' + checkerBg()
       : checkerBg();
   };
-  inp.addEventListener('input', () => { beginContinuous(); onColor(hexToRgba(inp.value)); updSwatch(); });
-  inp.addEventListener('change', () => { endContinuous(); updSwatch(); });
+  inp.addEventListener('input', () => { inp._contTok = beginContinuous(inp._contTok); onColor(hexToRgba(inp.value)); updSwatch(); });
+  inp.addEventListener('change', () => { endContinuous(inp._contTok); updSwatch(); });
   sw.addEventListener('click', () => {
     const rgba = hexToRgba(inp.value) || [1, 1, 1, 1];
     const rect = sw.getBoundingClientRect();
@@ -264,7 +264,7 @@ function colorRow(body, kind, key, title, keys, diamondTitle, onColor) {
       rgba,
       onInput: (out) => {
         inp.value = rgbaToHex(out[0], out[1], out[2], out[3]);
-        beginContinuous();
+        inp._contTok = beginContinuous(inp._contTok);
         onColor([out[0], out[1], out[2], out[3]]);
         updSwatch();
       },
@@ -514,12 +514,12 @@ function buildParticleSection(body, target) {
   lightInp.type = 'range'; lightInp.min = '0'; lightInp.max = '15'; lightInp.step = '1';
   lightInp.id = 'pp-light';
   lightInp.addEventListener('input', (ev) => {
-    beginContinuous();
+    lightInp._contTok = beginContinuous(lightInp._contTok);
     const v = parseInt(ev.target.value, 10);
     currentSelected().forEach(p => { p.lightLevel = v; });
     rebuildPoints();
   });
-  lightInp.addEventListener('change', endContinuous);
+  lightInp.addEventListener('change', () => endContinuous(lightInp._contTok));
   lightRow.appendChild(lightInp);
   const lightVal = el('span', '');
   lightVal.id = 'pp-light-val';
@@ -867,6 +867,7 @@ function buildAssetLibrarySection(panel) {
       const cur = state.assetLib || { items: [] };
       try {
         const libMod = await import('../core/format/library-sign.js');
+        pushUndo();
         state.assetLib = await libMod.signLibrary(cur, state.key, { by: cur.author || '' });
         refreshPropPanel();
       } catch (e) {
@@ -921,6 +922,7 @@ function buildAssetLibrarySection(panel) {
     del.textContent = '✕';
     del.title = t('lib.remove');
     del.addEventListener('click', () => {
+      pushUndo();
       const i = state.assetLib.items.indexOf(it);
       if (i >= 0) state.assetLib.items.splice(i, 1);
       refreshPropPanel();

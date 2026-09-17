@@ -20,7 +20,7 @@ import { createFunctionObject } from './core/generators.js';
 import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel, refreshPropPanel } from './ui/panels.js';
 import { drawTimelineLayers, tlInitLayerEvents, setEffectDragHandler } from './ui/timeline-layers.js';
 import { initTimelineTree, refreshTimelineTree, syncVarInputs, tlTreeState, TL_TREE_ROW_H } from './ui/timeline-tree.js';
-import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive } from './ui/texture-editor.js';
+import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshTexturePanel, refreshTexList } from './ui/texture-editor.js';
 import { initTooltip } from './ui/tooltip.js';
 import { initMobileUI } from './ui/mobile.js';
 import { initRowScale } from './ui/row-scale.js';
@@ -405,6 +405,10 @@ export function initUI() {
     refreshCameraTabs();
     refreshPresetPanel();
     refreshPropPanel();
+    refreshEffectPanel();
+    refreshTexturePanel();
+    refreshTexList();
+    refreshToolButton();
   });
   // 主题切换（亮/暗配色）
   applyThemeDom();

@@ -12,7 +12,7 @@ import { ownerCurrentCentroid, deleteGroup, createGroup } from '../ui/tree.js';
 import { refreshFunctionPanel } from '../ui/panels.js';
 import { refreshTimelineTree, syncSelectionClasses } from '../ui/timeline-tree.js';
 import { editRotationVector, editScaleVector, editOwnerPosMove, editValueAtPlayheadInner, editParticles, addParticle, removeGroupAndTracks } from '../core/edit.js';
-import { pushUndo, restore, undoStack, undo, redo } from '../state/undo.js';
+import { pushUndo, restore, popUndo, undo, redo } from '../state/undo.js';
 import { deleteFunctionObject } from '../core/generators.js';
 import { texUndo, texRedo, texActive } from '../ui/texture-editor.js';
 import { togglePlay, refreshCameraTabs, refreshEffectPreview } from '../main.js';
@@ -255,10 +255,10 @@ export function enterGrab(clientX, clientY, axis, face) {
   // 仅选中摄像机：移动 gizmo 定位在摄像机当前位置，拖动写 pos 关键帧
   const cam = selectedCameraForRotate();
   if (cam && state.tool === 'move') {
-    pushUndo();
     const T = Math.round(state.time);
     const pose = cameraPoseAt(cam.id, T);
     if (!pose) return;
+    pushUndo();   // 取不到相机姿态就返回：别留一个「什么都没改」的撤销项
     const c = pose.pos;
     modal = { type: 'camera-grab', camId: cam.id, startPos: c, centroid: c, axis: axis || null, axisKey: axis, face: face || null };
     setDragAxisHighlight();
@@ -715,10 +715,10 @@ export function enterRotate(clientX, clientY, axis) {
   // 局部空间时环轴 = 摄像机看向目标后的自身朝向；世界空间时环轴 = 世界轴。
   const cam = selectedCameraForRotate();
   if (cam && state.tool === 'rotate') {
-    pushUndo();
     const T = Math.round(state.time);
     const pose = cameraPoseAt(cam.id, T);
     if (!pose) return;
+    pushUndo();   // 取不到相机姿态就返回：别留一个「什么都没改」的撤销项
     const pivot = pose.target;
     const startRot = rotVectorAt('c:' + cam.id, T);
     const rotSpace = cam.rotSpace === 'world' ? 'world' : 'local';
@@ -980,7 +980,8 @@ export function cancelModal() {
   resetWorldAxisState();
   hideModalHud();
   hideAngleDial();
-  if (undoStack.length > 0) restore(undoStack.pop());
+  const snap = popUndo();
+  if (snap) restore(snap);
   updateGizmoFrame(); // 恢复圆环/视图环显示
   setGizmoHover(null, null, null, false); // 恢复拖拽高亮为基色
 }

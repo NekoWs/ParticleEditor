@@ -24,6 +24,7 @@ export async function openProjectPicker() {
   const path = Array.isArray(picked) ? picked[0] : picked;
   if (!path) return null;
   const text = await readTextFile(path);
+  setLastPath(path); // 记住路径：Ctrl+S 直接覆盖保存，而不是每次都弹「另存为」
   const name = path.split(/[\\/]/).pop() || 'project.pdraw';
   return { name, text };
 }

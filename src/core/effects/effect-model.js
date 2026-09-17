@@ -105,14 +105,19 @@ export function defaultProject() {
 
 // 关键帧轨道归一化（层轨道与效果级 center 轨道共用）：非法条目直接丢（不静默造轨道）；
 // kf 元组 [ms, value, easing?]，easing 原样保留（缺省 undefined = 线性）。
+// 按时间**排序**：求值路径（varKfValue）假设 kf 有序，编译路径（trackToCurve）会自己排，
+// 载入乱序 kf 的工程时两条路会给出不同的值——排序统一放在这里，一处归一、处处一致。
 export function normalizeTrackKfs(rawTracks) {
   return isObj(rawTracks)
     ? Object.fromEntries(Object.entries(rawTracks)
       .filter(([k, tr]) => k && isObj(tr) && Array.isArray(tr.kf))
       .map(([k, tr]) => [k, {
         kf: tr.kf.filter(x => Array.isArray(x) && x.length >= 2 && Number.isFinite(Number(x[0])))
-          .map(x => [Number(x[0]), x[1], x[2]]),
-      }]))
+          .map(x => [Number(x[0]), x[1], x[2]])
+          .sort((a, b) => a[0] - b[0]),
+      }])
+      // 无帧的轨道直接丢：模型不变量「无帧不算有轨」（行/面板都按有帧判定）
+      .filter(([, tr]) => tr.kf.length > 0))
     : {};
 }
 
@@ -202,9 +207,12 @@ export function normalizeEffect(raw, index = 0) {
     : [0, 0, 0];
   // 效果级轨道（中心点动画）：与层轨道同一套归一化
   out.tracks = normalizeTrackKfs(raw.tracks);
-  out.layers = Array.isArray(raw.layers)
+  const layers = Array.isArray(raw.layers)
     ? raw.layers.slice(0, MAX_LAYERS).map(normalizeLayer)
     : [defaultEmitterLayer()];
+  // 模型不变量「至少一层」：空 layers 补一个缺省发射器层（否则载入后是空预览 + 导出必失败，
+  // 而 effect-layers 的删除动作本来也不允许删到 0 层——归一化该与它一致）。
+  out.layers = layers.length > 0 ? layers : [defaultEmitterLayer()];
   return out;
 }
 

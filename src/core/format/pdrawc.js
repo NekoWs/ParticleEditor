@@ -11,12 +11,12 @@ export const PDRAWC_VERSION = 17;
 /**
  * 能读的**最低**版本。
  *
- * 为什么不是「只认 17」：本模组的初衷就是让特效资产跨模组/整合包共享，硬相等意味着对方
- * 播放端只要版本不同就**整包读不了**——那等于把资产锁死在同一个版本上。
- * 11 = 函数对象改成 spawn 模型（setup/tick/process）的那一版；更早的版本是另一套函数模型，
- * 读它们要另一条解析路径，所以下限划在这里（版本演进见 docs/pdrawc-format.md 的版本段）。
+ * body 的段布局在演进中多次追加（v15 加 texts、v16 加 audios、v17 改文字对象引用），
+ * 而 decodePdrawc 无条件按当前布局读全部段——没有按版本分支的解析路径，v11–16 的包
+ * 读进来只会段计数错位。与其声称「11 起都能读」却读出差错的数据，不如如实只认 17
+ * （与 docs/pdrawc-format.md「版本不是 17 → 拒绝」及播放端的硬相等一致）。
  */
-export const PDRAWC_MIN_VERSION = 11;
+export const PDRAWC_MIN_VERSION = 17;
 export const PDRAWC_SIG_LEN = 64;
 export const PDRAWC_PUB_LEN = 32;
 

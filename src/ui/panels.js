@@ -223,8 +223,8 @@ export function buildFunctionPanel(fx) {
   seedLabel.textContent = t('fx.seed');
   seedRow.appendChild(seedLabel);
   const seedIn = document.createElement('input');
-  seedIn.type = 'number'; seedIn.step = '1'; seedIn.value = String(fx.seed | 0);
-  seedIn.onchange = () => { pushUndo(); fx.seed = parseInt(seedIn.value) || 0; commitFunctionRebuild(fx); };
+  seedIn.type = 'number'; seedIn.step = '1'; seedIn.min = '0'; seedIn.value = String(fx.seed | 0);
+  seedIn.onchange = () => { pushUndo(); fx.seed = Math.max(0, parseInt(seedIn.value) || 0); commitFunctionRebuild(fx); };
   seedRow.appendChild(seedIn);
   wrap.appendChild(seedRow);
 

@@ -17,8 +17,9 @@ import { refreshTimelineTree, tlTreeFlatRows, TL_TREE_ROW_H, showEffectRowMenu }
 import { openKeyframeEditor, openVarKeyframeEditor, openEffKeyframeEditor, removeVarKeyframe, showContextMenu, drawDiamond } from './tree.js';
 import { fitCanvasDpr } from './canvas-fit.js';
 import { selectEffect } from '../core/effects/effect-actions.js';
-import { clampEffectStart, clampEffectDuration, hitEffectLane } from '../core/effects/timeline-effects.js';
+import { clampEffectStart, clampEffectDuration, hitEffectLane, FX_EDGE_PX } from '../core/effects/timeline-effects.js';
 import { effTrackSetKf, effTrackDelKf, effTrackValueAt } from '../core/effects/effect-kf.js';
+import { quantizePreviewTime } from '../core/script/emitter-preview.js';
 
 export const tlLayerState = { scroll: 0, drag: null, hit: [], selectedKf: null };
 const TL_KF_HIT_PX = 6;
@@ -61,10 +62,11 @@ function drawEffectLane(ctx, row, y, w, rowH, X) {
   const sel = state.selectedEffectId === fx.id;
   ctx.fillStyle = palette(sel ? 'accentActive' : 'accent');
   ctx.fillRect(x0, by, bw, bh);
-  // 右缘拉长手柄：6px 亮条，看得见才拉得着（FX_EDGE_PX 命中带与它重合）
+  // 右缘拉长手柄：FX_EDGE_PX 宽亮条，看得见才拉得着（命中带与它共用同一常量，
+  // 改 FX_EDGE_PX 这里跟着变，不再内联 6px）
   if (bw > 14) {
     ctx.fillStyle = palette('accentHover');
-    ctx.fillRect(x1 - 6, by, 6, bh);
+    ctx.fillRect(x1 - FX_EDGE_PX, by, FX_EDGE_PX, bh);
   }
   ctx.strokeStyle = palette(sel ? 'accentHover' : 'accentActive');
   ctx.strokeRect(x0 + 0.5, by + 0.5, bw - 1, bh - 1);
@@ -603,7 +605,8 @@ export function tlInitLayerEvents() {
     }
     const ekRow = effKfRowHitAt(ev.clientX, ev.clientY);
     if (ekRow) {
-      const ms = Math.max(0, Math.round(ekRow.localMs));
+      // 与面板/轨道写入同一套 50ms 量化（round 会在拖动与打帧之间造出相差 1–49ms 的两个帧）
+      const ms = quantizePreviewTime(ekRow.localMs);
       const val = effTrackValueAt(ekRow.row.obj, ekRow.row.target, ms);
       pushUndo();
       effTrackSetKf(ekRow.row.obj, ekRow.row.target, ms, val);
@@ -715,7 +718,7 @@ export function tlInitLayerEvents() {
     }
     if (d && d.kind === 'effkf') {
       const fx = d.row.fx;
-      const local = Math.round(timelineXToMsL(ev.clientX)) - (Number(fx.start) || 0);
+      const local = quantizePreviewTime(timelineXToMsL(ev.clientX) - (Number(fx.start) || 0));
       const ms = Math.max(0, Math.min(Number(fx.duration) || 0, local));
       if (ms !== d.ms) {
         if (!d.undoPushed) { pushUndo(); d.undoPushed = true; }

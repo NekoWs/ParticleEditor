@@ -87,9 +87,16 @@ export function applySpawnConfig(w, config, opts = {}) {
         break;
       }
       case 'scale': w.scale = cfgNum(v, 'scale'); break;
-      case 'glow': w.glow = !!v; break;
-      case 'light': w.light = cfgNum(v, 'light'); break;
-      case 'life': w.life = cfgNum(v, 'life'); break;
+      // 与 particleSetField（逐字段赋值）同一套语义，见 script-lang-spec.md §3：
+      // glow >0.5 为真、light 取整钳 0..15、life 取整且负值归一为 -1（无限）。
+      // 两边不一致时，this.spawn({...}) 与逐字段赋值会给出不同粒子。
+      case 'glow': w.glow = v > 0.5; break;
+      case 'light': w.light = Math.max(0, Math.min(15, Math.round(cfgNum(v, 'light')))); break;
+      case 'life': {
+        const lv = Math.round(cfgNum(v, 'life'));
+        w.life = Number.isFinite(lv) ? (lv < 0 ? -1 : lv) : -1;
+        break;
+      }
       case 'uv': {
         const c = cfgVec(v, 'uv', 2);
         if (!w.cf) w.cf = Object.create(null);

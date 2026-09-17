@@ -1045,7 +1045,8 @@ export async function exportTexture() {
 export function resizeTexture(name, w, h) {
   const t = getTexture(name);
   if (!t) return;
-  pushTexUndo();
+  pushUndo();    // 结构（条目/尺寸）进全局撤销栈
+  pushTexUndo(); // 像素内容进贴图局部撤销栈
   const nw = Math.max(1, Math.min(4096, Math.round(w) || 16));
   const nh = Math.max(1, Math.min(4096, Math.round(h) || 16));
   const nd = new Uint8ClampedArray(nw * nh * 4);
@@ -1089,6 +1090,7 @@ export async function renameTextureItem(oldName) {
   if (name === oldName) return;
   if (getTexture(name)) { await modalAlert(t('alert.renameFailed'), tf('alert.texExists', name)); return; }
   // 内存态改名 + 同步全部引用
+  pushUndo();
   const nt = { name, width: tex.width, height: tex.height, data: tex.data };
   delete state.textures[oldName];
   state.textures[name] = nt;
@@ -1099,6 +1101,7 @@ export async function renameTextureItem(oldName) {
 export async function deleteTextureItem(name) {
   const ok = await modalConfirm(t('tex.deleteTitle'), tf('alert.deleteTexConfirm', name));
   if (!ok) return;
+  pushUndo();   // 贴图结构进撤销栈（像素级编辑另有 pushTexUndo 局部栈）
   delete state.textures[name];
   if (state.currentTexture === name) state.currentTexture = null;
   replaceTextureRef(name, null);
@@ -1151,7 +1154,11 @@ export function refreshTexList() {
 
 // —— 修改大小悬浮框：悬停在贴图条目下方（同曲线编辑器风格），外部点击关闭 ——
 export let texResizePop = null;
+// 外部点击关闭用的 document 级监听：与浮层同生共死（旧实现只加不删，每次打开浮层
+// 都往 document 上叠一个匿名监听，闭包里的浮层引用永久累积）。
+let texResizeDismiss = null;
 export function closeTexResizePop() {
+  if (texResizeDismiss) { document.removeEventListener('pointerdown', texResizeDismiss); texResizeDismiss = null; }
   if (texResizePop) { texResizePop.remove(); texResizePop = null; }
 }
 export function openTexResizePop(item, name) {
@@ -1197,8 +1204,12 @@ export function openTexResizePop(item, name) {
   box.style.left = Math.min(Math.max(8, r.left), window.innerWidth - 220) + 'px';
   box.style.top = Math.min(r.bottom + 6, window.innerHeight - 120) + 'px';
   texResizePop = box;
-  setTimeout(() => { wIn.focus(); wIn.select(); }, 0);
-  setTimeout(() => document.addEventListener('pointerdown', (e) => { if (!box.contains(e.target)) closeTexResizePop(); }), 0);
+  texResizeDismiss = (e) => { if (box.contains(e.target)) return; closeTexResizePop(); };
+  setTimeout(() => {
+    wIn.focus(); wIn.select();
+    // 延迟到下一拍再挂监听：打开浮层的那次点击不应当场把它关掉
+    document.addEventListener('pointerdown', texResizeDismiss);
+  }, 0);
 }
 
 // —— UV 面板 ——

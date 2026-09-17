@@ -15,8 +15,8 @@
 // 输入：
 // - layer.tracks（属性关键帧轨道）与 layer.colorPoints（场景上色点）——两者都**编译进脚本**，
 //   预览跑的仍然是导出的同一段程序；
-// - effect.center + layer.offset：编译进位移伪行为/函数对象 center，这里只做**编辑器侧的
-//   静态中心偏移**（offset 的动态部分由脚本算，不能在这里重复加）。
+// - effect.center + layer.offset：center 映射成函数对象 center（这里做编辑器侧的静态中心偏移），
+//   layer.offset（含静态基值与 offset.* 轨道）编译进位移伪行为，由脚本算，不能在这里重复加。
 
 import { compileEmitter } from '../script/emit-compile.js';
 import { emitterParticlesChunk, MAX_EMITTER_PREVIEW_MOVING } from '../script/emitter-preview.js';
@@ -151,6 +151,7 @@ function buildLayerEntry(fx, layer, cap) {
       tracks: layer.tracks || {},
       colorPoints: layer.colorPoints || [],
       rot: layer.rot || [0, 0, 0],
+      offset: layer.offset || [0, 0, 0],
       centerTracks: (fx && fx.tracks) || {},
       centerBase: (fx && fx.center) || [0, 0, 0],
     },

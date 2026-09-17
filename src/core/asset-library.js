@@ -190,11 +190,13 @@ export function parseLibrary(raw) {
       name: String(data.name || '资产库').slice(0, 64),
       author: String(data.author || '').slice(0, 64),
       items,
+      // 签名块随库走：丢掉它会让「已签名」的库一存盘就退化成未签名
+      ...(data.sig && data.sig.sig && data.sig.publicKey ? { sig: data.sig } : {}),
     },
   };
 }
 
-/** 序列化（只写必要字段，读回来的东西与写出去的一致） */
+/** 序列化（只写必要字段，读回来的东西与写出去的一致；签名块原样保留，否则一存盘签名就丢） */
 export function serializeLibrary(lib) {
   return {
     v: LIB_VERSION,
@@ -210,6 +212,7 @@ export function serializeLibrary(lib) {
       ...(it.requires && it.requires.length ? { requires: it.requires } : {}),
       ...(it.notes ? { notes: it.notes } : {}),
     })),
+    ...(lib && lib.sig ? { sig: lib.sig } : {}),
   };
 }
 

@@ -83,7 +83,7 @@ export function initRowScale() {
   window.addEventListener('wheel', (ev) => {
     if (!ev.ctrlKey || ev.shiftKey || ev.altKey) return;
     // 取色器/下拉等浮层内的滚轮不参与缩放
-    if (ev.target && ev.target.closest && ev.target.closest('.csel-list, .color-picker, .cm-editor')) return;
+    if (ev.target && ev.target.closest && ev.target.closest('.csel-list, #shared-color-picker, .cm-editor')) return;
     if (!inTableArea(ev.target)) return;
     ev.preventDefault();
     const step = ev.deltaY > 0 ? -2 : 2;

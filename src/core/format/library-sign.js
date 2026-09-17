@@ -16,7 +16,7 @@
 // `sig` 只挂在库对象上（`lib.sig`），不写进每条资产——资产要能单独复制到别的库里，
 // 带着旧签名会立刻变成「无效签名」（它是为另一个整体签的）。
 
-import { bytesToBase64, base64ToBytes, signData, verifyData } from './crypto.js';
+import { signData, verifyData } from './crypto.js';
 
 /** 参与签名的字段（顺序固定）。加字段必须同时升 `LIB_VERSION`，否则老签名会静默失效。 */
 const SIGNED_FIELDS = ['v', 'name', 'author', 'items'];
@@ -104,6 +104,3 @@ export function signatureBadgeKey(res) {
   if (res.state === 'invalid') return 'lib.sigInvalid';
   return 'lib.sigNone';
 }
-
-void bytesToBase64;
-void base64ToBytes;

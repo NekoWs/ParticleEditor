@@ -20,6 +20,7 @@ import { buildEffectPack, importEffectPack } from '../core/effects/effect-pack.j
 import { selectEffect } from '../core/effects/effect-actions.js';
 import { PROJECT_VERSION, normalizeEffect, defaultTimeline } from '../core/effects/effect-model.js';
 import { checkProjectVersion, parseProjectDoc } from '../core/format/project-format.js';
+import { encodePNG } from '../core/format/png.js';
 import * as tauriBridge from './tauri-bridge.js';
 
 export const r3 = x => Math.round(x * 1000) / 1000;
@@ -56,14 +57,12 @@ export async function applyProjectKey(obj) {
   return ensureProjectKey();
 }
 
-// 贴图 → base64 PNG（同步导出用；贴图变化时调用 refreshTexBase64Cache 预计算）
-export async function textureToBase64(t) {
-  const cnv = document.createElement('canvas'); cnv.width = t.width; cnv.height = t.height;
-  const ctx = cnv.getContext('2d');
-  ctx.putImageData(new ImageData(t.data.slice(), t.width, t.height), 0, 0);
-  const blob = await new Promise(r => cnv.toBlob(r, 'image/png'));
-  const buf = await blob.arrayBuffer();
-  return bytesToBase64(new Uint8Array(buf));
+// 贴图 → base64 PNG（同步导出用；贴图变化时调用 refreshTexBase64Cache 预计算）。
+// 走纯计算 encodePNG（stored-deflate）而不是 canvas toBlob：不同浏览器的 PNG 编码器
+// 输出字节不同，同一工程两次存盘 texData 会漂，版本控制里出现假 diff；
+// encodePNG 确定性输出，同一份贴图永远是同一串字节（与 .pdrawc 内嵌路径同款）。
+export function textureToBase64(t) {
+  return bytesToBase64(encodePNG(t.data, t.width, t.height));
 }
 // ImageBitmap → RGBA 像素（Uint8ClampedArray）+ 尺寸；贴图上传与工程解码共用。
 export function bitmapPixels(bmp) {
@@ -213,7 +212,7 @@ export function parseFunction(o) {
   return {
     id: o.id, name: o.name || '函数对象', center: (o.center || [0, 0, 0]).slice(0, 3),
     source: o.source != null ? String(o.source) : '',
-    seed: Number.isInteger(o.seed) ? o.seed : 0,
+    seed: Number.isInteger(o.seed) ? Math.max(0, o.seed) : 0,   // 容器里的 seed 是无符号 varint：负种子导出去会变 0，预览却按负值跑，两端分岔
     vars: parseVars(o.vars),
     duration: o.duration || 0,
     st: o.st || 0,
@@ -484,9 +483,6 @@ export async function importProject(obj) {
   // 旧工程不会走到这里——版本闸门已经在函数开头拒绝了。
   state.effects = parsed.project.effects;
   state.timeline = parsed.project.timeline;
-  if (skipped.length) {
-    console.warn('导入时跳过了未注册的物体类型：' + skipped.join(', '));
-  }
   state.textures = {};
   state.currentTexture = null;
   state.selectedFunction = null;
@@ -509,7 +505,8 @@ export async function importProject(obj) {
       if (typeof b64 === 'string') a.data = base64ToBytes(b64);
     }
   }
-  document.getElementById('tl-loop').checked = state.loop;
+  const tlLoop = document.getElementById('tl-loop');
+  if (tlLoop) tlLoop.checked = state.loop;
   updateLoopIndicator();
   state.selected.clear(); state.selectedGroup = null; state.selectedCamera = null; state.time = 0;
   state.expandedParticles.clear(); state.expandedProps.clear();
@@ -593,8 +590,15 @@ export function importLibraryFile(text) {
 
 // 从 File 对象载入（文件选择与拖拽打开）
 export async function loadFile(file) {
-  const text = await file.text();
-  const obj = JSON.parse(text);
+  let obj;
+  try {
+    const text = await file.text();
+    obj = JSON.parse(text);
+  } catch (e) {
+    // 读不出文本或不是 JSON 就是打不开，如实提示（静默会让用户以为「打开没反应」）
+    await modalAlert(t('filePicker.importFailedTitle'), tf('filePicker.importFailedMsg', e && e.message ? e.message : String(e)));
+    return;
+  }
   const isProject = file.name.toLowerCase().endsWith('.pdraw') || obj.f || obj.v >= 2;
   if (!isProject) {
     // 不是工程文件（既没有 .pdraw 后缀也没有工程特征字段）：沿用笼统提示
@@ -612,10 +616,18 @@ export async function loadFile(file) {
     );
     return;
   }
-  await importProject(obj);
+  try {
+    await importProject(obj);
+  } catch (e) {
+    await modalAlert(t('filePicker.importFailedTitle'), tf('filePicker.importFailedMsg', e && e.message ? e.message : String(e)));
+    return;
+  }
   state.name = file.name.replace(/\.(json|pdraw)$/i, '').slice(0, MAX_PROJECT_NAME_LEN);
   setDirty(state.dirty); // 刷新标题（导入后无修改，标题不带未保存标记）
 }
+
+// 用户主动取消文件选择：AbortError / code 20（File System Access 与 Tauri 都以此为取消信号）
+const isUserCancel = e => e && (e.name === 'AbortError' || e.code === 20);
 
 export async function openFile() {
   if ((await confirmDiscardChanges(t('common.open'))) === 'cancel') return;
@@ -625,7 +637,10 @@ export async function openFile() {
       const picked = await tauriBridge.openProjectPicker();
       if (!picked) return;
       await loadFile({ name: picked.name, text: () => Promise.resolve(picked.text) });
-    } catch (e) { /* 取消或读取失败则忽略 */ }
+    } catch (e) {
+      if (isUserCancel(e)) return;
+      await modalAlert(t('filePicker.importFailedTitle'), tf('filePicker.importFailedMsg', e && e.message ? e.message : String(e)));
+    }
     return;
   }
   // 移动端 File System Access 选择器提交不可靠，统一走隐藏 <input type=file>
@@ -638,7 +653,10 @@ export async function openFile() {
       });
       state.fileHandle = h;
       await loadFile(await h.getFile());
-    } catch (e) { /* 取消则忽略 */ }
+    } catch (e) {
+      if (isUserCancel(e)) return;
+      await modalAlert(t('filePicker.importFailedTitle'), tf('filePicker.importFailedMsg', e && e.message ? e.message : String(e)));
+    }
     return;
   }
   document.getElementById('file-import').click();

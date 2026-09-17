@@ -3,6 +3,11 @@
 // 为什么单独一个文件：**读工程是唯一能污染全局 state 的入口**，也是最容易「悄悄降级」的地方。
 // 所以把「版本判定」抽成纯函数，让 io.js 只负责把结果接到 UI，测试可以直接断言判定结果。
 //
+// ⚠️ 保存路径分叉：真正的保存/另存为走 io.exportProject()（.pdraw 的 p/f/tex 等粒子与
+// 函数对象字段都在那里写）。本文件的 serializeProjectDoc 只写 {v, effects, timeline,
+// textures, meshes} 五段——它是**格式层的最小序列化，供往返测试用**，不是存盘入口；
+// 用它的输出存盘会把粒子/轨道/函数对象/贴图数据全部丢掉。
+//
 // 硬规则（AGENT.md §2.2 共识 11、§7.3）：
 // - 新格式从 v19 起（effects/layers 模型）。
 // - **旧工程一律拒绝，不做迁移**：v<19 报 version-too-old，v>19 报 version-too-new。

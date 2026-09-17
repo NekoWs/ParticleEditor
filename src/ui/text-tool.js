@@ -16,6 +16,9 @@ import { refreshAllPanelsLight } from './timeline-layers.js';
 import { ensurePanelOpen } from './workspace.js';
 import { selectTextObject } from '../interaction/interaction.js';
 
+// 文字样式连续编辑会话令牌（applyTextStyle 与 endTextStyleEdit 共用）
+let _styleTok = null;
+
 // 工具栏「文字」工具：在视口点按处立即新建文字对象并生成粒子，选中并切到属性页。
 export async function openTextCreate(pos) {
   await ensureTextFonts();
@@ -69,7 +72,7 @@ export function applyTextStyle(tx, patch, continuous = false) {
     });
     return;
   }
-  if (continuous) beginContinuous(); else pushUndo();
+  if (continuous) _styleTok = beginContinuous(_styleTok); else pushUndo();
   const center = textCenterNow(tx);
   removeTextParticles(tx);
   Object.assign(tx, patch);
@@ -86,7 +89,7 @@ export function applyTextStyle(tx, patch, continuous = false) {
 }
 
 // 结束连续样式编辑（输入框 change 调用）
-export function endTextStyleEdit() { kfLossOkFor = null; endContinuous(); }
+export function endTextStyleEdit() { kfLossOkFor = null; endContinuous(_styleTok); _styleTok = null; }
 
 // 对象级广告牌批量设置：应用到文字全部成员粒子
 export function setTextBillboard(tx, on) {

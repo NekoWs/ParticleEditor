@@ -1291,7 +1291,7 @@ function onTreeInput(ev) {
   const target = ev.target;
   if (!target.classList || !target.classList.contains('tt-val')) return;
   if (!commitTreeValue(target)) return;
-  beginContinuous();
+  target._contTok = beginContinuous(target._contTok);
   drawTimelineTree();
 }
 
@@ -1299,7 +1299,7 @@ function onTreeChange(ev) {
   const target = ev.target;
   if (target.classList && target.classList.contains('tt-val')) {
     if (commitTreeValue(target)) {
-      endContinuous();
+      endContinuous(target._contTok);
       refreshTimelineTree();
     }
     return;

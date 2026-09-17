@@ -1,7 +1,8 @@
 // 效果列表上的动作（新建/插入模板/删除/选中）。
 //
 // 为什么单独一层：这些动作要能**脱离 DOM 单测**——「插入模板后列表里多了一条合法效果」
-// 「id 不重复」「参数越界被夹回」都属于数据层的事，面板只负责画与点。
+// 「id 不重复」都属于数据层的事，面板只负责画与点。参数范围钳制不在这里：
+// 归一化（缺省/类型回退）由 effect-model 收口，数值范围在编译侧 coerceEmitter 收口。
 // 不在这里做撤销：旧的命令栈随物体线删除了，效果线的撤销要在阶段 3 与时间轴一起重做
 // （现在如实不做，而不是挂一个坏掉的 undo）。
 
@@ -70,7 +71,8 @@ export function duplicateEffect(effects, id, opts = {}) {
   if (!src) return { ok: false, error: '没有这个效果：' + id };
   const copy = normalizeEffect(JSON.parse(JSON.stringify(src)));
   copy.id = nextEffectId(list);
-  copy.name = String(opts.name == null ? (src.name || src.id) + ' ' + opts.suffix : opts.name).slice(0, 64);
+  // suffix 缺省时不留「名字 undefined」的尾巴（唯一调用方传了后缀，这里防直调）
+  copy.name = String(opts.name == null ? (src.name || src.id) + (opts.suffix != null ? ' ' + opts.suffix : '') : opts.name).slice(0, 64);
   const at = list.indexOf(src);
   list.splice(at + 1, 0, copy);
   return { ok: true, effect: copy, index: at + 1 };

@@ -108,20 +108,16 @@ function resolveNum(raw, ctx) {
  * u/v/w 是 [0,1] 的**占比**（0 = 排布的这一端起，1 = 另一端）。
  * 行为不依赖粒子自定义字段，而是从 `p.position` 反推 u/v/w——
  * 位置是单一真源，任何几何源（图元采样、点云、以后的网格）都给得出位置，
- * 于是行为对它们一视同仁。
- *
- * `pre` 是 u/v/w 表达式依赖的**循环外常量**（如网格的 cols/rows）：
- * 它们原来只在 setup 里声明，而 process 里要用同一批表达式，
- * 于是 process 必须自己再声明一遍（漏了就是 "unknown variable 'cols'"）。
+ * 于是行为对它们一视同仁。u/v/w 表达式只引用 p.position 与排布常量（编译期内联），
+ * process 不需要再声明任何循环外常量。
  *
  * 逐粒子序号不在这里反推：位置在 process 里会被行为改掉，反推不可靠。
  * 序号由 spawn 写进粒子自定义字段 `ix`，行为里读 `p.ix`。
  *
- * @returns {{lines:string[], pre:string[], u:string, v:string, w:string, pos:(u,v,w)=>string[]}}
+ * @returns {{lines:string[], u:string, v:string, w:string, pos:(u,v,w)=>string[]}}
  */
 function emitPlacement(em, n) {
   const lines = [];
-  const pre = [];
   const put = (s) => lines.push(s);
   // 读位置一律用分量访问 `.x/.y/.z`：脚本 VM 不支持对取回来的 vec3 值取索引
   // （`p.position[0]` 会报 "index access requires an array…"），分量访问才是惯用写法。
@@ -134,10 +130,8 @@ function emitPlacement(em, n) {
     put(`let rows = ${rows}`);
     put('let u = (i % cols) / max(1, cols - 1)');
     put('let v = floor(i / cols) / max(1, rows - 1)');
-    pre.push(`let cols = ${cols}`, `let rows = ${rows}`);
     return {
       lines,
-      pre,
       u: `(${PX} / ${F(em.spanX)} + 0.5)`,
       v: `(${PZ} / ${F(em.spanZ)} + 0.5)`,
       w: '0',
@@ -153,7 +147,6 @@ function emitPlacement(em, n) {
     put(`let u = i / ${d}`);
     return {
       lines,
-      pre,
       u: `(${PX} / ${F(em.length)} + 0.5)`,
       v: '0', w: '0',
       pos: (u) => [`(${F(em.length)} * (${u} - 0.5))`, '0', '0'],
@@ -165,7 +158,6 @@ function emitPlacement(em, n) {
     put(`let u = i / ${n}`);
     return {
       lines,
-      pre,
       // 环：u 是绕 Y 轴的角度比例（0..1），行为用它做相位
       u: `(atan2(${PZ}, ${PX}) / 6.2831853 + 0.5)`,
       v: '0', w: '0',
@@ -183,7 +175,7 @@ function emitPlacement(em, n) {
   }
 
   if (em.placement === 'point') {
-    return { lines, pre, u: '0', v: '0', w: '0', pos: () => ['0', '0', '0'], rawPos: () => ['0', '0', '0'] };
+    return { lines, u: '0', v: '0', w: '0', pos: () => ['0', '0', '0'], rawPos: () => ['0', '0', '0'] };
   }
 
   // disc / sphere / ball / cube / volume：用 hash(seed, i) 做**确定性**分布。
@@ -199,7 +191,6 @@ function emitPlacement(em, n) {
     put('let v = 6.2831853 * h1');
     return {
       lines,
-      pre,
       u: `(sqrt(${PX} * ${PX} + ${PZ} * ${PZ}) / ${F(em.radius)})`,
       v: `(atan2(${PZ}, ${PX}) / 6.2831853)`,
       w: '0',
@@ -232,7 +223,6 @@ function emitPlacement(em, n) {
     }
     return {
       lines,
-      pre,
       u: `(sqrt(${PX} * ${PX} + ${PZ} * ${PZ}) / max(1e-6, ${F(em.radius)}))`,
       v: `(${PY} / max(1e-6, ${F(em.radius)}))`,
       w: `(atan2(${PZ}, ${PX}) / 6.2831853)`,
@@ -252,7 +242,6 @@ function emitPlacement(em, n) {
     put('let w = 6.2831853 * h1');
     return {
       lines,
-      pre,
       u: `(sqrt(${PX} * ${PX} + ${PZ} * ${PZ}) / max(1e-6, ${F(em.radius)}))`,
       v: `(${PY} / max(1e-6, ${F(em.radius)}))`,
       w: `(atan2(${PZ}, ${PX}) / 6.2831853)`,
@@ -274,7 +263,6 @@ function emitPlacement(em, n) {
     put(`let w = iz / ${d}`);
     return {
       lines,
-      pre,
       u: `(${PX} / ${F(em.sizeX)} + 0.5)`,
       v: `(${PY} / ${F(em.sizeY)} + 0.5)`,
       w: `(${PZ} / ${F(em.sizeZ)} + 0.5)`,
@@ -297,7 +285,6 @@ function emitPlacement(em, n) {
   put(`let w = ${F(em.size)} * (h2 - 0.5)`);
   return {
     lines,
-    pre,
     u: `(${PX} / ${F(em.size)} + 0.5)`,
     v: `(${PY} / ${F(em.size)} + 0.5)`,
     w: `(${PZ} / ${F(em.size)} + 0.5)`,
@@ -400,7 +387,7 @@ function emitBehavior(bhv, ctx) {
     // gravity 后面（行为列表顺序 = 执行顺序）。
     const factor = num('factor');
     const k = name('dk');
-    put(`let ${k} = pow(max(0, 1 - ${factor} * dt / 1000), 1)`);
+    put(`let ${k} = max(0, 1 - ${factor} * dt / 1000)`);
     put(`p.velocity = [p.velocity.x * ${k}, p.velocity.y * ${k}, p.velocity.z * ${k}]`);
     return { pre, body };
   }
@@ -447,11 +434,14 @@ function emitBehavior(bhv, ctx) {
   if (bhv.type === '__offset') {
     // 位移轨道：每帧加「本帧值 − 上一帧值」的增量（增量式，不与行为的位置改写打架）。
     // 上一帧值放在顶层可变全局 __offPrevX/Y/Z（compileEmitter 里声明）。
+    // 第一帧一次到位（取本帧值本身）：轨道值显示的是**绝对位移**，首帧记 0 会把常量/单帧
+    // 轨道整个吞掉（kf=[[0,5]] 恒不动，与面板显示的 5 对不上）；首帧取当前值后，
+    // 累计增量恰好等于绝对位移（与 __layerRot 同款语义）。
     const x = num('x'), y = num('y'), z = num('z');
     const dx = name('odx'), dy = name('ody'), dz = name('odz');
-    pre.push(`  let ${dx} = __offPrevX < -9000 ? 0 : (${x} - __offPrevX)`);
-    pre.push(`  let ${dy} = __offPrevY < -9000 ? 0 : (${y} - __offPrevY)`);
-    pre.push(`  let ${dz} = __offPrevZ < -9000 ? 0 : (${z} - __offPrevZ)`);
+    pre.push(`  let ${dx} = __offPrevX < -9000 ? (${x}) : (${x} - __offPrevX)`);
+    pre.push(`  let ${dy} = __offPrevY < -9000 ? (${y}) : (${y} - __offPrevY)`);
+    pre.push(`  let ${dz} = __offPrevZ < -9000 ? (${z}) : (${z} - __offPrevZ)`);
     pre.push('  __offPrevX = ' + x);
     pre.push('  __offPrevY = ' + y);
     pre.push('  __offPrevZ = ' + z);
@@ -529,14 +519,14 @@ function emitBehavior(bhv, ctx) {
     // 此后累计差值恰好等于绝对角度。只转位置、不动 p.rotation——自转行为管的是粒子自己的
     // 广告牌朝向，层旋转与它正交，不会双重旋转。
     const axes = ['x', 'y', 'z'];
-    const rad = {}, s = {}, c = {};
+    const s = {}, c = {};
     for (const a of axes) {
       const curve = p[a] != null ? p[a] : 0;
       const rr = resolveNum(curve, ctx);
       for (const s0 of rr.pre) pre.push('  ' + s0);
       const rn = name('rr' + a), sn = name('s' + a), cn = name('c' + a), dn = name('dr' + a);
       const prev = '__rotPrev' + a.toUpperCase();
-      rad[a] = rn; s[a] = sn; c[a] = cn;
+      s[a] = sn; c[a] = cn;
       pre.push(`  let ${rn} = (${rr.expr}) * 0.0174532925199433`);
       pre.push(`  let ${dn} = ${prev} < -9000 ? ${rn} : (${rn} - ${prev})`);
       pre.push(`  ${prev} = ${rn}`);
@@ -586,8 +576,8 @@ function emitBehavior(bhv, ctx) {
  *
  * @param {object} rawShape { placement/… ，或已 coerce 的发射器 }
  * @param {object[]} rawBehaviors 行为数组（可空；on:false 的会被过滤）
- * @param {{tracks?:object, colorPoints?:object[], rot?:number[], centerTracks?:object, centerBase?:number[]}} [opts]
- *   关键帧轨道、上色点、层旋转（度）、效果级中心轨道与其基值
+ * @param {{tracks?:object, colorPoints?:object[], rot?:number[], offset?:number[], centerTracks?:object, centerBase?:number[]}} [opts]
+ *   关键帧轨道、上色点、层旋转（度）、层位移基值、效果级中心轨道与其基值
  * @returns {{ok:boolean, source?:string, reason?:string, stats?:object}}
  */
 export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
@@ -675,13 +665,18 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       },
     });
   }
+  // 层位移：静态 layer.offset 是基值、offset.x/y/z 轨道是它的动画。
+  // 以前只有轨道才编译——面板/移动工具写的静态 offset 在导出与预览里都是 0（rot 早有基值回退）。
+  const offBase = Array.isArray(opts.offset) ? opts.offset.map(Number) : [0, 0, 0];
   const off = { x: kfOf('offset.x'), y: kfOf('offset.y'), z: kfOf('offset.z') };
   const offCurves = {
-    x: off.x == null ? 0 : off.x,
-    y: off.y == null ? 0 : off.y,
-    z: off.z == null ? 0 : off.z,
+    x: off.x == null ? offBase[0] : off.x,
+    y: off.y == null ? offBase[1] : off.y,
+    z: off.z == null ? offBase[2] : off.z,
   };
-  if (off.x != null || off.y != null || off.z != null) {
+  const offActive = off.x != null || off.y != null || off.z != null
+    || (Number(offBase[0]) || 0) !== 0 || (Number(offBase[1]) || 0) !== 0 || (Number(offBase[2]) || 0) !== 0;
+  if (offActive) {
     pseudo.push({ type: '__offset', params: offCurves });
   }
   // 层整体旋转（rot.x/y/z 轨道 或 静态 layer.rot）：绕层中心（offset 当前位置）旋转
@@ -778,7 +773,12 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
     out.push(`${p}  sx: ${baseScaleExpr},`);
     out.push(`${p}  glow: ${em.glow ? 'true' : 'false'},`);
     out.push(`${p}  light: ${em.light},`);
-    out.push(`${p}  life: ${randomizeExpr(String(em.life), jitLife, hashAt(em.seed, LANE.life))}`);
+    // 寿命抖动只作用于有限寿命：life=-1（无限）被抖动会变成 -1.5..-0.5 的假数值，
+    // 面板显示的 -1 与字段值对不上（有限寿命抖动后仍 ≥0，不会误成无限）。
+    const lifeExpr = Number(em.life) >= 0
+      ? randomizeExpr(String(em.life), jitLife, hashAt(em.seed, LANE.life))
+      : '-1';
+    out.push(`${p}  life: ${lifeExpr}`);
     out.push(`${p}})`);
     return out;
   };
@@ -789,7 +789,7 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
     // 初值 -50：**第一次 process 的 dt 记 50ms**——效果在 0 时刻就应用行为
     // （用户实测反馈「效果 0.025s 才开始」：原来第一帧 dt=0，行为从第 2 个量化桶才动）。
     lines.push('let __fxLastT = -50');
-    if (off.x != null || off.y != null || off.z != null) {
+    if (offActive) {
       lines.push('let __offPrevX = -99999');
       lines.push('let __offPrevY = -99999');
       lines.push('let __offPrevZ = -99999');
@@ -848,9 +848,6 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       for (const s of r.pre) preLines.push(s);
       for (const s of r.body) bodyLines.push(s);
     }
-    // process 里要用同一批 u/v 表达式，它们依赖的循环外常量（网格的 cols/rows 之类）
-    // 必须在这里再声明一遍——setup 里的声明作用域不跨函数。
-    for (const s of pl.pre) lines.push('  ' + s);
     for (const s of preLines) lines.push(s);
     lines.push('  for (const p of this.particles) {');
     for (const s of bodyLines) lines.push(s);

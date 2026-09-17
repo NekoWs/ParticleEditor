@@ -1,8 +1,9 @@
 // 音频资产 UI：「导入」菜单入口、时间轴音频行右键菜单（重命名/删除）。
-// 资产操作与贴图一致不入撤销栈（大字节数据不进快照）；导入/删除会标脏并刷新时间轴。
+// 资产操作走撤销栈：快照只复制元数据与量化特征列，原始音频字节共享引用不进快照。
 
 import { t, tf } from '../core/i18n.js';
 import { state, setDirty } from '../core/constants.js';
+import { pushUndo } from '../state/undo.js';
 import { importAudioFile, deleteAudioAsset, findAudioAssetByName } from '../core/audio-assets.js';
 import { modalPrompt, modalAlert, modalConfirm } from './ui.js';
 import { refreshTimelineTree } from './timeline-tree.js';
@@ -37,6 +38,7 @@ export function initAudioImportMenu() {
       let name = asset.name, k = 1;
       while (findAudioAssetByName(name)) name = asset.name + '_' + (k++);
       asset.name = name;
+      pushUndo();
       state.audios.push(asset);
       setDirty(true);
       refreshTimelineTree();
@@ -60,6 +62,7 @@ export async function renameAudioAsset(a) {
   if (!name) return;
   const n = name.trim();
   if (n === a.name) return;
+  pushUndo();
   a.name = n;
   setDirty(true);
   refreshTimelineTree(true);
@@ -75,6 +78,7 @@ export function renameAudioAssetDirect(a, raw) {
     refreshTimelineTree(true);
     return false;
   }
+  pushUndo();
   a.name = nn;
   setDirty(true);
   refreshTimelineTree(true);
@@ -84,6 +88,7 @@ export function renameAudioAssetDirect(a, raw) {
 export async function deleteAudioAssetUI(a) {
   const ok = await modalConfirm(t('audioObj.deleteTitle'), tf('audioObj.deleteMsg', a.name));
   if (!ok) return;
+  pushUndo();
   deleteAudioAsset(a);
   setDirty(true);
   refreshTimelineTree();

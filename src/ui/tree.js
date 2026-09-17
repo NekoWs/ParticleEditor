@@ -13,6 +13,7 @@ import { makeEasingBtn, easingCurveSVG } from './easing-editor.js';
 import { r3 } from '../io/io.js';
 import { TL_PX_PER_MS, compTimelineViewStart, commitFunctionRebuild } from './panels.js';
 import { effTrackLabel } from '../core/effects/effect-kf.js';
+import { quantizePreviewTime } from '../core/script/emitter-preview.js';
 
 // —— 组操作 ——
 
@@ -452,7 +453,8 @@ export function openEffKeyframeEditor(canvas, row, ms, clientX, clientY, onCommi
   okBtn.textContent = t('common.ok');
   okBtn.onclick = () => {
     pushUndo();
-    kf[0] = Math.max(0, parseInt(tIn.value) || 0);
+    // 时刻与面板/轨道写入同一套 50ms 量化：不量化会留下与拖拽/打帧相差 1–49ms 的帧
+    kf[0] = quantizePreviewTime(parseInt(tIn.value) || 0);
     if (isColor) {
       kf[1] = vIn.map((inp) => Math.min(1, Math.max(0, parseFloat(inp.value) || 0)));
     } else {

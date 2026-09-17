@@ -181,8 +181,8 @@ function colorControl(value, onWrite) {
       : '';
   };
   updSwatch();
-  inp.addEventListener('input', () => { beginContinuous(); onWrite(inp.value); changed(); updSwatch(); });
-  inp.addEventListener('change', () => { endContinuous(); updSwatch(); });
+  inp.addEventListener('input', () => { inp._contTok = beginContinuous(inp._contTok); onWrite(inp.value); changed(); updSwatch(); });
+  inp.addEventListener('change', () => { endContinuous(inp._contTok); updSwatch(); });
   sw.addEventListener('click', () => {
     const rgba = hexToRgba(inp.value) || [1, 1, 1, 1];
     const rect = sw.getBoundingClientRect();
@@ -192,7 +192,7 @@ function colorControl(value, onWrite) {
       rgba,
       onInput: (out) => {
         inp.value = rgbaToHex(out[0], out[1], out[2], out[3]);
-        beginContinuous();
+        inp._contTok = beginContinuous(inp._contTok);
         onWrite(inp.value);
         changed();
         updSwatch();
@@ -276,8 +276,8 @@ function paramRow(def, value, write, opts = {}) {
       write(v);
       changed();
     };
-    range.addEventListener('input', () => { beginContinuous(); syncRange(); });
-    range.addEventListener('change', endContinuous);
+    range.addEventListener('input', () => { range._contTok = beginContinuous(range._contTok); syncRange(); });
+    range.addEventListener('change', () => endContinuous(range._contTok));
     num.addEventListener('change', () => { pushUndo(); syncNum(); });
     wrap.appendChild(range);
     wrap.appendChild(num);
@@ -319,6 +319,29 @@ function renderLayerFields(box, fx, layer) {
     { value: 'normal', label: t('eff.blend.normal') },
     { value: 'additive', label: t('eff.blend.additive') },
   ], layer.blend || 'normal', (v) => { layer.blend = v; }));
+
+  // 层位移（世界单位）：三条 kf 意识行（offset.x/y/z 轨道，编译成位移伪行为）
+  if (!Array.isArray(layer.offset)) layer.offset = [0, 0, 0];
+  for (const [i, pair] of [['eff.param.x', 'x'], ['eff.param.y', 'y'], ['eff.param.z', 'z']].entries()) {
+    const labelKey = pair[0], axis = pair[1];
+    const target = 'offset.' + axis;
+    const hasKf = effTrackExists(layer, target);
+    const val = hasKf ? effTrackValueAt(layer, target, localT()) : layer.offset[i];
+    const write = (v) => {
+      if (hasKf) effTrackWrite(layer, target, v, localT());
+      else layer.offset[i] = v;
+    };
+    box.appendChild(paramRow({ type: 'number', labelKey, key: 'offset' + axis.toUpperCase(), min: -100000, max: 100000, step: 0.05, def: 0 }, val, write, {
+      kf: true, kfOn: hasKf,
+      kfToggle: () => {
+        pushUndo();
+        if (hasKf) effTrackRemove(layer, target);
+        else effTrackSetKf(layer, target, quantizePreviewTime(localT()), layer.offset[i]);
+        changed();
+        refreshEffectPanel();
+      },
+    }));
+  }
 
   // 层整体旋转（绕层中心，度）：三条 kf 意识行（rot.x/y/z 轨道）
   if (!Array.isArray(layer.rot)) layer.rot = [0, 0, 0];
@@ -494,8 +517,8 @@ function renderLifeRow(box, fx, layer) {
     num.value = String(v);
     changed();
   };
-  range.addEventListener('input', () => { beginContinuous(); sync(range.value); });
-  range.addEventListener('change', endContinuous);
+  range.addEventListener('input', () => { range._contTok = beginContinuous(range._contTok); sync(range.value); });
+  range.addEventListener('change', () => endContinuous(range._contTok));
   num.addEventListener('change', () => { pushUndo(); sync(num.value); });
   wrap.appendChild(range);
   wrap.appendChild(num);
@@ -522,12 +545,12 @@ function renderScriptEditor(box, layer) {
   };
   setErr(validateScriptSource(ta.value));
   ta.addEventListener('input', () => {
-    beginContinuous();
+    ta._contTok = beginContinuous(ta._contTok);
     layer.source = ta.value;
     setErr(validateScriptSource(ta.value));
     changed();   // 预览实时刷新：脚本有错时预览会如实报错误条目
   });
-  ta.addEventListener('change', endContinuous);
+  ta.addEventListener('change', () => endContinuous(ta._contTok));
   srcBody.appendChild(ta);
   srcBody.appendChild(err);
 

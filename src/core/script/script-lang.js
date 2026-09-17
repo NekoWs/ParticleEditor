@@ -1130,11 +1130,10 @@ class Runtime {
       if (args.length === 0) this.currentScope().set('it', IT_NOT_BOUND);
       else this.currentScope().set('it', args[0]);
     } else {
-      if (args.length !== fn.params.length) {
-        throw runtimeError(`lambda expects ${fn.params.length} argument(s), got ${args.length}`, node);
-      }
+      // 显式参数列表按位置绑定：缺参为 undefined（规范 §4；与 AST 路径 callUserFunc 一致）。
+      // 以前的「个数不符直接抛错」让 f(1) 之类调用在 lambda 与 func 间表现不一致。
       for (let i = 0; i < fn.params.length; i++) {
-        this.currentScope().set(fn.params[i], args[i]);
+        this.currentScope().set(fn.params[i], i < args.length ? args[i] : undefined);
       }
     }
 
@@ -1991,6 +1990,8 @@ const BUILTIN_TABLE = new Map([
     const e0 = expectNum(args[0], 'smoothstep', node);
     const e1 = expectNum(args[1], 'smoothstep', node);
     const x = expectNum(args[2], 'smoothstep', node);
+    // 与 map_range/remap 同族保护：e0==e1 会除零静默产 NaN
+    if (e1 === e0) throw runtimeError('smoothstep input range is empty', node);
     const t = clampNum((x - e0) / (e1 - e0), 0, 1);
     return t * t * (3 - 2 * t);
   }),
@@ -2059,6 +2060,7 @@ const BUILTIN_TABLE = new Map([
       }
       const a = expectNum(range[0], `phases '${k}' range[0]`, node);
       const b = expectNum(range[1], `phases '${k}' range[1]`, node);
+      if (b === a) throw runtimeError(`phases '${k}' input range is empty`, node);
       const tt = clampNum((t - a) / (b - a), 0, 1);
       out.set(k, tt * tt * (3 - 2 * tt));
     }
@@ -2211,7 +2213,7 @@ const OP = {
   UNARY: 11, BINARY: 12,
   ARRAY: 13, INDEX: 14, INDEX_STORE: 15,
   COMP: 16, COMP_STORE: 17, COMP_STORE_INDEX: 18,
-  UNPACK: 19, STATIC: 20,
+  UNPACK: 19,
   JUMP: 21, JUMP_IF_FALSE: 22, JUMP_IF_TRUE: 23,
   CALL_BUILTIN: 24, CALL_USER: 25, CALL_VALUE: 26, METHOD: 27,
   ENTER_SCOPE: 28, EXIT_SCOPE: 29, RETURN: 30, LOOP_GUARD: 31,
@@ -2775,12 +2777,6 @@ class Compiler {
         this.emit1(OP.RETURN, st);
         return;
       }
-      case 'static': {
-        if (st.init) this.compileExpr(st.init);
-        else this.emit2(OP.CONST, this.internConst(0), st);
-        this.emit2(OP.STATIC, this.internName(st.name), st);
-        return;
-      }
       case 'expr':
         this.compileExpr(st.expr);
         this.emit1(OP.POP, st);
@@ -2845,24 +2841,7 @@ class Compiler {
 
 /* —— 不变式分析（仅 process 顶层无条件赋值）—— */
 
-// 收集 process 中声明的 static 名（不能被提升为 uniform）。
-function collectStaticNames(processStmts) {
-  const out = new Set();
-  function walk(node) {
-    if (!node) return;
-    if (node.type === 'static') out.add(node.name);
-    if (node.type === 'block') { node.body.forEach(walk); return; }
-    if (node.type === 'if') { walk(node.then); if (node.els) walk(node.els); return; }
-    if (node.type === 'while') { walk(node.body); return; }
-    if (node.type === 'do') { walk(node.body); return; }
-    if (node.type === 'for') { if (node.init) walk(node.init); if (node.inc) walk(node.inc); walk(node.body); }
-    if (node.type === 'forof') { walk(node.body); }
-  }
-  processStmts.forEach(walk);
-  return [...out];
-}
-
-// 字节码 VM 尚未实现 break/continue 的跨块作用域清理（会留下未弹出的块作用域），
+// v13 起 process 是对象级执行（每帧一次而非每粒子），顶层不变式提升不再有收益；
 // 含 break/continue 的 process 回退 AST 解释执行（语义正确，仅性能略低）。
 function containsBreakOrContinue(stmts) {
   let found = false;
@@ -2893,10 +2872,9 @@ function compileProgram(program, varNames, globalNames) {
     throw new Error('unsupported: break/continue in process');
   }
   const c = new Compiler(program, varNames, globalNames);
-  const staticNames = collectStaticNames(processStmts);
 
   // 1) 分析并编译 uniform prelude（先于主代码，共享常量/名字表与 hoisted 槽位）
-  const hoisted = findHoistedAssignments(processStmts, varNames, globalNames, staticNames, program);
+  const hoisted = findHoistedAssignments(processStmts, varNames, globalNames, program);
   const prelude = [];
   const preludeLocs = [];
   const savedCode = c.code;
@@ -3293,12 +3271,6 @@ class Vm {
           for (let i = 0; i < vals.length; i++) stack.push(vals[i]);
           break;
         }
-        case OP.STATIC: {
-          const name = this.names[code[this.pc++]];
-          const value = stack.pop();
-          if (!this.statics.has(name)) this.statics.set(name, value);
-          break;
-        }
         case OP.JUMP: this.pc = code[this.pc]; break;
         case OP.JUMP_IF_FALSE: {
           const target = code[this.pc++];
@@ -3525,7 +3497,9 @@ class Vm {
     this.callStack.push(this.pc);
     this.rt.pushScope(new Map());
     for (let i = 0; i < fn.params.length; i++) {
-      this.rt.currentScope().set(this.names[fn.params[i]], i < args.length ? args[i] : 0);
+      // 缺参为 undefined（规范 §4），不是 0：`func f(a){return a}` 的 `f()` 在
+      // setup（AST 路径）得 undefined，在 process（VM 路径）得 0 会让两端分岔。
+      this.rt.currentScope().set(this.names[fn.params[i]], i < args.length ? args[i] : undefined);
     }
     this.pc = this.funcAddr[fidx];
   }
@@ -3695,45 +3669,14 @@ export function createExpressionRunner(expr) {
   };
 }
 
-// —— 共享迁移 API（替代 easing.js 旧迷你引擎的数学/解析工具）——
-// 值形态统一为本模块的 vec3/mat3；优先级与 Parser 一致：|| < && < ==/!= < 比较 < 加减 < 乘除模 < 幂。
+// —— 共享迁移 API（替代 easing.js 旧迷你引擎的数学工具）——
+// 值形态统一为本模块的 vec3/mat3；animation-eval 的公转/自转矩阵走这里。
 
 export const SCRIPT_FUNCTION_NAMES = Object.freeze([...BUILTIN_FUNCTIONS]);
 
-export const SCRIPT_BINARY_PRECEDENCE = Object.freeze({
-  '||': 1,
-  '&&': 2,
-  '==': 3, '!=': 3,
-  '<': 4, '<=': 4, '>': 4, '>=': 4,
-  '+': 5, '-': 5,
-  '*': 6, '/': 6, '%': 6,
-  '^': 7,
-});
-
-export const SCRIPT_NEG_PREC = 7.5; // 一元 -/! 高于幂（-2^2 = (-2)^2）
-
-export function scriptVec3(x, y, z) { return vec3(x, y, z); }
 export function scriptMat3(rows) { return mat3(rows); }
 export function scriptMatMul(A, B) { return matMul(A, B, null); }
 export function scriptRotX(t) { return rotXMat3(t); }
 export function scriptRotY(t) { return rotYMat3(t); }
 export function scriptRotZ(t) { return rotZMat3(t); }
 export function scriptRotAxis(axis, t) { return mat3Rodrigues(vec3(axis[0], axis[1], axis[2]), t); }
-
-// 解析表达式列表 [e1,e2,e3] → ['e1','e2','e3']（跳过括号内逗号）。
-export function parseExprList(s) {
-  const inner = s.trim();
-  if (!inner.startsWith('[') || !inner.endsWith(']')) return [inner];
-  const body = inner.slice(1, -1);
-  const parts = [];
-  let depth = 0, cur = '';
-  for (let i = 0; i < body.length; i++) {
-    const c = body[i];
-    if (c === '(') depth++;
-    else if (c === ')') depth--;
-    if (c === ',' && depth === 0) { parts.push(cur.trim()); cur = ''; }
-    else cur += c;
-  }
-  if (cur.trim()) parts.push(cur.trim());
-  return parts;
-}

@@ -1,12 +1,13 @@
 // 纯计算 PNG 编码（RGBA → PNG 字节），不依赖 canvas / DOM。
 //
 // 为什么需要它：容器（.pdrawc）把贴图 PNG **内嵌**进文件（播放端读 texData 注册 DynamicTexture），
-// 而编辑器的存盘路径原来靠 canvas 的 toBlob。用 canvas 有两个问题：
+// .pdraw 存盘的 texData 也走这一份。原来两条路都靠 canvas 的 toBlob，有两个问题：
 //   1. 单测跑不了（Node 里没有 canvas）→ 贴图导出这条链只能用手写桩去"证明"，等于没证明；
 //   2. 不同浏览器的 PNG 编码器输出字节不一样（压缩参数不同）→ 同样的工程导出两次字节可能不同，
 //      「存读往返逐位一致」这类断言就失去意义。
 // 所以这里自己写：**确定性的 stored-deflate**（不压缩，代价是文件略大，但字节完全可复现），
-// 出的是标准 PNG，播放端与任何看图软件都能读。
+// 出的是标准 PNG，播放端与任何看图软件都能读。io.js 的 textureToBase64 与
+// effect-export 的内嵌路径现在都走 encodePNG。
 //
 // 只支持 8 位 RGBA（编辑器贴图就是 Uint8ClampedArray(w*h*4)）。
 

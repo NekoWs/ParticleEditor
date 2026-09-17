@@ -19,8 +19,11 @@ export const PLACEMENTS = ['grid', 'line', 'ring', 'disc', 'sphere', 'ball', 'cu
 
 export const PLACEMENT_PARAMS = {
   grid: {
-    cols: { def: 50, min: 1, max: 512, step: 1, int: true },
-    rows: { def: 50, min: 1, max: 512, step: 1, int: true },
+    // 上限 64×64 = 4096：与 EMITTER_PARAMS.count 的粒子数上限对齐。
+    // 更大的行列会把粒子数推到 26 万（512×512），超过运行时的承受范围，
+    // 面板却在明晃晃地卖一个必然报错/被截断的参数（踩过）。
+    cols: { def: 50, min: 1, max: 64, step: 1, int: true },
+    rows: { def: 50, min: 1, max: 64, step: 1, int: true },
     spanX: { def: 8, min: 0, max: 256, step: 0.1 },
     spanZ: { def: 8, min: 0, max: 256, step: 0.1 },
   },
@@ -59,7 +62,8 @@ export const PLACEMENT_PARAMS = {
   // 「三色立方体」这类靠位置上色、要看出网格结构的效果必须用格点，随机撒点看不出行列。
   // 三轴间距独立（用户实测反馈「无法自定义顶点之间的距离」）：sizeX/sizeY/sizeZ 各管各的。
   lattice: {
-    n: { def: 8, min: 2, max: 64, step: 1, int: true },
+    // 上限 16³ = 4096，同上与粒子数上限对齐（64³ = 26 万必然超限）
+    n: { def: 8, min: 2, max: 16, step: 1, int: true },
     sizeX: { def: 4, min: 0, max: 256, step: 0.05 },
     sizeY: { def: 4, min: 0, max: 256, step: 0.05 },
     sizeZ: { def: 4, min: 0, max: 256, step: 0.05 },
