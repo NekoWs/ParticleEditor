@@ -17,18 +17,18 @@ const LS_CUSTOM_LEGACY = 'pdraw-workspace-custom';
 
 // 面板注册表：图标栏、停靠归属、工作区存档的合法性都以它为准。
 // 引导停用时把 guide 摘掉，旧存档里的 guide 会被 normalize() 自动过滤，不会留下点不开的图标。
-const PANELS = ['effects', 'props', 'fx', 'texEditor', 'uv', 'preset', 'timeline', 'guide']
+const PANELS = ['effects', 'props', 'fx', 'texEditor', 'uv', 'assets', 'timeline', 'guide']
   .filter((id) => id !== 'guide' || GUIDE_ENABLED);
 const SECTIONS = ['left', 'right', 'bottom'];
 const PANE_EL_ID = {
   effects: 'pane-effects',
   props: 'pane-props', fx: 'pane-fx', texEditor: 'pane-tex-editor',
-  uv: 'pane-uv', preset: 'pane-preset', timeline: 'pane-timeline', guide: 'pane-guide',
+  uv: 'pane-uv', assets: 'pane-assets', timeline: 'pane-timeline', guide: 'pane-guide',
 };
 const FLOAT_SIZES = {
   effects: { w: 360, h: 560 },
   props: { w: 340, h: 480 }, fx: { w: 340, h: 480 },
-  texEditor: { w: 560, h: 460 }, uv: { w: 380, h: 460 }, preset: { w: 360, h: 520 },
+  texEditor: { w: 560, h: 460 }, uv: { w: 380, h: 460 }, assets: { w: 340, h: 480 },
   timeline: { w: 780, h: 420 }, guide: { w: 620, h: 520 },
 };
 
@@ -38,7 +38,7 @@ const ICONS = {
   fx: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 15c0-6 .5-9 2-9s2 3.5 3.5 3.5S11.5 6 13.5 6"/><path d="M11.25 3.25h4.5"/></svg>',
   texEditor: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.75" y="3.75" width="12.5" height="10.5" rx="1.25"/><circle cx="6.5" cy="7.5" r="1.1"/><path d="M3.25 12.25l3.5-3 3 2.5 2.25-2 3 3"/></svg>',
   uv: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.75" y="2.75" width="12.5" height="12.5" rx="1.25"/><path d="M2.75 9h12.5M9 2.75v12.5"/></svg>',
-  preset: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5l1.6 3.4 3.4 1.6-3.4 1.6L9 12.5 7.4 9.1 4 7.5l3.4-1.6z"/><path d="M13.75 11.75l.7 1.5 1.5.7-1.5.7-.7 1.5-.7-1.5-1.5-.7 1.5-.7z"/></svg>',
+  assets: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.75 5.5h12.5v2.4H2.75zM3.5 7.9h10.9v6.9H3.5z"/><path d="M7.1 10.7h3.8"/></svg>',
   timeline: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="3.75" width="12.5" height="10.5" rx="1.25"/><path d="M5.75 3.75v10.5M9.75 3.75v10.5"/><circle cx="7.75" cy="9" r="1.35" fill="currentColor" stroke="none"/></svg>',
   guide: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.25c-2.9 0-5.25 2.1-5.25 4.7 0 1.5.8 2.85 2.05 3.7v2.1l2.1-1.05c.35.05.7.1 1.1.1 2.9 0 5.25-2.1 5.25-4.85S11.9 3.25 9 3.25z"/><path d="M7.4 7.95a1.6 1.6 0 1 1 2.1 1.5c-.4.15-.6.45-.6.85"/><circle cx="9" cy="12.1" r=".8" fill="currentColor" stroke="none"/></svg>',
 };
@@ -53,7 +53,7 @@ const ACT_ICONS = {
 const EMPTY_MAX = { left: -1, right: -1, bottom: -1 };
 
 // 右栏图标默认顺序（左栏放时间轴，底部坞也是它）
-const RIGHT_STRIP = ['effects', 'props', 'fx', 'texEditor', 'uv', 'preset', 'guide'].filter((id) => PANELS.includes(id));
+const RIGHT_STRIP = ['effects', 'props', 'fx', 'texEditor', 'uv', 'assets', 'guide'].filter((id) => PANELS.includes(id));
 
 function defaultState() {
   return {
@@ -63,8 +63,8 @@ function defaultState() {
       right: { top: RIGHT_STRIP.slice(), bottom: [] },
     },
     dock: {
-      props: 'right', fx: 'right', texEditor: 'right', uv: 'right',
-      preset: 'right', timeline: 'bottom', guide: 'right',
+      props: 'right', fx: 'right', texEditor: 'right', uv: 'right', assets: 'right',
+      timeline: 'bottom', guide: 'right',
     },
     open: {
       left: [],
@@ -672,7 +672,7 @@ function refreshPanelHook(id) {
   if (!isOpen(id)) return;
   if (id === 'texEditor') import('./texture-editor.js').then((m) => m.refreshTexturePanel()).catch(() => {});
   else if (id === 'uv') import('./texture-editor.js').then((m) => { m.refreshUVPanel(); m.renderTexCanvas(); }).catch(() => {});
-  else if (id === 'preset') import('./preset-panel.js').then((m) => m.refreshPresetPanel()).catch(() => {});
+  else if (id === 'assets') import('./asset-panel.js').then((m) => m.refreshAssetPanel()).catch(() => {});
   else if (id === 'timeline') import('./timeline-layers.js').then((m) => m.drawTimelineLayers()).catch(() => {});
   else if (id === 'guide') import('./guide.js').then((m) => m.refreshGuidePanel()).catch(() => {});
   else if (id === 'effects') import('./effect-panel.js').then((m) => m.refreshEffectPanel()).catch(() => {});
@@ -1176,13 +1176,14 @@ function injectMenu() {
     <button class="menu-btn" data-menu="window" data-i18n="menu.window">窗口</button>
     <div class="dropdown" id="menu-window">
       <button class="dd-item" id="ws-auto"><span data-i18n="ws.autoLayout">自动布局</span></button>
-      <button class="dd-item" id="ws-toggle-sidebar"><span data-i18n="ws.toggleSidebar">显示/隐藏侧栏</span></button>
-      <button class="dd-item" id="ws-toggle-timeline"><span data-i18n="ws.toggleTimeline">显示/隐藏时间轴</span></button>
-      <div class="dd-sep"></div>
-      <div class="dd-text" data-i18n="ws.custom">自定义工作区</div>
-      <div id="ws-custom-list"></div>
-      <button class="dd-item" id="ws-save"><span data-i18n="ws.save">保存工作区…</span></button>
-      <button class="dd-item" id="ws-manage"><span data-i18n="ws.manage">管理工作区…</span></button>
+      <div class="dd-sub">
+        <button class="dd-item dd-sub-btn" id="ws-custom-sub"><span data-i18n="ws.custom">自定义工作区</span><span class="dd-sub-caret">▸</span></button>
+        <div class="dd-submenu" id="ws-custom-submenu">
+          <div id="ws-custom-list"></div>
+          <button class="dd-item" id="ws-save"><span data-i18n="ws.save">保存工作区…</span></button>
+          <button class="dd-item" id="ws-manage"><span data-i18n="ws.manage">管理工作区…</span></button>
+        </div>
+      </div>
       <div class="dd-sep"></div>
       <button class="dd-item" id="ws-reset"><span data-i18n="ws.reset">重置工作区</span></button>
     </div>`;
@@ -1314,6 +1315,15 @@ function autoLayout() { applyWorkspaceState(defaultState(), true); }
 function bindMenu() {
   const win = el('menu-window');
   if (!win) return;
+  // 「自定义工作区」二级菜单：桌面悬停展开（CSS :hover），触屏点击切换
+  const subBtn = el('ws-custom-sub');
+  if (subBtn) {
+    subBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const box = el('ws-custom-submenu');
+      if (box) box.classList.toggle('open');
+    });
+  }
   win.addEventListener('click', (ev) => {
     const custom = ev.target.closest('.ws-custom');
     if (custom) {
@@ -1326,13 +1336,7 @@ function bindMenu() {
     if (!btn) return;
     const id = btn.id;
     if (id === 'ws-auto') { closeMenuWindow(); autoLayout(); }
-    else if (id === 'ws-toggle-sidebar') {
-      _state.sidebarVisible = !_state.sidebarVisible;
-      commit(true);
-    } else if (id === 'ws-toggle-timeline') {
-      _state.timelineVisible = !_state.timelineVisible;
-      commit(true);
-    } else if (id === 'ws-save') { closeMenuWindow(); void saveCustomFlow(); }
+    else if (id === 'ws-save') { closeMenuWindow(); void saveCustomFlow(); }
     else if (id === 'ws-manage') { closeMenuWindow(); openManage(); }
     else if (id === 'ws-reset') { closeMenuWindow(); autoLayout(); }
   });

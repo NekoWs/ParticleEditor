@@ -17,7 +17,7 @@ import { refreshTimelineTree, tlTreeFlatRows, TL_TREE_ROW_H, showEffectRowMenu }
 import { openKeyframeEditor, openVarKeyframeEditor, openEffKeyframeEditor, removeVarKeyframe, showContextMenu, drawDiamond } from './tree.js';
 import { fitCanvasDpr } from './canvas-fit.js';
 import { selectEffect } from '../core/effects/effect-actions.js';
-import { clampEffectStart, clampEffectDuration, hitEffectLane, FX_EDGE_PX } from '../core/effects/timeline-effects.js';
+import { clampEffectStart, clampEffectDuration, hitEffectLane } from '../core/effects/timeline-effects.js';
 import { effTrackSetKf, effTrackDelKf, effTrackValueAt } from '../core/effects/effect-kf.js';
 import { quantizePreviewTime } from '../core/script/emitter-preview.js';
 
@@ -48,28 +48,27 @@ function effectLaneHitAt(clientX, clientY) {
   return null;
 }
 
-/** 效果行块绘制：实心色带（名字只在左侧标签轨显示），右缘画拉长手柄。 */
+/** 效果块：与函数对象等对象条同一套视觉（细条 + 两端手柄 + 未开始压暗）。
+ *  右缘命中带仍是 6px（FX_EDGE_PX），手柄画成与函数对象寿命终点同款的 3px 竖条。 */
 function drawEffectLane(ctx, row, y, w, rowH, X) {
   const fx = row.fx;
   const s = Number(fx.start) || 0;
-  const dur = Number(fx.duration) || 0;
-  const x0 = Math.max(0, X(s));
-  const x1 = Math.min(w, X(s + dur));
+  const e = s + (Number(fx.duration) || 0);
+  const x0 = X(s);
+  const x1 = X(e);
   if (x1 < 0 || x0 > w) return;
-  const bw = Math.max(1, x1 - x0);
-  const by = y + 2;
-  const bh = rowH - 4;
-  const sel = state.selectedEffectId === fx.id;
-  ctx.fillStyle = palette(sel ? 'accentActive' : 'accent');
-  ctx.fillRect(x0, by, bw, bh);
-  // 右缘拉长手柄：FX_EDGE_PX 宽亮条，看得见才拉得着（命中带与它共用同一常量，
-  // 改 FX_EDGE_PX 这里跟着变，不再内联 6px）
-  if (bw > 14) {
-    ctx.fillStyle = palette('accentHover');
-    ctx.fillRect(x1 - FX_EDGE_PX, by, FX_EDGE_PX, bh);
+  const bx = Math.max(0, x0);
+  const bw = Math.max(4, Math.min(w, x1) - bx);
+  const bh = rowH - 6;
+  ctx.fillStyle = palette('barFx');   // 与函数对象条同色
+  ctx.fillRect(bx, y + 3, bw, bh);
+  ctx.fillStyle = palette('text');
+  ctx.fillRect(Math.min(w, x1) - 1.5, y + 2, 3, rowH - 4);   // 右缘手柄（拉长度）
+  ctx.fillRect(bx - 1.5, y + 2, 3, rowH - 4);                // 起点手柄
+  if (state.time < s) {
+    ctx.fillStyle = paletteRgba('laneBg', 0.55);
+    ctx.fillRect(bx, y + 3, Math.max(0, w - bx), bh);
   }
-  ctx.strokeStyle = palette(sel ? 'accentHover' : 'accentActive');
-  ctx.strokeRect(x0 + 0.5, by + 0.5, bw - 1, bh - 1);
 }
 
 // —— 效果属性关键帧轨道（第三轮重构）：菱形 + 拖拽 + 点空处建帧 ——
@@ -922,7 +921,19 @@ export function tlInitLayerEvents() {
         selectEffect(state, eHit.fx.id);
         refreshTimelineTree(true);
         showEffectRowMenu(eHit.fx.id, clientX, clientY);
+        return;
       }
+      // 空白处：新建菜单（摄像机/文字对象——这两类对象的创建入口曾经只剩视口 Shift+A「添加」，
+      // 入口消失后补到这里，与其它对象的右键创建习惯一致）
+      showContextMenu(clientX, clientY, [
+        {
+          label: t('common.new'),
+          submenu: [
+            { label: t('add.camera'), action: () => { void import('../interaction/interaction.js').then(m => m.addCameraAtViewCenter()); } },
+            { label: t('add.text'), action: () => { void import('../interaction/interaction.js').then(m => m.addTextAtViewCenter()); } },
+          ],
+        },
+      ]);
       return;
     }
     if (kfHit.kind === 'var') {

@@ -15,7 +15,6 @@ import { palette } from '../core/palette.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '../core/edit.js';
 import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../core/text-objects.js';
-import { compareVersions, itemStats } from '../core/asset-library.js';
 
 const FONT_CUSTOM = '__custom__';
 
@@ -315,11 +314,6 @@ export const PP_TABS = [
     labelKey: 'pp.tab.object',
     icon: '<path d="M9 3.2l5 2.9v5.8L9 14.8 4 11.9V6.1z"/><path d="M9 3.2v11.6M4 6.1l5 2.9 5-2.9"/>',
   },
-  {
-    id: 'library',
-    labelKey: 'pp.tab.library',
-    icon: '<path d="M2.8 5.6h12.4v2.2H2.8zM3.6 7.8h10.8v6.6H3.6z"/><path d="M7.2 10.4h3.6"/>',
-  },
 ];
 const PP_TAB_KEY = 'pdraw-pp-tab';
 let ppTabState = null;
@@ -343,11 +337,8 @@ export function setPpActiveTab(id) {
 /** 纯测试用：丢掉缓存的标签状态 */
 export function _resetPpTabs() { ppTabState = null; }
 
-/** 分区 → 它属于哪个标签。除三类专门的分区外，其余都归「物体」。 */
+/** 分区 → 它属于哪个标签。属性面板现在只有「物体」一类，所有分区都归它。 */
 export function ppTabOfSection(secId) {
-  if (secId === 'modifiers') return 'modifiers';
-  if (secId === 'emitter') return 'emitter';
-  if (secId === 'asset-lib') return 'library';
   return 'object';
 }
 
@@ -408,7 +399,7 @@ function section(panel, id, titleKey, opts = {}) {
   const caret = el('span', 'pp-sec-caret');
   const title = el('span', 'pp-sec-title');
   title.textContent = t(titleKey);
-  head.append(caret, title);
+  head.append(title, caret);
   if (opts.extra) head.appendChild(opts.extra);
   sec.append(head, bodyEl);
   panel.appendChild(sec);
@@ -833,105 +824,6 @@ function buildCameraSection(body) {
 }
 
 
-// —— 资产库：工程级 ——
-//
-// 只在「没选中物体」时出现（那时面板本来就是空的）。每行一个条目：名字 + 版本 + 规模，
-// 右边三个动作：插入（新物体）、更新（把物体换成这个版本）、删除（从库里移除）。
-// **版本差异要显式提示**：同一个 id 有多个版本时，面板要能看出「哪个是新的」。
-function buildAssetLibrarySection(panel) {
-  const lib = state.assetLib || { items: [] };
-  const items = Array.isArray(lib.items) ? lib.items : [];
-  const body = section(panel, 'asset-lib', 'lib.title', { open: items.length > 0 });
-  const head = el('p', 'hint');
-  head.textContent = tf('lib.summary', items.length);
-
-  // 签名状态：库是人分享的，「谁做的、有没有被改过」要一眼看见。
-  // 校验是异步的（WebCrypto），所以先把行搭出来、验完再填字。
-  {
-    const sigRow = el('div', 'prow pp-lib-sig pp-row-head');
-    const sigHead = el('div', 'prow-head');
-    const sigLab = el('span', 'prow-label');
-    sigLab.textContent = t('lib.sigNone');
-    sigHead.appendChild(sigLab);
-    sigRow.appendChild(sigHead);
-    const signBtn = el('button', 'pp-mini');
-    signBtn.type = 'button';
-    signBtn.textContent = t('lib.sign');
-    if (!state.key || !state.key.private || !state.key.public) {
-      signBtn.disabled = true;
-      signBtn.title = t('lib.signNoKey');
-    } else {
-      signBtn.title = t('lib.signHint');
-    }
-    signBtn.addEventListener('click', async () => {
-      const cur = state.assetLib || { items: [] };
-      try {
-        const libMod = await import('../core/format/library-sign.js');
-        pushUndo();
-        state.assetLib = await libMod.signLibrary(cur, state.key, { by: cur.author || '' });
-        refreshPropPanel();
-      } catch (e) {
-        const ui = await import('./ui.js');
-        ui.modalAlert(e && e.message ? e.message : String(e));
-      }
-    });
-    sigRow.appendChild(signBtn);
-    body.appendChild(sigRow);
-    void (async () => {
-      try {
-        const libMod = await import('../core/format/library-sign.js');
-        const res = await libMod.verifyLibrary(lib);
-        sigLab.textContent = res.state === 'valid'
-          ? tf('lib.sigValid', res.by || '?')
-          : (res.state === 'invalid' ? t('lib.sigInvalid') : t('lib.sigNone'));
-        sigLab.classList.toggle('pp-sig-bad', res.state === 'invalid');
-      } catch { /* 环境不支持 WebCrypto 时保持「未签名」 */ }
-    })();
-  }
-  body.appendChild(head);
-  if (!items.length) {
-    const empty = el('p', 'hint');
-    empty.textContent = t('lib.emptyHint');
-    body.appendChild(empty);
-    return;
-  }
-  // 同一 id 的最高版本：用来标「有更新」
-  const newest = new Map();
-  for (const it of items) {
-    const cur = newest.get(it.id);
-    if (!cur || compareVersions(it.version, cur) > 0) newest.set(it.id, it.version);
-  }
-  for (const it of items) {
-    const row = el('div', 'prow pp-lib-item pp-row-head');
-    const h = el('div', 'prow-head');
-    const lab = el('span', 'prow-label');
-    const st = itemStats(it);
-    const bits = [it.name, it.version];
-    if (st.hasEmitter) bits.push(t('lib.tagEmitter'));
-    if (st.hasGraph) bits.push(t('lib.tagGraph'));
-    if (st.meshVerts) bits.push(tf('lib.tagMesh', st.meshVerts));
-    lab.textContent = bits.join(' · ');
-    if (newest.get(it.id) !== it.version) {
-      lab.classList.add('pp-lib-old');
-      lab.title = tf('lib.outdated', newest.get(it.id));
-    }
-    h.appendChild(lab);
-    row.appendChild(h);
-    const del = el('button', 'pp-mini');
-    del.type = 'button';
-    del.textContent = '✕';
-    del.title = t('lib.remove');
-    del.addEventListener('click', () => {
-      pushUndo();
-      const i = state.assetLib.items.indexOf(it);
-      if (i >= 0) state.assetLib.items.splice(i, 1);
-      refreshPropPanel();
-    });
-    row.appendChild(del);
-    body.appendChild(row);
-  }
-}
-
 // —— 面板装配 ——
 
 /**
@@ -940,8 +832,7 @@ function buildAssetLibrarySection(panel) {
  * 预测而非事后统计，是为了避免「先渲染一遍、发现是空的再渲染一遍」。
  */
 function ppTabsForTarget(o) {
-  if (!o) return ['library'];                       // 没选中物体时只有工程级资产库
-  return ['object'];                                // 粒子/组/文字/函数对象/摄像机
+  return ['object'];                                // 资产库已拆出，属性面板只剩「物体」一类
 }
 
 /** 右缘的分类标签条（Blender 的图标标签页，位置按用户要求放到右侧） */
@@ -984,9 +875,7 @@ function rebuildPropPanel(panel) {
     const hint = el('p', 'hint');
     hint.textContent = t('propPanel.noSelection');
     panel.appendChild(hint);
-    // 没选中物体时是**工程级**信息的位置：资产库就该在这里——
-    // 它是跨物体、跨工程的东西，挂在某个物体下面会让人以为「只属于这个物体」。
-    buildAssetLibrarySection(panel);
+    // 资产库已拆成独立的「资产库」图标选项卡（asset-panel.js），不再挂在这里
     panel.dataset.kind = 'none';
     panel.dataset.key = '';
     buildTabStrip(panel, available, active);

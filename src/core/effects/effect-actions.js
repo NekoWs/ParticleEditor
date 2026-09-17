@@ -85,11 +85,19 @@ export function templateParamDefaults(templateId) {
 }
 
 /**
- * 选中一条效果（只动 state 上的两个字段，不碰 DOM）。
+ * 选中一条效果（只动 state 上的选中字段，不碰 DOM）。
+ * 选中效果与其它类型（函数对象/摄像机/文字/音频/组/粒子）是**互斥单选**：
+ * 这里统一清掉其它选中，选效果不再残留函数对象等的高亮（左轨单选不变量的唯一收口）。
  * `selectedEffectId` 为 null 表示「没选中」——预览会退回列表里的第一条。
  */
 export function selectEffect(state, id) {
   state.selectedEffectId = id || null;
+  state.selected.clear();
+  state.selectedGroup = null;
+  state.selectedFunction = null;
+  state.selectedCamera = null;
+  state.selectedText = null;
+  state.selectedAudio = null;
   return state.selectedEffectId;
 }
 

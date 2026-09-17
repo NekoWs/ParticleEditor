@@ -723,16 +723,25 @@ export function initTimelineTree() {
 
 // —— 交互 ——
 
-// 选中文字对象并切到属性页编辑样式（点击行与右键「编辑样式」共用）
-function selectTextRow(txtid) {
-  const tx = getTextObject(txtid);
-  if (!tx) return;
+// 左轨选中统一收口：所有类型的行共用一个「单选」不变量——任何一行被选中，
+// 其余类型的选中全部清空（选效果不再残留函数对象/摄像机的选中）。
+// 新增行类型只需在这里补一行，不必在每条点击分支里手补「取消其他选中」。
+function clearTreeSelection() {
   state.selected.clear();
   state.selectedGroup = null;
   state.selectedFunction = null;
   state.selectedCamera = null;
-  state.selectedText = txtid;
+  state.selectedText = null;
   state.selectedAudio = null;
+  selectEffect(state, null);
+}
+
+// 选中文字对象并切到属性页编辑样式（点击行与右键「编辑样式」共用）
+function selectTextRow(txtid) {
+  const tx = getTextObject(txtid);
+  if (!tx) return;
+  clearTreeSelection();
+  state.selectedText = txtid;
   tlTreeAnchor = { kind: 'text', id: txtid };
   syncSelectionClasses();
   rebuildPoints();
@@ -802,21 +811,17 @@ function onTreeClick(ev) {
       const a = ids.indexOf(tlTreeAnchor.id);
       const b = ids.indexOf(pid);
       if (a >= 0 && b >= 0) {
+        clearTreeSelection();
         const lo = Math.min(a, b), hi = Math.max(a, b);
-        state.selected.clear();
         for (let i = lo; i <= hi; i++) state.selected.add(ids[i]);
       }
     } else if (multi) {
+      clearTreeSelection();
       state.selected.has(pid) ? state.selected.delete(pid) : state.selected.add(pid);
     } else {
-      state.selected.clear();
+      clearTreeSelection();
       state.selected.add(pid);
     }
-    state.selectedGroup = null;
-    state.selectedFunction = null;
-    state.selectedCamera = null; // 选中其他对象即取消摄像机选中
-    state.selectedText = null;
-    state.selectedAudio = null;
     tlTreeAnchor = { kind: 'particle', id: pid };
     rebuildPoints();
     refreshPropPanel();
@@ -826,6 +831,7 @@ function onTreeClick(ev) {
   if (selkind === 'effect') {
     const eid = rowEl.dataset.effectId;
     if (!eid) return;
+    clearTreeSelection();
     selectEffect(state, eid);
     // 只轻量同步高亮，不重建 DOM：重建会让双击的两下落在两个不同元素上，
     // 浏览器把 dblclick 派发到已摘除的节点、事件到不了根上——双击重命名就失效了。
@@ -837,12 +843,8 @@ function onTreeClick(ev) {
   if (selkind === 'group') {
     const gname = rowEl.dataset.gname;
     if (!gname) return;
-    state.selected.clear();
+    clearTreeSelection();
     state.selectedGroup = gname;
-    state.selectedFunction = null;
-    state.selectedCamera = null; // 选中其他对象即取消摄像机选中
-    state.selectedText = null;
-    state.selectedAudio = null;
     tlTreeAnchor = { kind: 'group', id: gname };
     rebuildPoints();
     refreshPropPanel();
@@ -852,12 +854,8 @@ function onTreeClick(ev) {
   if (selkind === 'fx') {
     const fxid = rowEl.dataset.fxid;
     if (!fxid) return;
-    state.selected.clear();
-    state.selectedGroup = null;
+    clearTreeSelection();
     state.selectedFunction = fxid;
-    state.selectedCamera = null; // 选中其他对象即取消摄像机选中
-    state.selectedText = null;
-    state.selectedAudio = null;
     tlTreeAnchor = { kind: 'fx', id: fxid };
     rebuildPoints();
     refreshFunctionPanel();
@@ -869,12 +867,8 @@ function onTreeClick(ev) {
     const camid = rowEl.dataset.camid;
     if (!camid) return;
     // 点击摄像机行仅选中并展开属性，不切换视角（视角切换走顶部选项卡）
-    state.selected.clear();
-    state.selectedGroup = null;
-    state.selectedFunction = null;
+    clearTreeSelection();
     state.selectedCamera = camid;
-    state.selectedText = null;
-    state.selectedAudio = null;
     tlTreeAnchor = { kind: 'camera', id: camid };
     // 展开该摄像机属性行，便于直接编辑
     tlTreeState.expanded.add('c:' + camid);
@@ -883,6 +877,7 @@ function onTreeClick(ev) {
     syncSelectionClasses();
     // 选中摄像机后立即刷新 gizmo（旋转工具下在看向目标点显示旋转环）
     updateGizmo();
+    return;
   }
   if (selkind === 'text') {
     const txtid = rowEl.dataset.txtid;
@@ -892,11 +887,7 @@ function onTreeClick(ev) {
   if (selkind === 'audio') {
     const audid = rowEl.dataset.audid;
     if (!audid) return;
-    state.selected.clear();
-    state.selectedGroup = null;
-    state.selectedFunction = null;
-    state.selectedCamera = null;
-    state.selectedText = null;
+    clearTreeSelection();
     state.selectedAudio = audid;
     tlTreeAnchor = { kind: 'audio', id: audid };
     syncSelectionClasses();

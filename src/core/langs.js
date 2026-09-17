@@ -11,7 +11,6 @@ export var LANGS = {
     'titlebar.minimize': '最小化', 'titlebar.maximize': '最大化', 'titlebar.restore': '还原', 'titlebar.close': '关闭',
     
     
-    'ws.toggleSidebar': '显示/隐藏侧栏', 'ws.toggleTimeline': '显示/隐藏时间轴',
     'ws.custom': '自定义工作区', 'ws.noCustom': '（还没有自定义工作区）',
     'ws.save': '保存工作区…', 'ws.manage': '管理工作区…', 'ws.reset': '重置工作区',
     'ws.saveTitle': '保存工作区', 'ws.saveMsg': '给当前工作区起个名字', 'ws.defaultName': '我的工作区',
@@ -32,7 +31,7 @@ export var LANGS = {
     
     
     'tab.props': '属性', 'tab.fx': '函数对象', 'tab.texture': '贴图 / UV', 'tab.import': '导入',
-    'tab.texEditor': '贴图编辑器', 'tab.uv': 'UV', 'tab.timeline': '时间轴', 'tab.tree': '工程结构树',
+    'tab.texEditor': '贴图编辑器', 'tab.uv': 'UV', 'tab.assets': '资产库', 'tab.timeline': '时间轴', 'tab.tree': '工程结构树',
     // —— 场景工具栏 ——
     'tool.select': '框选', 'tool.move': '移动', 'tool.rotate': '旋转',
     'tool.scale': '缩放', 'tool.transform': '变换',
@@ -66,49 +65,6 @@ export var LANGS = {
     'fx.param.edge': '边长', 'fx.param.major': '大半径', 'fx.param.minor': '管半径', 'fx.param.m': '密度',
     'fx.param.k': '圆环密度', 'fx.param.h': '高度', 'fx.param.cr': '顶/底密度', 'fx.param.spd': '上升速度',
     'fx.param.w': '宽', 'fx.param.d': '深', 'fx.param.diskR': '半径',
-    // —— 预设修改 ——
-    'tab.preset': '预设',
-    'preset.panel.target': '目标函数对象',
-    'preset.panel.noFx': '尚无函数对象：先在「函数对象」面板新建一个，再回来挑选预设修改。',
-    'preset.cat.color': '颜色修改', 'preset.cat.shape': '形状修改',
-    'preset.applied': '已应用',
-    'preset.gradient': '渐变色', 'preset.rainbow': '彩虹渐变', 'preset.alpha_fade': '透明度渐变', 'preset.pulse': '呼吸闪烁',
-    'preset.twist': '扭曲', 'preset.wave': '波浪', 'preset.expand': '膨胀', 'preset.swirl': '涡旋', 'preset.stretch': '拉伸',
-    'preset.desc.gradient': '沿轴 / 距离 / 序号做多段颜色渐变',
-    'preset.desc.rainbow': '色相循环扫过的彩虹着色',
-    'preset.desc.alpha_fade': '按位置或时间淡出透明度',
-    'preset.desc.pulse': '明度 / 透明度随时间脉动',
-    'preset.desc.twist': '绕轴扭转整个形状',
-    'preset.desc.wave': '正弦波浪位移',
-    'preset.desc.expand': '从中心放大或收缩',
-    'preset.desc.swirl': '旋转角随半径衰减的涡旋',
-    'preset.desc.stretch': '沿轴拉伸或压缩',
-    'preset.win.target': '目标',
-    'preset.win.basic': '基础参数',
-    'preset.win.more': '更多参数',
-    'preset.win.less': '收起参数',
-    'preset.win.reset': '恢复默认',
-    'preset.win.apply': '应用',
-    'preset.play.prevSec': '上一秒', 'preset.play.prevFrame': '上一刻',
-    'preset.play.play': '播放', 'preset.play.pause': '暂停',
-    'preset.play.nextFrame': '下一刻', 'preset.play.nextSec': '下一秒',
-    'preset.param.basis': '依据', 'preset.param.axis': '轴向',
-    'preset.param.stops': '渐变颜色', 'preset.param.strength': '强度',
-    'preset.param.power': '曲线指数', 'preset.param.reverse': '反向', 'preset.param.range': '范围',
-    'preset.gbar.editColor': '编辑颜色', 'preset.gbar.delete': '删除色标',
-    'preset.param.hueOffset': '起始色相', 'preset.param.sat': '饱和度', 'preset.param.bright': '明度',
-    'preset.param.useTime': '随时间', 'preset.param.period': '周期（秒）',
-    'preset.param.a0': '中心透明度', 'preset.param.a1': '终点透明度', 'preset.param.shift': '进度偏移',
-    'preset.param.freq': '频率', 'preset.param.amount': '幅度', 'preset.param.mode': '作用对象', 'preset.param.phase': '相位',
-    'preset.param.brightBase': '明度基准', 'preset.param.alphaBase': '透明度基准',
-    'preset.param.angle': '角度', 'preset.param.start': '起点', 'preset.param.end': '终点', 'preset.param.curve': '曲线',
-    'preset.param.cx': '中心 X', 'preset.param.cy': '中心 Y', 'preset.param.cz': '中心 Z',
-    'preset.param.amp': '振幅', 'preset.param.src': '依据', 'preset.param.decay': '边缘衰减',
-    'preset.param.scale': '倍率', 'preset.param.radius': '半径', 'preset.param.speed': '转速',
-    'preset.param.factor': '倍率', 'preset.param.midPoint': '中点', 'preset.param.keepVolume': '保持体积',
-    'preset.opt.x': 'X 轴', 'preset.opt.y': 'Y 轴', 'preset.opt.z': 'Z 轴', 'preset.opt.all': '全部轴',
-    'preset.opt.index': '按粒子序号', 'preset.opt.dist': '到中心距离', 'preset.opt.time': '随时间',
-    'preset.opt.bright': '明度', 'preset.opt.alpha': '透明度', 'preset.opt.both': '明度 + 透明度',
     // —— 贴图编辑器 ——
     'tex.tool.select': '矩形选区', 'tex.tool.move': '移动选区（在选区内拖动移动内容）',
     'tex.tool.pencil': '铅笔', 'tex.tool.eraser': '橡皮', 'tex.tool.bucket': '油漆桶', 'tex.tool.picker': '滴管（按住 Alt 临时切换）',
@@ -168,7 +124,6 @@ export var LANGS = {
     'tab.effects': '效果', 'eff.panel.templates': '模板',
     'eff.pack.renamedMsg': '同名但内容不同的贴图已重命名（效果里的引用已同步改写）：',
     'eff.layer.varBase': '初始值',
-    'eff.guide.title': '作者指南', 'eff.guide.failed': '指南加载失败：',
     'eff.layer.addScript': '脚本层', 'eff.layer.source': '脚本源码', 'eff.layer.vars': '变量', 'eff.layer.varName': '变量名', 'eff.layer.varExpose': '暴露', 'eff.layer.addVar': '变量', 'eff.layer.sourceError': '脚本有错误：',
     'eff.pack.export': '导出效果包', 'eff.pack.import': '导入效果包', 'eff.pack.fileDesc': '效果包（可分享的 .pdpack）', 'eff.pack.importedTitle': '已导入效果包', 'eff.pack.importedMsg': '效果包已插入为一条新效果，贴图已合并。', 'eff.pack.signed': '已签名', 'eff.pack.signedBy': '已签名 ·', 'eff.pack.invalidSig': '签名无效（包被改过）——内容仍按原样导入，请自行确认来源。', 'eff.pack.unsigned': '未签名', 'eff.pack.importFailed': '导入失败',
     'eff.placement.section': '排布', 'eff.placement.grid': '网格', 'eff.placement.line': '线', 'eff.placement.ring': '环', 'eff.placement.disc': '圆盘', 'eff.placement.sphere': '球面', 'eff.placement.ball': '球体', 'eff.placement.cube': '立方体', 'eff.placement.volume': '体积', 'eff.placement.point': '单点', 'eff.placement.lattice': '格点', 'eff.placement.mesh': '网格采样',
@@ -324,7 +279,7 @@ export var LANGS = {
     'obj.sec.transform': '变换',
     'obj.sec.look': '外观',
     // 面板右缘的分类标签（Blender 的属性标签页，位置放到右侧）
-    'pp.tab.object': '物体', 'pp.tab.library': '资产库',
+    'pp.tab.object': '物体',
     // —— 资产库——
     'menu.libExport': '导出资产库…', 'menu.libImport': '导入资产库…',
     'lib.title': '资产库', 'lib.summary': '共 {0} 条',
@@ -403,6 +358,7 @@ export var LANGS = {
     'audioObj.rowInfo': '{0}s · {1} BPM',
     // —— 摄像机 ——
     'cam.default': '默认',
+    'add.camera': '摄像机', 'add.text': '文字对象',
     // —— 贴图提示 ——
     'alert.uploadFailed': '上传失败', 'alert.texTooBig': '贴图超过 5MB 上限', 'alert.pngOnly': '仅支持 PNG 格式',
     'alert.pngParseFail': '无法解析该 PNG 文件', 'alert.exportFailed': '导出失败',
@@ -544,7 +500,6 @@ export var LANGS = {
     'titlebar.minimize': 'Minimize', 'titlebar.maximize': 'Maximize', 'titlebar.restore': 'Restore', 'titlebar.close': 'Close',
     
     
-    'ws.toggleSidebar': 'Show/Hide Sidebar', 'ws.toggleTimeline': 'Show/Hide Timeline',
     'ws.custom': 'Custom Workspaces', 'ws.noCustom': '(no custom workspaces yet)',
     'ws.save': 'Save Workspace…', 'ws.manage': 'Manage Workspaces…', 'ws.reset': 'Reset Workspace',
     'ws.saveTitle': 'Save Workspace', 'ws.saveMsg': 'Name this workspace', 'ws.defaultName': 'My Workspace',
@@ -565,7 +520,7 @@ export var LANGS = {
     
     
     'tab.props': 'Properties', 'tab.fx': 'Function Object', 'tab.texture': 'Texture / UV', 'tab.import': 'Import',
-    'tab.texEditor': 'Texture Editor', 'tab.uv': 'UV', 'tab.timeline': 'Timeline', 'tab.tree': 'Project Tree',
+    'tab.texEditor': 'Texture Editor', 'tab.uv': 'UV', 'tab.assets': 'Asset Library', 'tab.timeline': 'Timeline', 'tab.tree': 'Project Tree',
     // —— 场景工具栏 ——
     'tool.select': 'Box Select', 'tool.move': 'Move', 'tool.rotate': 'Rotate',
     'tool.scale': 'Scale', 'tool.transform': 'Transform',
@@ -598,49 +553,6 @@ export var LANGS = {
     'fx.param.edge': 'Edge', 'fx.param.major': 'Major R', 'fx.param.minor': 'Tube R', 'fx.param.m': 'Density',
     'fx.param.k': 'Ring Density', 'fx.param.h': 'Height', 'fx.param.cr': 'Top/Bottom Density', 'fx.param.spd': 'Rise Speed',
     'fx.param.w': 'Width', 'fx.param.d': 'Depth', 'fx.param.diskR': 'Radius',
-    // —— Preset modifiers ——
-    'tab.preset': 'Preset',
-    'preset.panel.target': 'Target Function Object',
-    'preset.panel.noFx': 'No function object yet: create one in the Function Object panel first, then pick a preset here.',
-    'preset.cat.color': 'Color Modifiers', 'preset.cat.shape': 'Shape Modifiers',
-    'preset.applied': 'Applied',
-    'preset.gradient': 'Gradient', 'preset.rainbow': 'Rainbow', 'preset.alpha_fade': 'Alpha Fade', 'preset.pulse': 'Pulse',
-    'preset.twist': 'Twist', 'preset.wave': 'Wave', 'preset.expand': 'Expand', 'preset.swirl': 'Swirl', 'preset.stretch': 'Stretch',
-    'preset.desc.gradient': 'Multi-stop color gradient along axis / distance / index',
-    'preset.desc.rainbow': 'Cycling rainbow hue sweep',
-    'preset.desc.alpha_fade': 'Fade opacity by position or time',
-    'preset.desc.pulse': 'Pulsing brightness / opacity over time',
-    'preset.desc.twist': 'Twist the whole shape around an axis',
-    'preset.desc.wave': 'Sinusoidal wave displacement',
-    'preset.desc.expand': 'Grow or shrink away from a center',
-    'preset.desc.swirl': 'Vortex with angle decaying by radius',
-    'preset.desc.stretch': 'Stretch or squash along an axis',
-    'preset.win.target': 'Target',
-    'preset.win.basic': 'Basic Parameters',
-    'preset.win.more': 'More Parameters',
-    'preset.win.less': 'Hide Parameters',
-    'preset.win.reset': 'Reset',
-    'preset.win.apply': 'Apply',
-    'preset.play.prevSec': 'Previous second', 'preset.play.prevFrame': 'Previous tick',
-    'preset.play.play': 'Play', 'preset.play.pause': 'Pause',
-    'preset.play.nextFrame': 'Next tick', 'preset.play.nextSec': 'Next second',
-    'preset.param.basis': 'Basis', 'preset.param.axis': 'Axis',
-    'preset.param.stops': 'Gradient Colors', 'preset.param.strength': 'Strength',
-    'preset.param.power': 'Curve Power', 'preset.param.reverse': 'Reverse', 'preset.param.range': 'Range',
-    'preset.gbar.editColor': 'Edit Color', 'preset.gbar.delete': 'Delete Stop',
-    'preset.param.hueOffset': 'Hue Start', 'preset.param.sat': 'Saturation', 'preset.param.bright': 'Brightness',
-    'preset.param.useTime': 'Animate Over Time', 'preset.param.period': 'Period (s)',
-    'preset.param.a0': 'Center Alpha', 'preset.param.a1': 'End Alpha', 'preset.param.shift': 'Progress Shift',
-    'preset.param.freq': 'Frequency', 'preset.param.amount': 'Amount', 'preset.param.mode': 'Affects', 'preset.param.phase': 'Phase',
-    'preset.param.brightBase': 'Brightness Base', 'preset.param.alphaBase': 'Alpha Base',
-    'preset.param.angle': 'Angle', 'preset.param.start': 'Start', 'preset.param.end': 'End', 'preset.param.curve': 'Curve',
-    'preset.param.cx': 'Center X', 'preset.param.cy': 'Center Y', 'preset.param.cz': 'Center Z',
-    'preset.param.amp': 'Amplitude', 'preset.param.src': 'Basis', 'preset.param.decay': 'Edge Decay',
-    'preset.param.scale': 'Scale', 'preset.param.radius': 'Radius', 'preset.param.speed': 'Speed',
-    'preset.param.factor': 'Factor', 'preset.param.midPoint': 'Midpoint', 'preset.param.keepVolume': 'Keep Volume',
-    'preset.opt.x': 'X axis', 'preset.opt.y': 'Y axis', 'preset.opt.z': 'Z axis', 'preset.opt.all': 'All axes',
-    'preset.opt.index': 'By particle index', 'preset.opt.dist': 'By distance to center', 'preset.opt.time': 'By time',
-    'preset.opt.bright': 'Brightness', 'preset.opt.alpha': 'Alpha', 'preset.opt.both': 'Brightness + Alpha',
     // —— 贴图编辑器 ——
     'tex.tool.select': 'Rectangle Selection', 'tex.tool.move': 'Move Selection (drag inside to move content)',
     'tex.tool.pencil': 'Pencil', 'tex.tool.eraser': 'Eraser', 'tex.tool.bucket': 'Bucket', 'tex.tool.picker': 'Eyedropper (hold Alt)',
@@ -703,7 +615,6 @@ export var LANGS = {
     'tab.effects': 'Effects', 'eff.panel.templates': 'Templates',
     'eff.pack.renamedMsg': 'Textures with the same name but different content were renamed (references in the effect were rewritten):',
     'eff.layer.varBase': 'Initial value',
-    'eff.guide.title': 'Author guide', 'eff.guide.failed': 'Guide failed to load: ',
     'eff.layer.addScript': 'Script layer', 'eff.layer.source': 'Script source', 'eff.layer.vars': 'Variables', 'eff.layer.varName': 'Variable name', 'eff.layer.varExpose': 'Expose', 'eff.layer.addVar': 'Variable', 'eff.layer.sourceError': 'Script error: ',
     'eff.pack.export': 'Export effect pack', 'eff.pack.import': 'Import effect pack', 'eff.pack.fileDesc': 'Effect pack (shareable .pdpack)', 'eff.pack.importedTitle': 'Effect pack imported', 'eff.pack.importedMsg': 'The pack was inserted as a new effect, textures merged.', 'eff.pack.signed': 'Signed', 'eff.pack.signedBy': 'Signed by ', 'eff.pack.invalidSig': 'Invalid signature (the pack was tampered with) - imported as-is, please verify the source.', 'eff.pack.unsigned': 'Unsigned', 'eff.pack.importFailed': 'Import failed',
     'eff.placement.section': 'Placement', 'eff.placement.grid': 'Grid', 'eff.placement.line': 'Line', 'eff.placement.ring': 'Ring', 'eff.placement.disc': 'Disc', 'eff.placement.sphere': 'Sphere', 'eff.placement.ball': 'Ball', 'eff.placement.cube': 'Cube', 'eff.placement.volume': 'Volume', 'eff.placement.point': 'Point', 'eff.placement.lattice': 'Lattice', 'eff.placement.mesh': 'Mesh sample',
@@ -856,7 +767,7 @@ export var LANGS = {
     // —— 可编辑网格（编辑模式）——
     'obj.sec.transform': 'Transform',
     // 面板右缘的分类标签（Blender 的属性标签页，位置放到右侧）
-    'pp.tab.object': 'Object', 'pp.tab.library': 'Library',
+    'pp.tab.object': 'Object',
     // —— Emitter & behaviors (Phase 1) ——
     'obj.sec.look': 'Appearance',
     // —— Asset library ——
@@ -933,6 +844,7 @@ export var LANGS = {
     'audioObj.rowInfo': '{0}s · {1} BPM',
     // —— 摄像机 ——
     'cam.default': 'Default',
+    'add.camera': 'Camera', 'add.text': 'Text Object',
     // —— 贴图提示 ——
     'alert.uploadFailed': 'Upload Failed', 'alert.texTooBig': 'Texture exceeds the 5MB limit', 'alert.pngOnly': 'Only PNG format is supported',
     'alert.pngParseFail': 'Unable to parse this PNG file', 'alert.exportFailed': 'Export Failed',

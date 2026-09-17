@@ -33,9 +33,7 @@ import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 
 let host = null;
 let onChange = null;      // main.js 注入：刷新预览
-let onExport = null;      // main.js 注入：导出这条效果
 let onExportPack = null;  // main.js 注入：导出效果包
-let onImportPack = null;  // main.js 注入：导入效果包
 let bound = false;
 let layerSel = 0;         // 当前在编辑哪一层（按索引）
 let lastFx = null;        // 上次渲染的效果：换效果时把选中层归零
@@ -44,7 +42,6 @@ export function initEffectPanel(opts = {}) {
   host = document.getElementById('pane-effects');
   if (!host) return;
   if (opts.onChange) onChange = opts.onChange;
-  if (opts.onExport) onExport = opts.onExport;
   bound = true;
   refreshEffectPanel();
 }
@@ -52,13 +49,9 @@ export function initEffectPanel(opts = {}) {
 /** 设置改动回调（main.js 用来刷新视口预览与标题） */
 export function setEffectPanelChangeHandler(fn) { onChange = fn; }
 
-/** 设置导出回调（main.js 接 io 的 exportEffectFile） */
-export function setEffectPanelExportHandler(fn) { onExport = fn; }
-
-/** 设置效果包回调（main.js 接 io 的 exportEffectPackFile / importEffectPackFile） */
-export function setEffectPanelPackHandlers({ exportPack, importPack } = {}) {
+/** 设置效果包导出回调（main.js 接 io 的 exportEffectPackFile；导入入口在顶栏「导入」菜单） */
+export function setEffectPanelPackHandlers({ exportPack } = {}) {
   if (exportPack) onExportPack = exportPack;
-  if (importPack) onImportPack = importPack;
 }
 
 function changed() {
@@ -88,7 +81,7 @@ function effSection(box, id, titleKey, opts = {}) {
   const title = document.createElement('span');
   title.className = 'eff-sec-title';
   title.textContent = t(titleKey);
-  head.append(caret, title);
+  head.append(title, caret);
   if (opts.extra) head.appendChild(opts.extra);
   const body = document.createElement('div');
   body.className = 'eff-sec-body';
@@ -751,7 +744,7 @@ function renderPlacementPicker(box, layer) {
 }
 
 // —— 行为列表（列表式：同类型可重复，顺序 = 执行顺序）——
-const bhvCollapsed = new Set();   // 记录「用户收起」的卡片下标；默认全部展开
+const bhvCollapsed = new Set();   // 记录「用户收起」的卡片下标；新加的卡默认收起
 
 let bhvMenuEl = null;
 if (typeof document !== 'undefined') {
@@ -886,6 +879,7 @@ function renderBehaviors(box, fx, layer) {
       pushUndo();
       const r = addBehavior(layer, type);
       if (r.ok) {
+        bhvCollapsed.add(layer.behaviors.length - 1);   // 新卡默认收起，列表不整片摊开
         changed();
         refreshEffectPanel();   // 结构变了才重建；滚动位置有快照还原，不跳顶
       }
@@ -1133,41 +1127,15 @@ export function refreshEffectPanel() {
     renderLayerList(wrap, fx);
     renderParams(wrap, fx, layerSel);
 
-    // 导出这条效果（共识 10 的第二种粒度）+ 效果包 + 作者指南。回调由 main.js 注入。
+    // 导出效果包（导入移到了顶栏「导入」菜单，导出此效果走行/块右键菜单，作者指南已移除）
     const bar = document.createElement('div');
     bar.className = 'eff-export-bar';
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'btn-effect-export';
-    btn.textContent = t('eff.export.button');
-    btn.addEventListener('click', () => { if (typeof onExport === 'function') onExport(fx.id); });
-    bar.appendChild(btn);
     const pkBtn = document.createElement('button');
     pkBtn.type = 'button';
     pkBtn.id = 'btn-effect-pack-export';
     pkBtn.textContent = t('eff.pack.export');
     pkBtn.addEventListener('click', () => { if (typeof onExportPack === 'function') onExportPack(fx.id); });
     bar.appendChild(pkBtn);
-    const impBtn = document.createElement('button');
-    impBtn.type = 'button';
-    impBtn.id = 'btn-effect-pack-import';
-    impBtn.textContent = t('eff.pack.import');
-    impBtn.addEventListener('click', () => { if (typeof onImportPack === 'function') onImportPack(); });
-    bar.appendChild(impBtn);
-    const guideBtn = document.createElement('button');
-    guideBtn.type = 'button';
-    guideBtn.id = 'btn-author-guide';
-    guideBtn.textContent = t('eff.guide.title');
-    guideBtn.addEventListener('click', () => {
-      void (async () => {
-        // 现读现开：指南只有 docs/author-guide.md 一份事实源
-        const loaded = await fetch((window.__appUrl || ((p) => p))('/docs/author-guide.md'))
-          .then(async (res) => (res.ok ? { text: await res.text() } : { err: 'HTTP ' + res.status }))
-          .catch((e) => ({ err: String(e && e.message ? e.message : e) }));
-        await modalAlert(t('eff.guide.title'), loaded.err ? t('eff.guide.failed') + '\n' + loaded.err : loaded.text);
-      })();
-    });
-    bar.appendChild(guideBtn);
     wrap.appendChild(bar);
   } else {
     hintRow(wrap, 'eff.panel.empty');

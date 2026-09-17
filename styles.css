@@ -7,7 +7,6 @@
 @import './css/workspace.css';
 @import './css/welcome.css';
 @import './css/effect-panel.css';
-@import './css/preset.css';
 @import './css/text-tool.css';
 @import './css/guide.css';
 /* 断点与触屏覆盖放最后，窄屏下优先于桌面规则 */

@@ -1,6 +1,6 @@
 /* 效果面板：配色与尺度全部走主题/设计令牌，风格对齐属性面板（prop-panel）。
    分区 = .eff-sec/.eff-sec-head（可折叠标题条）；行 = .eff-row 三列网格
-   [标签右对齐 | 控件 minmax(0,1fr) | 图标]，标签宽 --pp-label-w、行高 --row-h。 */
+   [标签右对齐 | 控件 minmax(0,1fr) | 图标]，标签宽 --eff-label-w、行高 --row-h。 */
 
 .eff-panel {
   height: 100%;
@@ -25,7 +25,7 @@
   gap: var(--sp-2);
   width: 100%;
   min-height: calc(var(--row-h) - 2px);
-  padding: 0 var(--sp-2);
+  padding: 0 var(--sp-2) 0 var(--sp-3);
   border: none;
   background: var(--panel-3);
   color: var(--text);
@@ -36,11 +36,21 @@
 }
 .eff-sec-head:hover { background: var(--panel-4); }
 .eff-sec-head:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
-.eff-sec-caret { width: 1em; color: var(--muted); font-size: var(--fs-xs); transition: transform var(--dur-1) var(--ease); }
+/* 下箭头统一放右侧（DOM 顺序：标题在前、箭头在后） */
+.eff-sec-caret { margin-left: auto; width: 1em; flex: none; color: var(--muted); font-size: var(--fs-xs); transition: transform var(--dur-1) var(--ease); }
 .eff-sec.collapsed .eff-sec-caret { transform: rotate(-90deg); }
-.eff-sec-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.eff-sec-body { padding: var(--sp-2); display: flex; flex-direction: column; gap: var(--sp-1); }
-.eff-sec.collapsed .eff-sec-body { display: none; }
+.eff-sec-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 展开/收起 0.2s：max-height 过渡（内容高度不定，不做测量；4000px 足够装下最大分区） */
+.eff-sec-body {
+  padding: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  max-height: 4000px;
+  overflow: hidden;
+  transition: max-height var(--dur-collapse) var(--ease), padding var(--dur-collapse) var(--ease);
+}
+.eff-sec.collapsed .eff-sec-body { max-height: 0; padding-top: 0; padding-bottom: 0; }
 
 .eff-head-name {
   font-weight: var(--fw-strong);
@@ -55,7 +65,7 @@
 /* —— 行：三列网格 —— */
 .eff-row {
   display: grid;
-  grid-template-columns: var(--pp-label-w) minmax(0, 1fr) auto;
+  grid-template-columns: var(--eff-label-w) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--sp-2);
   min-height: var(--row-h);
@@ -81,19 +91,19 @@
   gap: var(--sp-1);
 }
 
-/* 控件底色（凹进）与高宽对齐属性面板 */
+/* 编辑框与属性面板同款观感（面板色、边框、内边距、字号对齐 .pp-num） */
 .eff-row > .eff-ctrl > input[type='text'],
 .eff-row > .eff-ctrl > input[type='number'],
 .eff-row > .eff-ctrl > select,
 .eff-row > .eff-ctrl .pp-color {
   min-width: 0;
   height: calc(var(--row-h) - 8px);
-  background: var(--panel);
-  border: 1px solid var(--border-soft);
+  background: var(--panel-3);
+  border: 1px solid var(--border);
   border-radius: var(--r-sm);
   color: var(--text);
-  font-size: var(--fs-xs);
-  padding: 0 var(--sp-1);
+  font-size: var(--row-fs);
+  padding: 0 var(--sp-3);
 }
 .eff-row > .eff-ctrl > select { max-width: 100%; }
 .eff-row input[type='number'] { font-variant-numeric: tabular-nums; text-align: right; }

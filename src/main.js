@@ -29,18 +29,18 @@ import { initAudioImportMenu } from './ui/audio-tool.js';
 import { showWelcome } from './ui/welcome.js';
 import { initWorkspace } from './ui/workspace.js';
 import { initTitleBar } from './ui/titlebar.js';
-import { initPresetPanel, refreshPresetPanel } from './ui/preset-panel.js';
 import { initGuide, maybeAutoStartTour } from './ui/guide.js';
 import { initModalHud } from './ui/modal-hud.js';
 import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
-import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelExportHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
+import { refreshAssetPanel } from './ui/asset-panel.js';
+import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
 import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './core/effects/effect-pack.js';
 import { updateAngleDialFrame } from './scene/angle-dial.js';
 import { setPreviewGrouped, clearPreview } from './scene/render.js';
 import { previewEffectGroupedCached } from './core/effects/effect-preview.js';
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './core/effects/effect-actions.js';
 import { effectLaneRect, hitEffectLane } from './core/effects/timeline-effects.js';
-import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectFile, exportEffectPackFile, importEffectPackFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
+import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectPackFile, importEffectPackFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
 import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
 import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
 import { getCamera, DEFAULT_CAMERA_ID } from './core/constants.js';
@@ -403,12 +403,12 @@ export function initUI() {
     refreshTimelineTree();
     drawTimelineLayers();
     refreshCameraTabs();
-    refreshPresetPanel();
     refreshPropPanel();
     refreshEffectPanel();
     refreshTexturePanel();
     refreshTexList();
     refreshToolButton();
+    refreshAssetPanel();
   });
   // 主题切换（亮/暗配色）
   applyThemeDom();
@@ -464,12 +464,12 @@ export function initUI() {
           r.problems.map(p => `${p.need} ${p.range}${p.have ? `（现有 ${p.have}）` : ''}`).join('、'));
       }
       void modalAlert(t('menu.libImport').replace('…', ''), msg);
-      void import('./ui/prop-panel.js').then(mod => mod.refreshPropPanel()).catch(() => {});
+      void import('./ui/asset-panel.js').then(mod => mod.refreshAssetPanel()).catch(() => {});
     });
   });
   document.getElementById('btn-clear').addEventListener('click', () => { closeMenus(); clearAll(); });
-  document.getElementById('btn-undo').addEventListener('click', () => { closeMenus(); undo(); refreshPresetPanel(); });
-  document.getElementById('btn-redo').addEventListener('click', () => { closeMenus(); redo(); refreshPresetPanel(); });
+  document.getElementById('btn-undo').addEventListener('click', () => { closeMenus(); undo(); });
+  document.getElementById('btn-redo').addEventListener('click', () => { closeMenus(); redo(); });
   document.getElementById('btn-selall').addEventListener('click', () => { closeMenus(); selectAll(); });
   document.getElementById('btn-delete-selected').addEventListener('click', () => { closeMenus(); deleteSelected(); });
   document.getElementById('btn-group').addEventListener('click', () => { closeMenus(); createGroup(); });
@@ -477,21 +477,35 @@ export function initUI() {
   // 效果面板（阶段 2 的正面入口）：插入模板/改参数/删效果之后立刻刷新预览——
   // 预览是唯一的反馈，等下一次重绘再更新会让人以为「改了没反应」
   setEffectPanelChangeHandler(() => { refreshEffectPreview(); updateAnimationDuration(); });
-  setEffectPanelExportHandler((id) => { void exportEffectFile(id); });
-  // 效果包（.pdpack）：导出走 io 写盘；导入用隐藏 file input（.pdpack 是二进制，拖拽打开的入口在 setupDragDrop 里统一处理 .pdraw/.json，这里只管面板按钮）
+  // 效果包（.pdpack）：导出走面板按钮；导入入口在顶栏「导入」菜单（面板上不再放导入按钮）
   setEffectPanelPackHandlers({
     exportPack: (id) => { void exportEffectPackFile(id); },
-    importPack: () => {
-      const inp = document.createElement('input');
-      inp.type = 'file';
-      inp.accept = '.pdpack';
-      inp.addEventListener('change', async () => {
-        const f = inp.files && inp.files[0];
-        if (f) { await importEffectPackFile(f); refreshEffectPreview(); refreshEffectPanel(); updateAnimationDuration(); }
-      });
-      inp.click();
-    },
   });
+  // 顶栏「导入」菜单补「导入效果包」：隐藏 file input（.pdpack 是二进制）
+  {
+    const importMenu = document.getElementById('menu-import');
+    if (importMenu) {
+      const b = document.createElement('button');
+      b.className = 'dd-item';
+      b.id = 'btn-import-effect-pack';
+      const s = document.createElement('span');
+      s.dataset.i18n = 'eff.pack.import';   // 语言切换时随 data-i18n 一起刷新
+      s.textContent = t('eff.pack.import');
+      b.appendChild(s);
+      b.addEventListener('click', () => {
+        closeMenus();
+        const inp = document.createElement('input');
+        inp.type = 'file';
+        inp.accept = '.pdpack';
+        inp.addEventListener('change', async () => {
+          const f = inp.files && inp.files[0];
+          if (f) { await importEffectPackFile(f); refreshEffectPreview(); refreshEffectPanel(); updateAnimationDuration(); }
+        });
+        inp.click();
+      });
+      importMenu.appendChild(b);
+    }
+  }
   initEffectPanel({ onChange: () => { refreshEffectPreview(); updateAnimationDuration(); } });
 
   // 工具条：五个工具**平铺**在工具条上。选中动作统一走 selectTool，
@@ -528,7 +542,6 @@ export function initUI() {
     if (fxPresetSel.value) createFunctionObject(fxPresetSel.value);
   });
   refreshFunctionPanel();
-  initPresetPanel();
 
   // 属性面板：动态渲染与事件绑定全部由 prop-panel.js（经 panels.js 导出）承担，
   // 面板内容随选中对象重建，不再有静态 #pane-props 输入框绑定。
@@ -620,7 +633,6 @@ export function clearAll() {
   stopAudio();
   if (tlTreeState && tlTreeState.expanded) tlTreeState.expanded.clear();
   updateTimeUI(); rebuildPoints(); refreshTimelineTree(); refreshFunctionPanel();
-  refreshPresetPanel();
   refreshCameraTabs();
 }
 

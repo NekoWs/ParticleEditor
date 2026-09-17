@@ -176,7 +176,7 @@
   gap: var(--sp-2);
   width: 100%;
   min-height: calc(var(--row-h) - 2px);
-  padding: 0 var(--sp-2);
+  padding: 0 var(--sp-2) 0 var(--sp-3);
   background: var(--panel-3);
   border: none;
   color: var(--text);
@@ -190,8 +190,9 @@
 .pp-sec-head:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .pp-sec-head.static { cursor: default; }
 .pp-sec-head.static:hover { background: var(--panel-3); }
-/* 折叠箭头：用 CSS 三角，不额外引图标 */
+/* 折叠箭头：用 CSS 三角，不额外引图标；放标题右侧 */
 .pp-sec-caret {
+  margin-left: auto;
   flex: none;
   width: 0; height: 0;
   border-left: 4px solid currentColor;
@@ -203,8 +204,16 @@
 }
 .pp-sec.collapsed .pp-sec-caret { transform: rotate(0deg); }
 .pp-sec-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pp-sec-body { display: flex; flex-direction: column; padding: 0 var(--sp-2) var(--sp-1); }
-.pp-sec.collapsed .pp-sec-body { display: none; }
+/* 展开/收起 0.2s：max-height 过渡（内容高度不定，不做测量；4000px 足够装下最大分区） */
+.pp-sec-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--sp-2) var(--sp-1);
+  max-height: 4000px;
+  overflow: hidden;
+  transition: max-height var(--dur-collapse) var(--ease), padding var(--dur-collapse) var(--ease);
+}
+.pp-sec.collapsed .pp-sec-body { max-height: 0; padding-bottom: 0; }
 /* 分区内的子块标题（如「行为」在「发射器」里）：比分区分区轻一档 */
 .pp-sub-head {
   margin-top: var(--sp-3);

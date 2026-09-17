@@ -147,6 +147,7 @@ export function restore(s) {
     if (m.refreshTexturePanel) m.refreshTexturePanel();
     if (m.refreshTexList) m.refreshTexList();
   }).catch(() => {});
+  import('../ui/asset-panel.js').then(m => { if (m.refreshAssetPanel) m.refreshAssetPanel(); }).catch(() => {});
   import('../main.js').then(m => {
     if (m.refreshEffectPreview) m.refreshEffectPreview();
     if (m.updateAnimationDuration) m.updateAnimationDuration();

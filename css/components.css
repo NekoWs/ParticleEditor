@@ -234,6 +234,12 @@ body:has(> .easing-editor) > .csel-list {
   background: var(--panel); border: 1px solid var(--border);
   border-radius: var(--r-md); box-shadow: var(--shadow);
 }
+/* 点击外部关闭的收场动画：缺它时 .closing 等不到 animationend，弹窗永远摘不掉 */
+.kf-editor.closing { animation: kfPopOut var(--dur-2) var(--ease) forwards; }
+@keyframes kfPopOut {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(4px); }
+}
 .kf-editor .ke-title {
   color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-strong);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

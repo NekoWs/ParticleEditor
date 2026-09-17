@@ -127,6 +127,25 @@
 .dd-item[hidden], .dd-sep[hidden] { display: none; }
 .dd-text { padding: var(--sp-3) var(--sp-4); color: var(--muted); }
 
+/* 二级菜单：桌面悬停展开（触屏点击切换 .open） */
+.dd-sub { position: relative; }
+.dd-sub-btn { justify-content: space-between; }
+.dd-sub-caret { color: var(--muted); font-size: var(--fs-xs); }
+.dd-submenu {
+  position: absolute;
+  left: 100%;
+  top: calc(-1 * var(--sp-3) - 1px);
+  z-index: calc(var(--z-dropdown) + 1);
+  display: none;
+  min-width: 190px;
+  padding: var(--sp-3);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+}
+.dd-sub:hover > .dd-submenu, .dd-submenu.open { display: block; }
+
 /* 顶栏内的文本输入（工程重命名等） */
 .topbar input[type="text"] {
   width: 180px;
