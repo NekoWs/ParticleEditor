@@ -226,8 +226,18 @@ describe('效果预览：点数上限与缓存', () => {
     layer.placement = { type: 'sphere', params: { count: 50000, radius: 2, place: 'hash', turns: 8 } };
     const fx = { id: 'big', name: '大量', start: 0, duration: 2000, layers: [layer] };
     const r = previewEffect(fx, { timeMs: 300, layerCap: 300 });
-    expect(r.count).toBeLessThanOrEqual(300 * 1);   // 每层上限
+    expect(r.count).toBeLessThanOrEqual(300);   // 每层上限
     expect(PREVIEW_LAYER_CAP).toBeGreaterThan(0);
+  });
+
+  it('合法上限 4096 不被截断（用户实测：圆环数量拉到 2000 以上，部分粒子消失）', () => {
+    const layer = defaultEmitterLayer();
+    layer.placement = { type: 'ring', params: { count: 4096, radius: 2, y: 0 } };
+    const fx = { id: 'ring-max', name: '满环', start: 0, duration: 2000, layers: [layer] };
+    const r = previewEffect(fx, { timeMs: 300 });
+    expect(r.errors).toEqual([]);
+    expect(r.truncated).toBe(false);
+    expect(r.count).toBe(4096);
   });
 
   it('缓存：同一效果同一时刻返回同一个对象；时刻变了换新对象', () => {

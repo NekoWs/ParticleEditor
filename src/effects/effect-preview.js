@@ -2,14 +2,15 @@
 // 时刻为精确毫秒；局部时间 t−start 开关控制；effect.center 映射成函数对象 center，layer.offset 由脚本算（勿重复加）。
 
 import { compileEmitter } from '../script/emit-compile.js';
-import { emitterParticlesChunk, MAX_EMITTER_PREVIEW_MOVING } from '../script/emitter-preview.js';
+import { emitterParticlesChunk, particleColorInto } from '../script/emitter-preview.js';
 import { createPreviewRunner } from '../script/preview-runtime.js';
 import { flatEmitterOf } from './effect-export.js';
 import { validateScriptSource } from './script-layer.js';
 import { PARTICLE_SIZE_FACTOR } from '../state/constants.js';
 
-// 每层预览点数上限（跑的是解释器，比预计算那套慢得多）
-export const PREVIEW_LAYER_CAP = 4000;
+// 每层预览点数上限 = 发射器参数上限 4096（所有排布的 count/网格/点阵都钳到这里，见 emitters.js）：
+// 合法配置永不被截断；上限只拦脚本层无界 spawn 与手改工程的脏数据。
+export const PREVIEW_LAYER_CAP = 4096;
 
 /**
  * 一条效果在某个时刻的预览点，按**层混合模式**分成普通/加法两组
@@ -84,8 +85,7 @@ function scriptChunk(particles) {
     const p = particles[i];
     const pos = p.pos || [0, 0, 0];
     positions.set(pos, i * 3);
-    const c = p.color || [1, 1, 1, 1];
-    colors[i * 4] = c[0]; colors[i * 4 + 1] = c[1]; colors[i * 4 + 2] = c[2]; colors[i * 4 + 3] = c[3];
+    particleColorInto(colors, i, p);
     // sizes = (宽, 高, 广告牌标志)；尺寸与发射器预览同源乘 PARTICLE_SIZE_FACTOR。
     const s = (Number(p.scale) || 1) * PARTICLE_SIZE_FACTOR;
     sizes[i * 3] = s; sizes[i * 3 + 1] = s; sizes[i * 3 + 2] = p.billboard === false ? 0 : 1;
@@ -143,7 +143,7 @@ function buildLayerEntry(fx, layer, cap) {
   try {
     return {
       name, bucket, kind: 'emitter',
-      runner: createPreviewRunner(built.source, { seed: 0, maxParticles: Math.min(cap, MAX_EMITTER_PREVIEW_MOVING) }),
+      runner: createPreviewRunner(built.source, { seed: 0, maxParticles: cap }),
     };
   } catch (e) {
     return { name, bucket, kind: 'emitter', error: name + '：' + String(e && e.message ? e.message : e) };
@@ -184,7 +184,7 @@ function evalSlotAt(slot, fx, timeMs) {
       out.errors.push(entry.name + '：' + String(e && e.message ? e.message : e));
       continue;
     }
-    if (r.truncated) out.truncated = true;
+    if (r.truncated) { out.truncated = true; out.errors.push(entry.name + '：点数超过预览上限，已截断'); }
     const chunk = entry.kind === 'script' ? scriptChunk(r.particles) : emitterParticlesChunk(r.particles);
     if (chunk.count > 0) chunks[entry.bucket].push(chunk);
   }

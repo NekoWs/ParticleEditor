@@ -3,8 +3,6 @@
 
 import { PARTICLE_SIZE_FACTOR } from '../state/constants.js';
 
-// 跟着播放头动时的点数上限：播放头每动一格就重跑一次 VM，点数必须收一档，否则拖时间轴会卡
-export const MAX_EMITTER_PREVIEW_MOVING = 2000;
 // 预览时刻取整的步长：与时间轴的 tick 粒度一致（50ms），避免「每帧都是新时刻」把缓存冲垮
 export const PREVIEW_TIME_STEP_MS = 50;
 
@@ -30,6 +28,13 @@ export function eulerQuat(xDeg, yDeg, zDeg) {
   ];
 }
 
+// 粒子颜色写进预览颜色缓冲（发射器层与脚本层共用；颜色缺 alpha 时补 1）
+export function particleColorInto(colors, i, p) {
+  const c = p.color || [1, 1, 1, 1];
+  colors[i * 4] = c[0]; colors[i * 4 + 1] = c[1]; colors[i * 4 + 2] = c[2];
+  colors[i * 4 + 3] = c.length > 3 ? c[3] : 1;
+}
+
 // 运行时粒子 → 视口缓冲区换算（发射器层专用；字段约定与 render.setPointsGeometry 一致，防两处换算漂移）。
 export function emitterParticlesChunk(particles) {
   const n = particles.length;
@@ -40,9 +45,7 @@ export function emitterParticlesChunk(particles) {
   for (let i = 0; i < n; i++) {
     const p = particles[i];
     positions[i * 3] = p.pos[0]; positions[i * 3 + 1] = p.pos[1]; positions[i * 3 + 2] = p.pos[2];
-    const c = p.color || [1, 1, 1, 1];
-    colors[i * 4] = c[0]; colors[i * 4 + 1] = c[1]; colors[i * 4 + 2] = c[2];
-    colors[i * 4 + 3] = c.length > 3 ? c[3] : 1;
+    particleColorInto(colors, i, p);
     // sizes 三分量 = (四边形世界宽, 高, 广告牌标志)——与 render.setPointsGeometry 的约定一致。
     const s = (p.scale == null ? 1 : Number(p.scale)) * PARTICLE_SIZE_FACTOR;
     sizes[i * 3] = s;
