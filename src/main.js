@@ -881,7 +881,13 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
     import('./viewport/gizmo.js'),
     import('./ui/prop-panel.js'),
     import('./state/undo.js'),
-  ]).then(([constants, sceneMod, inter, gizmo, pp, undoMod]) => {
+    import('./effects/gpu-bench.js'),
+  ]).then(([constants, sceneMod, inter, gizmo, pp, undoMod, benchMod]) => {
+    // 20w 帧耗时基准（P1 验收）：控制台 __benchGpu20w()；结果含 play/scrub 两种口径的 P95 与 6.25ms 判定
+    //noinspection JSUnresolvedFunction
+    window.__benchGpu20w = (opts) => benchMod.runGpuEmitterBench({
+      renderer, scene, camera, refresh: refreshEffectPreview, ...(opts || {}),
+    });
     window.__pe = {
       state: constants.state, scene: sceneMod, inter, gizmo, pp, undo: undoMod,
       // 走查与调试用同一套入口：插入模板后立刻能看到预览点
