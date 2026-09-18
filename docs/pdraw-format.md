@@ -371,8 +371,8 @@
 
 ## 8. 效果创作线 `effects[]`（v19）
 
-工程顶层的 `effects` 数组是效果创作线的主数据（v19；字段与归一化规则见 `AGENT.md` §3，
-这里只记 JSON 形状）。`timeline` 目前只有 `{ "blocks": [] }` 占位——效果块由 `effects[]` 自己
+工程顶层的 `effects` 数组是效果创作线的主数据（v19；字段与归一化规则见
+`docs/work/data-model.md`，这里只记 JSON 形状）。`timeline` 目前只有 `{ "blocks": [] }` 占位——效果块由 `effects[]` 自己
 的 `start`/`duration` 描述。
 
 ```jsonc
@@ -390,7 +390,7 @@
       "emit": { "count": 96, "life": 1000, "speed": 0, "size": 1, "color": "#ffffff", "opacity": 1, "scale": 1, "seed": 0, "glow": false, "light": 0, "scaleJitter": 0, "lifeJitter": 0, "speedJitter": 0, "jitter": 0 },
       "uv": { "texture": "", "mode": "static", "cols": 1, "rows": 1, "fps": 12 },
       "behaviors": [ { "type": "spin", "on": true, "params": { "axis": "y", "speed": 30 } } ],
-      "curves": [],                          // 占位字段：导出侧全部拒绝（见 AGENT.md §2.5）
+      "curves": [],                          // 占位字段：导出侧全部拒绝（见 docs/work/formats.md 导出纪律）
       "tracks": {                            // 层属性轨道；kf 值 = 模型原始值
         "emit.count": { "kf": [[0, 96, -1], [800, 40, 3]] },
         "placement.radius": { "kf": [[0, 3, 3], [1000, 6]] },

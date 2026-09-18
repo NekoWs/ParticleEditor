@@ -16,7 +16,7 @@ const ROOT = process.cwd();
 const PLAYER_FIELDS_SNAPSHOT = ['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv'];
 
 function playerSpawnFields() {
-  const md = fs.readFileSync(path.join(ROOT, 'docs/work/AGENT.md'), 'utf8');
+  const md = fs.readFileSync(path.join(ROOT, 'docs/work/formats.md'), 'utf8');
   let dir = null;
   for (const line of md.split(/\r?\n/)) {
     const m = line.match(/`([^`\r\n]*ParticleDrawing[^`\r\n]*)`/);

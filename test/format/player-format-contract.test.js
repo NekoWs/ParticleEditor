@@ -1,5 +1,5 @@
 /* 编辑器与播放端保持一致（跨仓库自动核对）：这是「编辑器能导、游戏里读不了」唯一能被自动抓住的地方。
- * 播放端路径从 AGENT.md 里读；文档路径删掉或改错时这条测试会提醒。
+ * 播放端路径从 formats.md 里读；文档路径删掉或改错时这条测试会提醒。
  * 播放端不在本机时跳过而不是失败，绝不制造误报失败。 */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
@@ -10,9 +10,9 @@ import { SCRIPT_FUNCTION_NAMES } from '../../src/script/script-lang.js';
 
 const ROOT = process.cwd();
 
-/** 从 AGENT.md 里取播放端仓库路径（以文档为准，别把路径硬编码进测试） */
+/** 从 formats.md 里取播放端仓库路径（以文档为准，别把路径硬编码进测试） */
 function playerPathFromAgentMd() {
-  const md = fs.readFileSync(path.join(ROOT, 'docs/work/AGENT.md'), 'utf8');
+  const md = fs.readFileSync(path.join(ROOT, 'docs/work/formats.md'), 'utf8');
   for (const line of md.split(/\r?\n/)) {
     // 路径里有空格（IDEA Projects），按文档里的反引号取，别用「到空白为止」
     const m = line.match(/`([^`\r\n]*ParticleDrawing[^`\r\n]*)`/);
@@ -30,9 +30,9 @@ const RUNTIME = PLAYER
   : null;
 const havePlayer = !!(READER && fs.existsSync(READER) && RUNTIME && fs.existsSync(RUNTIME));
 
-describe('AGENT.md 里记着播放端路径', () => {
+describe('formats.md 里记着播放端路径', () => {
   it('能解析出路径（路径以文档为准，改动它要同步测试）', () => {
-    expect(PLAYER, 'AGENT.md 里应当写着播放端仓库路径（含 ParticleDrawing）').toBeTruthy();
+    expect(PLAYER, 'formats.md 里应当写着播放端仓库路径（含 ParticleDrawing）').toBeTruthy();
   });
 });
 
