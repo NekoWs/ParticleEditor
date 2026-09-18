@@ -61,12 +61,7 @@ function ff(v) {
 }
 
 // 模型侧的同一套舍入（WGSL 与 VM 脚本共同口径）
-function f8(v) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return 0;
-  if (Number.isInteger(n)) return n;
-  return Number(n.toPrecision(8));
-}
+function f8(v) { return f8Num(v); }
 
 // JS 模型与 WGSL 共用的排布数学（模型侧），返回 { pos, lines }？——模型直接算数，WGSL 生成用模板。
 function emitDirModel(hTheta, hPhi) {
@@ -394,6 +389,14 @@ function f4num(v) {
   if (!Number.isFinite(n)) return 0;
   if (Number.isInteger(n)) return n;
   return Number(n.toFixed(4));
+}
+
+// 与 emit-compile F() 同口径的数值舍入（8 位有效数字）；TSL 生成器也用它做常量
+export function f8Num(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  if (Number.isInteger(n)) return n;
+  return Number(n.toPrecision(8));
 }
 
 // 各轴排布尺寸：直接复用 emit-compile 的 placementSpan（单一来源）
