@@ -43,7 +43,7 @@ function randomizeExpr(baseExpr, jitter, randExpr) {
 
 // 各轴排布尺寸（世界单位）：行为用它把 p.position 换算成「以排布中心为零点、宽度缩到 1」的坐标。
 // 轴上没有位置概念的排布给 0，行为读到 0 当常量处理。
-function placementSpan(em) {
+export function placementSpan(em) {
   const r = Number(em.radius) || 0;
   const size = Number(em.size) || 0;
   switch (em.placement) {
@@ -79,7 +79,7 @@ function resolveNum(raw, ctx) {
  * u/v/w 是 [0,1] 占比。行为从 p.position 反推（位置是唯一可靠的值，任何几何源都能给出来），
  * 不依赖粒子自定义字段；序号不反推（process 里位置会被行为改掉），由 spawn 写进 `ix`。
  *
- * @returns {{lines:string[], u:string, v:string, w:string, pos:(u,v,w)=>string[]}}
+ * @returns {{lines:string[], u:string, v:string, w:string, pos:(u:string,v:string,w:string)=>string[], rawPos:(u:string,v:string,w:string)=>string[]}}
  */
 function emitPlacement(em, n) {
   const lines = [];
@@ -546,35 +546,14 @@ function emitBehavior(bhv, ctx) {
 }
 
 /**
- * 编译「形状 + 发射器 + 行为 + 关键帧轨道 + 上色点」为生成程序。
- * @param {object} rawShape { placement/…，或已 coerce 的发射器 }
- * @param {object[]} rawBehaviors 行为数组（可空；on:false 的会被过滤）
- * @param {{tracks?:object, colorPoints?:object[], rot?:number[], offset?:number[], centerTracks?:object, centerBase?:number[]}} [opts]
- *   关键帧轨道、上色点、层旋转（度）、层位移基值、效果级中心轨道与其基值
- * @returns {{ok:boolean, source?:string, reason?:string, stats?:object}}
+ * 组装轨道/参数生成的伪行为（数量显隐、透明度、颜色、上色点、层位移/旋转、效果中心、半径、环均布）。
+ * 编辑器脚本编译（compileEmitter）与 WGSL 生成器（emit-wgsl）共用，保证两边行为清单一致。
+ * @returns {{prePseudo:object[], pseudo:object[], n:number, offActive:boolean, rotActive:boolean, countCurve:object|null, hasRadius:boolean}}
  */
-export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
-  const em = coerceEmitter(rawShape);
-  // on:false 的行为不编译：导出侧会过滤，这里再拦一道，让预览等直接传行为数组的调用方也走同一套规则。
-  const behaviors = rawBehaviors.filter(b => b && b.on !== false).map(coerceBehavior).filter(Boolean);
-  const tracks = opts.tracks || {};
-
-  // 行为参数轨道（bhv.<type>.<param>）：写进行为参数（曲线由 resolveNum 展开）。
-  for (const [target, track] of Object.entries(tracks)) {
-    const m = /^bhv\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$/.exec(target);
-    if (!m) continue;
-    const curve = trackToCurve(track.kf);
-    if (curve == null) continue;
-    const b = behaviors.find(x => x.type === m[1]);
-    if (b) { b.params = b.params || {}; b.params[m[2]] = curve; }
-  }
-
+export function buildEmitterPseudo(em, rawShape, opts, kfOf, kfOfCenter) {
   let n = emitterCount(em);
   const prePseudo = [];
   const pseudo = [];
-  const kfOf = (target) => trackToCurve(tracks[target] ? tracks[target].kf : null);
-  const centerTracks = opts.centerTracks || {};
-  const kfOfCenter = (target) => trackToCurve(centerTracks[target] ? centerTracks[target].kf : null);
   // 数量/大小轨道合并成一个控制显隐的伪行为 '__gate'：
   //   p.scale = p.sx · 大小曲线 · (p.ix < 数量曲线(t) ? 1 : 0)
   // p.sx 是 spawn 时存进自定义字段的**基础缩放**（含随机），这里用「绝对赋值」而不是乘法——
@@ -605,7 +584,7 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
     pseudo.push({ type: '__opacity', params: { v: Number(rawShape.opacity) } });
   }
   // 颜色：有轨道按通道曲线，否则面板设的基础色也要真生效。
-  const colorTrack = tracks['emit.color'];
+  const colorTrack = opts.tracks ? opts.tracks['emit.color'] : null;
   if (colorTrack) {
     const ch = (i) => trackToCurve((colorTrack.kf || []).map(k => [k[0], Array.isArray(k[1]) ? k[1][i] : 1, k[2]]));
     const r = ch(0), g = ch(1), b = ch(2);
@@ -697,6 +676,44 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       params: { ct: countCurve, n, fromBase: hasRadius },
     });
   }
+  return { prePseudo, pseudo, n, offActive, rotActive, countCurve, hasRadius };
+}
+
+/**
+ * 编译「形状 + 发射器 + 行为 + 关键帧轨道 + 上色点」为生成程序。
+ * @param {object} rawShape { placement/…，或已 coerce 的发射器 }
+ * @param {object[]} rawBehaviors 行为数组（可空；on:false 的会被过滤）
+ * @param {{tracks?:object, colorPoints?:object[], rot?:number[], offset?:number[], centerTracks?:object, centerBase?:number[]}} [opts]
+ *   关键帧轨道、上色点、层旋转（度）、层位移基值、效果级中心轨道与其基值
+ * @returns {{ok:boolean, source?:string, reason?:string, stats?:object}}
+ */
+export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
+  const em = coerceEmitter(rawShape);
+  // on:false 的行为不编译：导出侧会过滤，这里再拦一道，让预览等直接传行为数组的调用方也走同一套规则。
+  const behaviors = rawBehaviors.filter(b => b && b.on !== false).map(coerceBehavior).filter(Boolean);
+  const tracks = opts.tracks || {};
+
+  // 行为参数轨道（bhv.<type>.<param>）：写进行为参数（曲线由 resolveNum 展开）。
+  for (const [target, track] of Object.entries(tracks)) {
+    const m = /^bhv\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$/.exec(target);
+    if (!m) continue;
+    const curve = trackToCurve(track.kf);
+    if (curve == null) continue;
+    const b = behaviors.find(x => x.type === m[1]);
+    if (b) { b.params = b.params || {}; b.params[m[2]] = curve; }
+  }
+
+  const kfOf = (target) => trackToCurve(tracks[target] ? tracks[target].kf : null);
+  const kfOfCenter = (target) => trackToCurve((opts.centerTracks || {})[target] ? opts.centerTracks[target].kf : null);
+  // 伪行为清单与 WGSL 生成器共用（见 buildEmitterPseudo），保证脚本与 GPU 预览同一套行为
+  const built = buildEmitterPseudo(em, rawShape, opts, kfOf, kfOfCenter);
+  const n = built.n;
+  const prePseudo = built.prePseudo;
+  const pseudo = built.pseudo;
+  const offActive = built.offActive;
+  const rotActive = built.rotActive;
+  const countCurve = built.countCurve;
+  const hasRadius = built.hasRadius;
 
   // 执行顺序：半径缩放（还原基础排布）→ 用户行为 → 显隐/透明度/颜色 → 上色点（层局部空间）
   // → 层位移 → 层整体旋转（绕位移后的层中心）→ 效果中心平移

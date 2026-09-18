@@ -4,8 +4,12 @@
 // 用模型对 VM 路径的逐点比对守住语义，WGSL 字符串用结构断言守住转写）。
 // process 阶段（行为/轨道/上色点）在后续轮次补。
 
-import { coerceEmitter, emitterCount } from './emitters.js';
+import { coerceEmitter, emitterCount, coerceBehavior, AXIS_INDEX } from './emitters.js';
 import { HASH_LANES, hash01, hashSalt } from './rand.js';
+import { EASINGS, EASING_NONE } from '../state/constants.js';
+import { cubicBezier } from './easing.js';
+import { coerceCurve, isCurve } from './curves.js';
+import { trackToCurve as trackToCurveRef, placementSpan, buildEmitterPseudo } from './emit-compile.js';
 
 // —— WGSL 版 hash01：与 rand.js hash01 位级一致（WGSL u32 回绕 = JS |0 回绕）——
 export const WGSL_HASH_FN = `// MurmurHash3 终结器（与 rand.js hash01 位级一致：u32 回绕 = JS |0 回绕）
@@ -349,4 +353,467 @@ export function compileEmitterSetupWGSL(rawShape) {
   L.push('  particles[idx] = p;');
   L.push('}');
   return { ok: true, code: L.join('\n') + '\n', n };
+}
+
+// ===================== process 阶段（WGSL + 模型） =====================
+// 本轮覆盖无跨帧状态的行为/伪行为；__offset/__layerRot/环排布数量轨道（__evenRing 增量式）
+// 依赖「上一帧」共享状态，需要额外的单调用帧前导 compute，后续轮次补。
+
+export const PROCESS_UNSUPPORTED_REASON = 'WGSL 进程阶段暂不支持：层位移轨道、层旋转、环排布的数量轨道——后续轮次补';
+
+// curves.js 的 F：非整数 toFixed(4)
+function f4(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '0.0';
+  if (Number.isInteger(n)) return String(n);
+  return String(Number(n.toFixed(4)));
+}
+function f4num(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  if (Number.isInteger(n)) return n;
+  return Number(n.toFixed(4));
+}
+
+// 各轴排布尺寸：直接复用 emit-compile 的 placementSpan（单一来源）
+
+/**
+ * 曲线 → WGSL 表达式（与 compileCurve 同一套语义：LUT 查表 + 嵌套 select）。
+ * @returns {{modulePre:string[], expr:string}}
+ */
+function curveWGSL(raw, timeExpr, nameFor) {
+  const c = coerceCurve(raw);
+  const modulePre = [];
+  if (c.type === 'const') return { modulePre, expr: f4(c.v) };
+  if (c.type === 'sine') {
+    const phase = Number.isFinite(c.phase) ? c.phase : 0;
+    return { modulePre, expr: `${f4(c.base)} + ${f4(c.amp)} * sin(6.2831853 * (${timeExpr} / ${f4(c.periodMs)} + ${f4(phase)}))` };
+  }
+  const keys = c.keys;
+  const tt = keys.map(k => k[0] / 1000);
+  const luts = new Map();
+  const lutOf = (easing) => {
+    const key = Array.isArray(easing) ? easing.join(',') : String(easing);
+    if (luts.has(key)) return luts.get(key);
+    const p = Array.isArray(easing) ? easing.slice(0, 4) : (EASINGS[easing] || EASINGS[0]).slice(1);
+    const vals = [];
+    for (let i = 0; i <= 32; i++) vals.push(f4(cubicBezier(i / 32, p[0], p[1], p[2], p[3])));
+    const name = nameFor('__lut');
+    modulePre.push(`const ${name} = array<f32, 33>(${vals.join(', ')});`);
+    luts.set(key, name);
+    return name;
+  };
+  const t = `(${timeExpr} / 1000.0)`;
+  let expr = f4(keys[keys.length - 1][1]);
+  for (let i = keys.length - 2; i >= 0; i--) {
+    const [t0, v0] = keys[i];
+    const [t1, v1] = keys[i + 1];
+    const easing = keys[i + 1][2];
+    const span = (t1 - t0) / 1000;
+    let local = span > 0 ? `((${t} - ${f4(tt[i])}) / ${f4(span)})` : '0.0';
+    if (easing === EASING_NONE) {
+      local = '0.0';
+    } else {
+      const p = Array.isArray(easing) ? easing.slice(0, 4) : (EASINGS[easing] || EASINGS[0]).slice(1);
+      const linear = p[0] === p[1] && p[2] === p[3];
+      if (!linear && !(easing === undefined || easing === 0)) {
+        const lut = lutOf(easing);
+        const idx = `min(31u, u32(floor(${local} * 32.0)))`;
+        local = `(${lut}[${idx}] + (${lut}[${idx} + 1u] - ${lut}[${idx}]) * (${local} * 32.0 - floor(${local} * 32.0)))`;
+      }
+      if (c.type === 'smooth') local = `(${local} * ${local} * (3.0 - 2.0 * ${local}))`;
+    }
+    const seg = `${f4(v0)} + (${f4(v1)} - ${f4(v0)}) * ${local}`;
+    expr = `select((${expr}), ${seg}, ${t} < ${f4(tt[i + 1])})`;
+  }
+  expr = `select((${expr}), ${f4(keys[0][1])}, ${t} < ${f4(tt[0])})`;
+  return { modulePre, expr };
+}
+
+// 模型侧曲线求值：与 compileCurve 生成的三元/LUT 同语义（F4 舍入 + 缓动查表）
+function modelCurveAt(raw, ms) {
+  const c = coerceCurve(raw);
+  if (c.type === 'const') return f4num(c.v);
+  if (c.type === 'sine') {
+    const phase = Number.isFinite(c.phase) ? c.phase : 0;
+    return f4num(c.base) + f4num(c.amp) * Math.sin(6.2831853 * (ms / f4num(c.periodMs) + f4num(phase)));
+  }
+  const keys = c.keys;
+  const t = ms / 1000;
+  const tt = keys.map(k => k[0] / 1000);
+  if (t < tt[0]) return f4num(keys[0][1]);
+  let out = f4num(keys[keys.length - 1][1]);
+  for (let i = keys.length - 2; i >= 0; i--) {
+    const [t0, v0] = keys[i];
+    const [t1, v1] = keys[i + 1];
+    const easing = keys[i + 1][2];
+    const span = (t1 - t0) / 1000;
+    let local = span > 0 ? (t - tt[i]) / span : 0;
+    if (easing === EASING_NONE) local = 0;
+    else {
+      const p = Array.isArray(easing) ? easing.slice(0, 4) : (EASINGS[easing] || EASINGS[0]).slice(1);
+      const linear = p[0] === p[1] && p[2] === p[3];
+      if (!linear && !(easing === undefined || easing === 0)) {
+        const idx = Math.min(31, Math.floor(local * 32));
+        const lut = [];
+        for (let k = 0; k <= 32; k++) lut.push(f4num(cubicBezier(k / 32, p[0], p[1], p[2], p[3])));
+        local = lut[idx] + (lut[idx + 1] - lut[idx]) * (local * 32 - Math.floor(local * 32));
+      }
+      if (c.type === 'smooth') local = local * local * (3 - 2 * local);
+    }
+    const seg = f4num(v0) + (f4num(v1) - f4num(v0)) * local;
+    if (t < tt[i + 1]) out = seg;
+  }
+  return out;
+}
+
+// 组装伪行为：与脚本编译器共用 buildEmitterPseudo（单一来源），WGSL 侧只做「不支持项」判定。
+function buildPseudoWGSL(rawShape, rawBehaviors, opts) {
+  const em = coerceEmitter(rawShape);
+  const kfOf = (target) => trackToCurveRef((opts.tracks || {})[target] ? opts.tracks[target].kf : null);
+  const kfOfCenter = (target) => trackToCurveRef((opts.centerTracks || {})[target] ? opts.centerTracks[target].kf : null);
+  const built = buildEmitterPseudo(em, rawShape, opts, kfOf, kfOfCenter);
+  const unsupported = [];
+  for (const b of built.prePseudo) {
+    if (b.type === '__evenRing') unsupported.push('环排布的数量轨道');
+  }
+  for (const b of built.pseudo) {
+    if (b.type === '__offset') unsupported.push('层位移轨道');
+    if (b.type === '__layerRot') unsupported.push('层旋转');
+  }
+  return { prePseudo: built.prePseudo, pseudo: built.pseudo, unsupported };
+}
+
+// 组装伪行为（与 compileEmitter 同序同条件，但不含 __offset/__layerRot/__evenRing）
+function buildPseudoModel(rawShape, rawBehaviors, opts) {
+  return buildPseudoWGSL(rawShape, rawBehaviors, opts);
+}
+
+// 单条行为 → WGSL 循环体语句（与 emit-compile 的 emitBehavior 子集逐行对齐）
+function behaviorStatementsWGSL(bhv, ctx, em) {
+  const p = bhv.params || {};
+  const body = [];
+  const modulePre = [];
+  const uniq = ctx.uniq;
+  const num = (key) => {
+    const raw = p[key] !== undefined ? p[key] : 0;
+    if (!isCurve(raw)) return { expr: ff(Number(raw) || 0) };
+    const r = curveWGSL(raw, 't', uniq);
+    modulePre.push(...r.modulePre);
+    const v = uniq('cv');
+    body.push(`  let ${v} = ${r.expr};`);
+    return { expr: v };
+  };
+  const spans = placementSpan(em);
+  const posOf = (axis) => {
+    const span = spans[axis];
+    const f = axis === 'x' ? 'p.pos.x' : (axis === 'y' ? 'p.pos.y' : 'p.pos.z');
+    if (!(span > 0)) return '0.0';
+    return span === 1 ? f : `(${f} / ${ff(span)})`;
+  };
+  const ai = AXIS_INDEX[p.axis] ?? 1;
+  const AX = ['x', 'y', 'z'][ai];
+
+  if (bhv.type === 'wave') {
+    const amp = num('amp'), freq = num('freq'), speed = num('speed');
+    const ph = uniq('ph'), wv = uniq('wv');
+    body.push(`  let ${ph} = t / 400.0 * ${speed.expr};`);
+    body.push(`  let ${wv} = ${amp.expr} * sin(${posOf('x')} * ${freq.expr} + ${ph}) * cos(${posOf('z')} * ${freq.expr} - ${ph} * 0.8);`);
+    const c = ['p.pos.x', 'p.pos.y', 'p.pos.z'];
+    c[ai] = wv;
+    body.push(`  p.pos = vec3<f32>(${c[0]}, ${c[1]}, ${c[2]});`);
+    return { modulePre, body };
+  }
+  if (bhv.type === 'spin') {
+    const speed = num('speed');
+    body.push(`  p.rot.${AX} = p.rot.${AX} + ${speed.expr} * dt / 1000.0;`);
+    return { modulePre, body };
+  }
+  if (bhv.type === 'spectrum') {
+    const r = num('r'), g = num('g'), b = num('b'), speed = num('speed');
+    const baseR = num('baseR'), baseG = num('baseG'), baseB = num('baseB');
+    const spatial = num('spatial'), phase = num('phase');
+    const ph = uniq('ph');
+    body.push(`  let ${ph} = t / 400.0 * ${speed.expr} + ${phase.expr};`);
+    body.push(`  p.color = vec4<f32>(clamp(${baseR.expr} + ${r.expr} * sin(${posOf('x')} * ${spatial.expr} + ${ph}), 0.0, 1.0), clamp(${baseG.expr} + ${g.expr} * cos(${posOf('z')} * ${spatial.expr} - ${ph}), 0.0, 1.0), clamp(${baseB.expr} + ${b.expr} * sin(p.pos.y), 0.0, 1.0), 1.0);`);
+    return { modulePre, body };
+  }
+  if (bhv.type === 'gravity') {
+    const g = num('g');
+    const dv = `(${g.expr} * dt / 1000.0)`;
+    body.push(`  p.vel = vec3<f32>(p.vel.x, p.vel.y + ${dv}, p.vel.z);`);
+    body.push('  p.pos = p.pos + p.vel * (dt / 1000.0);');
+    return { modulePre, body };
+  }
+  if (bhv.type === 'drag') {
+    const factor = num('factor');
+    const k = uniq('dk');
+    body.push(`  let ${k} = max(0.0, 1.0 - ${factor.expr} * dt / 1000.0);`);
+    body.push(`  p.vel = p.vel * ${k};`);
+    return { modulePre, body };
+  }
+  if (bhv.type === 'spray') {
+    const sp = num('speed'), spread = num('spread');
+    const h = (lane) => `hashAt(${em.seed | 0}u, idx, ${lane}u)`;
+    const jx = uniq('jx'), jy = uniq('jy'), jz = uniq('jz');
+    body.push(`  let ${jx} = ${h(4)} * 2.0 - 1.0;`);
+    body.push(`  let ${jy} = ${h(5)} * 2.0 - 1.0;`);
+    body.push(`  let ${jz} = ${h(6)} * 2.0 - 1.0;`);
+    const dx = uniq('dx'), dy = uniq('dy'), dz = uniq('dz'), dl = uniq('dl');
+    body.push(`  let ${dx} = p.dir.x * (1.0 + ${spread.expr} * ${jx});`);
+    body.push(`  let ${dy} = p.dir.y * (1.0 + ${spread.expr} * ${jy});`);
+    body.push(`  let ${dz} = p.dir.z * (1.0 + ${spread.expr} * ${jz});`);
+    body.push(`  let ${dl} = max(1e-6, sqrt(${dx} * ${dx} + ${dy} * ${dy} + ${dz} * ${dz}));`);
+    body.push(`  p.vel = vec3<f32>(${dx} / ${dl} * ${sp.expr}, ${dy} / ${dl} * ${sp.expr}, ${dz} / ${dl} * ${sp.expr});`);
+    body.push('  p.pos = p.pos + p.vel * (dt / 1000.0);');
+    return { modulePre, body };
+  }
+  if (bhv.type === '__gate') {
+    const sc = num('sc'), ct = num('ct');
+    const total = Math.max(1, Math.round(Number(p.n) || 0));
+    if (em.placement === 'ring') {
+      const ctf = `u32(max(1.0, floor(${ct.expr})))`;
+      body.push(`  p.scale = p.sx * select(0.0, ${sc.expr}, 0.0 < ${ct.expr} && p.ix < ${ctf});`);
+    } else {
+      body.push(`  p.scale = p.sx * select(0.0, ${sc.expr}, p.sr * ${ff(total)} < ${ct.expr});`);
+    }
+    return { modulePre, body };
+  }
+  if (bhv.type === '__opacity') {
+    const a = num('v');
+    body.push(`  p.color = vec4<f32>(p.color.rgb, clamp(${a.expr}, 0.0, 1.0));`);
+    return { modulePre, body };
+  }
+  if (bhv.type === '__color') {
+    const r = num('r'), g = num('g'), b = num('b');
+    body.push(`  p.color = vec4<f32>(clamp(${r.expr}, 0.0, 1.0), clamp(${g.expr}, 0.0, 1.0), clamp(${b.expr}, 0.0, 1.0), p.color.a);`);
+    return { modulePre, body };
+  }
+  if (bhv.type === '__colorPoints') {
+    const points = p.points || [];
+    let tw = '';
+    const sums = ['0.0', '0.0', '0.0'];
+    const adds = ['0.0', '0.0', '0.0'];
+    points.forEach((cp) => {
+      const r = Math.max(0.001, Number(cp.radius) || 2);
+      const strength = Number.isFinite(Number(cp.strength)) ? Number(cp.strength) : 1;
+      const cr = cp._rgb[0], cg = cp._rgb[1], cb = cp._rgb[2];
+      const dx = `(p.pos.x - ${ff(cp.pos[0])})`;
+      const dy = `(p.pos.y - ${ff(cp.pos[1])})`;
+      const dz = `(p.pos.z - ${ff(cp.pos[2])})`;
+      const w = uniq('cw');
+      const wExpr = strength !== 1 ? ` * ${ff(strength)}` : '';
+      body.push(`  let ${w} = max(0.0, 1.0 - sqrt(${dx} * ${dx} + ${dy} * ${dy} + ${dz} * ${dz}) / ${ff(r)})${wExpr};`);
+      if (cp.blend === 'add') {
+        adds[0] = `(${adds[0]} + ${w} * ${ff(cr)})`;
+        adds[1] = `(${adds[1]} + ${w} * ${ff(cg)})`;
+        adds[2] = `(${adds[2]} + ${w} * ${ff(cb)})`;
+      } else {
+        tw = tw ? `(${tw} + ${w})` : w;
+        sums[0] = `(${sums[0]} + ${w} * ${ff(cr)})`;
+        sums[1] = `(${sums[1]} + ${w} * ${ff(cg)})`;
+        sums[2] = `(${sums[2]} + ${w} * ${ff(cb)})`;
+      }
+    });
+    if (points.length > 0) {
+      const comps = ['r', 'g', 'b'].map((ch, i) => {
+        const m = tw ? `(${sums[i]} / max(1e-6, ${tw}))` : null;
+        return m ? `(${m} + ${adds[i]})` : `(p.color.${ch} + ${adds[i]})`;
+      });
+      body.push(`  p.color = vec4<f32>(clamp(${comps[0]}, 0.0, 1.0), clamp(${comps[1]}, 0.0, 1.0), clamp(${comps[2]}, 0.0, 1.0), p.color.a);`);
+    }
+    return { modulePre, body };
+  }
+  if (bhv.type === '__radius') {
+    const v = num('v');
+    const k = uniq('rk');
+    body.push(`  let ${k} = (${v.expr}) / ${ff(p.r0 > 0 ? p.r0 : 1)};`);
+    body.push(`  p.pos = p.base * ${k};`);
+    return { modulePre, body };
+  }
+  if (bhv.type === '__center') {
+    const x = num('x'), y = num('y'), z = num('z');
+    const dx = uniq('cdx'), dy = uniq('cdy'), dz = uniq('cdz');
+    body.push(`  let ${dx} = (${x.expr}) - ${ff(p.bx || 0)};`);
+    body.push(`  let ${dy} = (${y.expr}) - ${ff(p.by || 0)};`);
+    body.push(`  let ${dz} = (${z.expr}) - ${ff(p.bz || 0)};`);
+    body.push(`  p.pos = p.pos + vec3<f32>(${dx}, ${dy}, ${dz});`);
+    return { modulePre, body };
+  }
+  return { modulePre, body };
+}
+
+/**
+ * 发射器 process → WGSL 计算着色器（每粒子一调用）。
+ * 不含跨帧状态的行为（__offset/__layerRot/环数量轨道）返回 ok:false + reason。
+ * @returns {{ok:boolean, code?:string, n?:number, reason?:string}}
+ */
+export function compileEmitterProcessWGSL(rawShape, rawBehaviors = [], opts = {}) {
+  const em = coerceEmitter(rawShape);
+  const n = emitterCount(em);
+  const behaviors = (rawBehaviors || []).filter(b => b && b.on !== false).map(coerceBehavior).filter(Boolean);
+  const { prePseudo, pseudo, unsupported } = buildPseudoWGSL(rawShape, rawBehaviors, opts);
+  if (unsupported.length) return { ok: false, n, reason: PROCESS_UNSUPPORTED_REASON + '（' + unsupported.join('、') + '）' };
+  const all = [...prePseudo, ...behaviors, ...pseudo];
+  let seq = 0;
+  const uniq = (base) => `__w${seq++}_${base}`;
+  const modulePre = [];
+  const body = [];
+  for (const b of all) {
+    const st = behaviorStatementsWGSL(b, { uniq }, em);
+    modulePre.push(...st.modulePre);
+    body.push(...st.body);
+  }
+  const L = [];
+  L.push(WGSL_HASH_FN);
+  for (const s of modulePre) L.push(s);
+  L.push(WGSL_STRUCT);
+  L.push('@group(0) @binding(0) var<storage, read_write> particles: array<Particle>;');
+  L.push('struct Uniforms { time: f32, dt: f32 };');
+  L.push('@group(0) @binding(1) var<uniform> frame: Uniforms;');
+  L.push(`const COUNT = ${n}u;`);
+  L.push('@compute @workgroup_size(64)');
+  L.push('fn process(@builtin(global_invocation_id) gid: vec3<u32>) {');
+  L.push('  let idx = gid.x;');
+  L.push('  if (idx >= COUNT) { return; }');
+  L.push('  let t = frame.time;');
+  L.push('  let dt = frame.dt;');
+  L.push('  var p = particles[idx];');
+  for (const s of body) L.push('  ' + s);
+  L.push('  particles[idx] = p;');
+  L.push('}');
+  return { ok: true, code: L.join('\n') + '\n', n };
+}
+
+// —— process 的 JS 数值模型（与 VM 路径逐点比对用；WGSL 语句与模型同一套数学）——
+
+function modelBehaviorStep(particles, all, em, spans, t, dt) {
+  const pn = (key, params) => {
+    const raw = params[key] !== undefined ? params[key] : 0;
+    return isCurve(raw) ? modelCurveAt(raw, t) : f8(Number(raw) || 0);
+  };
+  const integrate = (w) => {
+    w.pos[0] += w.vel[0] * dt / 1000;
+    w.pos[1] += w.vel[1] * dt / 1000;
+    w.pos[2] += w.vel[2] * dt / 1000;
+  };
+  for (const bhv of all) {
+    const p = bhv.params || {};
+    for (const w of particles) {
+      const posOf = (axis) => {
+        const span = spans[axis];
+        const f = w.pos[{ x: 0, y: 1, z: 2 }[axis]];
+        if (!(span > 0)) return 0;
+        return span === 1 ? f : f / span;
+      };
+      if (bhv.type === 'wave') {
+        const amp = pn('amp', p), freq = pn('freq', p), speed = pn('speed', p);
+        const ph = t / 400 * speed;
+        const wv = amp * Math.sin(posOf('x') * freq + ph) * Math.cos(posOf('z') * freq - ph * 0.8);
+        const ai = AXIS_INDEX[p.axis] ?? 1;
+        w.pos[ai] = wv;
+      } else if (bhv.type === 'spin') {
+        const ai = AXIS_INDEX[p.axis] ?? 1;
+        w.rot[ai] += pn('speed', p) * dt / 1000;
+      } else if (bhv.type === 'spectrum') {
+        const r = pn('r', p), g = pn('g', p), b = pn('b', p), speed = pn('speed', p);
+        const baseR = pn('baseR', p), baseG = pn('baseG', p), baseB = pn('baseB', p);
+        const spatial = pn('spatial', p), phase = pn('phase', p);
+        const ph = t / 400 * speed + phase;
+        w.color = [
+          Math.min(1, Math.max(0, baseR + r * Math.sin(posOf('x') * spatial + ph))),
+          Math.min(1, Math.max(0, baseG + g * Math.cos(posOf('z') * spatial - ph))),
+          Math.min(1, Math.max(0, baseB + b * Math.sin(w.pos[1]))),
+          1,
+        ];
+      } else if (bhv.type === 'gravity') {
+        const g = pn('g', p);
+        w.vel[1] += g * dt / 1000;
+        integrate(w);
+      } else if (bhv.type === 'drag') {
+        const k = Math.max(0, 1 - pn('factor', p) * dt / 1000);
+        w.vel[0] *= k; w.vel[1] *= k; w.vel[2] *= k;
+      } else if (bhv.type === 'spray') {
+        const sp = pn('speed', p), spread = pn('spread', p);
+        const jx = hashAtModel(em.seed, w.ix, 4) * 2 - 1;
+        const jy = hashAtModel(em.seed, w.ix, 5) * 2 - 1;
+        const jz = hashAtModel(em.seed, w.ix, 6) * 2 - 1;
+        const dx = w.dir[0] * (1 + spread * jx);
+        const dy = w.dir[1] * (1 + spread * jy);
+        const dz = w.dir[2] * (1 + spread * jz);
+        const dl = Math.max(1e-6, Math.sqrt(dx * dx + dy * dy + dz * dz));
+        w.vel = [dx / dl * sp, dy / dl * sp, dz / dl * sp];
+        integrate(w);
+      } else if (bhv.type === '__gate') {
+        const sc = pn('sc', p), ct = pn('ct', p);
+        const total = Math.max(1, Math.round(Number(p.n) || 0));
+        const visible = em.placement === 'ring'
+          ? (0 < ct && w.ix < Math.floor(Math.max(1, ct)))
+          : (w.sr * total < ct);
+        w.scale = w.sx * (visible ? sc : 0);
+      } else if (bhv.type === '__opacity') {
+        w.color[3] = Math.min(1, Math.max(0, pn('v', p)));
+      } else if (bhv.type === '__color') {
+        w.color[0] = Math.min(1, Math.max(0, pn('r', p)));
+        w.color[1] = Math.min(1, Math.max(0, pn('g', p)));
+        w.color[2] = Math.min(1, Math.max(0, pn('b', p)));
+      } else if (bhv.type === '__colorPoints') {
+        const points = p.points || [];
+        let hasMix = false;
+        let tw = 0;
+        const sums = [0, 0, 0], adds = [0, 0, 0];
+        for (const cp of points) {
+          const r = Math.max(0.001, Number(cp.radius) || 2);
+          const strength = Number.isFinite(Number(cp.strength)) ? Number(cp.strength) : 1;
+          const dx = w.pos[0] - f8(cp.pos[0]);
+          const dy = w.pos[1] - f8(cp.pos[1]);
+          const dz = w.pos[2] - f8(cp.pos[2]);
+          const cw = Math.max(0, 1 - Math.sqrt(dx * dx + dy * dy + dz * dz) / r) * strength;
+          if (cp.blend === 'add') {
+            adds[0] += cw * f8(cp._rgb[0]); adds[1] += cw * f8(cp._rgb[1]); adds[2] += cw * f8(cp._rgb[2]);
+          } else {
+            hasMix = true;
+            tw += cw;
+            sums[0] += cw * f8(cp._rgb[0]); sums[1] += cw * f8(cp._rgb[1]); sums[2] += cw * f8(cp._rgb[2]);
+          }
+        }
+        if (points.length > 0) {
+          // 与生成脚本同语义：只要存在 mix 点就走 0/max(1e-6,tw) 公式（权重全 0 时结果 0，脚本原样如此）
+          w.color[0] = Math.min(1, Math.max(0, (hasMix ? sums[0] / Math.max(1e-6, tw) : w.color[0]) + adds[0]));
+          w.color[1] = Math.min(1, Math.max(0, (hasMix ? sums[1] / Math.max(1e-6, tw) : w.color[1]) + adds[1]));
+          w.color[2] = Math.min(1, Math.max(0, (hasMix ? sums[2] / Math.max(1e-6, tw) : w.color[2]) + adds[2]));
+        }
+      } else if (bhv.type === '__radius') {
+        const k = pn('v', p) / f8(p.r0 > 0 ? p.r0 : 1);
+        w.pos = [w.base[0] * k, w.base[1] * k, w.base[2] * k];
+      } else if (bhv.type === '__center') {
+        w.pos[0] += pn('x', p) - f8(p.bx || 0);
+        w.pos[1] += pn('y', p) - f8(p.by || 0);
+        w.pos[2] += pn('z', p) - f8(p.bz || 0);
+      }
+    }
+  }
+}
+
+/**
+ * process 的 JS 数值模型：spawn（emitterSetupModel）后按 times 逐帧跑行为子集。
+ * times 必须递增；第一帧 dt 按 VM 语义（__fxLastT=-50）取 50。
+ * @returns {{particles:object[], unsupported:string[]}}
+ */
+export function emitterProcessModel(rawShape, rawBehaviors = [], opts = {}, times = [0]) {
+  const em = coerceEmitter(rawShape);
+  const spawn = emitterSetupModel(rawShape);
+  const particles = spawn.particles;
+  const behaviors = (rawBehaviors || []).filter(b => b && b.on !== false).map(coerceBehavior).filter(Boolean);
+  const { prePseudo, pseudo, unsupported } = buildPseudoModel(rawShape, rawBehaviors, opts);
+  if (unsupported.length) return { particles, unsupported };
+  const all = [...prePseudo, ...behaviors, ...pseudo];
+  const spans = placementSpan(em);
+  let lastT = -50;
+  for (const T of times) {
+    const dt = T - lastT;
+    lastT = T;
+    modelBehaviorStep(particles, all, em, spans, T, dt);
+  }
+  return { particles, unsupported };
 }

@@ -3,9 +3,9 @@
 // 2) 生成的 WGSL 字符串结构断言（守住转写不丢东西）。
 import { describe, it, expect } from 'vitest';
 import { compileEmitter } from '../../src/script/emit-compile.js';
-import { runProgramPreview } from '../../src/script/preview-runtime.js';
+import { runProgramPreview, createPreviewRunner } from '../../src/script/preview-runtime.js';
 import { coerceEmitter, emitterCount } from '../../src/script/emitters.js';
-import { emitterSetupModel, compileEmitterSetupWGSL } from '../../src/script/emit-wgsl.js';
+import { emitterSetupModel, compileEmitterSetupWGSL, emitterProcessModel, compileEmitterProcessWGSL } from '../../src/script/emit-wgsl.js';
 
 function vmParticles(shape) {
   const built = compileEmitter(shape, [], {});
@@ -90,5 +90,87 @@ describe('发射器 WGSL：代码结构', () => {
     expect(plain.code).not.toContain('let jd = emitDir');
     expect(plain.code).toContain('let mag = 0.0;');
     expect(plain.code).toContain('let dir = emitDir(');
+  });
+});
+
+describe('发射器 WGSL：process 模型与 VM 一致（行为子集）', () => {
+  const times = [0, 50, 100, 250, 500];
+
+  function vmSnap(shape, behaviors, opts) {
+    const built = compileEmitter(shape, behaviors, opts);
+    expect(built.ok, built.reason || '').toBe(true);
+    const runner = createPreviewRunner(built.source, { seed: 0 });
+    const snaps = [];
+    for (const T of times) {
+      const r = runner.advanceTo(T);
+      snaps.push(r.particles.map(w => ({
+        pos: w.pos.slice(), vel: w.vel.slice(), color: w.color.slice(),
+        scale: w.scale, rot: w.rotation.slice(),
+      })));
+    }
+    return snaps;
+  }
+
+  const cases = [
+    ['重力+阻力+喷射', { placement: 'disc', count: 40, radius: 2, seed: 5, speed: 2 },
+      [{ type: 'gravity', params: { g: 9.8 } }, { type: 'drag', params: { factor: 0.5 } }, { type: 'spray', params: { speed: 3, spread: 0.4 } }], {}],
+    ['波形+自转+谱色', { placement: 'ring', count: 30, radius: 2, seed: 3 },
+      [
+        { type: 'wave', params: { axis: 'y', amp: 0.5, freq: 2, speed: 1 } },
+        { type: 'spin', params: { axis: 'z', speed: 30 } },
+        { type: 'spectrum', params: { r: 0.3, g: 0.3, b: 0.3, baseR: 0.5, baseG: 0.5, baseB: 0.5, spatial: 1.5, phase: 0.4, speed: 0.5 } },
+      ], {}],
+    ['数量轨道（sr 均匀登场）+ 缩放轨道', { placement: 'sphere', count: 40, radius: 2, seed: 6 }, [],
+      { tracks: { 'emit.count': { kf: [[0, 10], [1000, 40]] }, 'emit.scale': { kf: [[0, 0.5], [1000, 1.5]] } } }],
+    ['透明度/上色点', { placement: 'grid', cols: 6, rows: 6, spanX: 6, spanZ: 6, seed: 2 }, [],
+      { tracks: { 'emit.opacity': { kf: [[0, 0.2], [500, 1]] } }, colorPoints: [{ pos: [1, 0, 1], color: '#ff0000', radius: 3, strength: 0.8 }] }],
+    ['半径轨道（keys）', { placement: 'ring', count: 20, radius: 2, seed: 4 }, [],
+      { tracks: { 'placement.radius': { kf: [[0, 1], [1000, 4]] } } }],
+    ['效果中心轨道', { placement: 'disc', count: 20, radius: 2, seed: 4 }, [],
+      { centerTracks: { 'center.x': { kf: [[0, 0], [1000, 5]] } }, centerBase: [0, 0, 0] }],
+    ['正弦曲线参数（wave amp）', { placement: 'ring', count: 20, radius: 2, seed: 2 },
+      [{ type: 'wave', params: { axis: 'y', amp: { type: 'sine', base: 0.2, amp: 0.3, periodMs: 800, phase: 0 }, freq: 1, speed: 1 } }], {}],
+  ];
+
+  for (const [name, shape, behaviors, opts] of cases) {
+    it(`${name}：各帧位置/速度/颜色/缩放/自转与 VM 一致`, () => {
+      const vm = vmSnap(shape, behaviors, opts);
+      for (let si = 0; si < times.length; si++) {
+        // 模型原地推进：每个时刻单独跑一遍（spawn 同源，只推进到该时刻）
+        const model = emitterProcessModel(shape, behaviors, opts, times.slice(0, si + 1));
+        expect(model.unsupported).toEqual([]);
+        const ms = model.particles, vs = vm[si];
+        expect(ms.length).toBe(vs.length);
+        for (let i = 0; i < ms.length; i++) {
+          for (const a of [0, 1, 2]) {
+            expect(ms[i].pos[a], `t=${times[si]} i=${i} pos.${a}`).toBeCloseTo(vs[i].pos[a], 5);
+            expect(ms[i].vel[a], `t=${times[si]} i=${i} vel.${a}`).toBeCloseTo(vs[i].vel[a], 5);
+            expect(ms[i].color[a], `t=${times[si]} i=${i} color.${a}`).toBeCloseTo(vs[i].color[a], 5);
+            expect(ms[i].rot[a], `t=${times[si]} i=${i} rot.${a}`).toBeCloseTo(vs[i].rot[a], 5);
+          }
+          expect(ms[i].color[3], `t=${times[si]} i=${i} alpha`).toBeCloseTo(vs[i].color[3], 5);
+          expect(ms[i].scale, `t=${times[si]} i=${i} scale`).toBeCloseTo(vs[i].scale, 5);
+        }
+      }
+    });
+  }
+
+  it('process WGSL 代码结构（fn process / uniform / select）', () => {
+    const r = compileEmitterProcessWGSL(
+      { placement: 'sphere', count: 40, radius: 2, seed: 6 },
+      [{ type: 'gravity', params: { g: 9.8 } }],
+      { tracks: { 'emit.count': { kf: [[0, 10], [1000, 40]] } } },
+    );
+    expect(r.ok, r.reason || '').toBe(true);
+    expect(r.code).toContain('fn process');
+    expect(r.code).toContain('var<uniform> frame');
+    expect(r.code).toContain('select(');
+    expect(r.code).toContain('p.vel = vec3<f32>(p.vel.x, p.vel.y + (');
+  });
+
+  it('跨帧状态的三类明确报不支持（不悄悄降级）', () => {
+    expect(compileEmitterProcessWGSL({ placement: 'disc', count: 10 }, [], { offset: [1, 0, 0] }).ok).toBe(false);
+    expect(compileEmitterProcessWGSL({ placement: 'disc', count: 10 }, [], { rot: [30, 0, 0] }).ok).toBe(false);
+    expect(compileEmitterProcessWGSL({ placement: 'ring', count: 10 }, [], { tracks: { 'emit.count': { kf: [[0, 4], [1000, 10]] } } }).ok).toBe(false);
   });
 });
