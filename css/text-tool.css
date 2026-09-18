@@ -199,21 +199,24 @@
   border-top: 3.5px solid transparent;
   border-bottom: 3.5px solid transparent;
   transform: rotate(90deg);
-  transition: transform var(--dur-2) var(--ease);
+  transition: transform var(--dur-collapse) var(--ease);
   color: var(--muted);
 }
 .pp-sec.collapsed .pp-sec-caret { transform: rotate(0deg); }
 .pp-sec-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 展开/收起 0.2s：max-height 过渡（内容高度不定，不做测量；4000px 足够装下最大分区） */
+/* 展开/收起 0.2s：height 在 auto 与 0 之间过渡。旧写法给 max-height 顶个 4000px，
+   内容实际矮得多：展开时可见部分瞬间“跑完”、收起时先卡壳再猛关，观感像坏掉；
+   interpolate-size: allow-keywords 让 auto 参与插值，按真实高度匀速开合 */
 .pp-sec-body {
   display: flex;
   flex-direction: column;
   padding: 0 var(--sp-2) var(--sp-1);
-  max-height: 4000px;
+  height: auto;
   overflow: hidden;
-  transition: max-height var(--dur-collapse) var(--ease), padding var(--dur-collapse) var(--ease);
+  interpolate-size: allow-keywords;
+  transition: height var(--dur-collapse) var(--ease), padding var(--dur-collapse) var(--ease);
 }
-.pp-sec.collapsed .pp-sec-body { max-height: 0; padding-bottom: 0; }
+.pp-sec.collapsed .pp-sec-body { height: 0; padding-bottom: 0; }
 /* 分区内的子块标题（如「行为」在「发射器」里）：比分区分区轻一档 */
 .pp-sub-head {
   margin-top: var(--sp-3);

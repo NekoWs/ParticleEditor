@@ -37,20 +37,21 @@
 .eff-sec-head:hover { background: var(--panel-4); }
 .eff-sec-head:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 /* 下箭头统一放右侧（DOM 顺序：标题在前、箭头在后） */
-.eff-sec-caret { margin-left: auto; width: 1em; flex: none; color: var(--muted); font-size: var(--fs-xs); transition: transform var(--dur-1) var(--ease); }
+.eff-sec-caret { margin-left: auto; width: 1em; flex: none; color: var(--muted); font-size: var(--fs-xs); transition: transform var(--dur-collapse) var(--ease); }
 .eff-sec.collapsed .eff-sec-caret { transform: rotate(-90deg); }
 .eff-sec-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 展开/收起 0.2s：max-height 过渡（内容高度不定，不做测量；4000px 足够装下最大分区） */
+/* 展开/收起 0.2s：height 在 auto 与 0 之间过渡（同属性面板 .pp-sec-body，见 text-tool.css） */
 .eff-sec-body {
   padding: var(--sp-2);
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
-  max-height: 4000px;
+  height: auto;
   overflow: hidden;
-  transition: max-height var(--dur-collapse) var(--ease), padding var(--dur-collapse) var(--ease);
+  interpolate-size: allow-keywords;
+  transition: height var(--dur-collapse) var(--ease), padding var(--dur-collapse) var(--ease);
 }
-.eff-sec.collapsed .eff-sec-body { max-height: 0; padding-top: 0; padding-bottom: 0; }
+.eff-sec.collapsed .eff-sec-body { height: 0; padding-top: 0; padding-bottom: 0; }
 
 .eff-head-name {
   font-weight: var(--fw-strong);
