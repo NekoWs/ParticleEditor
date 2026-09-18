@@ -3,7 +3,8 @@
 //   free —— 不碰粒子本地状态（只算全局/对象级小数据），CPU 算完当 uniform 回传，无 readback；
 //   sync —— 逐粒子读写，必须 GPU↔CPU 同步；tick/process 里出现 sync 就整段回退 CPU（并明示）。
 // 判定宁严勿松：拿不准一律归 CPU（假阴只慢，假阳会把画面画错）。
-// 后续轮次按此分析结果做混合编译：GPU 段 → TSL/WGSL，free 段 → CPU 后回传，sync 段 → 回退。
+// 注意：**编译决策的唯一闸门是 script-tsl 的校验遍**（它知道字段白名单/全局/内建实现表）；
+// 本模块只负责「免同步分块」与信息性 plan，plan 不直接决定编译成败。
 
 import { parseProgram } from './parser.js';
 import { BUILTIN_FUNCTIONS } from './lexical.js';
@@ -138,7 +139,7 @@ export function classifyStmt(s, phase) {
 
 // CPU 语句是否触碰粒子本地状态（this/p 字段、spawn/kill）：触碰 → sync，否则 free。
 // 未知节点一律当触碰处理（宁严勿松：误判成 free 会把粒子字段写错，误判成 sync 只是慢）。
-function touchesParticles(node) {
+export function touchesParticles(node) {
   if (!node || typeof node !== 'object') return false;
   if (node.type === 'num' || node.type === 'bool' || node.type === 'str' || node.type === 'var' || node.type === 'array') return false;
   if (node.type === 'member' || node.type === 'comp') {

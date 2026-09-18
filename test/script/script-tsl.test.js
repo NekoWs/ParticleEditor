@@ -184,6 +184,17 @@ describe('script-tsl：如实回退 CPU', () => {
     expect(r.ok).toBe(false);
   });
 
+  it('lambda（动态派发）→ 回退并点名', () => {
+    const r = P(`
+      for (const p of this.particles) {
+        let f = { a -> a * 2 }
+        p.scale = f(1)
+      }
+    `);
+    expect(r.ok).toBe(false);
+    expect(String(r.reason)).toContain('lambda');
+  });
+
   it('this.spawn / p.apply → 回退', () => {
     expect(P('  this.spawn({ position: [0, 0, 0] })\n').ok).toBe(false);
     expect(P('  for (const p of this.particles) { p.apply { this.scale = 1 } }\n').ok).toBe(false);

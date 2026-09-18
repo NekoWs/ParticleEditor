@@ -18,7 +18,7 @@ import {
   min, max, mod, clamp, smoothstep, step, mix, length, dot, normalize, float, int, uint, select,
 } from 'three/tsl';
 import { parseProgram } from './parser.js';
-import { analyzeScriptGpu, classifyStmt } from './gpu-subset.js';
+import { classifyStmt, touchesParticles } from './gpu-subset.js';
 import { PARTICLE_FIELDS, PARTICLE_FIELD_COUNT } from './emit-wgsl.js';
 
 const F = PARTICLE_FIELDS;
@@ -474,12 +474,8 @@ export function compileScriptProcessTSL(source, opts = {}) {
   let prog;
   try { prog = parseProgram(String(source || '')); }
   catch (e) { return { ok: false, reason: '脚本语法错误：' + String(e && e.message ? e.message : e) }; }
-  const analysis = analyzeScriptGpu(String(source || ''));
-  const proc = analysis.phases.process;
-  if (proc.plan === 'cpu-fallback') {
-    const seg = (proc.segments || []).find((x) => x.kind === 'cpu-sync');
-    return { ok: false, reason: 'process 含不可 GPU 的段：' + (seg ? seg.firstReason : '') };
-  }
+  // 编译器自己的校验遍是唯一闸门（比判定器更精确：判定器不知道字段白名单/全局/内建实现表，
+  // 不能当门用）。判定器只用来做「对象级语句的免同步分块」。
   const body = prog.process.type === 'func' ? prog.process.body : prog.process;
   const stmts = Array.isArray(body) ? body : (body && body.body) || [];
   // 结构：对象级语句（GPU 可编译的内联；其余为免同步段，由调用方用 VM cap=0 每帧代跑）+ 粒子循环
@@ -490,7 +486,11 @@ export function compileScriptProcessTSL(source, opts = {}) {
   for (const s of stmts) {
     if (isParticleLoop(s)) loops.push(s);
     else if (classifyStmt(s, 'process').gpu) lifted.push(s);
-    else freeStmts.push(s);
+    else if (touchesParticles(s)) {
+      return { ok: false, reason: '对象级 CPU 语句触碰粒子，暂不支持（' + (s.type || '?') + '）' };
+    } else {
+      freeStmts.push(s);
+    }
   }
   // 循环体必须全 GPU：逐粒子 CPU 语句既不能内联，也不能由对象级 VM 代跑
   for (const lp of loops) {
