@@ -91,11 +91,13 @@
   gap: var(--sp-1);
 }
 
-/* 编辑框与属性面板同款观感（面板色、边框、内边距、字号对齐 .pp-num） */
+/* 编辑框与属性面板同款观感（面板色、边框、内边距、字号对齐 .pp-num）；
+   .eff-num 在 .eff-range 里（非 .eff-ctrl 直子），单独点名 */
 .eff-row > .eff-ctrl > input[type='text'],
 .eff-row > .eff-ctrl > input[type='number'],
 .eff-row > .eff-ctrl > select,
-.eff-row > .eff-ctrl .pp-color {
+.eff-row > .eff-ctrl .pp-color,
+.eff-row > .eff-ctrl .eff-num {
   min-width: 0;
   height: calc(var(--row-h) - 8px);
   background: var(--panel-3);
@@ -267,7 +269,39 @@
 .eff-placement canvas { width: 28px; height: 22px; }
 .eff-placement-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 
-/* —— 行为卡片 —— */
+/* —— 行为：触发行 + 弹出下拉层 —— */
+.eff-bhv-host { position: relative; }
+.eff-bhv-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: calc(var(--row-h) - 4px);
+  padding: 0 var(--sp-3);
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--row-fs);
+  cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+}
+.eff-bhv-trigger:hover { border-color: var(--accent); background: var(--panel-4); }
+.eff-bhv-trigger-label { flex: 1; text-align: left; }
+.eff-bhv-trigger-caret { color: var(--muted); font-size: var(--fs-xs); }
+.eff-bhv-pop {
+  display: none;
+  position: fixed;   /* JS 按触发行定位；fixed 才不会被 .eff-sec-body 的 overflow:hidden 裁掉 */
+  z-index: 10;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: var(--sp-2);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+}
+.eff-bhv-pop.open { display: block; }
 .eff-bhv-list {
   display: flex;
   flex-direction: column;

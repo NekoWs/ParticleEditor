@@ -11,7 +11,7 @@
 //   （标签右对齐 | 控件 | 图标）、颜色走 hex + 取色器、全部颜色/尺度吃主题令牌。
 // - 效果列表不在面板里：唯一入口是底部时间轴左轨（同一份列表画两处只会不同步）。
 
-import { t } from '../core/i18n.js';
+import { t, tf } from '../core/i18n.js';
 import { state, setDirty } from '../core/constants.js';
 import { modalAlert, rgbaToHex, hexToRgba } from './ui.js';
 import { openColorPicker } from './color-picker.js';
@@ -324,7 +324,7 @@ function renderLayerFields(box, fx, layer) {
       if (hasKf) effTrackWrite(layer, target, v, localT());
       else layer.offset[i] = v;
     };
-    box.appendChild(paramRow({ type: 'number', labelKey, key: 'offset' + axis.toUpperCase(), min: -100000, max: 100000, step: 0.05, def: 0 }, val, write, {
+    box.appendChild(paramRow({ type: 'number', labelKey, key: 'offset' + axis.toUpperCase(), min: -10, max: 10, step: 0.05, def: 0 }, val, write, {
       kf: true, kfOn: hasKf,
       kfToggle: () => {
         pushUndo();
@@ -347,7 +347,7 @@ function renderLayerFields(box, fx, layer) {
       if (hasKf) effTrackWrite(layer, target, v, localT());
       else layer.rot[i] = v;
     };
-    box.appendChild(paramRow({ type: 'number', labelKey, key: 'rot' + axis.toUpperCase(), min: -3600, max: 3600, step: 1, def: 0 }, val, write, {
+    box.appendChild(paramRow({ type: 'number', labelKey, key: 'rot' + axis.toUpperCase(), min: 0, max: 360, step: 1, def: 0 }, val, write, {
       kf: true, kfOn: hasKf,
       kfToggle: () => {
         pushUndo();
@@ -393,7 +393,7 @@ function renderEffectTiming(box, fx) {
       if (hasKf) effTrackWrite(fx, target, v, localT());
       else fx.center[i] = v;
     };
-    box.appendChild(paramRow({ type: 'number', labelKey, key: axis, min: -100000, max: 100000, step: 0.05, def: 0 }, val, write, {
+    box.appendChild(paramRow({ type: 'number', labelKey, key: axis, min: -10, max: 10, step: 0.05, def: 0 }, val, write, {
       kf: true, kfOn: hasKf,
       kfToggle: () => {
         pushUndo();
@@ -746,10 +746,12 @@ function renderPlacementPicker(box, layer) {
 // —— 行为列表（列表式：同类型可重复，顺序 = 执行顺序）——
 const bhvCollapsed = new Set();   // 记录「用户收起」的卡片下标；新加的卡默认收起
 
-let bhvMenuEl = null;
+let bhvMenuEl = null;   // ＋添加行为 的类型菜单
+let bhvPopEl = null;    // 行为卡片弹出的下拉层
 if (typeof document !== 'undefined') {
   document.addEventListener('pointerdown', () => {
     if (bhvMenuEl) { bhvMenuEl.hidden = true; bhvMenuEl = null; }
+    if (bhvPopEl) { bhvPopEl.classList.remove('open'); bhvPopEl = null; }
   });
 }
 
@@ -849,10 +851,30 @@ function renderBehaviorCard(layer, fx, b, i) {
 
 function renderBehaviors(box, fx, layer) {
   const body = effSection(box, 'behaviors', 'eff.layer.behaviors');
+  const behaviors = Array.isArray(layer.behaviors) ? layer.behaviors : (layer.behaviors = []);
+  const host = document.createElement('div');
+  host.className = 'eff-bhv-host';
+
+  // 触发行：行为（N）▸ —— 行为卡列表是弹出的下拉层，不再常驻摊开在面板里
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'eff-bhv-trigger';
+  trigger.id = 'btn-bhv-trigger';
+  const trigLabel = document.createElement('span');
+  trigLabel.className = 'eff-bhv-trigger-label';
+  trigLabel.textContent = tf('eff.bhv.trigger', behaviors.length);
+  const trigCaret = document.createElement('span');
+  trigCaret.className = 'eff-bhv-trigger-caret';
+  trigCaret.textContent = '▸';
+  trigger.append(trigLabel, trigCaret);
+  host.appendChild(trigger);
+
+  const pop = document.createElement('div');
+  pop.className = 'eff-bhv-pop';
+  pop.id = 'eff-bhv-pop';
   const list = document.createElement('div');
   list.className = 'eff-bhv-list';
   list.id = 'eff-bhv-list';
-  const behaviors = Array.isArray(layer.behaviors) ? layer.behaviors : (layer.behaviors = []);
   behaviors.forEach((b, i) => {
     list.appendChild(renderBehaviorCard(layer, fx, b, i));
   });
@@ -895,7 +917,36 @@ function renderBehaviors(box, fx, layer) {
   menu.addEventListener('pointerdown', (ev) => ev.stopPropagation());
   list.appendChild(add);
   list.appendChild(menu);
-  body.appendChild(list);
+  pop.appendChild(list);
+  host.appendChild(pop);
+  body.appendChild(host);
+
+  const setOpen = (open) => {
+    pop.classList.toggle('open', open);
+    trigCaret.textContent = open ? '▾' : '▸';
+    trigger.setAttribute('aria-expanded', String(open));
+    if (open) {
+      // fixed 定位到触发行下方（分区体 overflow:hidden 会裁掉 absolute 的弹出层）
+      const r = trigger.getBoundingClientRect();
+      pop.style.left = r.left + 'px';
+      pop.style.top = (r.bottom + 2) + 'px';
+      pop.style.width = r.width + 'px';
+    }
+    bhvPopEl = open ? pop : null;
+  };
+  trigger.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+  trigger.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    setOpen(!pop.classList.contains('open'));
+  });
+  pop.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+}
+
+// 面板滚动时关掉弹出层（fixed 定位跟不上滚动，挂着会错位）
+if (typeof window !== 'undefined') {
+  window.addEventListener('scroll', () => {
+    if (bhvPopEl) { bhvPopEl.classList.remove('open'); bhvPopEl = null; }
+  }, true);
 }
 
 // —— 关键帧轨道区：已建轨的目标 + 循环生成器（「呼吸」的替代工具） ——

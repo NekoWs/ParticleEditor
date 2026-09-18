@@ -417,8 +417,11 @@ function emitBehavior(bhv, ctx) {
   // —— 关键帧轨道编译成的「伪行为」（类型 __ 前缀，不来自 BEHAVIORS）——
   if (bhv.type === '__gate') {
     // 数量/大小门控：绝对赋值（基础缩放 p.sx × 大小曲线 × 显隐），见 compileEmitter 注释。
+    // 有 sr（均匀揭示序）时按 sr 选前 count 个，而不是按 ix 前缀——无关键帧的静态数量
+    // 是「整圈/整面均匀铺 count 个点」，关键帧路径在任意 count(t) 下也要是同一种观感。
     const sc = num('sc'), ct = num('ct');
-    put(`p.scale = p.sx * (p.ix == undefined ? (0 < ${ct} ? ${sc} : 0) : (p.ix < ${ct} ? ${sc} : 0))`);
+    const total = Math.max(1, Math.round(Number(p.n) || 0));
+    put(`p.scale = p.sx * (p.ix == undefined ? (0 < ${ct} ? ${sc} : 0) : (p.sr == undefined ? (p.ix < ${ct} ? ${sc} : 0) : (p.sr * ${total} < ${ct} ? ${sc} : 0)))`);
     return { pre, body };
   }
   if (bhv.type === '__opacity') {
@@ -623,6 +626,7 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       params: {
         sc: scaleCurve != null ? scaleCurve : 1,
         ct: countCurve != null ? countCurve : 100000,
+        n,   // 铺满总数：均匀揭示序的模
       },
     });
   }
@@ -766,6 +770,9 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       out.push(`${p}  dx: ${dir[0]}, dy: ${dir[1]}, dz: ${dir[2]},`);
     }
     out.push(`${p}  ix: i,`);
+    // 数量轨道用：i 的黄金分割小数序列是「均匀揭示序」——门控取 sr 最小的前 count 个时，
+    // 任何 count 值下可见粒子都大致均匀铺满整个排布（按 ix 前缀会从排布的一角沿生成顺序露出来）。
+    out.push(`${p}  sr: fract(i * 0.618033988749895),`);
     const baseScaleExpr = randomizeExpr(F(em.scale), jitScale, hashAt(em.seed, LANE.scale));
     out.push(`${p}  scale: ${baseScaleExpr},`);
     // 基础缩放另存一份自定义字段（含随机）：数量/大小轨道用它做**绝对赋值**门控，

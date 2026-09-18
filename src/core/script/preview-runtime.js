@@ -166,6 +166,7 @@ export function createPreviewRunner(source, opts = {}) {
     const w = newPreviewParticle(particles.length);
     // 生成的发射器程序带自定义字段（dx/dy/dz/ix），预览这条路要放行
     if (config != null) applySpawnConfig(w, config, { allowCustom: true });
+    w._spawnMs = env.t;   // 寿命从 spawn 时刻起算（规范 §3：setup 里的粒子即 0 时刻）
     // 超上限就丢掉（并记下被截断）：预览是给人看的，不值得为它把内存吃光
     if (particles.length >= cap) { truncated = true; return w; }
     particles.push(w);
@@ -178,6 +179,14 @@ export function createPreviewRunner(source, opts = {}) {
   let lastTick = 0;
   let lastProcessT = -1;
   let lastT = 0;
+  // 寿命到期移除（规范 §3）：life >= 0 的粒子在「spawn 时刻 + life」处消失。
+  // 编辑器预览以前从不处理寿命——「寿命」参数只在游戏里生效，预览里粒子永远不死。
+  const pruneExpired = (T) => {
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const w = particles[i];
+      if (w.life >= 0 && T - (w._spawnMs || 0) >= w.life) particles.splice(i, 1);
+    }
+  };
   const reset = () => {
     particles.length = 0;
     truncated = false;
@@ -210,6 +219,7 @@ export function createPreviewRunner(source, opts = {}) {
         if (program.process) runProcessFrame(program, objState, env);
         lastProcessT = T;
       }
+      pruneExpired(T);
       lastT = T;
       return { particles, truncated };
     },

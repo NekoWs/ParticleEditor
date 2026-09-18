@@ -1864,8 +1864,11 @@ window.addEventListener('pointerup', () => { renderer.domElement.style.cursor = 
 window.addEventListener('keydown', (ev) => {
   const k = ev.key.toLowerCase();
   const el = ev.target;
+  // 文本框 = 输入/文本域/下拉/代码编辑器；滑块(range)/勾选框不算——
+  // 滑块拖动后焦点还在上面，把它当文本框会让 Ctrl+Z 被浏览器吞掉（用户实测「拖完撤销不了」）。
   const isTextInput = el instanceof Element && (
-    el.matches('input, textarea, select') ||
+    (el.matches('textarea, select')) ||
+    (el.matches('input') && el.type !== 'range' && el.type !== 'checkbox') ||
     !!el.closest('.cm-content, [contenteditable="true"]')
   );
   // 浏览器默认快捷键：Ctrl+R 刷新、Ctrl+P 打印，任何焦点下都屏蔽。
