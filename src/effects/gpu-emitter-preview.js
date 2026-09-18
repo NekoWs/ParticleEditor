@@ -90,7 +90,7 @@ export function makeGpuPreviewMaterial(particlesNode, blending) {
  * @param {object[]} rawBehaviors 行为数组
  * @param {object} opts 与 compileEmitter 同形状（tracks/colorPoints/rot/offset/centerTracks/centerBase）
  * @param {number} [blending] 混合模式（Normal/Additive，按层 blend）
- * @returns {{mesh:object, n:number, setup:(renderer:object)=>void, advance:(renderer:object,timeMs:number)=>void, dispose:()=>void}}
+ * @returns {{mesh:object, n:number, attr:object, nodes:object, setup:(renderer:object)=>void, advance:(renderer:object,timeMs:number)=>void, timeValue:()=>number, dtValue:()=>number, dispose:()=>void}}
  */
 export function createGpuEmitterPreview(rawShape, rawBehaviors, opts, blending = THREE.NormalBlending) {
   const built = buildEmitterComputeTSL(rawShape, rawBehaviors, opts);
@@ -99,42 +99,61 @@ export function createGpuEmitterPreview(rawShape, rawBehaviors, opts, blending =
   const geo = makeParticleQuadGeometry();
   const mesh = new THREE.InstancedMesh(geo, material, built.n);
   mesh.frustumCulled = false;
-  // 推进状态：与 VM runner 的 advanceTo 同一套语义（tick 50ms 网格 + 末帧精确步长 + 倒退全量重建）
-  const st = { lastT: -50, lastTick: 0, lastProcessT: -50 };
+  const F = PARTICLE_FIELDS;
+  // 寿命剪枝（与 VM pruneExpired 同语义：life>=0 且 time>=life → 压成 0；发射器粒子 spawnMs=0）
+  const pruneFn = Fn(() => {
+    const idx = instanceIndex;
+    If(idx.lessThan(built.n), () => {
+      const E = (off) => particles.element(idx.mul(uint(PARTICLE_FIELD_COUNT)).add(uint(off)));
+      const life = E(F.life);
+      const expired = life.greaterThanEqual(0.0).and(built.time.greaterThanEqual(life));
+      If(expired, () => {
+        E(F.scale).assign(0.0);
+      });
+    });
+  })().compute(built.n);
+  // 推进状态：与 VM runner 同语义——reset = spawn + t=0 首帧 process(dt=50) + 剪枝；
+  // 之后每次推进只在精确时刻跑一帧 process(dt=T-lastProcessT)，不在 50ms 网格逐帧跑（VM 的 tick 网格只跑 tick）。
+  const st = { lastT: 0, lastProcessT: 0 };
+  const runReset = (renderer) => {
+    renderer.compute(built.setup);
+    if (built.reset) renderer.compute(built.reset);
+    built.time.value = 0;
+    built.dt.value = 50;
+    if (built.frame) renderer.compute(built.frame);
+    renderer.compute(built.process);
+    renderer.compute(pruneFn);
+    st.lastT = 0;
+    st.lastProcessT = 0;
+  };
   return {
     mesh,
     n: built.n,
     /** 粒子存储缓冲（P3 拾取回读用：backend.getArrayBufferAsync(attr)） */
     attr: built.attr,
-    /** 首次创建时调用一次（跑 spawn/setup compute） */
+    /** compute 节点（测试/诊断用） */
+    nodes: { setup: built.setup, frame: built.frame, reset: built.reset, process: built.process, prune: pruneFn },
+    /** 首次创建时调用一次（spawn + 首帧 process + 剪枝，与 VM reset 一致） */
     setup(renderer) {
-      renderer.compute(built.setup);
+      runReset(renderer);
     },
-    /** 推进到 timeMs（局部时间，毫秒；与 VM 同样的步进语义，倒退时复位帧状态并重放） */
+    /** 推进到 timeMs（局部时间，毫秒；与 VM advanceTo 同样的步进语义，倒退时整体重建） */
     advance(renderer, timeMs) {
       const T = Math.max(0, Number(timeMs) || 0);
-      if (T < st.lastT) {
-        st.lastT = -50;
-        st.lastTick = 0;
-        st.lastProcessT = -50;
-        if (built.reset) renderer.compute(built.reset);
-      }
-      while (st.lastTick + 50 <= T) {
-        st.lastTick += 50;
-        built.time.value = st.lastTick;
-        built.dt.value = 50;
-        if (built.frame) renderer.compute(built.frame);
-        renderer.compute(built.process);
-      }
+      if (T < st.lastT) runReset(renderer);
       if (T !== st.lastProcessT) {
         built.time.value = T;
         built.dt.value = T - st.lastProcessT;
         if (built.frame) renderer.compute(built.frame);
         renderer.compute(built.process);
+        renderer.compute(pruneFn);
         st.lastProcessT = T;
       }
       st.lastT = T;
     },
+    /** 当前时间/步长（测试与诊断用） */
+    timeValue() { return built.time.value; },
+    dtValue() { return built.dt.value; },
     dispose() {
       mesh.removeFromParent();
       geo.dispose();
