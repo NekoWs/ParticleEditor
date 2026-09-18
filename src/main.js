@@ -37,8 +37,9 @@ import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEf
 import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './effects/effect-pack.js';
 import { updateAngleDialFrame } from './viewport/angle-dial.js';
 import { setPreviewGrouped, clearPreview, NEAR_FADE_RANGE } from './viewport/render.js';
-import { previewEffectGroupedCached } from './effects/effect-preview.js';
+import { previewEffectGroupedCached, PREVIEW_LAYER_CAP } from './effects/effect-preview.js';
 import { createGpuEmitterPreview, setGpuPreviewCamFade } from './effects/gpu-emitter-preview.js';
+import { createGpuScriptPreview } from './effects/gpu-script-preview.js';
 import { flatEmitterOf } from './effects/effect-export.js';
 import { compileEmitter } from './script/emit-compile.js';
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './effects/effect-actions.js';
@@ -73,6 +74,7 @@ const gpuPreviewEntries = new Map();   // 'fxId:layerIndex' → { layerKey, prev
 const gpuPreviewGroup = new THREE.Group();
 gpuPreviewGroup.name = 'gpuEffectPreviews';
 scene.add(gpuPreviewGroup);
+const gpuScriptNoticeShown = new Set();   // 每层每原因只报一次「回退 CPU 预览」
 
 function gpuLayerKey(fx, layer) {
   return JSON.stringify([fx.id, fx.start, fx.duration, fx.center, fx.tracks, layer]);
@@ -94,10 +96,8 @@ function gpuEmitterOpts(fx, layer) {
     centerBase: (fx && fx.center) || [0, 0, 0],
   };
 }
-// 取/建一个发射器层的 GPU 预览；编译失败如实返回错误（与 VM 路径同口径，不悄悄没点）
-function gpuLayerResult(fx, li, layer, local) {
-  const key = fx.id + ':' + li;
-  const layerKey = gpuLayerKey(fx, layer);
+// 建/复用 GPU 预览条目；层数据（layerKey）变了先销毁重建
+function ensureGpuEntry(key, layerKey, preview) {
   let ent = gpuPreviewEntries.get(key);
   if (ent && ent.layerKey !== layerKey) {
     ent.preview.dispose();
@@ -105,6 +105,20 @@ function gpuLayerResult(fx, li, layer, local) {
     ent = null;
   }
   if (!ent) {
+    preview.setup(renderer);
+    preview.mesh.visible = true;
+    gpuPreviewGroup.add(/** @type {THREE.Object3D} */ (preview.mesh));
+    ent = { layerKey, preview, fxId: key.split(':')[0] };
+    gpuPreviewEntries.set(key, ent);
+  }
+  return ent;
+}
+
+// 取/建一个发射器层的 GPU 预览；编译失败如实返回错误（与 VM 路径同口径，不悄悄没点）
+function gpuLayerResult(fx, li, layer, local) {
+  const key = fx.id + ':' + li;
+  const layerKey = gpuLayerKey(fx, layer);
+  if (!gpuPreviewEntries.has(key)) {
     const raw = gpuEmitterRaw(fx, layer);
     const behaviors = gpuEmitterBehaviors(layer);
     const opts = gpuEmitterOpts(fx, layer);
@@ -116,12 +130,35 @@ function gpuLayerResult(fx, li, layer, local) {
       raw, behaviors, opts,
       layer.blend === 'additive' ? THREE.AdditiveBlending : THREE.NormalBlending,
     );
-    preview.setup(renderer);
-    preview.mesh.visible = true;
-    gpuPreviewGroup.add(/** @type {THREE.Object3D} */ (preview.mesh));
-    ent = { layerKey, preview, fxId: fx.id };
-    gpuPreviewEntries.set(key, ent);
+    ensureGpuEntry(key, layerKey, preview);
   }
+  const ent = gpuPreviewEntries.get(key);
+  ent.preview.mesh.visible = true;
+  ent.preview.advance(renderer, local);
+  return { n: ent.preview.n };
+}
+
+// 脚本层：全 GPU 可编译则走 GPU 预览，否则回退 VM（每层每原因只报一次）
+function gpuScriptResult(fx, li, layer, local) {
+  const key = fx.id + ':' + li;
+  const layerKey = gpuLayerKey(fx, layer);
+  if (!gpuPreviewEntries.has(key)) {
+    const preview = createGpuScriptPreview(String(layer.source || ''), {
+      cap: PREVIEW_LAYER_CAP,
+      blending: layer.blend === 'additive' ? THREE.AdditiveBlending : THREE.NormalBlending,
+    });
+    if (preview.mode !== 'gpu') {
+      const reason = preview.reason || '';
+      const noticeKey = key + '|' + reason;
+      if (!gpuScriptNoticeShown.has(noticeKey)) {
+        gpuScriptNoticeShown.add(noticeKey);
+        return { error: (layer.name || '层') + '：GPU 路径不可用（' + reason + '），已回退 CPU 预览' };
+      }
+      return { cpu: true };
+    }
+    ensureGpuEntry(key, layerKey, preview);
+  }
+  const ent = gpuPreviewEntries.get(key);
   ent.preview.mesh.visible = true;
   ent.preview.advance(renderer, local);
   return { n: ent.preview.n };
@@ -177,7 +214,7 @@ export function refreshEffectPreview() {
     }
 
     if (gpuBackend) {
-      // 发射器层（除 mesh）走 GPU；脚本层与 mesh（预览报错）留在 CPU 克隆里
+      // 发射器层（除 mesh）走 GPU；全 GPU 可编译的脚本层走 GPU；其余（mesh 报错/不可编译脚本）留 CPU
       const cpuLayers = [];
       for (let li = 0; li < fx.layers.length; li++) {
         const layer = fx.layers[li];
@@ -193,7 +230,16 @@ export function refreshEffectPreview() {
           const r = gpuLayerResult(fx, li, layer, local);
           if (r.error) errors.push(r.error);
           else { total += r.n; gpuRendered = true; }
+        } else if (layer.kind === 'script' && !gated) {
+          const r = gpuScriptResult(fx, li, layer, local);
+          if (r.error) errors.push(r.error);
+          else if (r.cpu) cpuLayers.push(layer);
+          else { total += r.n; gpuRendered = true; }
         } else {
+          if (layer.kind === 'script') {
+            const ent = gpuPreviewEntries.get(fx.id + ':' + li);
+            if (ent) ent.preview.mesh.visible = false;
+          }
           cpuLayers.push(layer);
         }
       }

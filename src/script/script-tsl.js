@@ -1,9 +1,11 @@
-// 手写脚本 process → TSL compute（P2 混合编译的 GPU 段编译器，第一刀）。
-// 覆盖：num/bool 字面量、数组(vec)、局部变量、this 粒子字段读写、分量/下标、四则/比较/逻辑/三元、
-// if/while/for、break/continue、白名单内建（sin/cos/.../min/max/mod/clamp/smoothstep/step/mix/norm/vec2/3/4/float/int/dot/length）。
-// 不支持（如实回退 CPU，调用方明示）：noise/fbm/rand/ease 等未实现内建、自定义函数调用、字符串/lambda/obj/apply/when、
-// forof this.particles、this.spawn/kill、未知粒子字段/全局变量读写、return 提前退出、setup/tick 阶段（setup 一次性上传后续轮补）。
-// 编译失败返回 { ok:false, reason }——不悄悄降级。
+// 手写脚本 process → TSL compute（P2 混合编译的 GPU 段编译器）。
+// 语言语义（script-lang-spec.md §3）：setup/tick/process 的 this 只读；process 是**对象级**执行，
+// 改粒子靠自行遍历 `for (const p of this.particles)`，写 `p.position`/`p.color` 等字段。
+// 编译模型：对象级纯计算语句（let/赋值，只依赖 this.time 与局部量）内联进逐粒子体；
+// `for (const p of this.particles)` 循环体按逐粒子存储读写编译；多个循环按顺序并入同一遍。
+// 不支持（如实回退 CPU）：对象级控制流/全局读写、this.delta/duration/count/index/particles 以外字段、
+// 自定义粒子字段、process 里 spawn/kill、noise/fbm/rand/ease 等未实现内建、自定义函数、字符串/lambda/obj/apply/when、
+// 免同步段运行时回传（后续轮）、含 tick 阶段（调用方检查）。
 // TSL 节点是 Proxy 构造的，文件级压掉 WebStorm 对 .assign/.lessThan 等的误报。
 //noinspection JSUnresolvedFunction, JSUnresolvedVariable, JSCheckFunctionSignatures
 
@@ -27,7 +29,6 @@ const FIELD_VEC = {
 const FIELD_SCALAR = { scale: F.scale, life: F.life, glow: F.glow, light: F.light };
 const SWIZZLE = { x: 'x', y: 'y', z: 'z', r: 'x', g: 'y', b: 'z', a: 'w' };
 
-// 内建 → TSL 实现（只列已实现的；未列出的内建调用即「不支持」）
 const BUILTINS = {
   sin: (a) => sin(a[0]),
   cos: (a) => cos(a[0]),
@@ -64,12 +65,13 @@ const BUILTINS = {
   float: (a) => float(a[0]),
   int: (a) => int(a[0]),
 };
+const TSL_BUILTIN_KEYS = new Set(Object.keys(BUILTINS));
+const TSL_METHOD_KEYS = new Set(['normalize', 'length', 'dot']);
 
 const unsupported = (msg) => { throw new Error(msg); };
 
-// 读粒子字段：this.x/y/z 是位置分量；this.time 读时间 uniform
-function readField(name, T) {
-  if (name === 'time') return T.timeN;
+// —— 编译上下文：p 是粒子（存储读写），this 只读（time）——
+function readParticleField(name, T) {
   if (FIELD_SCALAR[name] != null) return T.R(FIELD_SCALAR[name]);
   if (FIELD_COMP[name] != null) return T.R(FIELD_COMP[name]);
   const v = FIELD_VEC[name];
@@ -78,10 +80,10 @@ function readField(name, T) {
       ? vec3(T.R(v.off), T.R(v.off + 1), T.R(v.off + 2))
       : vec4(T.R(v.off), T.R(v.off + 1), T.R(v.off + 2), T.R(v.off + 3));
   }
-  return unsupported('不支持的粒子字段 this.' + name);
+  return unsupported('不支持的粒子字段 p.' + name);
 }
 
-function writeField(name, node, T) {
+function writeParticleField(name, node, T) {
   if (FIELD_SCALAR[name] != null) { T.W(FIELD_SCALAR[name]).assign(node); return; }
   if (FIELD_COMP[name] != null) { T.W(FIELD_COMP[name]).assign(node); return; }
   const v = FIELD_VEC[name];
@@ -89,7 +91,7 @@ function writeField(name, node, T) {
     for (let i = 0; i < v.dim; i++) T.W(v.off + i).assign(node.element(uint(i)));
     return;
   }
-  unsupported('不支持的粒子字段 this.' + name);
+  unsupported('不支持的粒子字段 p.' + name);
 }
 
 function compExpr(e, T) {
@@ -135,16 +137,21 @@ function compExpr(e, T) {
   }
   if (e.type === 'ternary') return select(compExpr(e.elseExpr, T), compExpr(e.thenExpr, T), compExpr(e.cond, T));
   if (e.type === 'comp') {
-    if (e.target.type === 'var' && e.target.name === 'this') return readField(e.comp, T);
-    const base = compExpr(e.target, T);
+    const tgt = e.target;
+    if (tgt.type === 'var' && tgt.name === 'this') return unsupported('this 只读字段里没有 ' + e.comp);
+    if (tgt.type === 'member') {
+      // p.position.x / p.color.a 等向量/颜色分量（粒子上的裸分量按自定义字段，见 spec，不支持）
+      const base = readMember(tgt, T);
+      const sw = SWIZZLE[e.comp];
+      if (!sw) return unsupported('分量 ' + e.comp);
+      return base[sw];
+    }
+    const base = compExpr(tgt, T);
     const sw = SWIZZLE[e.comp];
     if (!sw) return unsupported('分量 ' + e.comp);
     return base[sw];
   }
-  if (e.type === 'member') {
-    if (e.object.type === 'var' && e.object.name === 'this') return readField(e.field, T);
-    return unsupported('成员访问 ' + e.field);
-  }
+  if (e.type === 'member') return readMember(e, T);
   if (e.type === 'index') {
     const base = compExpr(e.target, T);
     return base.element(uint(compExpr(e.index, T)));
@@ -170,18 +177,35 @@ function compExpr(e, T) {
   return unsupported('表达式 ' + (e.type || '?') + ' 暂不支持');
 }
 
+function readMember(m, T) {
+  const obj = m.object;
+  if (obj.type === 'var' && obj.name === 'this') {
+    if (m.field === 'time') return T.timeN;
+    return unsupported('this.' + m.field + ' 暂不支持（this 只读且仅 time 可用）');
+  }
+  if (obj.type === 'var' && obj.name === 'p') return readParticleField(m.field, T);
+  return unsupported('成员访问 ' + m.field + ' 暂不支持');
+}
+
 function writeTarget(target, node, T) {
   if (target.type === 'comp') {
-    if (target.target.type === 'var' && target.target.name === 'this') { writeField(target.comp, node, T); return; }
-    const base = compExpr(target.target, T);
+    const tgt = target.target;
+    if (tgt.type === 'member') {
+      const base = readMember(tgt, T);
+      const sw = SWIZZLE[target.comp];
+      if (!sw) return unsupported('写入分量 ' + target.comp);
+      base[sw].assign(node);
+      return;
+    }
+    const base = compExpr(tgt, T);
     const sw = SWIZZLE[target.comp];
     if (!sw) return unsupported('写入分量 ' + target.comp);
     base[sw].assign(node);
     return;
   }
-  if (target.type === 'member' && target.object.type === 'var' && target.object.name === 'this') {
-    writeField(target.field, node, T);
-    return;
+  if (target.type === 'member') {
+    if (target.object.type === 'var' && target.object.name === 'p') { writeParticleField(target.field, node, T); return; }
+    return unsupported('写入目标 ' + target.field + ' 暂不支持（this 只读）');
   }
   if (target.type === 'var') {
     const v = T.scope.get(target.name);
@@ -221,16 +245,10 @@ function compStmt(s, T) {
   }
   if (s.type === 'break') { Break(); return; }
   if (s.type === 'continue') { Continue(); return; }
-  if (s.type === 'forof') return unsupported('forof this.particles 需动态计数，暂不支持');
-  if (s.type === 'return') return unsupported('return 提前退出暂不支持');
   unsupported('语句 ' + (s.type || '?') + ' 暂不支持');
 }
 
-// 校验遍：与 compExpr/compStmt 同一套规则，但不建 TSL 图（If/Loop 只能在 Fn 构建上下文里建，
-// 而 Fn 体是惰性的，编译期跑不了）。先跑校验保证「过检即不抛」，再把同一份语句交给惰性建图。
-const TSL_BUILTIN_KEYS = new Set(Object.keys(BUILTINS));
-const TSL_METHOD_KEYS = new Set(['normalize', 'length', 'dot']);
-
+// —— 校验遍：与编译同一套规则，但不建图（建图惰性，编译期错误必须提前拦）——
 function validateExpr(e, scope) {
   if (e.type === 'num' || e.type === 'bool') return;
   if (e.type === 'var') {
@@ -261,36 +279,21 @@ function validateExpr(e, scope) {
     return;
   }
   if (e.type === 'comp') {
-    if (e.target.type === 'var' && e.target.name === 'this') {
-      if (!(FIELD_COMP[e.comp] != null || FIELD_VEC[e.comp] || FIELD_SCALAR[e.comp] != null || e.comp === 'time')) {
-        return unsupported('不支持的粒子字段 this.' + e.comp);
-      }
-      return;
-    }
-    if (e.target.type !== 'var' || !scope.has(e.target.name)) return unsupported('分量访问目标暂不支持');
+    const tgt = e.target;
+    if (tgt.type === 'member') { validateMember(tgt); if (!SWIZZLE[e.comp]) return unsupported('分量 ' + e.comp); return; }
+    if (tgt.type === 'var' && tgt.name === 'this') return unsupported('this 只读字段里没有 ' + e.comp);
+    if (tgt.type !== 'var' || !scope.has(tgt.name)) return unsupported('分量访问目标暂不支持');
     if (!SWIZZLE[e.comp]) return unsupported('分量 ' + e.comp);
     return;
   }
-  if (e.type === 'member') {
-    if (e.object.type === 'var' && e.object.name === 'this') {
-      if (!(FIELD_VEC[e.field] || FIELD_SCALAR[e.field] != null || e.field === 'time')) return unsupported('不支持的粒子字段 this.' + e.field);
-      return;
-    }
-    return unsupported('成员访问 ' + e.field + ' 暂不支持');
-  }
-  if (e.type === 'index') {
-    validateExpr(e.target, scope);
-    validateExpr(e.index, scope);
-    return;
-  }
+  if (e.type === 'member') { validateMember(e); return; }
+  if (e.type === 'index') { validateExpr(e.target, scope); validateExpr(e.index, scope); return; }
   if (e.type === 'call') {
     const c = e.callee;
     if (c.type === 'var') {
-      if (TSL_BUILTIN_KEYS.has(c.name)) {
-        for (const a of e.args || []) validateExpr(a, scope);
-        return;
-      }
-      return unsupported('内建 ' + c.name + ' 暂无 GPU 实现');
+      if (!TSL_BUILTIN_KEYS.has(c.name)) return unsupported('内建 ' + c.name + ' 暂无 GPU 实现');
+      for (const a of e.args || []) validateExpr(a, scope);
+      return;
     }
     if (c.type === 'member') {
       if (!TSL_METHOD_KEYS.has(c.field)) return unsupported('方法 ' + c.field + ' 暂无 GPU 实现');
@@ -303,21 +306,33 @@ function validateExpr(e, scope) {
   return unsupported('表达式 ' + (e.type || '?') + ' 暂不支持');
 }
 
+function validateMember(m) {
+  const obj = m.object;
+  if (obj.type === 'var' && obj.name === 'this') {
+    if (m.field !== 'time') return unsupported('this.' + m.field + ' 暂不支持（this 只读且仅 time 可用）');
+    return;
+  }
+  if (obj.type === 'var' && obj.name === 'p') {
+    if (!(FIELD_VEC[m.field] || FIELD_SCALAR[m.field] != null || FIELD_COMP[m.field] != null)) {
+      return unsupported('不支持的粒子字段 p.' + m.field);
+    }
+    return;
+  }
+  unsupported('成员访问 ' + m.field + ' 暂不支持');
+}
+
 function validateTarget(t, scope) {
   if (t.type === 'comp') {
-    if (t.target.type === 'var' && t.target.name === 'this') {
-      if (!(FIELD_COMP[t.comp] != null || FIELD_VEC[t.comp] || FIELD_SCALAR[t.comp] != null)) {
-        return unsupported('不支持的粒子字段 this.' + t.comp);
-      }
-      return;
-    }
-    if (t.target.type !== 'var' || !scope.has(t.target.name)) return unsupported('写入目标暂不支持');
+    const tgt = t.target;
+    if (tgt.type === 'member') { validateMember(tgt); if (!SWIZZLE[t.comp]) return unsupported('分量 ' + t.comp); return; }
+    if (tgt.type === 'var' && tgt.name === 'this') return unsupported('this 只读');
+    if (tgt.type !== 'var' || !scope.has(tgt.name)) return unsupported('写入目标暂不支持');
     if (!SWIZZLE[t.comp]) return unsupported('分量 ' + t.comp);
     return;
   }
-  if (t.type === 'member' && t.object.type === 'var' && t.object.name === 'this') {
-    if (!(FIELD_VEC[t.field] || FIELD_SCALAR[t.field] != null)) return unsupported('不支持的粒子字段 this.' + t.field);
-    return;
+  if (t.type === 'member') {
+    if (t.object.type === 'var' && t.object.name === 'p') { validateMember(t); return; }
+    return unsupported('写入目标 ' + t.field + ' 暂不支持（this 只读）');
   }
   if (t.type === 'var') {
     if (!scope.has(t.name)) return unsupported('写入全局变量 ' + t.name + ' 暂不支持');
@@ -352,13 +367,23 @@ function validateStmt(s, scope) {
     return;
   }
   if (s.type === 'break' || s.type === 'continue') return;
-  if (s.type === 'forof') return unsupported('forof this.particles 需动态计数，暂不支持');
-  if (s.type === 'return') return unsupported('return 提前退出暂不支持');
   unsupported('语句 ' + (s.type || '?') + ' 暂不支持');
 }
 
+// 对象级语句是否可内联进逐粒子体：只允许 declare/assign/expr（纯计算，依赖局部量与 this.time）
+function liftableObjectStmt(s) {
+  return s.type === 'declare' || s.type === 'assign' || s.type === 'expr';
+}
+
+function isParticleLoop(s) {
+  return s.type === 'forof'
+    && s.iter && s.iter.type === 'member'
+    && s.iter.object && s.iter.object.type === 'var' && s.iter.object.name === 'this'
+    && s.iter.field === 'particles';
+}
+
 /**
- * 编译手写脚本的 process 为 TSL compute（GPU 段编译器）。
+ * 编译手写脚本的 process 为 TSL compute（逐粒子一遍跑完对象级纯计算 + 全部粒子循环）。
  * @param {string} source 脚本源码
  * @param {{cap?:number}} [opts] cap 为粒子缓冲上限（默认 20000）
  * @returns {{ok:boolean, reason?:string, computeFn?:object, attr?:object, time?:object, cap?:number}}
@@ -375,21 +400,36 @@ export function compileScriptProcessTSL(source, opts = {}) {
     return { ok: false, reason: 'process 含不可 GPU 的段：' + (seg ? seg.firstReason : '') };
   }
   if (proc.plan === 'mixed-free') return { ok: false, reason: '免同步段运行时回传未实现（后续轮补）' };
+  const body = prog.process.type === 'func' ? prog.process.body : prog.process;
+  const stmts = Array.isArray(body) ? body : (body && body.body) || [];
+  // 结构：对象级纯语句 + ≥1 个 this.particles 循环（循环体里才动粒子）
+  if (!stmts.some(isParticleLoop)) return { ok: false, reason: 'process 里没有 for (const p of this.particles) 循环，无法逐粒子编译' };
+  const lifted = [];
+  const loops = [];
+  for (const s of stmts) {
+    if (isParticleLoop(s)) loops.push(s);
+    else if (liftableObjectStmt(s)) lifted.push(s);
+    else return { ok: false, reason: '对象级语句 ' + (s.type || '?') + ' 暂不支持（只支持纯计算语句）' };
+  }
   const attr = new THREE.StorageBufferAttribute(new Float32Array(cap * PARTICLE_FIELD_COUNT), 1);
   const particles = storage(attr, 'float', cap * PARTICLE_FIELD_COUNT);
   const timeN = uniform(0);
-  // process 在 AST 里是 func 节点，解到函数体块
-  const body = prog.process.type === 'func' ? prog.process.body : prog.process;
   // 校验遍：编译期抓全部「不支持」项（建图是惰性的，错误必须在这里提前拦下）
-  try { validateStmt(body, new Set()); }
-  catch (e) { return { ok: false, reason: '编译失败：' + String(e && e.message ? e.message : e) }; }
+  try {
+    const scope = new Set();
+    for (const s of lifted) validateStmt(s, scope);
+    for (const lp of loops) validateStmt(lp.body, scope);
+  } catch (e) {
+    return { ok: false, reason: '编译失败：' + String(e && e.message ? e.message : e) };
+  }
   const computeFn = Fn(() => {
     const idx = instanceIndex;
     If(idx.lessThan(cap), () => {
       const R = (off) => particles.element(idx.mul(uint(PARTICLE_FIELD_COUNT)).add(uint(off)));
       const W = (off) => particles.element(idx.mul(uint(PARTICLE_FIELD_COUNT)).add(uint(off)));
       const T = { R, W, timeN, scope: new Map() };
-      compStmt(body, T);
+      for (const s of lifted) compStmt(s, T);
+      for (const lp of loops) compStmt(lp.body, T);
     });
   })().compute(cap);
   return { ok: true, computeFn, attr, time: timeN, cap };

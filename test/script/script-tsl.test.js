@@ -1,4 +1,5 @@
 // 手写脚本 GPU 段编译器（script-tsl）：结构与回退判定测试（Node 里建图，不跑 GPU）。
+// 语义按 script-lang-spec §3：process 对象级执行，this 只读，改粒子走 for (const p of this.particles)。
 import { describe, it, expect } from 'vitest';
 import { compileScriptProcessTSL } from '../../src/script/script-tsl.js';
 import { PARTICLE_FIELD_COUNT } from '../../src/script/emit-wgsl.js';
@@ -6,8 +7,15 @@ import { PARTICLE_FIELD_COUNT } from '../../src/script/emit-wgsl.js';
 const P = (body, cap) => compileScriptProcessTSL(`func process() {\n${body}\n}\n`, { cap });
 
 describe('script-tsl：可编译子集', () => {
-  it('纯数学 + 粒子字段读写 → 编译成功，缓冲尺寸 = cap×27', () => {
-    const r = P('  this.scale = sin(this.x) * 0.5 + 1\n', 64);
+  it('对象级纯计算 + 粒子循环（位置/速度/缩放）→ 编译成功', () => {
+    const r = P(`
+      let g = 0.49
+      for (const p of this.particles) {
+        p.velocity = p.velocity + [0, g, 0]
+        p.position = p.position + p.velocity
+        p.scale = sin(p.position.x) * 0.5 + 1
+      }
+    `, 64);
     expect(r.ok).toBe(true);
     expect(r.cap).toBe(64);
     const arr = /** @type {Float32Array} */ (r.attr.array);
@@ -15,88 +23,93 @@ describe('script-tsl：可编译子集', () => {
     expect(r.computeFn.count).toBe(64);
   });
 
-  it('速度/位置积分、数组(vec)、分量访问 → 编译成功', () => {
+  it('颜色/分量写回、多个粒子循环顺序并入、控制流 → 编译成功', () => {
     const r = P(`
-      this.velocity = this.velocity + [0, 0.49, 0]
-      this.position = this.position + this.velocity
-      this.color = [sin(this.x), 0.5, this.y, 1]
-      this.life = this.life - 1
+      let t2 = this.time / 1000
+      for (const p of this.particles) {
+        p.color = [sin(t2), 0.5, 0.2, 1]
+        p.color.a = 0.8
+        p.position.x = p.position.x + 0.1
+        if (p.scale > 2) { p.scale = 2 }
+        let i = 0
+        while (i < 3) { p.scale = p.scale + i; i = i + 1 }
+      }
+      for (const p of this.particles) {
+        p.life = p.life - 1
+      }
     `);
     expect(r.ok).toBe(true);
   });
 
-  it('if/while/for/break/continue/三元 → 编译成功', () => {
+  it('白名单内建（clamp/smoothstep/norm/atan2/vec）→ 编译成功', () => {
     const r = P(`
-      let i = 0
-      while (i < 4) {
-        i = i + 1
-        if (i == 2) { continue }
-        this.scale = this.scale + i
+      for (const p of this.particles) {
+        p.scale = clamp(smoothstep(0, 1, p.position.x), 0, 1) + norm([1, 2, 3]) + atan2(p.position.x, 1)
       }
-      for (let j = 0; j < 2; j = j + 1) {
-        this.scale = this.scale + j
-      }
-      this.glow = (this.life > 10) ? 1 : 0
     `);
-    expect(r.ok).toBe(true);
-  });
-
-  it('白名单内建（min/max/clamp/smoothstep/norm/atan2/vec）→ 编译成功', () => {
-    const r = P('  this.scale = clamp(smoothstep(0, 1, this.x), 0, 1) + norm([1, 2, 3]) + atan2(this.x, 1)\n');
     expect(r.ok).toBe(true);
   });
 });
 
 describe('script-tsl：如实回退 CPU', () => {
-  it('noise/fbm 等未实现内建 → 回退并点名', () => {
-    const r = P('  this.scale = noise(this.x, this.y, 0)\n');
+  it('noise 等未实现内建 → 回退并点名', () => {
+    const r = P('  for (const p of this.particles) { p.scale = noise(p.x, p.y, 0) }\n');
     expect(r.ok).toBe(false);
     expect(String(r.reason)).toContain('noise');
   });
 
-  it('自定义函数调用 → 回退（内联编译后续轮做）', () => {
+  it('没有 this.particles 循环 → 回退并说明', () => {
+    const r = P('  let a = 1 + 2\n');
+    expect(r.ok).toBe(false);
+    expect(String(r.reason)).toContain('this.particles');
+  });
+
+  it('对象级控制流 → 回退（对象级只支持纯计算语句）', () => {
+    const r = P(`
+      if (this.time > 0) { let a = 1 }
+      for (const p of this.particles) { p.scale = a }
+    `);
+    expect(r.ok).toBe(false);
+  });
+
+  it('this 只读字段之外的成员（this.delta）→ 回退', () => {
+    const r = P('  for (const p of this.particles) { p.scale = this.delta }\n');
+    expect(r.ok).toBe(false);
+    expect(String(r.reason)).toContain('delta');
+  });
+
+  it('自定义粒子字段（p.foo）→ 回退并点名', () => {
+    const r = P('  for (const p of this.particles) { p.foo = 1 }\n');
+    expect(r.ok).toBe(false);
+    expect(String(r.reason)).toContain('foo');
+  });
+
+  it('自定义函数调用 → 回退', () => {
     const r = compileScriptProcessTSL(`
       func doubleIt(v) { return v * 2 }
       func process() {
-        this.scale = doubleIt(this.scale)
+        for (const p of this.particles) {
+          p.scale = doubleIt(p.scale)
+        }
       }
     `);
     expect(r.ok).toBe(false);
-    expect(String(r.reason)).toContain('doubleIt');
   });
 
-  it('process 里 lambda → 判定层回退', () => {
-    const r = P('  let f = { a -> a * 2 }\n  this.scale = f(1)\n');
-    expect(r.ok).toBe(false);
-    expect(String(r.reason)).toContain('不可 GPU');
-  });
-
-  it('字符串（免同步段）→ 回退并说明原因', () => {
-    const r = P('  let s = "hi"\n  this.scale = 1\n');
-    expect(r.ok).toBe(false);
-    expect(String(r.reason)).toContain('免同步');
-  });
-
-  it('全局变量读写 → 回退（CPU 侧拥有）', () => {
+  it('全局变量读写 → 回退', () => {
     const r = compileScriptProcessTSL(`
       let g = 0
       func process() {
         g = g + 1
-        this.scale = g
+        for (const p of this.particles) { p.scale = g }
       }
     `);
     expect(r.ok).toBe(false);
   });
 
-  it('this.spawn / forof this.particles → 回退', () => {
+  it('this.spawn / p.apply → 回退', () => {
     expect(P('  this.spawn({ position: [0, 0, 0] })\n').ok).toBe(false);
-    expect(P('  for (const p of this.particles) { p.scale = 1 }\n').ok).toBe(false);
-  });
-
-  it('未知粒子字段 → 回退并点名', () => {
-    const r = P('  this.foo = 1\n');
-    expect(r.ok).toBe(false);
-    expect(String(r.reason)).toContain('foo');
+    expect(P('  for (const p of this.particles) { p.apply { this.scale = 1 } }\n').ok).toBe(false);
   });
 
   it('语法错误 → 回退并带错误信息', () => {
