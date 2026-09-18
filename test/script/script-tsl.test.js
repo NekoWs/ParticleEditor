@@ -84,7 +84,7 @@ describe('script-tsl：如实回退 CPU', () => {
     expect(String(r.reason)).toContain('foo');
   });
 
-  it('自定义函数调用 → 回退', () => {
+  it('自定义函数内联（参数/局部变量/return 值）→ 编译成功', () => {
     const r = compileScriptProcessTSL(`
       func doubleIt(v) { return v * 2 }
       func process() {
@@ -93,7 +93,64 @@ describe('script-tsl：如实回退 CPU', () => {
         }
       }
     `);
+    expect(r.ok).toBe(true);
+  });
+
+  it('函数链调用与 if 内 return → 编译成功', () => {
+    const r = compileScriptProcessTSL(`
+      func clamp01(v) {
+        if (v < 0) { return 0 }
+        if (v > 1) { return 1 }
+        return v
+      }
+      func gain(v) { return clamp01(v) * 2 }
+      func process() {
+        for (const p of this.particles) {
+          p.scale = gain(p.scale)
+        }
+      }
+    `);
+    expect(r.ok).toBe(true);
+  });
+
+  it('递归调用 → 回退并点名', () => {
+    const r = compileScriptProcessTSL(`
+      func loop(v) { return loop(v - 1) }
+      func process() {
+        for (const p of this.particles) { p.scale = loop(3) }
+      }
+    `);
     expect(r.ok).toBe(false);
+    expect(String(r.reason)).toContain('递归');
+  });
+
+  it('函数体用了未实现内建 → 回退并点名', () => {
+    const r = compileScriptProcessTSL(`
+      func nz(v) { return noise(v, 0, 0) }
+      func process() {
+        for (const p of this.particles) { p.scale = nz(p.scale) }
+      }
+    `);
+    expect(r.ok).toBe(false);
+    expect(String(r.reason)).toContain('noise');
+  });
+
+  it('循环内 return → 回退（暂不支持）', () => {
+    const r = compileScriptProcessTSL(`
+      func find(v) {
+        let i = 0
+        while (i < 4) {
+          if (i > v) { return i }
+          i = i + 1
+        }
+        return 0
+      }
+      func process() {
+        for (const p of this.particles) { p.scale = find(p.scale) }
+      }
+    `);
+    expect(r.ok).toBe(false);
+    expect(String(r.reason)).toContain('循环内 return');
   });
 
   it('全局变量读写 → 回退', () => {

@@ -160,8 +160,8 @@ function compExpr(e, T) {
     const c = e.callee;
     if (c.type === 'var') {
       const impl = BUILTINS[c.name];
-      if (!impl) return unsupported('内建 ' + c.name + ' 暂无 GPU 实现');
-      return impl((e.args || []).map((x) => compExpr(x, T)));
+      if (impl) return impl((e.args || []).map((x) => compExpr(x, T)));
+      return compileFuncCall(c.name, (e.args || []).map((x) => compExpr(x, T)), T);
     }
     if (c.type === 'member') {
       const obj = compExpr(c.object, T);
@@ -217,6 +217,7 @@ function writeTarget(target, node, T) {
 }
 
 function compStmt(s, T) {
+  if (T.term && T.term.v) return;   // 函数体里 return 之后不再发语句
   if (s.type === 'block') { for (const x of s.body || []) compStmt(x, T); return; }
   if (s.type === 'declare') {
     for (const d of s.decls || []) {
@@ -245,11 +246,78 @@ function compStmt(s, T) {
   }
   if (s.type === 'break') { Break(); return; }
   if (s.type === 'continue') { Continue(); return; }
+  if (s.type === 'return') {
+    if (!T.inFunc) return unsupported('return 提前退出暂不支持');
+    T.term.v = true;
+    return;
+  }
   unsupported('语句 ' + (s.type || '?') + ' 暂不支持');
 }
 
+// 自定义函数内联：参数绑定到实参节点，函数体按程序顺序发语句，return 截断后续
+function compileFuncCall(name, args, T) {
+  const fn = T.prog && T.prog.functions && T.prog.functions.get(name);
+  if (!fn) return unsupported('内建 ' + name + ' 暂无 GPU 实现');
+  if (T.stack.has(name)) return unsupported('递归调用 ' + name + ' 暂不支持');
+  T.stack.add(name);
+  const savedScope = T.scope, savedTerm = T.term, savedInFunc = T.inFunc;
+  const inner = new Map(savedScope);
+  for (let i = 0; i < (fn.params || []).length; i++) {
+    inner.set(fn.params[i], (args[i] !== undefined ? args[i] : float(0)).toVar());
+  }
+  T.scope = inner;
+  T.term = { v: false };
+  T.inFunc = true;
+  let ret = float(0);
+  try {
+    const body = fn.body && fn.body.type === 'block' ? fn.body.body : (Array.isArray(fn.body) ? fn.body : [fn.body]);
+    for (const s of body || []) {
+      if (T.term.v) break;
+      if (s.type === 'return') {
+        ret = s.expr ? compExpr(s.expr, T) : float(0);
+        T.term.v = true;
+      } else {
+        compStmt(s, T);
+      }
+    }
+  } finally {
+    T.scope = savedScope;
+    T.term = savedTerm;
+    T.inFunc = savedInFunc;
+    T.stack.delete(name);
+  }
+  return ret;
+}
+
 // —— 校验遍：与编译同一套规则，但不建图（建图惰性，编译期错误必须提前拦）——
-function validateExpr(e, scope) {
+// VC = { scope:Set, prog, visiting:Set, loopDepth:number }
+
+function validateFuncCall(name, args, VC) {
+  const fn = VC.prog && VC.prog.functions && VC.prog.functions.get(name);
+  if (!fn) return unsupported('内建 ' + name + ' 暂无 GPU 实现');
+  if (VC.visiting.has(name)) return unsupported('递归调用 ' + name + ' 暂不支持');
+  VC.visiting.add(name);
+  try {
+    const inner = new Set(VC.scope);
+    for (const p of fn.params || []) inner.add(p);
+    const saved = VC.scope;
+    VC.scope = inner;
+    const body = fn.body && fn.body.type === 'block' ? fn.body.body : (Array.isArray(fn.body) ? fn.body : [fn.body]);
+    for (const s of body || []) {
+      if (s.type === 'return') {
+        if (s.expr) validateExpr(s.expr, VC);
+      } else {
+        validateStmt(s, VC);
+      }
+    }
+    VC.scope = saved;
+  } finally {
+    VC.visiting.delete(name);
+  }
+}
+
+function validateExpr(e, VC) {
+  const scope = VC.scope;
   if (e.type === 'num' || e.type === 'bool') return;
   if (e.type === 'var') {
     if (!scope.has(e.name)) return unsupported('全局变量 ' + e.name + ' 在 GPU 段暂不支持');
@@ -257,25 +325,25 @@ function validateExpr(e, scope) {
   }
   if (e.type === 'array') {
     if (e.items.length < 2 || e.items.length > 4) return unsupported('数组字面量只支持 2/3/4 元');
-    for (const x of e.items) validateExpr(x, scope);
+    for (const x of e.items) validateExpr(x, VC);
     return;
   }
   if (e.type === 'unary') {
     if (e.op !== '-' && e.op !== '+' && e.op !== '!') return unsupported('一元运算符 ' + e.op);
-    validateExpr(e.operand, scope);
+    validateExpr(e.operand, VC);
     return;
   }
   if (e.type === 'binary') {
     const ops = new Set(['+', '-', '*', '/', '%', '==', '!=', '<', '<=', '>', '>=', '&&', '||']);
     if (!ops.has(e.op)) return unsupported('二元运算符 ' + e.op);
-    validateExpr(e.left, scope);
-    validateExpr(e.right, scope);
+    validateExpr(e.left, VC);
+    validateExpr(e.right, VC);
     return;
   }
   if (e.type === 'ternary') {
-    validateExpr(e.cond, scope);
-    validateExpr(e.thenExpr, scope);
-    validateExpr(e.elseExpr, scope);
+    validateExpr(e.cond, VC);
+    validateExpr(e.thenExpr, VC);
+    validateExpr(e.elseExpr, VC);
     return;
   }
   if (e.type === 'comp') {
@@ -287,18 +355,21 @@ function validateExpr(e, scope) {
     return;
   }
   if (e.type === 'member') { validateMember(e); return; }
-  if (e.type === 'index') { validateExpr(e.target, scope); validateExpr(e.index, scope); return; }
+  if (e.type === 'index') { validateExpr(e.target, VC); validateExpr(e.index, VC); return; }
   if (e.type === 'call') {
     const c = e.callee;
     if (c.type === 'var') {
-      if (!TSL_BUILTIN_KEYS.has(c.name)) return unsupported('内建 ' + c.name + ' 暂无 GPU 实现');
-      for (const a of e.args || []) validateExpr(a, scope);
+      if (TSL_BUILTIN_KEYS.has(c.name)) {
+        for (const a of e.args || []) validateExpr(a, VC);
+        return;
+      }
+      validateFuncCall(c.name, e.args || [], VC);
       return;
     }
     if (c.type === 'member') {
       if (!TSL_METHOD_KEYS.has(c.field)) return unsupported('方法 ' + c.field + ' 暂无 GPU 实现');
-      validateExpr(c.object, scope);
-      for (const a of e.args || []) validateExpr(a, scope);
+      validateExpr(c.object, VC);
+      for (const a of e.args || []) validateExpr(a, VC);
       return;
     }
     return unsupported('调用形式暂不支持');
@@ -341,32 +412,44 @@ function validateTarget(t, scope) {
   unsupported('赋值目标 ' + (t.type || '?') + ' 暂不支持');
 }
 
-function validateStmt(s, scope) {
-  if (s.type === 'block') { for (const x of s.body || []) validateStmt(x, scope); return; }
+function validateStmt(s, VC) {
+  if (s.type === 'block') { for (const x of s.body || []) validateStmt(x, VC); return; }
   if (s.type === 'declare') {
     for (const d of s.decls || []) {
-      if (d.init) validateExpr(d.init, scope);
-      scope.add(d.name);
+      if (d.init) validateExpr(d.init, VC);
+      VC.scope.add(d.name);
     }
     return;
   }
-  if (s.type === 'assign') { validateTarget(s.target, scope); validateExpr(s.value, scope); return; }
-  if (s.type === 'expr') { validateExpr(s.expr, scope); return; }
+  if (s.type === 'assign') { validateTarget(s.target, VC.scope); validateExpr(s.value, VC); return; }
+  if (s.type === 'expr') { validateExpr(s.expr, VC); return; }
   if (s.type === 'if') {
-    validateExpr(s.cond, scope);
-    validateStmt(s.then, scope);
-    if (s.els) validateStmt(s.els, scope);
+    validateExpr(s.cond, VC);
+    validateStmt(s.then, VC);
+    if (s.els) validateStmt(s.els, VC);
     return;
   }
-  if (s.type === 'while') { validateExpr(s.cond, scope); validateStmt(s.body, scope); return; }
+  if (s.type === 'while') {
+    validateExpr(s.cond, VC);
+    VC.loopDepth++;
+    validateStmt(s.body, VC);
+    VC.loopDepth--;
+    return;
+  }
   if (s.type === 'for') {
-    if (s.init) validateStmt(s.init, scope);
-    validateExpr(s.cond, scope);
-    validateStmt(s.body, scope);
-    if (s.inc) validateStmt(s.inc, scope);
+    if (s.init) validateStmt(s.init, VC);
+    validateExpr(s.cond, VC);
+    VC.loopDepth++;
+    validateStmt(s.body, VC);
+    VC.loopDepth--;
+    if (s.inc) validateStmt(s.inc, VC);
     return;
   }
   if (s.type === 'break' || s.type === 'continue') return;
+  if (s.type === 'return') {
+    if (VC.loopDepth > 0) return unsupported('循环内 return 暂不支持');
+    return;
+  }
   unsupported('语句 ' + (s.type || '?') + ' 暂不支持');
 }
 
@@ -416,9 +499,9 @@ export function compileScriptProcessTSL(source, opts = {}) {
   const timeN = uniform(0);
   // 校验遍：编译期抓全部「不支持」项（建图是惰性的，错误必须在这里提前拦下）
   try {
-    const scope = new Set();
-    for (const s of lifted) validateStmt(s, scope);
-    for (const lp of loops) validateStmt(lp.body, scope);
+    const VC = { scope: new Set(), prog, visiting: new Set(), loopDepth: 0 };
+    for (const s of lifted) validateStmt(s, VC);
+    for (const lp of loops) validateStmt(lp.body, VC);
   } catch (e) {
     return { ok: false, reason: '编译失败：' + String(e && e.message ? e.message : e) };
   }
@@ -427,7 +510,7 @@ export function compileScriptProcessTSL(source, opts = {}) {
     If(idx.lessThan(cap), () => {
       const R = (off) => particles.element(idx.mul(uint(PARTICLE_FIELD_COUNT)).add(uint(off)));
       const W = (off) => particles.element(idx.mul(uint(PARTICLE_FIELD_COUNT)).add(uint(off)));
-      const T = { R, W, timeN, scope: new Map() };
+      const T = { R, W, timeN, scope: new Map(), prog, stack: new Set(), inFunc: false, term: null };
       for (const s of lifted) compStmt(s, T);
       for (const lp of loops) compStmt(lp.body, T);
     });
