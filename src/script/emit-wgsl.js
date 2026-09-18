@@ -356,10 +356,31 @@ export function compileEmitterSetupWGSL(rawShape) {
 }
 
 // ===================== process 阶段（WGSL + 模型） =====================
-// 本轮覆盖无跨帧状态的行为/伪行为；__offset/__layerRot/环排布数量轨道（__evenRing 增量式）
-// 依赖「上一帧」共享状态，需要额外的单调用帧前导 compute，后续轮次补。
+// 跨帧状态（__offset/__layerRot/环数量轨道的增量旋转）放在 FrameState 存储缓冲里，
+// 由单调用的帧前导 compute 按脚本语义更新；process 只读。
 
-export const PROCESS_UNSUPPORTED_REASON = 'WGSL 进程阶段暂不支持：层位移轨道、层旋转、环排布的数量轨道——后续轮次补';
+const FRAME_STATE_WGSL = `struct FrameState {
+  offPrevX: f32, offPrevY: f32, offPrevZ: f32,
+  rotPrevX: f32, rotPrevY: f32, rotPrevZ: f32,
+  ringPrevC: f32, ctfVal: f32,
+  offDX: f32, offDY: f32, offDZ: f32,
+  rotSinX: f32, rotCosX: f32, rotSinY: f32, rotCosY: f32, rotSinZ: f32, rotCosZ: f32,
+  ocX: f32, ocY: f32, ocZ: f32,
+  ringDelta: f32,
+};`;
+
+// FrameState 初始值（CPU 建缓冲时写入；-99999 是脚本侧 __offPrev/__rotPrev 的同一哨兵）
+export function frameStateInitial(ringPrevC) {
+  return [
+    -99999, -99999, -99999,
+    -99999, -99999, -99999,
+    ringPrevC, 0,
+    0, 0, 0,
+    0, 0, 0, 0, 0, 0,
+    0, 0, 0,
+    0,
+  ];
+}
 
 // curves.js 的 F：非整数 toFixed(4)
 function f4(v) {
@@ -467,21 +488,12 @@ function modelCurveAt(raw, ms) {
   return out;
 }
 
-// 组装伪行为：与脚本编译器共用 buildEmitterPseudo（单一来源），WGSL 侧只做「不支持项」判定。
+// 组装伪行为：与脚本编译器共用 buildEmitterPseudo（单一来源），返回同一份行为清单。
 function buildPseudoWGSL(rawShape, rawBehaviors, opts) {
   const em = coerceEmitter(rawShape);
   const kfOf = (target) => trackToCurveRef((opts.tracks || {})[target] ? opts.tracks[target].kf : null);
   const kfOfCenter = (target) => trackToCurveRef((opts.centerTracks || {})[target] ? opts.centerTracks[target].kf : null);
-  const built = buildEmitterPseudo(em, rawShape, opts, kfOf, kfOfCenter);
-  const unsupported = [];
-  for (const b of built.prePseudo) {
-    if (b.type === '__evenRing') unsupported.push('环排布的数量轨道');
-  }
-  for (const b of built.pseudo) {
-    if (b.type === '__offset') unsupported.push('层位移轨道');
-    if (b.type === '__layerRot') unsupported.push('层旋转');
-  }
-  return { prePseudo: built.prePseudo, pseudo: built.pseudo, unsupported };
+  return buildEmitterPseudo(em, rawShape, opts, kfOf, kfOfCenter);
 }
 
 // 组装伪行为（与 compileEmitter 同序同条件，但不含 __offset/__layerRot/__evenRing）
@@ -640,29 +652,109 @@ function behaviorStatementsWGSL(bhv, ctx, em) {
     body.push(`  p.pos = p.pos + vec3<f32>(${dx}, ${dy}, ${dz});`);
     return { modulePre, body };
   }
+  // —— 跨帧状态行为：帧前导算好的增量/旋转存 FrameState，这里只做逐粒子应用 ——
+  if (bhv.type === '__offset') {
+    body.push('  p.pos = p.pos + vec3<f32>(frameState.offDX, frameState.offDY, frameState.offDZ);');
+    return { modulePre, body };
+  }
+  if (bhv.type === '__layerRot') {
+    const x0 = uniq('rx0'), y0 = uniq('ry0'), z0 = uniq('rz0');
+    body.push(`  let ${x0} = p.pos.x - frameState.ocX;`);
+    body.push(`  let ${y0} = p.pos.y - frameState.ocY;`);
+    body.push(`  let ${z0} = p.pos.z - frameState.ocZ;`);
+    const y1 = uniq('ry1'), z1 = uniq('rz1');
+    body.push(`  let ${y1} = ${y0} * frameState.rotCosX - ${z0} * frameState.rotSinX;`);
+    body.push(`  let ${z1} = ${y0} * frameState.rotSinX + ${z0} * frameState.rotCosX;`);
+    const x2 = uniq('rx2'), z2 = uniq('rz2');
+    body.push(`  let ${x2} = ${x0} * frameState.rotCosY + ${z1} * frameState.rotSinY;`);
+    body.push(`  let ${z2} = -${x0} * frameState.rotSinY + ${z1} * frameState.rotCosY;`);
+    const x3 = uniq('rx3'), y3 = uniq('ry3');
+    body.push(`  let ${x3} = ${x2} * frameState.rotCosZ - ${y1} * frameState.rotSinZ;`);
+    body.push(`  let ${y3} = ${x2} * frameState.rotSinZ + ${y1} * frameState.rotCosZ;`);
+    body.push(`  p.pos = vec3<f32>(${x3} + frameState.ocX, ${y3} + frameState.ocY, ${z2} + frameState.ocZ);`);
+    return { modulePre, body };
+  }
+  if (bhv.type === '__evenRing') {
+    const total = Math.max(1, Math.round(Number(p.n) || 0));
+    const ra = uniq('ra'), rcs = uniq('rcs'), rsn = uniq('rsn');
+    const angExpr = p.fromBase
+      ? `6.2831853 * f32(p.ix) * (1.0 / frameState.ctfVal - 1.0 / ${ff(total)})`
+      : '6.2831853 * f32(p.ix) * frameState.ringDelta';
+    body.push(`  let ${ra} = ${angExpr};`);
+    body.push(`  let ${rcs} = cos(${ra});`);
+    body.push(`  let ${rsn} = sin(${ra});`);
+    body.push(`  p.pos = vec3<f32>(p.pos.x * ${rcs} + p.pos.z * ${rsn}, p.pos.y, -p.pos.x * ${rsn} + p.pos.z * ${rcs});`);
+    return { modulePre, body };
+  }
   return { modulePre, body };
 }
 
 /**
- * 发射器 process → WGSL 计算着色器（每粒子一调用）。
- * 不含跨帧状态的行为（__offset/__layerRot/环数量轨道）返回 ok:false + reason。
- * @returns {{ok:boolean, code?:string, n?:number, reason?:string}}
+ * 发射器 process → WGSL 计算着色器模块（含帧前导 compute 与逐粒子 process 两个入口）。
+ * 跨帧状态（__offset/__layerRot/环数量轨道增量旋转）存 FrameState，由单调用帧前导更新。
+ * @returns {{ok:boolean, code?:string, n?:number, needsPrelude?:boolean, reason?:string}}
  */
 export function compileEmitterProcessWGSL(rawShape, rawBehaviors = [], opts = {}) {
   const em = coerceEmitter(rawShape);
   const n = emitterCount(em);
   const behaviors = (rawBehaviors || []).filter(b => b && b.on !== false).map(coerceBehavior).filter(Boolean);
-  const { prePseudo, pseudo, unsupported } = buildPseudoWGSL(rawShape, rawBehaviors, opts);
-  if (unsupported.length) return { ok: false, n, reason: PROCESS_UNSUPPORTED_REASON + '（' + unsupported.join('、') + '）' };
+  const { prePseudo, pseudo } = buildPseudoWGSL(rawShape, rawBehaviors, opts);
   const all = [...prePseudo, ...behaviors, ...pseudo];
   let seq = 0;
   const uniq = (base) => `__w${seq++}_${base}`;
   const modulePre = [];
   const body = [];
+  const preludeLets = [];
+  const preludeStmts = [];
+  // 帧前导：把时间相关曲线求值放这里（单调用），增量/旋转更新 FrameState
+  const curveLet = (raw, base) => {
+    if (!isCurve(raw)) return ff(Number(raw) || 0);
+    const r = curveWGSL(raw, 't', uniq);
+    modulePre.push(...r.modulePre);
+    const v = uniq(base);
+    preludeLets.push(`  let ${v} = ${r.expr};`);
+    return v;
+  };
+  let needsPrelude = false;
   for (const b of all) {
-    const st = behaviorStatementsWGSL(b, { uniq }, em);
-    modulePre.push(...st.modulePre);
-    body.push(...st.body);
+    const p = b.params || {};
+    if (b.type === '__offset') {
+      needsPrelude = true;
+      const x = curveLet(p.x, 'cv'), y = curveLet(p.y, 'cv'), z = curveLet(p.z, 'cv');
+      preludeStmts.push(`  s.offDX = select((${x}) - s.offPrevX, ${x}, s.offPrevX < -9000.0);`);
+      preludeStmts.push(`  s.offDY = select((${y}) - s.offPrevY, ${y}, s.offPrevY < -9000.0);`);
+      preludeStmts.push(`  s.offDZ = select((${z}) - s.offPrevZ, ${z}, s.offPrevZ < -9000.0);`);
+      preludeStmts.push(`  s.offPrevX = ${x};`);
+      preludeStmts.push(`  s.offPrevY = ${y};`);
+      preludeStmts.push(`  s.offPrevZ = ${z};`);
+    } else if (b.type === '__layerRot') {
+      needsPrelude = true;
+      const deg = ['x', 'y', 'z'].map((a) => curveLet(p[a] != null ? p[a] : 0, 'cv'));
+      const oc = { x: curveLet(p.ox != null ? p.ox : 0, 'oc'), y: curveLet(p.oy != null ? p.oy : 0, 'oc'), z: curveLet(p.oz != null ? p.oz : 0, 'oc') };
+      for (const [i, a] of ['x', 'y', 'z'].entries()) {
+        const rn = uniq('rr' + a), dn = uniq('dr' + a);
+        preludeLets.push(`  let ${rn} = (${deg[i]}) * 0.0174532925199433;`);
+        preludeLets.push(`  let ${dn} = select(${rn} - s.rotPrev${a.toUpperCase()}, ${rn}, s.rotPrev${a.toUpperCase()} < -9000.0);`);
+        preludeStmts.push(`  s.rotPrev${a.toUpperCase()} = ${rn};`);
+        preludeStmts.push(`  s.rotSin${a.toUpperCase()} = sin(${dn});`);
+        preludeStmts.push(`  s.rotCos${a.toUpperCase()} = cos(${dn});`);
+      }
+      preludeStmts.push(`  s.ocX = ${oc.x};`);
+      preludeStmts.push(`  s.ocY = ${oc.y};`);
+      preludeStmts.push(`  s.ocZ = ${oc.z};`);
+    } else if (b.type === '__evenRing') {
+      needsPrelude = true;
+      const ct = curveLet(p.ct, 'cv');
+      preludeStmts.push(`  s.ctfVal = max(1.0, floor(${ct}));`);
+      if (!p.fromBase) {
+        preludeStmts.push('  s.ringDelta = 1.0 / s.ctfVal - 1.0 / s.ringPrevC;');
+        preludeStmts.push('  s.ringPrevC = s.ctfVal;');
+      }
+    } else {
+      const st = behaviorStatementsWGSL(b, { uniq }, em);
+      modulePre.push(...st.modulePre);
+      body.push(...st.body);
+    }
   }
   const L = [];
   L.push(WGSL_HASH_FN);
@@ -671,7 +763,20 @@ export function compileEmitterProcessWGSL(rawShape, rawBehaviors = [], opts = {}
   L.push('@group(0) @binding(0) var<storage, read_write> particles: array<Particle>;');
   L.push('struct Uniforms { time: f32, dt: f32 };');
   L.push('@group(0) @binding(1) var<uniform> frame: Uniforms;');
+  if (needsPrelude) L.push(FRAME_STATE_WGSL);
+  if (needsPrelude) L.push('@group(0) @binding(2) var<storage, read_write> frameState: FrameState;');
   L.push(`const COUNT = ${n}u;`);
+  if (needsPrelude) {
+    L.push('@compute @workgroup_size(1)');
+    L.push('fn frameAdvance(@builtin(global_invocation_id) gid: vec3<u32>) {');
+    L.push('  if (gid.x != 0u) { return; }');
+    L.push('  let t = frame.time;');
+    L.push('  var s = frameState;');
+    for (const s of preludeLets) L.push(s);
+    for (const s of preludeStmts) L.push(s);
+    L.push('  frameState = s;');
+    L.push('}');
+  }
   L.push('@compute @workgroup_size(64)');
   L.push('fn process(@builtin(global_invocation_id) gid: vec3<u32>) {');
   L.push('  let idx = gid.x;');
@@ -682,12 +787,12 @@ export function compileEmitterProcessWGSL(rawShape, rawBehaviors = [], opts = {}
   for (const s of body) L.push('  ' + s);
   L.push('  particles[idx] = p;');
   L.push('}');
-  return { ok: true, code: L.join('\n') + '\n', n };
+  return { ok: true, code: L.join('\n') + '\n', n, needsPrelude };
 }
 
 // —— process 的 JS 数值模型（与 VM 路径逐点比对用；WGSL 语句与模型同一套数学）——
 
-function modelBehaviorStep(particles, all, em, spans, t, dt) {
+function modelBehaviorStep(particles, all, em, spans, t, dt, st) {
   const pn = (key, params) => {
     const raw = params[key] !== undefined ? params[key] : 0;
     return isCurve(raw) ? modelCurveAt(raw, t) : f8(Number(raw) || 0);
@@ -697,6 +802,40 @@ function modelBehaviorStep(particles, all, em, spans, t, dt) {
     w.pos[1] += w.vel[1] * dt / 1000;
     w.pos[2] += w.vel[2] * dt / 1000;
   };
+  // —— 帧级 pre（与帧前导 compute 同语义：按脚本行为顺序先算增量/旋转）——
+  const pre = {};
+  for (const bhv of all) {
+    const p = bhv.params || {};
+    if (bhv.type === '__offset') {
+      const x = pn('x', p), y = pn('y', p), z = pn('z', p);
+      pre.offD = [
+        st.offPrev[0] < -9000 ? x : x - st.offPrev[0],
+        st.offPrev[1] < -9000 ? y : y - st.offPrev[1],
+        st.offPrev[2] < -9000 ? z : z - st.offPrev[2],
+      ];
+      st.offPrev = [x, y, z];
+    } else if (bhv.type === '__layerRot') {
+      const deg = ['x', 'y', 'z'].map((a) => pn(a, p));
+      pre.rotS = [0, 0, 0];
+      pre.rotC = [0, 0, 0];
+      for (const [i] of ['x', 'y', 'z'].entries()) {
+        const rn = deg[i] * 0.0174532925199433;
+        const dn = st.rotPrev[i] < -9000 ? rn : rn - st.rotPrev[i];
+        st.rotPrev[i] = rn;
+        pre.rotS[i] = Math.sin(dn);
+        pre.rotC[i] = Math.cos(dn);
+      }
+      pre.oc = [pn('ox', p), pn('oy', p), pn('oz', p)];
+    } else if (bhv.type === '__evenRing') {
+      const ct = pn('ct', p);
+      pre.ctf = Math.max(1, Math.floor(ct));
+      if (!p.fromBase) {
+        pre.ringDelta = 1 / pre.ctf - 1 / st.ringPrevC;
+        st.ringPrevC = pre.ctf;
+      }
+    }
+  }
+  // —— 逐粒子 body ——
   for (const bhv of all) {
     const p = bhv.params || {};
     for (const w of particles) {
@@ -790,30 +929,56 @@ function modelBehaviorStep(particles, all, em, spans, t, dt) {
         w.pos[0] += pn('x', p) - f8(p.bx || 0);
         w.pos[1] += pn('y', p) - f8(p.by || 0);
         w.pos[2] += pn('z', p) - f8(p.bz || 0);
+      } else if (bhv.type === '__offset') {
+        w.pos[0] += pre.offD[0];
+        w.pos[1] += pre.offD[1];
+        w.pos[2] += pre.offD[2];
+      } else if (bhv.type === '__layerRot') {
+        const x0 = w.pos[0] - pre.oc[0], y0 = w.pos[1] - pre.oc[1], z0 = w.pos[2] - pre.oc[2];
+        const y1 = y0 * pre.rotC[0] - z0 * pre.rotS[0];
+        const z1 = y0 * pre.rotS[0] + z0 * pre.rotC[0];
+        const x2 = x0 * pre.rotC[1] + z1 * pre.rotS[1];
+        const z2 = -x0 * pre.rotS[1] + z1 * pre.rotC[1];
+        const x3 = x2 * pre.rotC[2] - y1 * pre.rotS[2];
+        const y3 = x2 * pre.rotS[2] + y1 * pre.rotC[2];
+        w.pos = [x3 + pre.oc[0], y3 + pre.oc[1], z2 + pre.oc[2]];
+      } else if (bhv.type === '__evenRing') {
+        const total = Math.max(1, Math.round(Number(p.n) || 0));
+        const ra = p.fromBase
+          ? 6.2831853 * w.ix * (1 / pre.ctf - 1 / total)
+          : 6.2831853 * w.ix * pre.ringDelta;
+        const cs = Math.cos(ra), sn = Math.sin(ra);
+        w.pos = [w.pos[0] * cs + w.pos[2] * sn, w.pos[1], -w.pos[0] * sn + w.pos[2] * cs];
       }
     }
   }
 }
 
 /**
- * process 的 JS 数值模型：spawn（emitterSetupModel）后按 times 逐帧跑行为子集。
+ * process 的 JS 数值模型：spawn（emitterSetupModel）后按 times 逐帧跑全部行为（含跨帧状态）。
  * times 必须递增；第一帧 dt 按 VM 语义（__fxLastT=-50）取 50。
- * @returns {{particles:object[], unsupported:string[]}}
+ * @returns {{particles:object[]}}
  */
 export function emitterProcessModel(rawShape, rawBehaviors = [], opts = {}, times = [0]) {
   const em = coerceEmitter(rawShape);
   const spawn = emitterSetupModel(rawShape);
   const particles = spawn.particles;
   const behaviors = (rawBehaviors || []).filter(b => b && b.on !== false).map(coerceBehavior).filter(Boolean);
-  const { prePseudo, pseudo, unsupported } = buildPseudoModel(rawShape, rawBehaviors, opts);
-  if (unsupported.length) return { particles, unsupported };
+  const { prePseudo, pseudo } = buildPseudoModel(rawShape, rawBehaviors, opts);
   const all = [...prePseudo, ...behaviors, ...pseudo];
   const spans = placementSpan(em);
+  // 帧状态：与脚本顶层变量同语义（哨兵 -99999；环初始计数 = 铺满总数）
+  const evenRing = all.find(b => b.type === '__evenRing');
+  const st = {
+    offPrev: [-99999, -99999, -99999],
+    rotPrev: [-99999, -99999, -99999],
+    ringPrevC: evenRing ? Math.max(1, Math.round(Number(evenRing.params.n) || 0)) : 0,
+  };
   let lastT = -50;
   for (const T of times) {
     const dt = T - lastT;
     lastT = T;
-    modelBehaviorStep(particles, all, em, spans, T, dt);
+    modelBehaviorStep(particles, all, em, spans, T, dt, st);
   }
-  return { particles, unsupported };
+  return { particles };
 }

@@ -130,6 +130,14 @@ describe('发射器 WGSL：process 模型与 VM 一致（行为子集）', () =>
       { centerTracks: { 'center.x': { kf: [[0, 0], [1000, 5]] } }, centerBase: [0, 0, 0] }],
     ['正弦曲线参数（wave amp）', { placement: 'ring', count: 20, radius: 2, seed: 2 },
       [{ type: 'wave', params: { axis: 'y', amp: { type: 'sine', base: 0.2, amp: 0.3, periodMs: 800, phase: 0 }, freq: 1, speed: 1 } }], {}],
+    ['层位移轨道（含静态基值）', { placement: 'disc', count: 20, radius: 2, seed: 4 }, [],
+      { offset: [1, 0.5, 0], tracks: { 'offset.x': { kf: [[0, 0], [1000, 2]] } } }],
+    ['层旋转（静态 rot + rot.z 轨道）', { placement: 'disc', count: 20, radius: 2, seed: 4 }, [],
+      { rot: [30, 0, 0], tracks: { 'rot.z': { kf: [[0, 0], [1000, 180]] } } }],
+    ['环 + 数量轨道（增量旋转）', { placement: 'ring', count: 20, radius: 2, seed: 6 }, [],
+      { tracks: { 'emit.count': { kf: [[0, 5], [1000, 20]] } } }],
+    ['环 + 半径轨道 + 数量轨道（fromBase）', { placement: 'ring', count: 20, radius: 2, seed: 6 }, [],
+      { tracks: { 'placement.radius': { kf: [[0, 2], [1000, 4]] }, 'emit.count': { kf: [[0, 5], [1000, 20]] } } }],
   ];
 
   for (const [name, shape, behaviors, opts] of cases) {
@@ -138,7 +146,6 @@ describe('发射器 WGSL：process 模型与 VM 一致（行为子集）', () =>
       for (let si = 0; si < times.length; si++) {
         // 模型原地推进：每个时刻单独跑一遍（spawn 同源，只推进到该时刻）
         const model = emitterProcessModel(shape, behaviors, opts, times.slice(0, si + 1));
-        expect(model.unsupported).toEqual([]);
         const ms = model.particles, vs = vm[si];
         expect(ms.length).toBe(vs.length);
         for (let i = 0; i < ms.length; i++) {
@@ -168,9 +175,17 @@ describe('发射器 WGSL：process 模型与 VM 一致（行为子集）', () =>
     expect(r.code).toContain('p.vel = vec3<f32>(p.vel.x, p.vel.y + (');
   });
 
-  it('跨帧状态的三类明确报不支持（不悄悄降级）', () => {
-    expect(compileEmitterProcessWGSL({ placement: 'disc', count: 10 }, [], { offset: [1, 0, 0] }).ok).toBe(false);
-    expect(compileEmitterProcessWGSL({ placement: 'disc', count: 10 }, [], { rot: [30, 0, 0] }).ok).toBe(false);
-    expect(compileEmitterProcessWGSL({ placement: 'ring', count: 10 }, [], { tracks: { 'emit.count': { kf: [[0, 4], [1000, 10]] } } }).ok).toBe(false);
+  it('跨帧状态行为生成帧前导 compute（needsPrelude），普通行为不需要', () => {
+    expect(compileEmitterProcessWGSL({ placement: 'disc', count: 10 }, [], { offset: [1, 0, 0] }).needsPrelude).toBe(true);
+    expect(compileEmitterProcessWGSL({ placement: 'disc', count: 10 }, [], { rot: [30, 0, 0] }).needsPrelude).toBe(true);
+    expect(compileEmitterProcessWGSL({ placement: 'ring', count: 10 }, [], { tracks: { 'emit.count': { kf: [[0, 4], [1000, 10]] } } }).needsPrelude).toBe(true);
+    const plain = compileEmitterProcessWGSL({ placement: 'sphere', count: 10 }, [{ type: 'gravity', params: { g: 9.8 } }]);
+    expect(plain.ok).toBe(true);
+    expect(plain.needsPrelude).toBe(false);
+    const off = compileEmitterProcessWGSL({ placement: 'disc', count: 10 }, [], { offset: [1, 0, 0] });
+    expect(off.ok).toBe(true);
+    expect(off.code).toContain('fn frameAdvance');
+    expect(off.code).toContain('struct FrameState');
+    expect(off.code).toContain('s.offPrevX < -9000.0');
   });
 });
