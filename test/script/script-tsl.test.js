@@ -64,12 +64,32 @@ describe('script-tsl：如实回退 CPU', () => {
     expect(String(r.reason)).toContain('this.particles');
   });
 
-  it('对象级控制流 → 回退（对象级只支持纯计算语句）', () => {
+  it('对象级纯控制流可内联（if 声明供循环用）→ 编译成功', () => {
     const r = P(`
       if (this.time > 0) { let a = 1 }
       for (const p of this.particles) { p.scale = a }
     `);
+    expect(r.ok).toBe(true);
+  });
+
+  it('对象级免同步段（字符串）→ 编译成功并标记 mixedFree', () => {
+    const r = P(`
+      let s = "hi"
+      for (const p of this.particles) { p.scale = 1 }
+    `);
+    expect(r.ok).toBe(true);
+    expect(r.mixedFree).toBe(true);
+  });
+
+  it('循环体内含 CPU 语句（字符串）→ 回退 VM', () => {
+    const r = P(`
+      for (const p of this.particles) {
+        let s = "hi"
+        p.scale = 1
+      }
+    `);
     expect(r.ok).toBe(false);
+    expect(String(r.reason)).toContain('str');
   });
 
   it('this 只读字段之外的成员（this.delta）→ 回退', () => {

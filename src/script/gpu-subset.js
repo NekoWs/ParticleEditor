@@ -163,6 +163,11 @@ function touchesParticles(node) {
   if (node.type === 'block') return (node.body || []).some(touchesParticles);
   if (node.type === 'expr') return touchesParticles(node.expr);
   if (node.type === 'return') return touchesParticles(node.expr);
+  if (node.type === 'whenstmt' || node.type === 'whenexpr') {
+    if (touchesParticles(node.subject)) return true;
+    if ((node.cases || []).some((c) => touchesParticles(c.body) || touchesParticles(c.expr) || touchesParticles(c.label))) return true;
+    return touchesParticles(node.els);
+  }
   return true;   // 未知节点类型：保守按「触碰」算
 }
 

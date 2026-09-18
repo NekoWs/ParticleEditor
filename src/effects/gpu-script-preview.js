@@ -64,6 +64,17 @@ export function createGpuScriptPreview(source, opts = {}) {
   } catch (e) {
     return { mode: 'cpu', reason: 'VM 初始化失败：' + String(e && e.message ? e.message : e) };
   }
+  // 免同步段：对象级 CPU 语句（不碰粒子）由 VM 每帧代跑；cap=1 只是占位，粒子循环体空转不产生输出
+  let freeRunner = null;
+  let freeWarned = false;
+  if (compiled.mixedFree) {
+    try {
+      freeRunner = createPreviewRunner(source, { seed: 0, maxParticles: 1 });
+      freeRunner.advanceTo(0);
+    } catch (e) {
+      return { mode: 'cpu', reason: '免同步段 VM 初始化失败：' + String(e && e.message ? e.message : e) };
+    }
+  }
   // 初始数据写进缓冲的 CPU 侧数组：首次 GPU 使用时随队上传；空槽位记「已死」（life=0）
   const arr = /** @type {Float32Array} */ (compiled.attr.array);
   for (let i = 0; i < cap; i++) {
@@ -118,6 +129,15 @@ export function createGpuScriptPreview(source, opts = {}) {
     /** 推进到 timeMs（局部毫秒）；倒退时复位重放。tick 不存在（有 tick 的脚本已回退）。 */
     advance(renderer, timeMs) {
       const T = Math.max(0, Number(timeMs) || 0);
+      if (freeRunner) {
+        try { freeRunner.advanceTo(T); }
+        catch (e) {
+          if (!freeWarned) {
+            freeWarned = true;
+            console.warn('免同步段 VM 推进失败：', e);
+          }
+        }
+      }
       if (T < st.lastT) {
         renderer.compute(resetFn);
         st.lastT = 0;

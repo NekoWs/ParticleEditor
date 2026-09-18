@@ -3,9 +3,11 @@
 // 改粒子靠自行遍历 `for (const p of this.particles)`，写 `p.position`/`p.color` 等字段。
 // 编译模型：对象级纯计算语句（let/赋值，只依赖 this.time 与局部量）内联进逐粒子体；
 // `for (const p of this.particles)` 循环体按逐粒子存储读写编译；多个循环按顺序并入同一遍。
-// 不支持（如实回退 CPU）：对象级控制流/全局读写、this.delta/duration/count/index/particles 以外字段、
-// 自定义粒子字段、process 里 spawn/kill、noise/fbm/rand/ease 等未实现内建、自定义函数、字符串/lambda/obj/apply/when、
-// 免同步段运行时回传（后续轮）、含 tick 阶段（调用方检查）。
+// 不支持（如实回退 CPU）：对象级全局读写、this.delta/duration/count/index/particles 以外字段、
+// 自定义粒子字段、process 里 spawn/kill、noise/fbm/rand/ease 等未实现内建、字符串/lambda/obj/apply/when、
+// 循环体内的 CPU 语句、含 tick 阶段（调用方检查）。
+// 对象级「免同步」CPU 语句（不碰粒子，如字符串/print/纯 when）：编译为 mixedFree 标记，
+// 由调用方用 VM（cap=0）每帧代跑，GPU 只跑粒子循环——免同步段不需要数据回传。
 // TSL 节点是 Proxy 构造的，文件级压掉 WebStorm 对 .assign/.lessThan 等的误报。
 //noinspection JSUnresolvedFunction, JSUnresolvedVariable, JSCheckFunctionSignatures
 
@@ -16,7 +18,7 @@ import {
   min, max, mod, clamp, smoothstep, step, mix, length, dot, normalize, float, int, uint, select,
 } from 'three/tsl';
 import { parseProgram } from './parser.js';
-import { analyzeScriptGpu } from './gpu-subset.js';
+import { analyzeScriptGpu, classifyStmt } from './gpu-subset.js';
 import { PARTICLE_FIELDS, PARTICLE_FIELD_COUNT } from './emit-wgsl.js';
 
 const F = PARTICLE_FIELDS;
@@ -453,11 +455,7 @@ function validateStmt(s, VC) {
   unsupported('语句 ' + (s.type || '?') + ' 暂不支持');
 }
 
-// 对象级语句是否可内联进逐粒子体：只允许 declare/assign/expr（纯计算，依赖局部量与 this.time）
-function liftableObjectStmt(s) {
-  return s.type === 'declare' || s.type === 'assign' || s.type === 'expr';
-}
-
+// 对象级语句是否可内联进逐粒子体（纯计算才安全；其余交给免同步段）
 function isParticleLoop(s) {
   return s.type === 'forof'
     && s.iter && s.iter.type === 'member'
@@ -469,7 +467,7 @@ function isParticleLoop(s) {
  * 编译手写脚本的 process 为 TSL compute（逐粒子一遍跑完对象级纯计算 + 全部粒子循环）。
  * @param {string} source 脚本源码
  * @param {{cap?:number}} [opts] cap 为粒子缓冲上限（默认 20000）
- * @returns {{ok:boolean, reason?:string, computeFn?:object, attr?:object, time?:object, cap?:number}}
+ * @returns {{ok:boolean, reason?:string, computeFn?:object, attr?:object, time?:object, cap?:number, mixedFree?:boolean}}
  */
 export function compileScriptProcessTSL(source, opts = {}) {
   const cap = Math.max(1, (Number(opts.cap) | 0) || 20000);
@@ -482,17 +480,25 @@ export function compileScriptProcessTSL(source, opts = {}) {
     const seg = (proc.segments || []).find((x) => x.kind === 'cpu-sync');
     return { ok: false, reason: 'process 含不可 GPU 的段：' + (seg ? seg.firstReason : '') };
   }
-  if (proc.plan === 'mixed-free') return { ok: false, reason: '免同步段运行时回传未实现（后续轮补）' };
   const body = prog.process.type === 'func' ? prog.process.body : prog.process;
   const stmts = Array.isArray(body) ? body : (body && body.body) || [];
-  // 结构：对象级纯语句 + ≥1 个 this.particles 循环（循环体里才动粒子）
+  // 结构：对象级语句（GPU 可编译的内联；其余为免同步段，由调用方用 VM cap=0 每帧代跑）+ 粒子循环
   if (!stmts.some(isParticleLoop)) return { ok: false, reason: 'process 里没有 for (const p of this.particles) 循环，无法逐粒子编译' };
   const lifted = [];
+  const freeStmts = [];
   const loops = [];
   for (const s of stmts) {
     if (isParticleLoop(s)) loops.push(s);
-    else if (liftableObjectStmt(s)) lifted.push(s);
-    else return { ok: false, reason: '对象级语句 ' + (s.type || '?') + ' 暂不支持（只支持纯计算语句）' };
+    else if (classifyStmt(s, 'process').gpu) lifted.push(s);
+    else freeStmts.push(s);
+  }
+  // 循环体必须全 GPU：逐粒子 CPU 语句既不能内联，也不能由对象级 VM 代跑
+  for (const lp of loops) {
+    const bodyStmts = Array.isArray(lp.body) ? lp.body : (lp.body && lp.body.body) || [];
+    for (const s of bodyStmts) {
+      const r = classifyStmt(s, 'process');
+      if (!r.gpu) return { ok: false, reason: '循环体内含 CPU 语句（' + (r.reason || s.type) + '），回退 VM' };
+    }
   }
   const attr = new THREE.StorageBufferAttribute(new Float32Array(cap * PARTICLE_FIELD_COUNT), 1);
   const particles = storage(attr, 'float', cap * PARTICLE_FIELD_COUNT);
@@ -515,5 +521,5 @@ export function compileScriptProcessTSL(source, opts = {}) {
       for (const lp of loops) compStmt(lp.body, T);
     });
   })().compute(cap);
-  return { ok: true, computeFn, attr, time: timeN, cap };
+  return { ok: true, computeFn, attr, time: timeN, cap, mixedFree: freeStmts.length > 0 };
 }

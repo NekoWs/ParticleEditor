@@ -85,4 +85,20 @@ func process() {
     expect(PARTICLE_FIELDS.life).toBe(17);
     expect(PARTICLE_FIELDS.scale).toBe(13);
   });
+
+  it('对象级免同步段（字符串）→ gpu 模式，advance 时 VM 代跑不抛', () => {
+    const p = createGpuScriptPreview(`
+func setup() { this.spawn({ position: [0, 0, 0], color: [1, 1, 1, 1], life: 100 }) }
+func process() {
+  let s = "hi"
+  for (const p of this.particles) { p.scale = 1 }
+}
+`, { cap: 8 });
+    expect(p.mode).toBe('gpu');
+    const fakeRenderer = { compute: () => {} };
+    p.setup(fakeRenderer);
+    p.advance(fakeRenderer, 100);   // 免同步段 VM 代跑 + GPU compute（fake）不抛
+    p.advance(fakeRenderer, 0);     // 倒退复位路径
+    p.dispose();
+  });
 });
