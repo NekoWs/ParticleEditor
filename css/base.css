@@ -33,6 +33,9 @@ input[type="number"], code, pre, kbd, .mono { font-family: var(--font-mono), mon
 
 input, textarea, .kf-v, .rename-input { user-select: text; }
 
+/* 编辑框文字统一居中：短数值/文本居中时编辑更顺手；下拉（select）与多行正文（textarea）保持左对齐 */
+input { text-align: center; }
+
 /* 隐藏数字输入框的上下调整按钮 */
 input[type="number"]::-webkit-inner-spin-button,
 input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }

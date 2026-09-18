@@ -469,7 +469,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 }
 .tl-speed-group:focus-within,
 .tl-time-group:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
-/* 组合框内的数值框：去掉自带边框，宽度随内容（时间码右对齐，位数抖动手感更稳） */
+/* 组合框内的数值框：去掉自带边框，宽度随内容（时间码居中，与其它编辑框一致） */
 .tl-speed-group #tl-speed,
 .tl-time-group #tl-time {
   width: auto;
@@ -481,7 +481,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   field-sizing: content;
 }
 .tl-speed-group #tl-speed { min-width: 2ch; }
-.tl-time-group #tl-time { min-width: 15px; text-align: right; }
+.tl-time-group #tl-time { min-width: 15px; text-align: center; }
 .tl-speed-group #tl-speed:focus,
 .tl-time-group #tl-time:focus { box-shadow: none; }
 
@@ -617,7 +617,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   border: 1px solid var(--border-soft);
   border-radius: var(--r-sm);
   font-size: var(--row-fs);
-  text-align: left;
+  text-align: center;
 }
 /* vec3 组合框内输入随内容自适应宽度 */
 #pane-props .vec3 input { width: auto; min-width: 2.4ch; max-width: 9ch; field-sizing: content; }
@@ -877,7 +877,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   font-size: var(--row-fs);
   text-align: center;
 }
-.uv-field .uv-input-wrap input[type="text"] { width: 96px; padding: 0 var(--sp-3); text-align: left; }
+.uv-field .uv-input-wrap input[type="text"] { width: 96px; padding: 0 var(--sp-3); text-align: center; }
 .uv-field .uv-input-wrap { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .uv-field .uv-input-wrap input:focus { outline: none; box-shadow: none; }
 /* 非法 UV 表达式：红色下划线提示，不改变字段宽度 */

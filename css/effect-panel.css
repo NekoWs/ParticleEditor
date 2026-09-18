@@ -110,7 +110,7 @@
   padding: 0 var(--sp-3);
 }
 .eff-row > .eff-ctrl > select { max-width: 100%; }
-.eff-row input[type='number'] { font-variant-numeric: tabular-nums; text-align: right; }
+.eff-row input[type='number'] { font-variant-numeric: tabular-nums; text-align: center; }
 .eff-row input:focus, .eff-row select:focus { outline: var(--focus-ring); border-color: var(--accent); }
 
 /* 滑块 + 数字框：数字框固定宽 */

@@ -96,7 +96,7 @@
 /* —— 行内控件：统一尺寸与外观 ——
    这一段必须显式写：`.row`（旧粒子面板那套）的选择器不覆盖 `.prow`，于是物体面板里的
    输入框/下拉各按浏览器默认外观渲染——字体、内边距、对齐、宽度都不一样，整片看着不齐。
-   数值框统一等宽字体、右对齐、隐去原生上下箭头（拖动/输入才是正道）。 */
+   数值框统一等宽字体、居中、隐去原生上下箭头（拖动/输入才是正道）。 */
 #prop-panel .prow > input,
 #prop-panel .prow > select {
   width: 100%; min-width: 0;
@@ -113,7 +113,7 @@
   transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
 #prop-panel .prow > input[type="number"] {
-  font-family: var(--font-mono), monospace; font-variant-numeric: tabular-nums; text-align: right;
+  font-family: var(--font-mono), monospace; font-variant-numeric: tabular-nums; text-align: center;
 }
 #prop-panel .prow > select { text-align: left; cursor: pointer; }
 #prop-panel .prow > input:hover,

@@ -121,12 +121,12 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* 行内数值框：等宽、右对齐，高度随行高缩放 */
+/* 行内数值框：等宽、居中，高度随行高缩放 */
 .tt-val, .tt-var-val {
   height: calc(var(--row-h) - 8px); padding: 0 var(--sp-2); box-sizing: border-box;
   background: transparent; border: 1px solid var(--border); border-radius: var(--r-xs);
   color: var(--text); font-family: var(--font-mono), monospace; font-size: calc(var(--row-fs) - 2px);
-  font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap;
+  font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap;
   transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
 }
 .tt-val:hover, .tt-var-val:hover { border-color: var(--border-strong); }
@@ -470,7 +470,7 @@ body:has(> .curve-editor) > .csel-list {
 .vec3-seg + .vec3-seg { border-left: 1px solid var(--border-soft); }
 .vec3-seg span { flex: none; color: var(--muted); font-size: var(--fs-2xs); line-height: 1; }
 .vec3 input {
-  width: 42px; height: 100%; padding: 0; text-align: right;
+  width: 42px; height: 100%; padding: 0; text-align: center;
   background: transparent; border: none; box-shadow: none;
   color: var(--text); font-family: var(--font-mono), monospace; font-size: calc(var(--row-fs) - 2px);
   font-variant-numeric: tabular-nums;
