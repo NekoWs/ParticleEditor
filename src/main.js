@@ -40,6 +40,7 @@ import { setPreviewGrouped, clearPreview, NEAR_FADE_RANGE } from './viewport/ren
 import { previewEffectGroupedCached, PREVIEW_LAYER_CAP } from './effects/effect-preview.js';
 import { createGpuEmitterPreview, setGpuPreviewCamFade } from './effects/gpu-emitter-preview.js';
 import { createGpuScriptPreview } from './effects/gpu-script-preview.js';
+import { readGpuPickData } from './effects/gpu-pick.js';
 import { flatEmitterOf } from './effects/effect-export.js';
 import { compileEmitter } from './script/emit-compile.js';
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './effects/effect-actions.js';
@@ -75,6 +76,47 @@ const gpuPreviewGroup = new THREE.Group();
 gpuPreviewGroup.name = 'gpuEffectPreviews';
 scene.add(gpuPreviewGroup);
 const gpuScriptNoticeShown = new Set();   // 每层每原因只报一次「回退 CPU 预览」
+
+// GPU 预览粒子的点选数据（P3 拾取）：预览刷新后节流回读一次，与 CPU 拾取点合并。
+// 回读是异步的，代次校验丢弃过期结果；回读失败保留 CPU 基线数据，不阻塞点选。
+let gpuPickTimer = null;
+let gpuPickGen = 0;
+const gpuPickCpu = { pos: null, ids: null, count: 0 };
+function scheduleGpuPickRefresh() {
+  if (gpuPickTimer) clearTimeout(gpuPickTimer);
+  gpuPickTimer = setTimeout(() => {
+    gpuPickTimer = null;
+    void refreshGpuPickData();
+  }, 250);
+}
+async function refreshGpuPickData() {
+  const gen = ++gpuPickGen;
+  const entries = [];
+  for (const ent of gpuPreviewEntries.values()) {
+    if (ent && ent.preview && ent.preview.mesh && ent.preview.mesh.visible) {
+      entries.push({ preview: ent.preview, fxId: ent.fxId });
+    }
+  }
+  let gpu;
+  try {
+    gpu = await readGpuPickData(renderer, entries);
+  } catch (e) {
+    console.warn('GPU 拾取回读失败', e);
+    return;
+  }
+  if (gen !== gpuPickGen) return;   // 期间预览又刷新过，丢掉过期结果
+  const cpu = gpuPickCpu;
+  const count = cpu.count + gpu.count;
+  const pos = new Float32Array(count * 3);
+  const ids = new Array(count).fill(null);
+  if (cpu.count > 0 && cpu.pos) {
+    pos.set(cpu.pos.subarray(0, cpu.count * 3), 0);
+    for (let i = 0; i < cpu.count; i++) ids[i] = cpu.ids[i];
+  }
+  pos.set(gpu.positions, cpu.count * 3);
+  for (let i = 0; i < gpu.count; i++) ids[cpu.count + i] = gpu.ids[i];
+  setEffectPickPoints(pos, ids);
+}
 
 function gpuLayerKey(fx, layer) {
   return JSON.stringify([fx.id, fx.start, fx.duration, fx.center, fx.tracks, layer]);
@@ -269,11 +311,15 @@ export function refreshEffectPreview() {
   if (total === 0) clearPreview();
   else setPreviewGrouped(groups);
   setColorPointMarkers(cps, [0, 0, 0]);
-  // 点选数据：普通组在前、加法组在后（与两个 mesh 的绘制顺序一致），逐点记录所属效果
-  // （GPU 预览粒子的点选在 P3 拾取阶段补；现在只覆盖 VM 路径的点）
+  // 点选数据：普通组在前、加法组在后（与两个 mesh 的绘制顺序一致），逐点记录所属效果。
+  // CPU 点先落位（基线）；GPU 预览粒子的点由节流回读合并（见 refreshGpuPickData）。
   {
-    const pos = new Float32Array(total * 3);
-    const ids = new Array(total).fill(null);
+    let cpuCount = 0;
+    for (const bucket of ['normal', 'additive']) {
+      for (const ch of pickChunks[bucket]) cpuCount += ch.count;
+    }
+    const pos = new Float32Array(cpuCount * 3);
+    const ids = new Array(cpuCount).fill(null);
     let off = 0;
     for (const bucket of ['normal', 'additive']) {
       for (const ch of pickChunks[bucket]) {
@@ -283,8 +329,12 @@ export function refreshEffectPreview() {
         off += ch.count;
       }
     }
+    gpuPickCpu.pos = pos;
+    gpuPickCpu.ids = ids;
+    gpuPickCpu.count = cpuCount;
     setEffectPickPoints(pos, ids);
     setColorPointPickEntries(cpsPick);
+    if (gpuBackend && gpuPreviewEntries.size > 0) scheduleGpuPickRefresh();
   }
   return { count: total, errors, layers, normal: groups.normal, additive: groups.additive };
 }
