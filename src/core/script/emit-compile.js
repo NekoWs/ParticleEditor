@@ -417,11 +417,19 @@ function emitBehavior(bhv, ctx) {
   // —— 关键帧轨道编译成的「伪行为」（类型 __ 前缀，不来自 BEHAVIORS）——
   if (bhv.type === '__gate') {
     // 数量/大小门控：绝对赋值（基础缩放 p.sx × 大小曲线 × 显隐），见 compileEmitter 注释。
-    // 有 sr（均匀揭示序）时按 sr 选前 count 个，而不是按 ix 前缀——无关键帧的静态数量
-    // 是「整圈/整面均匀铺 count 个点」，关键帧路径在任意 count(t) 下也要是同一种观感。
     const sc = num('sc'), ct = num('ct');
     const total = Math.max(1, Math.round(Number(p.n) || 0));
-    put(`p.scale = p.sx * (p.ix == undefined ? (0 < ${ct} ? ${sc} : 0) : (p.sr == undefined ? (p.ix < ${ct} ? ${sc} : 0) : (p.sr * ${total} < ${ct} ? ${sc} : 0)))`);
+    if (ctx.placement === 'ring') {
+      // 环：按 ix 前缀显隐，配合 __evenRing 每帧把排布角重排成 i/ct——
+      // 任意 count(t) 下可见粒子恰好等距满铺。sr 均匀揭示序在环上的可见间隙只能是
+      // 「一步/两步」交替（黄金分割两间隙比 1:φ），间距不一致（用户实测反馈）。
+      const ctf = `floor(max(1, ${ct}))`;
+      put(`p.scale = p.sx * (p.ix == undefined ? (0 < ${ct} ? ${sc} : 0) : (0 < ${ct} && p.ix < ${ctf} ? ${sc} : 0))`);
+    } else {
+      // 其它排布（随机铺点/网格/直线）：有 sr（均匀揭示序）时按 sr 选前 count 个，
+      // 而不是按 ix 前缀——关键帧路径在任意 count(t) 下也均匀铺满，与静态数量同观感。
+      put(`p.scale = p.sx * (p.ix == undefined ? (0 < ${ct} ? ${sc} : 0) : (p.sr == undefined ? (p.ix < ${ct} ? ${sc} : 0) : (p.sr * ${total} < ${ct} ? ${sc} : 0)))`);
+    }
     return { pre, body };
   }
   if (bhv.type === '__opacity') {
@@ -496,6 +504,35 @@ function emitBehavior(bhv, ctx) {
     const k = name('rk');
     pre.push(`  let ${k} = (${rr.expr}) / ${F(p.r0 > 0 ? p.r0 : 1)}`);
     put(`p.position = [p.bx * ${k}, p.by * ${k}, p.bz * ${k}]`);
+    return { pre, body };
+  }
+  if (bhv.type === '__evenRing') {
+    // 环 + 数量轨道：每帧把排布角重排成 i/ct。静态环是 i/n 等距满铺，关键帧路径在
+    // 任意 count(t) 下也要同一种观感——固定角 + 显隐门控做不到等距（见 __gate 注释）。
+    // 旋转绕环中心轴（Y 轴过原点，y 分量不变），半径由基础位置自带。
+    const ct = num('ct');
+    const ctf = `floor(max(1, ${ct}))`;
+    const total = Math.max(1, Math.round(Number(p.n) || 0));
+    const ang = name('ra'), cs = name('rcs'), sn = name('rsn');
+    const ix = '(p.ix == undefined ? 0 : p.ix)';
+    if (p.fromBase) {
+      // 有半径轨道：__radius 每帧把位置重置回基础排布（角 i/n、半径 radius(t)），
+      // 这里每帧从基础角转到位角 i/ct，不需要上一帧计数。
+      put(`let ${ang} = 6.2831853 * ${ix} * (1 / ${ctf} - ${F(1 / total)})`);
+    } else {
+      // 无半径轨道：增量式——只转「本帧布局角 − 上一帧布局角」的差，上一帧行为留下的
+      // 位移（重力/喷射）跟着转，不会被重置回基础排布。差值在循环外算：__ringPrevC
+      // 要在进入粒子循环前更新，循环内读到的必须是上一帧的值。
+      const dct = name('rct');
+      pre.push(`  let ${dct} = 1 / ${ctf} - 1 / __ringPrevC`);
+      pre.push(`  __ringPrevC = ${ctf}`);
+      put(`let ${ang} = 6.2831853 * ${ix} * ${dct}`);
+    }
+    put(`let ${cs} = cos(${ang})`);
+    put(`let ${sn} = sin(${ang})`);
+    // 方向：位置角用 atan2(x, z) 读，而 (x·cos − z·sin, x·sin + z·cos) 会把该角**减** ra——
+    // 排布角要往 i/ct **加**（spawn 角是 i/n），所以按反向旋转：角 += ra。
+    put(`p.position = [p.position.x * ${cs} + p.position.z * ${sn}, p.position.y, -p.position.x * ${sn} + p.position.z * ${cs}]`);
     return { pre, body };
   }
   if (bhv.type === '__center') {
@@ -722,6 +759,15 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       params: { v: radiusCurve, r0: Number(em.radius) > 0 ? Number(em.radius) : 1 },
     });
   }
+  // 环 + 数量轨道：每帧把排布角重排成 i/ct，任意 count(t) 下可见粒子恰好等距满铺
+  // （固定角 + 显隐门控的间隙只能「一步/两步」交替，间距不一致——用户实测反馈）。
+  // 排在 __radius 之后：有半径轨道时位置先被重置回基础角，再从这里转到位角。
+  if (em.placement === 'ring' && countCurve != null) {
+    prePseudo.push({
+      type: '__evenRing',
+      params: { ct: countCurve, n, fromBase: hasRadius },
+    });
+  }
 
   // 执行顺序：半径缩放（还原基础排布）→ 用户行为 → 显隐/透明度/颜色 → 上色点（层局部空间）
   // → 层位移 → 层整体旋转（绕位移后的层中心）→ 效果中心平移
@@ -770,8 +816,10 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       out.push(`${p}  dx: ${dir[0]}, dy: ${dir[1]}, dz: ${dir[2]},`);
     }
     out.push(`${p}  ix: i,`);
-    // 数量轨道用：i 的黄金分割小数序列是「均匀揭示序」——门控取 sr 最小的前 count 个时，
-    // 任何 count 值下可见粒子都大致均匀铺满整个排布（按 ix 前缀会从排布的一角沿生成顺序露出来）。
+    // 数量轨道用（环除外）：i 的黄金分割小数序列是「均匀揭示序」——门控取 sr 最小的前
+    // count 个时，任何 count 值下可见粒子都大致均匀铺满整个排布（按 ix 前缀会从排布的
+    // 一角沿生成顺序露出来）。环的静态排布是等距满铺，不靠 sr——由 __evenRing 每帧把
+    // 排布角重排成 i/count(t)，任意 count 下恰好等距。
     out.push(`${p}  sr: fract(i * 0.618033988749895),`);
     const baseScaleExpr = randomizeExpr(F(em.scale), jitScale, hashAt(em.seed, LANE.scale));
     out.push(`${p}  scale: ${baseScaleExpr},`);
@@ -807,6 +855,11 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       lines.push('let __rotPrevY = -99999');
       lines.push('let __rotPrevZ = -99999');
     }
+    if (em.placement === 'ring' && countCurve != null && !hasRadius) {
+      // 环 + 数量轨道的「上一帧布局角计数」（__evenRing 用差值做增量旋转，见该行为注释）；
+      // 初值 = 铺满总数 n：第一帧从 spawn 布局角 i/n 转到 i/count(t)。
+      lines.push(`let __ringPrevC = ${n}`);
+    }
   }
 
   lines.push('func setup() {');
@@ -830,6 +883,7 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
     const used = new Set();
     const ctx = {
       uv: pl,
+      placement: em.placement,
       seed: em.seed | 0,
       // 各轴的排布尺寸：行为用它把 p.position 换算成「以排布中心为零点」的坐标
       span: placementSpan(em),
