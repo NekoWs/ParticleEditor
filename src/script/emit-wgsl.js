@@ -391,6 +391,9 @@ function f4num(v) {
   return Number(n.toFixed(4));
 }
 
+// curves.js F 同口径（4 位小数）；TSL 曲线生成器共用
+export function f4Num(v) { return f4num(v); }
+
 // 与 emit-compile F() 同口径的数值舍入（8 位有效数字）；TSL 生成器也用它做常量
 export function f8Num(v) {
   const n = Number(v);
