@@ -84,7 +84,7 @@ export let _texBase64Cache = {};
 export async function refreshTexBase64Cache() {
   const c = {};
   for (const [name, t] of Object.entries(state.textures)) {
-    try { c[name] = await textureToBase64(t); } catch (e) { /* skip */ }
+    try { c[name] = textureToBase64(t); } catch (e) { /* skip */ }
   }
   _texBase64Cache = c;
 }
@@ -200,6 +200,7 @@ export function serializeFunction(fx) {
   if (fx.spinSpace === 'local') o.ss = 1;
   if (fx.rotSpace === 'local') o.rs = 1;
   // 由物体编译出的生成程序：导出进 functions 供播放端用；编辑器打开时按 `of` 丢弃，避免出现在函数列表并防止重复导出。
+  //noinspection JSUnresolvedVariable
   if (fx._fromObject) o.of = 1;
   return o;
 }
@@ -543,7 +544,7 @@ export function download(json, filename) {
 // 文件名默认取库名，符号全部换成 `-`（避免空格等转义问题）。
 
 /** 导出资产库：items 为空时返回 null（调用方提示「库里还没有条目」） */
-export function exportLibraryFile({ items, name, author } = {}) {
+export function exportLibraryFile({ items, name } = {}) {
   const lib = state.assetLib || { v: LIB_VERSION, name: '资产库', author: '', items: [] };
   const picked = Array.isArray(items) && items.length
     ? { ...lib, items: lib.items.filter(it => items.some(x => x.id === it.id && x.version === it.version)) }
@@ -557,11 +558,11 @@ export function exportLibraryFile({ items, name, author } = {}) {
 
 /**
  * 导入资产库文件：读入 → 检查依赖（对本工程已有的条目）→ 合并。
- * @returns {{ok:boolean, reason?:string, merged?:object, lib?:object}}
+ * @returns {{ok:boolean, reason?:string, merged?:object, lib?:object, problems:Array<{id:string, need:string, range:string, have?:string, kind:string}>}}
  */
 export function importLibraryFile(text) {
   const parsed = parseLibrary(text);
-  if (!parsed.ok) return { ok: false, reason: parsed.reason };
+  if (!parsed.ok) return { ok: false, reason: parsed.reason, problems: [] };
   if (!state.assetLib || !Array.isArray(state.assetLib.items)) {
     state.assetLib = { v: LIB_VERSION, name: parsed.lib.name, author: parsed.lib.author, items: [] };
   }

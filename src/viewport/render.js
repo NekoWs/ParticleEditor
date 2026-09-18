@@ -2,7 +2,7 @@
 // 并在 rebuildPoints 里统一安排索引重建、UV 计算、gizmo/面板/树刷新。
 
 import { PARTICLE_SIZE_FACTOR, DEG2RAD, state, functionIndexCache, getFunction } from '../state/constants.js';
-import { points, selectedPoints, previewPoints, previewAdditivePoints, previewAdditiveMaterial, previewNormalMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
+import { points, selectedPoints, previewPoints, previewAdditivePoints, previewAdditiveMaterial, previewNormalMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget, setPreviewCamFade } from './scene.js';
 import { cameraPoseAt } from '../objects/cameras.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from './gizmo.js';
@@ -589,8 +589,7 @@ export function clearPreview() {
   // 写成 [0,1e9] 会让 smoothstep 数值上 ≈0，把所有粒子 alpha 压没）
   previewPoints.material = previewNormalMaterial;
   previewAdditivePoints.material = previewAdditiveMaterial;
-  previewNormalMaterial.uniforms.uCamFade.value = [0.0, 0.0];
-  previewAdditiveMaterial.uniforms.uCamFade.value = [0.0, 0.0];
+  setPreviewCamFade([0.0, 0.0]);
 }
 
 // 效果预览：直接收 Float32Array 缓冲区（positions 3/点、colors 4/点、sizes 3/点、quats 4/点），
@@ -603,8 +602,8 @@ export function setPreviewBuffers(positions, colors, sizes, blend, quats) {
   if (n <= 0) { clearPreview(); return; }
   // 混合模式跟随效果层（additive 用加法材质）：预览不能比游戏「更朴素」或「更亮」，那是骗人
   previewPoints.material = blend === 'additive' ? previewAdditiveMaterial : previewNormalMaterial;
-  // 近景淡出只在预览上开（材质有自己的 uniforms，不会影响旧粒子）
-  previewPoints.material.uniforms.uCamFade.value = NEAR_FADE_RANGE.slice();
+  // 近景淡出只在预览上开（共享 uniform，两份预览材质一起设）
+  setPreviewCamFade(NEAR_FADE_RANGE);
   const pos = positions instanceof Float32Array && positions.length === n * 3 ? positions : new Float32Array(positions || []);
   const col = (colors && colors.length >= n * 4) ? colors : new Float32Array(n * 4).fill(1);
   const siz = (sizes && sizes.length >= n * 3) ? sizes : new Float32Array(n * 3).fill(1);
@@ -623,11 +622,11 @@ export function setPreviewGrouped(groups) {
     const n = Math.floor((g && g.positions ? g.positions.length : 0) / 3);
     if (n <= 0) {
       setPointsGeometry(mesh, new Float32Array(0), new Float32Array(0), new Float32Array(0));
-      material.uniforms.uCamFade.value = [0.0, 0.0];
+      setPreviewCamFade([0.0, 0.0]);
       return;
     }
     mesh.material = material;
-    material.uniforms.uCamFade.value = NEAR_FADE_RANGE.slice();
+    setPreviewCamFade(NEAR_FADE_RANGE);
     setPointsGeometry(mesh, g.positions, g.colors, g.sizes, g.quats);
     setPointUVAttributes(mesh.geometry, {
       uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),

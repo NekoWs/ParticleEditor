@@ -10,7 +10,7 @@ import { showAboutModal, modalAlert } from './ui/ui.js';
 import { easeInOut } from './script/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
 import { customSelect, refreshCustomSelect } from './ui/select.js';
-import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries } from './viewport/scene.js';
+import { viewport, renderer, camera, controls, scene, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries, setShaderTime, initRenderer } from './viewport/scene.js';
 import { rebuildPoints, rebuildPointsTime, maxMs, invalidateMaxMsCache, updateAnimatedUV, updateCameraWidgets } from './objects/animation.js';
 import { pushUndo, undo, redo } from './state/undo.js';
 import { deleteSelected, selectAll } from './viewport/interaction.js';
@@ -706,11 +706,8 @@ export function animate(now) {
   if (state.activeCamera && state.activeCamera !== DEFAULT_CAMERA_ID) {
     applyCameraPose(state.activeCamera, state.time);
   }
-  pointsMaterial.uniforms.uTime.value = performance.now() / 1000;
-  selectedMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
-  // 预览材质有自己的 uniforms：时间（flipbook 帧推进用）要同步过去
-  previewNormalMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
-  previewAdditiveMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
+  // 全局着色器时间（flipbook 帧推进）：共享 uniform，主/选中/预览材质一份节点一起更新
+  setShaderTime(performance.now() / 1000);
   // 摄像机可视化：每帧按当前 time 求姿态并更新线框（位置/朝向/视锥张角/高亮）
   updateCameraWidgets(state.time);
   renderer.render(scene, camera);
@@ -738,7 +735,12 @@ updateTopbarTitle();
 if (!state.hasProject) showWelcome();
 // 首次使用的分步引导（当前已停用，见 state/features.js，调用保留以便恢复）
 maybeAutoStartTour();
-requestAnimationFrame(animate);
+// WebGPURenderer 首次渲染前必须 init()（后端异步建设备/上下文）；失败（无 GPU 等）时仍进循环，
+// renderer 每次 render 会再尝试/报错，由 fps 计数器可见，不阻塞编辑 UI。
+void (async () => {
+  try { await initRenderer(); } catch (e) { console.error('渲染器初始化失败', e); }
+  requestAnimationFrame(animate);
+})();
 
 window.addEventListener('beforeunload', (ev) => {
   if (state.dirty) {
@@ -753,6 +755,7 @@ import('./app/tauri-bridge.js').then(m => m.installCloseGuard()).catch(() => {})
 // 开发期调试桥（仅 dev 构建）：走查脚本需要读到应用自己的模块实例；Vite 改动文件后会改模块 URL，脚本自己 import 会拿到第二份实例（两份状态、两份监听）。
 // 由此动态 import，URL 由 Vite 自己重写，拿到的必是应用那份；生产构建此段被剔除，不暴露内部模块。
 if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
+  //noinspection JSCheckFunctionSignatures
   void Promise.all([
     import('./state/constants.js'),
     import('./viewport/scene.js'),
