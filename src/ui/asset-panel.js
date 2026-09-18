@@ -1,11 +1,10 @@
-// 资产库面板（工作区独立选项卡）：工程级货架——签名状态 + 条目列表（名字/版本/规模标签/删除）。
-// 从属性面板拆出来：资产库是跨物体、跨工程的东西，挂在「没选中物体」的属性页里会让人以为
-// 它属于某个物体，而且没有独立的图标入口。样式复用属性面板的分区/行类（.pp-sec/.prow）。
+// 资产库面板（工作区独立选项卡）：全工程共用的货架——签名状态 + 条目列表（名字/版本/规模标签/删除）。
+// 样式复用属性面板的分区/行类（.pp-sec/.prow）。
 
-import { t, tf } from '../core/i18n.js';
-import { state } from '../core/constants.js';
+import { t, tf } from '../i18n/i18n.js';
+import { state } from '../state/constants.js';
 import { pushUndo } from '../state/undo.js';
-import { compareVersions, itemStats } from '../core/asset-library.js';
+import { compareVersions, itemStats } from '../project/asset-library.js';
 
 function el(tag, cls) {
   const n = document.createElement(tag);
@@ -66,7 +65,7 @@ export function refreshAssetPanel() {
   signBtn.addEventListener('click', async () => {
     const cur = state.assetLib || { items: [] };
     try {
-      const libMod = await import('../core/format/library-sign.js');
+      const libMod = await import('../export/library-sign.js');
       pushUndo();
       state.assetLib = await libMod.signLibrary(cur, state.key, { by: cur.author || '' });
       refreshAssetPanel();
@@ -79,7 +78,7 @@ export function refreshAssetPanel() {
   body.appendChild(sigRow);
   void (async () => {
     try {
-      const libMod = await import('../core/format/library-sign.js');
+      const libMod = await import('../export/library-sign.js');
       const res = await libMod.verifyLibrary(lib);
       sigLab.textContent = res.state === 'valid'
         ? tf('lib.sigValid', res.by || '?')

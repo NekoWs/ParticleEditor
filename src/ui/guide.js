@@ -1,21 +1,18 @@
-// 新手指引：顶栏「帮助」菜单 + 分步引导（tour）+ 「教程」面板。
-// tour 全程锁 UI：遮罩由四块拼成，中间留出当前高亮目标可点；引导自己的按钮始终可点。
-// 进度存在 localStorage('pdraw-guide')：{ tour:'done'|'skipped', steps:{id:'done'|'skipped'}, chapters:[...] }。
+// 新手指引：帮助菜单 + 分步引导（tour）+ 教程面板。tour 锁 UI，遮罩由四块拼成，中间留出当前高亮目标可点。
+// 进度存 localStorage('pdraw-guide')：{ tour:'done'|'skipped', steps:{id:'done'|'skipped'}, chapters:[...] }。
 
-import { t, tf, applyI18nDom } from '../core/i18n.js';
-import { state } from '../core/constants.js';
+import { t, tf, applyI18nDom } from '../i18n/i18n.js';
+import { state } from '../state/constants.js';
 import { onRowScaleChange } from './row-scale.js';
 import { modalAlert, modalConfirm } from './ui.js';
 import { ensurePanelOpen } from './workspace.js';
 import { TOUR_STEPS, tourTick } from './guide-steps.js';
 import { GUIDE_CHAPTERS, GUIDE_VIDEO_URLS } from './guide-content.js';
-import { GUIDE_KINDS, GUIDE_PROP_DEFS, GUIDE_EXTRA_DEFS } from '../core/guide-prop-defs.js';
+import { GUIDE_KINDS, GUIDE_PROP_DEFS, GUIDE_EXTRA_DEFS } from './guide-prop-defs.js';
 import { guideFigure } from './guide-figures.js';
-import { GUIDE_ENABLED } from '../core/features.js';
+import { GUIDE_ENABLED } from '../state/features.js';
 
 const LS_KEY = 'pdraw-guide';
-
-/* —— 进度 —— */
 
 function readProgress() {
   try {
@@ -36,12 +33,10 @@ export function resetGuideProgress() {
   renderPanel();
 }
 
-/* —— 帮助菜单 —— */
-
 function injectHelpMenu() {
   const menubar = document.querySelector('.menubar');
   if (!menubar || document.getElementById('menu-help')) return;
-  // 引导停用时帮助菜单里没有任何可见项（示例工程入口已摘掉），整条菜单不出现。
+  // 引导停用时菜单里没有可见项（示例工程入口已摘掉），整条菜单不出现。
   if (!GUIDE_ENABLED) return;
   const menu = document.createElement('div');
   menu.className = 'menu';
@@ -72,7 +67,6 @@ function closeAllMenus() {
   document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open'));
 }
 
-// 打开「教程」面板（停靠区没有就按默认停靠位打开）
 export function openGuidePanel() {
   if (!GUIDE_ENABLED) return;
   ensurePanelOpen('guide');
@@ -80,8 +74,7 @@ export function openGuidePanel() {
   renderPanel();
 }
 
-// 欢迎页是不透明的全屏层，盖在停靠面板之上：在欢迎页读教程时先把它让开，
-// 教程面板一收起（或已经建了工程）就还回来。
+// 欢迎页盖在停靠面板之上：读教程时先让开，面板收起（或已建工程）后还回来。
 let welcomeHeld = false;
 let welcomeTimer = 0;
 
@@ -106,13 +99,10 @@ function holdWelcomeForReading() {
   }, 400);
 }
 
-// 仅供 workspace 的面板刷新钩子调用：只重画内容，绝不能再回头调 ensurePanelOpen，
-// 否则 refreshPanelHook → openGuidePanel → ensurePanelOpen → refreshPanelHook 会无限循环、把工作区刷爆。
+// 仅供 workspace 刷新钩子调用：不得再调 ensurePanelOpen，否则会无限循环把工作区刷爆。
 export function refreshGuidePanel() {
   renderPanel();
 }
-
-/* —— 分步引导 —— */
 
 let root = null;
 const masks = [];
@@ -147,8 +137,8 @@ function setRect(node, x, y, w, h) {
   node.style.height = Math.round(h) + 'px';
 }
 
-// 步骤目标：可以是元素，也可以是 { el, rect } —— 后者用于「洞要同时罩住两块 UI」的场合
-// （例如展开的菜单：只罩按钮的话，鼠标停在按钮上会因为按钮被遮罩盖住而触发 mouseleave，菜单又被收起）
+// 目标可以是元素，或 { el, rect }：展开的菜单要罩住按钮+下拉整体，
+// 否则鼠标停在按钮上会被遮罩触发 mouseleave、菜单又被收起
 function currentTarget() {
   const st = TOUR_STEPS[tour.i];
   let v = null;
@@ -165,7 +155,7 @@ function currentTarget() {
   return { node: v, r };
 }
 
-// 目标在可视区外时先滚进来：时间轴左轨是可滚动的，展开到分量行后目标常常在视野之外
+// 目标在可视区外先滚进来（时间轴左轨可滚动，展开分量行后常如此）
 function revealTarget() {
   const hit = currentTarget();
   if (!hit || !hit.node) return;
@@ -182,7 +172,7 @@ function layout() {
   const vw = window.innerWidth, vh = window.innerHeight;
   const hit = currentTarget();
   if (!hit) {
-    // 目标找不到：整屏遮罩，气泡居中，避免静默卡住
+    // 目标找不到：整屏遮罩，气泡居中，避免悄悄卡住
     setRect(masks[0], 0, 0, vw, vh);
     setRect(masks[1], 0, 0, 0, 0);
     setRect(masks[2], 0, 0, 0, 0);
@@ -226,7 +216,6 @@ function placeBubble(box) {
     bubbleEl.style.top = Math.round((vh - bh) / 2) + 'px';
     return;
   }
-  // 优先放目标下方，放不下放上方，再放不下就放右侧
   let left = Math.min(Math.max(8, box.x + box.w / 2 - bw / 2), vw - bw - 8);
   let top = box.y + box.h + 10;
   if (top + bh > vh - 8) {
@@ -293,7 +282,7 @@ function updateBubbleState() {
   if (next) next.disabled = !ok;
   const wait = bubbleEl.querySelector('.guide-bubble-wait');
   if (wait) {
-    // 需要动手的步骤完成后明确提示「还要点下一步」，避免看起来像卡住或自动跳走
+    // 动手步骤完成后提示「还要点下一步」，避免像卡住或自动跳走
     const text = ok
       ? (st.check && !st.autoNext ? t('guide.doneHint') : '')
       : (st.waitKey ? t(st.waitKey) : t('guide.waitAction'));
@@ -309,13 +298,12 @@ function poll() {
   const st = TOUR_STEPS[tour.i];
   const wasOk = tour.lastOk !== false;
   const ok = updateBubbleState();
-  // 从「未完成」变为「完成」时把整体重排一次（有些完成动作会改变布局）
+  // 未完成→完成时整体重排一次（完成动作可能改变布局）
   if (ok && !wasOk) layout();
   tour.lastOk = ok;
 
-  // 目标消失（例如鼠标滑出菜单区域让菜单收起）：先做收尾、再退回上一步重来，
-  // 而不是只剩「跳过」。收尾（onLost）很重要：退回上一步后如果目标又立刻满足，
-  // 就会和 autoNext 来回踢皮球。
+  // 目标消失（如菜单被收起）：先做收尾、再退回上一步重来。
+  // onLost 必须做：退回后目标又立刻满足，就会和 autoNext 来回踢皮球。
   const hasTarget = !!currentTarget();
   if (!ok && st.backOnLost && !hasTarget) {
     if (typeof st.onLost === 'function') { try { st.onLost(); } catch (e) { /* 忽略 */ } }
@@ -323,7 +311,7 @@ function poll() {
     return;
   }
 
-  // 菜单类步骤一满足就自动前进：用户移向「下一步」时鼠标会离开菜单、让它又收起
+  // 菜单类步骤满足即前进：鼠标移向「下一步」时会离开菜单、让它又收起
   if (st.autoNext && ok) { recordStep('done'); enterStep(tour.i + 1); return; }
 
   if (!ok && !currentTarget()) {
@@ -364,8 +352,7 @@ function enterStep(i) {
 
 function nextStep() {
   if (!tour) return;
-  // 用轮询到的最新状态判定「完成 / 跳过」：点「下一步」这个动作本身可能让目标状态失效
-  // （例如点它会关闭上一个步骤要求打开的菜单），当场重算会误判为跳过。
+  // 用轮询的最新状态判定完成/跳过：点「下一步」可能让目标失效（如关闭上一步打开的菜单），当场重算会误判为跳过。
   const ok = tour.lastOk == null ? updateBubbleState() : tour.lastOk;
   recordStep(ok ? 'done' : 'skipped');
   enterStep(tour.i + 1);
@@ -425,7 +412,6 @@ function cleanupTour() {
   tour = null;
 }
 
-// 首次启动（还没有工程、也没完成过引导）自动开始
 export function maybeAutoStartTour() {
   if (!GUIDE_ENABLED) return;
   // 教程面板如果是工作区恢复出来的，欢迎页同样要让位（否则它盖在面板上，目录点不动）
@@ -433,8 +419,6 @@ export function maybeAutoStartTour() {
   if (guideTourDone()) return;
   startTour();
 }
-
-/* —— 教程面板 —— */
 
 let readMark = null;
 let activeChapter = null;
@@ -581,19 +565,17 @@ function renderPanel() {
   host.appendChild(wrap);
 }
 
-/* —— 初始化 —— */
-
 let themeHooked = false;
 
 export function initGuide() {
   injectHelpMenu();
-  // 引导停用时只保留帮助菜单（示例工程入口），不再画面板、也不挂主题/行高重绘
+  // 停用时只留帮助菜单，不渲染面板、不挂主题/行高重绘
   if (!GUIDE_ENABLED) return;
   renderPanel();
   if (!themeHooked) {
     themeHooked = true;
-    // 示意图用调色板取色、跟表格行高走，切主题/改行高要重画
-    import('../core/palette.js').then((m) => m.onPaletteChange(() => renderPanel())).catch(() => {});
+    // 示意图随主题/行高取色，变更时重画
+    import('./palette.js').then((m) => m.onPaletteChange(() => renderPanel())).catch(() => {});
     onRowScaleChange(() => renderPanel());
   }
 }

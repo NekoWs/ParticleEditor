@@ -1,0 +1,417 @@
+/* script-lang v12 spawn 模型测试 */
+import { describe, it, expect } from 'vitest';
+import {
+  parseProgram,
+  createObjectState,
+  runSetup,
+  runTick,
+  runProcessFrame,
+  runTopLevel,
+  evalExpression,
+  evalExpressionValue,
+} from '../../src/script/script-lang.js';
+
+function makeRuntime(count = 0) {
+  const particles = [];
+  let serial = 0;
+  const spawn = () => {
+    const w = {
+      pos: [0, 0, 0], color: [1, 1, 1, 1], vel: [0, 0, 0],
+      scale: 1, glow: false, light: 0, life: -1, index: serial++,
+      rotation: [0, 0, 0], billboard: true, spinSpace: 'local',
+      cf: Object.create(null), alive: true,
+      kill() { this.alive = false; const i = particles.indexOf(this); if (i >= 0) particles.splice(i, 1); },
+    };
+    particles.push(w);
+    return w;
+  };
+  return { particles, spawn };
+}
+
+function evalProcess(src, ctxOver = {}) {
+  const program = parseProgram('func process() {\n' + src + '\n}');
+  const obj = createObjectState(0);
+  const rt = makeRuntime();
+  runProcessFrame(program, obj, { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0, ...ctxOver });
+  return { particles: rt.particles, obj };
+}
+
+function evalSetup(src, vars = {}) {
+  const program = parseProgram('func setup() {\n' + src + '\n}');
+  const obj = createObjectState(0);
+  const rt = makeRuntime();
+  runSetup(program, obj, { t: 0, duration: 100, vars, particles: rt.particles, spawn: rt.spawn });
+  return { particles: rt.particles, obj };
+}
+
+describe('parser（v12 func 顶层）', () => {
+  it('解析 setup/tick/process 与自定义函数', () => {
+    const p = parseProgram('func setup() {}\nfunc tick() {}\nfunc process() {}\nfunc f(a, b) {}');
+    expect(p.setup.name).toBe('setup');
+    expect(p.tick.name).toBe('tick');
+    expect(p.process.params).toEqual([]);
+    expect(p.functions.has('f')).toBe(true);
+  });
+
+  it('process 不接受参数', () => {
+    expect(() => parseProgram('func process(a) {}')).toThrow(/must not take parameters/);
+    expect(() => parseProgram('func process(a, b) {}')).toThrow(/must not take parameters/);
+  });
+
+  it('自定义函数不能使用 setup/tick/process 保留名', () => {
+    expect(() => parseProgram('func setup() {} func setup() {}')).toThrow(/duplicate lifecycle/);
+  });
+
+  it('解析 for-of', () => {
+    const p = parseProgram('func process() { for (const q of this.particles) { q.life = 1; } }');
+    expect(p.process.body.body[0].type).toBe('forof');
+  });
+
+  it('解析连续声明 let a = 1, b = 2, c = 3', () => {
+    const p = parseProgram('let a = 1, b = 2, c = 3\nfunc process() {}');
+    const d = p.globals[0];
+    expect(d.type).toBe('declare');
+    expect(d.kind).toBe('let');
+    expect(d.decls.map(x => x.name)).toEqual(['a', 'b', 'c']);
+    expect(d.decls.map(x => x.init.value)).toEqual([1, 2, 3]);
+  });
+
+  it('const 连续声明每个都必须带初始值', () => {
+    expect(() => parseProgram('const a = 1, b\nfunc process() {}')).toThrow(/const/);
+  });
+});
+
+describe('分号可选与换行断句（Kotlin 严格式）', () => {
+  it('换行分隔多条语句', () => {
+    const p = parseProgram('func process() {\na = 1\nb = 2\n}');
+    expect(p.process.body.body.map(s => s.type)).toEqual(['assign', 'assign']);
+  });
+
+  it('分号允许同行多语句，} 可结束最后一条语句', () => {
+    const p = parseProgram('func process() { a = 1; b = 2 }');
+    expect(p.process.body.body.map(s => s.type)).toEqual(['assign', 'assign']);
+  });
+
+  it('行尾运算符续行，行首运算符不续行', () => {
+    const p = parseProgram('func process() {\na = 1 +\n2\n}');
+    expect(p.process.body.body).toHaveLength(1);
+    expect(p.process.body.body[0].type).toBe('assign');
+    expect(() => parseProgram('func process() {\na = 1\n-2\n}')).toThrow(/expression statement must be a function call/);
+  });
+
+  it('行首 . 续接上一行（方法链可多行）', () => {
+    const p = parseProgram('func process() {\nfoo()\n.bar()\n}');
+    expect(p.process.body.body).toHaveLength(1);
+    expect(p.process.body.body[0].type).toBe('expr');
+    expect(p.process.body.body[0].expr.type).toBe('method');
+    expect(p.process.body.body[0].expr.method).toBe('bar');
+  });
+
+  it('return 后换行视为无返回值', () => {
+    const p = parseProgram('func f() {\nreturn\nx = 1\n}');
+    const st = p.functions.get('f').body.body;
+    expect(st[0].type).toBe('return');
+    expect(st[0].expr).toBeNull();
+    expect(st[1].type).toBe('assign');
+  });
+
+  it('do-while 结尾分号可省略', () => {
+    const p = parseProgram('func f() {\ndo { } while (a)\n}');
+    expect(p.functions.get('f').body.body[0].type).toBe('do');
+  });
+
+  it('for-of 可省略 const', () => {
+    const p = parseProgram('func process() { for (p of this.particles) { } }');
+    expect(p.process.body.body[0].type).toBe('forof');
+  });
+});
+
+describe('复合赋值运算符 += -= *= /= %= ^=', () => {
+  it('setup：粒子字段与自定义字段复合赋值（AST 路径）', () => {
+    const { particles } = evalSetup('let _p = this.spawn(); _p.scale = 2; _p.scale += 3; _p.a = 5; _p.a *= 2;');
+    expect(particles[0].scale).toBe(5);
+    expect(particles[0].cf.a).toBe(10);
+  });
+
+  it('process：局部变量与 for 递进复合赋值（VM 路径）', () => {
+    const { particles } = evalProcess(`
+let _p = this.spawn()
+let s = 0
+for (let i = 0; i < 5; i += 1) {
+  s += i
+}
+_p.scale = s
+`);
+    expect(particles[0].scale).toBe(10);
+  });
+
+  it('process：向量整体与分量复合赋值（VM 路径）', () => {
+    const { particles } = evalProcess(`
+let _p = this.spawn()
+_p.position = [1, 2, 3]
+_p.position += vec(4, 5, 6)
+_p.position.x += 10
+_p.scale = _p.position.x
+`);
+    expect(particles[0].pos).toEqual([15, 7, 9]);
+    expect(particles[0].scale).toBe(15);
+  });
+
+  it('process：幂与取模复合赋值（VM 路径）', () => {
+    const { particles } = evalProcess(`
+let _p = this.spawn()
+let x = 2
+x ^= 3
+x += 1
+x %= 3
+_p.scale = x
+`);
+    expect(particles[0].scale).toBe(0); // 2^3=8 → +1=9 → %3=0
+  });
+});
+
+describe('表达式求值（单表达式 ctx）', () => {
+  it('算术/向量/矩阵', () => {
+    expect(evalExpression('sin(PI/2)', { vars: {} })).toBeCloseTo(1);
+    expect(evalExpression('2^3^2', { vars: {} })).toBe(512);
+    expect(evalExpressionValue('vec(1,2,3).x', { vars: {} })).toBe(1);
+    expect(evalExpressionValue('mat3(vec(1,0,0), vec(0,1,0), vec(0,0,1)) * vec(1,2,3)', { vars: {} }).z).toBe(3);
+  });
+  it('旧表达式 ctx 仍支持 this.index（UV 字段表达式）', () => {
+    expect(evalExpression('this.index % 4', { i: 3, n: 16, t: 0, duration: 100, vars: {} })).toBe(3);
+  });
+  it('三元运算符允许换行', () => {
+    expect(evalExpression('true ?\n 1 :\n 2', { vars: {} })).toBe(1);
+    expect(evalExpression('false\n ? 1\n : 2', { vars: {} })).toBe(2);
+    expect(evalExpression('true\n  ? 10\n  : 20', { vars: {} })).toBe(10);
+  });
+});
+
+describe('spawn / particles / 自定义字段', () => {
+  it('setup spawn 粒子并写内建属性', () => {
+    const { particles } = evalSetup(`
+for (let _k = 0; _k < 3; _k = _k + 1) {
+  let _p = this.spawn();
+  _p.position = [_k, 0, 0];
+  _p.color = [1, 0, 0, 0.5];
+  _p.scale = 2;
+  _p.life = 10;
+}`);
+    expect(particles.length).toBe(3);
+    expect(particles[1].pos).toEqual([1, 0, 0]);
+    expect(particles[1].color[3]).toBeCloseTo(0.5);
+    expect(particles[1].scale).toBe(2);
+    expect(particles[1].life).toBe(10);
+  });
+
+  it('自定义字段读写，未设置读 undefined', () => {
+    const { particles } = evalSetup('let _p = this.spawn(); _p.foo = 7; _p.bar = _p.foo + 1;');
+    expect(particles[0].cf.foo).toBe(7);
+    expect(particles[0].cf.bar).toBe(8);
+    const rt = makeRuntime();
+    rt.spawn();
+    const program = parseProgram('func process() { for (const _p of this.particles) { _p.nothing = _p.unknown; } }');
+    runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles[0].cf.nothing).toBeUndefined();
+  });
+
+  it('rotation/billboard/spinSpace 读写与默认值（AST + VM 一致）', () => {
+    const { particles } = evalSetup('let _p = this.spawn(); _p.rotation = [10, 20, 30]; _p.billboard = 0; _p.spinSpace = "world";');
+    expect(particles[0].rotation).toEqual([10, 20, 30]);
+    expect(particles[0].billboard).toBe(false);
+    expect(particles[0].spinSpace).toBe('world');
+    // 分量写回（VM 路径：process 循环体）
+    const rt = makeRuntime();
+    rt.spawn();
+    const program = parseProgram('func process() { for (const _p of this.particles) { _p.rotation.y = _p.rotation.y + 5; _p.billboard = 1; } }');
+    runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles[0].rotation).toEqual([0, 5, 0]);
+    expect(rt.particles[0].billboard).toBe(true);
+    // 非法 spinSpace 报错
+    expect(() => evalSetup('let _p = this.spawn(); _p.spinSpace = "side";')).toThrow(/spinSpace/);
+  });
+
+  it('p.index 只读，spawn 序号递增', () => {
+    const { particles } = evalSetup('let _a = this.spawn(); let _b = this.spawn(); let _c = this.spawn();');
+    expect(particles.map(p => p.index)).toEqual([0, 1, 2]);
+    const rt = makeRuntime();
+    rt.spawn();
+    const program = parseProgram('func process() { for (const _p of this.particles) { _p.index = 5; } }');
+    expect(() => runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 })).toThrow(/read-only/);
+  });
+
+  it('p.a = 1 按自定义字段写入（setup AST 路径）', () => {
+    const { particles } = evalSetup('let _p = this.spawn(); _p.a = 1;');
+    expect(particles[0].cf.a).toBe(1);
+  });
+
+  it('p.a 未设置时读取 undefined，设置后读取原值（AST 路径）', () => {
+    const rt = makeRuntime();
+    const program = parseProgram('func setup() {\nlet _p = this.spawn()\nlet _x = _p.a\n_p.a = 5\n_p.b = _p.a + 1\n}');
+    runSetup(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn });
+    expect(rt.particles[0].cf.a).toBe(5);
+    expect(rt.particles[0].cf.b).toBe(6);
+  });
+
+  it('p.a = 1 在 process VM 路径同样按自定义字段写入（保留原始别名 a 而非 w）', () => {
+    const rt = makeRuntime();
+    rt.spawn();
+    const program = parseProgram('func process() { for (const _p of this.particles) { _p.a = 1; _p.scale = _p.a + 1; } }');
+    runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles[0].cf.a).toBe(1);
+    expect(rt.particles[0].cf.w).toBeUndefined();
+    expect(rt.particles[0].scale).toBe(2);
+  });
+
+  it('process VM 中局部向量分量赋值正常', () => {
+    const rt = makeRuntime();
+    rt.spawn();
+    const program = parseProgram('func process() { for (const _p of this.particles) { let _v = vec(1, 2, 3); _v.x = 7; _p.scale = _v.x; } }');
+    runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles[0].scale).toBe(7);
+  });
+
+  it('p.color.a 分量赋值仍是颜色 alpha', () => {
+    const { particles } = evalSetup('let _p = this.spawn(); _p.color.a = 0.25;');
+    expect(particles[0].color[3]).toBeCloseTo(0.25);
+    expect(particles[0].cf.a).toBeUndefined();
+  });
+
+  it('p.color.a 分量赋值在 process VM 路径仍是颜色 alpha', () => {
+    const rt = makeRuntime();
+    rt.spawn();
+    const program = parseProgram('func process() { for (const _p of this.particles) { _p.color.a = 0.25; } }');
+    runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles[0].color[3]).toBeCloseTo(0.25);
+    expect(rt.particles[0].cf.a).toBeUndefined();
+  });
+
+  it('p.color.alpha 分量赋值与读取（process VM 路径）', () => {
+    const rt = makeRuntime();
+    rt.spawn();
+    const program = parseProgram('func process() { for (const _p of this.particles) { _p.color.alpha = 0.25; _p.scale = _p.color.alpha; } }');
+    runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles[0].color[3]).toBeCloseTo(0.25);
+    expect(rt.particles[0].scale).toBeCloseTo(0.25);
+    expect(rt.particles[0].cf.alpha).toBeUndefined();
+  });
+
+  it('p.color.alpha 分量赋值与读取（setup AST 路径）', () => {
+    const { particles } = evalSetup('let _p = this.spawn(); _p.color.alpha = 0.25; _p.scale = _p.color.alpha;');
+    expect(particles[0].color[3]).toBeCloseTo(0.25);
+    expect(particles[0].scale).toBeCloseTo(0.25);
+  });
+
+  it('vec4.alpha 是 w 别名，color 未知成员报错说明实际类型', () => {
+    const rt = makeRuntime();
+    rt.spawn();
+    const program = parseProgram('func process() { for (const _p of this.particles) { let _v = vec4(1, 2, 3, 4); _p.scale = _v.alpha; } }');
+    runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles[0].scale).toBe(4);
+    expect(() => evalSetup('let _p = this.spawn(); let _c = _p.color; _c.foo = 1;')).toThrow(/member '\.foo' requires a particle or object, got color/);
+    expect(() => evalProcess('let _v = vec(1, 2, 3); _v.foo = 1;')).toThrow(/member '\.foo' requires a particle or object, got vec3/);
+  });
+
+  it('p.kill 立即移除', () => {
+    const rt = makeRuntime();
+    const program = parseProgram('func process() { for (const _p of this.particles) { if (_p.index == 1) { _p.kill(); } } }');
+    for (let i = 0; i < 3; i++) rt.spawn();
+    runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles.map(p => p.index)).toEqual([0, 2]);
+  });
+
+  it('this.particles.size() 与下标访问', () => {
+    const rt = makeRuntime();
+    for (let i = 0; i < 3; i++) rt.spawn();
+    const program = parseProgram('func process() { let _n = this.particles.size(); let _p = this.particles[1]; _p.scale = _n; }');
+    runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles[1].scale).toBe(3);
+  });
+});
+
+describe('tick / process 帧调度（script-lang 层）', () => {
+  it('runTick 执行 tick 体，runProcessFrame 执行 process 体（无参数）', () => {
+    const rt = makeRuntime();
+    for (let i = 0; i < 2; i++) rt.spawn();
+    const program = parseProgram('func tick() { for (const _p of this.particles) { _p.life = _p.life + 1; } }\nfunc process() { for (const _p of this.particles) { _p.scale = 1.5; } }');
+    const obj = createObjectState(0);
+    runTick(program, obj, { t: 1, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn });
+    expect(rt.particles[0].life).toBe(0);
+    runProcessFrame(program, obj, { t: 1, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 16.7 });
+    expect(rt.particles[0].scale).toBe(1.5);
+  });
+
+  it('顶层变量在 if 内再写后仍可正确求值（VM 提升回归）', () => {
+    const { particles } = evalProcess(`
+let _p = this.spawn()
+let t = 0
+if (this.duration > 0) {
+  t = this.time / this.duration
+}
+t = clamp(t, 0, 1)
+let open = smoothstep(0, 1, t)
+_p.scale = open
+`, { t: 50 });
+    expect(particles[0].scale).toBeCloseTo(0.5);
+  });
+
+  it('全局 let 处处可写，const 只读', () => {
+    const program = parseProgram('let gv = 5\nconst cv = 2\nfunc setup() { gv = gv + 1; }\nfunc process() { gv = gv + 1; }');
+    const rt = makeRuntime();
+    const obj = createObjectState(0);
+    runTopLevel(program, obj, { t: 0, duration: 100, vars: {} });
+    runSetup(program, obj, { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn });
+    expect(obj.globals.get('gv')).toBe(6);
+    runProcessFrame(program, obj, { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(obj.globals.get('gv')).toBe(7);
+    expect(() => {
+      const p2 = parseProgram('const c = 1\nfunc process() { c = 2; }');
+      const o2 = createObjectState(0);
+      runTopLevel(p2, o2, { t: 0, duration: 100, vars: {} });
+      runProcessFrame(p2, o2, { t: 0, duration: 100, vars: {}, particles: [], spawn: () => ({}), deltaMs: 0 });
+    }).toThrow(/const/);
+  });
+
+  it('顶层连续声明按源码顺序初始化', () => {
+    const program = parseProgram('let a = 1, b = a + 1, c = b + a\nfunc process() {}');
+    const obj = createObjectState(0);
+    runTopLevel(program, obj, { t: 0, duration: 100, vars: {} });
+    expect(obj.globals.get('a')).toBe(1);
+    expect(obj.globals.get('b')).toBe(2);
+    expect(obj.globals.get('c')).toBe(3);
+  });
+
+  it('setup 中连续声明（AST 路径）', () => {
+    const { particles } = evalSetup('let a = 2, b = 3, c = a * b\nlet _p = this.spawn()\n_p.scale = c');
+    expect(particles[0].scale).toBe(6);
+  });
+
+  it('process 中连续声明（VM 路径）', () => {
+    const { particles } = evalProcess(`
+let a = 2, b = 3, c = a + b
+let _p = this.spawn()
+_p.scale = c
+`);
+    expect(particles[0].scale).toBe(5);
+  });
+
+  it('const 连续声明只读（VM 路径）', () => {
+    expect(() => evalProcess('const a = 1, b = 2\na = 3\n')).toThrow(/const/);
+  });
+
+  it('rand(seed)：同样的输入给同样的结果', () => {
+    const a = evalExpression('rand(7)', { vars: {} });
+    const b = evalExpression('rand(7)', { vars: {} });
+    expect(a).toBe(b);
+  });
+
+  it('process 中 const 局部声明可正常初始化且只读（VM 路径）', () => {
+    const { particles } = evalProcess(`
+const a = 0
+let _p = this.spawn()
+_p.scale = a
+`);
+    expect(particles[0].scale).toBe(0);
+    expect(() => evalProcess('const a = 0\na = 1\n')).toThrow(/const/);
+  });
+});

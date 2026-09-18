@@ -1,10 +1,8 @@
-// 自定义下拉框：替换原生 <select>，桌面与触屏统一使用。原生 select 留在 DOM 里（隐藏），
-// 选完写回 select.value 并派发 change，所以已有代码读 .value / 监听 change 的路径都不变。
-// 下拉列表是单例挂在 body 下，避免被侧栏/抽屉的 transform 或 overflow 裁掉，也保证 fixed
-// 定位相对视口。
+// 自定义下拉框：隐藏原生 select，选完写回 .value 并派发 change，读值/监听路径不变。
+// 下拉列表单例挂在 body 下：避免被侧栏 transform/overflow 裁掉，fixed 定位也相对视口。
 
-let sharedList = null;   // 单例下拉列表
-let activeWrap = null;   // 当前打开的下拉所属 .csel
+let sharedList = null;
+let activeWrap = null;
 let outsideBound = false;
 
 function ensureList() {
@@ -103,7 +101,7 @@ export function customSelect(selectEl) {
   return { el: wrap, refresh: label };
 }
 
-// 选项变化后刷新按钮文本（如语言切换后重建 #fx-preset-add 的 option 列表）。
+// 选项变化后刷新按钮文本（如语言切换重建 option 列表）
 export function refreshCustomSelect(selectEl) {
   if (selectEl && typeof selectEl._cselRefresh === 'function') selectEl._cselRefresh();
 }

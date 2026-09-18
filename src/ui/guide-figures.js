@@ -1,7 +1,7 @@
-// 教程面板的示意图：用 canvas/SVG 现场绘制，不存图片资产，随主题/行高/语言重绘。
-// 这里只画抽象结构（行模型、菱形位置、播放头等），真实界面长什么样由引导的高亮负责。
+// 教程示意图：SVG 现场绘制，不存图片资产，随主题/行高/语言重绘。
+// 只画抽象结构（行模型、菱形、播放头等），真实界面由引导高亮负责。
 
-import { palette } from '../core/palette.js';
+import { palette } from './palette.js';
 import { getRowH } from './row-scale.js';
 
 const NS = 'http://www.w3.org/2000/svg';

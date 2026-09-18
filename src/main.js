@@ -1,23 +1,22 @@
-// UI 初始化与主循环：绑定菜单 / 工具栏 / 属性面板 / 时间轴事件，跑渲染主循环，
-// 并处理工作区拖拽缩放、文件拖放打开、页面关闭前的未保存提示。本文件最后加载，
-// 可以直接调用前面脚本定义的全局函数。
+// UI 初始化与主循环：绑定菜单/工具栏/面板/时间轴事件，跑渲染主循环，处理工作区缩放、
+// 文件拖放打开与关页未保存提示。本文件最后加载，可直接调用前面脚本定义的全局函数。
 
-import { t, tf, applyI18nDom, setLanguage } from './core/i18n.js';
-import { setTheme, getTheme, applyThemeDom } from './core/theme.js';
-import { hasCoarsePointer } from './core/device.js';
-import { state, FUNCTION_PRESETS, updateTopbarTitle, clearObjectState, setDirty } from './core/constants.js';
-import { setShiftHeld, setCtrlHeld } from './interaction/input-state.js';
+import { t, tf, applyI18nDom, setLanguage } from './i18n/i18n.js';
+import { setTheme, getTheme, applyThemeDom } from './ui/theme.js';
+import { hasCoarsePointer } from './app/device.js';
+import { state, FUNCTION_PRESETS, updateTopbarTitle, clearObjectState, setDirty } from './state/constants.js';
+import { setShiftHeld, setCtrlHeld } from './viewport/input-state.js';
 import { showAboutModal, modalAlert } from './ui/ui.js';
-import { easeInOut } from './core/script/easing.js';
+import { easeInOut } from './script/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
 import { customSelect, refreshCustomSelect } from './ui/select.js';
-import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries } from './scene/scene.js';
-import { rebuildPoints, rebuildPointsTime, maxMs, invalidateMaxMsCache, updateAnimatedUV, updateCameraWidgets } from './core/animation.js';
+import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries } from './viewport/scene.js';
+import { rebuildPoints, rebuildPointsTime, maxMs, invalidateMaxMsCache, updateAnimatedUV, updateCameraWidgets } from './objects/animation.js';
 import { pushUndo, undo, redo } from './state/undo.js';
-import { deleteSelected, selectAll } from './interaction/interaction.js';
-import { createGroup } from './ui/tree.js';
-import { createFunctionObject } from './core/generators.js';
-import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel, refreshPropPanel } from './ui/panels.js';
+import { deleteSelected, selectAll } from './viewport/interaction.js';
+import { createGroup } from './ui/object-tree.js';
+import { createFunctionObject } from './objects/generators.js';
+import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel, refreshPropPanel } from './ui/fx-panel.js';
 import { drawTimelineLayers, tlInitLayerEvents, setEffectDragHandler } from './ui/timeline-layers.js';
 import { initTimelineTree, refreshTimelineTree, syncVarInputs, tlTreeState, TL_TREE_ROW_H } from './ui/timeline-tree.js';
 import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshTexturePanel, refreshTexList } from './ui/texture-editor.js';
@@ -28,27 +27,26 @@ import { initImportMenu } from './ui/import-image.js';
 import { initAudioImportMenu } from './ui/audio-tool.js';
 import { showWelcome } from './ui/welcome.js';
 import { initWorkspace } from './ui/workspace.js';
-import { initTitleBar } from './ui/titlebar.js';
+import { initTitleBar } from './app/titlebar.js';
 import { initGuide, maybeAutoStartTour } from './ui/guide.js';
-import { initModalHud } from './ui/modal-hud.js';
-import { initToolList, refreshToolButton, toolDef } from './ui/tool-list.js';
+import { initModalHud } from './ui/hud-dom.js';
+import { initToolList, refreshToolButton, toolDef } from './viewport/tool-list.js';
 import { refreshAssetPanel } from './ui/asset-panel.js';
 import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
-import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './core/effects/effect-pack.js';
-import { updateAngleDialFrame } from './scene/angle-dial.js';
-import { setPreviewGrouped, clearPreview } from './scene/render.js';
-import { previewEffectGroupedCached } from './core/effects/effect-preview.js';
-import { insertEffectFromTemplate, activeEffect, selectEffect } from './core/effects/effect-actions.js';
-import { effectLaneRect, hitEffectLane } from './core/effects/timeline-effects.js';
-import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectPackFile, importEffectPackFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './io/io.js';
-import { drawAxisGizmo, slerp } from './interaction/axis-gizmo.js';
-import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './interaction/gizmo.js';
-import { getCamera, DEFAULT_CAMERA_ID } from './core/constants.js';
-import { lockCamera, unlockCamera, applyCameraPose } from './core/cameras.js';
-import { updateAudioPlayback, stopAudio } from './core/audio-playback.js';
+import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './effects/effect-pack.js';
+import { updateAngleDialFrame } from './viewport/angle-dial.js';
+import { setPreviewGrouped, clearPreview } from './viewport/render.js';
+import { previewEffectGroupedCached } from './effects/effect-preview.js';
+import { insertEffectFromTemplate, activeEffect, selectEffect } from './effects/effect-actions.js';
+import { effectLaneRect, hitEffectLane } from './effects/timeline-effects.js';
+import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectPackFile, importEffectPackFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './project/io.js';
+import { drawAxisGizmo, slerp } from './viewport/axis-gizmo.js';
+import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from './viewport/gizmo.js';
+import { getCamera, DEFAULT_CAMERA_ID } from './state/constants.js';
+import { lockCamera, unlockCamera, applyCameraPose } from './objects/cameras.js';
+import { updateAudioPlayback, stopAudio } from './objects/audio-playback.js';
 
-// 时间轴数值变化后的统一刷新：粒子状态、时间 UI、函数变量插值显示。
-// 多处 scrub / 播放头拖动路径共用，避免漏刷某一项。
+// 时间轴数值变化后的统一刷新（拖动播放头等好几处都走这里，避免漏刷）。
 export function applyTimeChange() {
   updateTimeUI();
   rebuildPoints(false);
@@ -64,11 +62,8 @@ export function updateAnimationDuration() {
   if (el) el.textContent = (maxMs() / 1000).toFixed(3);
 }
 
-// —— 效果预览 ——
-// 把「每个效果在播放头时刻长什么样」接到视口：跑的是导出的同一段程序（core/effects/effect-preview.js），
-// 所以预览与游戏里一致。**全部效果一起预览**（游戏里多个效果本来就共存），按层混合模式分成
-// 普通/加法两组缓冲各画一个 InstancedMesh。没有效果时清空预览（不要留上一版残影）。
-// 缓存按「层数据 + 量化时刻 + 效果」命中，所以每帧调用也不会重跑解释器。
+// 效果预览：与导出用同一套代码，按混合模式分普通/加法两组缓冲各画一个 InstancedMesh；无效果时清空，不留残影。
+// 全部效果一起预览（游戏里本就共存）；缓存按「层数据+取整时刻+效果」命中，每帧调用不重跑解析。
 export function refreshEffectPreview() {
   const groups = {
     normal: { positions: null, colors: null, sizes: null, quats: null, count: 0 },
@@ -111,7 +106,7 @@ export function refreshEffectPreview() {
   if (total === 0) clearPreview();
   else setPreviewGrouped(groups);
   setColorPointMarkers(cps, [0, 0, 0]);
-  // 点选镜像：普通组在前、加法组在后（与两个 mesh 的绘制顺序一致），逐点记录所属效果
+  // 点选数据：普通组在前、加法组在后（与两个 mesh 的绘制顺序一致），逐点记录所属效果
   {
     const pos = new Float32Array(total * 3);
     const ids = new Array(total).fill(null);
@@ -181,11 +176,10 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Shift') setShiftHeld(
 window.addEventListener('keyup', (e) => { if (e.key === 'Shift') setShiftHeld(false); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Control') { setCtrlHeld(true); document.body.classList.add('ctrl-held'); } });
 window.addEventListener('keyup', (e) => { if (e.key === 'Control') { setCtrlHeld(false); document.body.classList.remove('ctrl-held'); } });
-// 切到别的窗口/失焦时按键状态会「卡住」（收不到 keyup），必须显式清掉，
-// 否则回到编辑器后模态操作会一直处于吸附状态。
+// 失焦时收不到 keyup，按键状态会「卡住」，必须主动清掉。
 window.addEventListener('blur', () => { setShiftHeld(false); setCtrlHeld(false); document.body.classList.remove('ctrl-held'); });
 
-// 数字输入框滚轮：步进至少 0.1（不再 0.01 微调），按 min/max 钳制并触发 input/change 提交。
+// 数字输入框滚轮：步进至少 0.1（不再 0.01 微调），按 min/max 限制并触发 input/change 提交。
 window.addEventListener('wheel', (ev) => {
   const el = ev.target;
   if (!el || el.tagName !== 'INPUT' || el.type !== 'number') return;
@@ -219,9 +213,7 @@ export function refreshFxPresetOptions() {
   refreshCustomSelect(sel);
 }
 
-// 切换当前工具：**唯一入口**（工具栏、结构树、快捷键、锁定摄像机时都走它）。
-// 早先这行代码有四处各写一遍「改 state.tool + 手动 toggle .active」，删掉平铺按钮后
-// 图标由 tool-list 统一刷新，散着写必然出现「图标和实际工具不一致」。
+// 切换当前工具的唯一入口（工具栏、结构树、快捷键、锁定摄像机都走它）。
 export function selectTool(id) {
   if (!toolDef(id)) return false;
   state.tool = id;
@@ -353,7 +345,7 @@ export function initUI() {
     const btn = menu.querySelector('.menu-btn');
     if (!dd || !btn) return;
     const rect = btn.getBoundingClientRect();
-    // 小屏 menubar 可能横向滚动，absolute 下拉会被裁切；统一按 fixed 相对视口定位。
+    // 小屏 menubar 可能横向滚动，absolute 下拉会被截掉；统一按 fixed 相对视口定位。
     dd.style.position = 'fixed';
     dd.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - 200 - 4)) + 'px';
     // 与按钮底部齐平，避免按钮和下拉之间的空隙导致悬停移动时菜单闪关
@@ -375,8 +367,7 @@ export function initUI() {
         if (!wasOpen) openMenu(menu);
       });
     } else {
-      // 桌面：悬停展开；离开时延迟收起，给指针穿过按钮与下拉之间的空隙留出时间，
-      // 避免快速移动时菜单闪关。
+      // 桌面：悬停展开；离开延迟收起，避免指针穿过空隙时菜单闪关。
       let closeTimer = 0;
       menu.addEventListener('mouseenter', () => {
         clearTimeout(closeTimer);
@@ -391,7 +382,6 @@ export function initUI() {
     if (!ev.target.closest('.menu')) closeMenus();
   });
   document.getElementById('btn-about').addEventListener('click', () => { closeMenus(); showAboutModal(); });
-  // 语言切换
   document.getElementById('menu-lang').addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-lang]');
     if (!btn) return;
@@ -410,7 +400,6 @@ export function initUI() {
     refreshToolButton();
     refreshAssetPanel();
   });
-  // 主题切换（亮/暗配色）
   applyThemeDom();
   applySceneTheme();
   const updateThemeChecks = () => {
@@ -459,7 +448,7 @@ export function initUI() {
       const m = r.merged;
       let msg = tf('lib.imported', r.lib.items.length, m.added.length, m.updated.length, m.same.length);
       if (r.problems.length) {
-        // 依赖不满足**明确报出来**（不静默降级）：缺谁、要什么范围都写清楚
+        // 依赖不满足就直接报出来（不悄悄降级）：缺谁、要什么范围都写清楚
         msg += '\n' + tf('lib.importDeps', r.problems.length,
           r.problems.map(p => `${p.need} ${p.range}${p.have ? `（现有 ${p.have}）` : ''}`).join('、'));
       }
@@ -474,8 +463,7 @@ export function initUI() {
   document.getElementById('btn-delete-selected').addEventListener('click', () => { closeMenus(); deleteSelected(); });
   document.getElementById('btn-group').addEventListener('click', () => { closeMenus(); createGroup(); });
 
-  // 效果面板（阶段 2 的正面入口）：插入模板/改参数/删效果之后立刻刷新预览——
-  // 预览是唯一的反馈，等下一次重绘再更新会让人以为「改了没反应」
+  // 效果面板变更后立刻刷新预览——预览是唯一反馈，等下次重绘会让人以为「改了没反应」
   setEffectPanelChangeHandler(() => { refreshEffectPreview(); updateAnimationDuration(); });
   // 效果包（.pdpack）：导出走面板按钮；导入入口在顶栏「导入」菜单（面板上不再放导入按钮）
   setEffectPanelPackHandlers({
@@ -508,14 +496,12 @@ export function initUI() {
   }
   initEffectPanel({ onChange: () => { refreshEffectPreview(); updateAnimationDuration(); } });
 
-  // 工具条：五个工具**平铺**在工具条上。选中动作统一走 selectTool，
-  // 面板/快捷键/结构树的任何工具切换都从这里过，避免「有的地方刷新了图标、有的地方没刷」。
+  // 工具条：选中动作统一走 selectTool，任何工具切换都从这里过，避免图标刷新不一致。
   initToolList({
     getCurrentTool: () => state.tool,
     onPickTool: (id) => selectTool(id),
   });
 
-  // 摄像机选项卡（视口上方）
   const camTabs = document.getElementById('camera-tabs');
   camTabs.addEventListener('click', handleCameraTabClick);
   camTabs.addEventListener('dblclick', handleCameraTabDblClick);
@@ -534,7 +520,6 @@ export function initUI() {
 
   // 选项卡切换、停靠与分窗由 workspace.js 管理（initWorkspace 在 initUI 之前运行）。
 
-  // 函数对象
   const fxPresetSel = document.getElementById('fx-preset-add');
   refreshFxPresetOptions();
   customSelect(fxPresetSel);
@@ -543,10 +528,8 @@ export function initUI() {
   });
   refreshFunctionPanel();
 
-  // 属性面板：动态渲染与事件绑定全部由 prop-panel.js（经 panels.js 导出）承担，
-  // 面板内容随选中对象重建，不再有静态 #pane-props 输入框绑定。
+  // 属性面板：动态渲染与事件绑定由 prop-panel.js 承担，内容随选中对象重建。
 
-  // 时间轴
   document.getElementById('btn-play').addEventListener('click', togglePlay);
   document.getElementById('tl-speed').addEventListener('change', (ev) => { state.playSpeed = Math.max(0.1, parseFloat(ev.target.value) || 1); });
   document.getElementById('tl-time').addEventListener('input', (ev) => { state.time = (parseFloat(ev.target.value) || 0) * 1000; state.scrubbing = true; applyTimeChange(); drawTimelineLayers(); });
@@ -556,7 +539,6 @@ export function initUI() {
   initTimelineTree();
   setEffectDragHandler(() => { refreshEffectPreview(); updateAnimationDuration(); setDirty(true); });   // 效果块拖动时刷新预览与总时长
 
-  // 文件导入
   document.getElementById('file-import').addEventListener('change', (ev) => {
     const f = ev.target.files[0];
     if (!f) return;
@@ -565,7 +547,6 @@ export function initUI() {
     ev.target.value = '';
   });
 
-  // 时间轴点击/拖动
   const tlCanvas = document.getElementById('timeline');
   let tlDrag = null; // { mode: 'scrub' | 'pan', lastX }
   tlCanvas.addEventListener('pointerdown', (ev) => {
@@ -592,7 +573,7 @@ export function initUI() {
     if (tlDrag.mode === 'pan') {
       setTimelineViewStart(Math.max(0, timelineViewStart - (ev.clientX - tlDrag.lastX) / TL_PX_PER_MS));
     } else {
-      // scrub：AE 式滞后自动平移（越界时视图单向外追、游标钉边缘；反向时若指针仍在可视区外则视图不回缩）
+      // scrub：AE 式滞后自动平移（越界时视图单向跟着移、游标贴边缘；往回时若指针仍在视野外，视图不回缩）
       const r = scrubAutoPan(tlDrag, ev.clientX, tlCanvas.getBoundingClientRect(), timelineViewStart, state.time, TL_PX_PER_MS, 0);
       setTimelineViewStart(r.viewStart);
       state.time = r.time;
@@ -600,8 +581,7 @@ export function initUI() {
     }
     tlDrag.lastX = ev.clientX;
     drawTimeline();
-    // scrub 时变量输入框回显当前播放头插值（7402a3f 起由 timeline-tree.syncVarInputs 承担；
-    // 这里的旧函数名在 0b 清理时已被删掉，属于漏改的调用点——用户实测抓到控制台报错）
+    // scrub 时变量输入框回显当前播放头插值
     if (tlDrag.mode === 'scrub') { rebuildPoints(false); syncVarInputs(); }
   });
   tlCanvas.addEventListener('pointerup', () => { tlDrag = null; state.scrubbing = false; });
@@ -636,7 +616,7 @@ export function clearAll() {
   refreshCameraTabs();
 }
 
-// 侧边区域宽度 / 底部坞高度调整由 workspace.js 管理。
+// 侧边区域宽度 / 底部停靠栏高度由 workspace.js 管理。
 
 export function resize() {
   const w = viewport.clientWidth, h = viewport.clientHeight;
@@ -708,10 +688,10 @@ export function animate(now) {
     rebuildPointsTime(false);
     syncVarInputs();
   }
-  // 仅动画贴图粒子需要每帧随墙钟推进 UV 帧：轻量更新（只改 sx/sy），
+  // 只有动画贴图粒子需要每帧按真实时间推进 UV 帧：轻量更新（只改 sx/sy），
   // 避免对数十万粒子每帧完整 rebuildPoints 造成卡顿。
   updateAnimatedUV();
-  // 效果预览每帧刷新：内部按「层数据 + 量化时刻」命中缓存，播放头没跨过 50ms 就不会重跑解释器
+  // 效果预览每帧刷新：内部按「层数据 + 取整时刻」命中缓存，播放头没跨过 50ms 就不会重新解析
   refreshEffectPreview();
   // 标尺与图层区每帧重绘（播放头推进、粒子增删/拖拽都依赖；canvas 开销可忽略）
   drawTimeline();
@@ -735,14 +715,14 @@ export function animate(now) {
   updateCameraWidgets(state.time);
   renderer.render(scene, camera);
   drawAxisGizmo();
-  // 选中粒子/函数对象/组变化时，贴图编辑器自动切换到其贴图（内部按目标签名去重）
+  // 选中粒子/函数对象/组变化时，贴图编辑器自动切换到其贴图（内部按目标去重）
   syncTextureSelection();
   // UV 动画预览：贴图 tab 激活且当前为动画模式时，逐帧刷新 overlay 让 UV 预览框跟随动画帧移动
   if (texAnimOverlayActive()) {
     updateTexOverlay();
   }
 
-  // 调度下一帧：渲染器卡顿（帧耗时超阈值）时改用 setTimeout(0) 让出主线程给 DOM 事件，
+  // 调度下一帧：渲染器卡顿（帧耗时超上限）时改用 setTimeout(0) 让出主线程给 DOM 事件，
   // 避免持续满载导致浏览器弹出「网页未响应」、输入/点击等交互被拖垮。
   if (frameMs > 50) {
     setTimeout(() => requestAnimationFrame(animate), 0);
@@ -756,11 +736,10 @@ initUI();
 void initTitleBar();
 updateTopbarTitle();
 if (!state.hasProject) showWelcome();
-// 首次使用的分步引导（当前已停用，见 core/features.js，调用保留以便恢复）
+// 首次使用的分步引导（当前已停用，见 state/features.js，调用保留以便恢复）
 maybeAutoStartTour();
 requestAnimationFrame(animate);
 
-// 关闭页面前若未保存则提示
 window.addEventListener('beforeunload', (ev) => {
   if (state.dirty) {
     ev.preventDefault();
@@ -769,31 +748,22 @@ window.addEventListener('beforeunload', (ev) => {
 });
 
 // Tauri 桌面端原生关窗不触发 beforeunload，交给桥接层做同样的未保存拦截。
-import('./io/tauri-bridge.js').then(m => m.installCloseGuard()).catch(() => {});
+import('./app/tauri-bridge.js').then(m => m.installCloseGuard()).catch(() => {});
 
-// —— 开发期调试桥（只有 dev 构建会挂）——
-//
-// 真实路径验证（CDP 脚本 / test/zz-walkthrough.mjs）需要读到**应用自己那一份**模块实例。
-// 但 Vite 在文件被改动后会给模块 URL 追加 `?t=`：探针里自己 import 会拿到**第二份**实例
-// （两份状态、两份键盘监听 → 按一次键切两次）。这类假失败已经骗过一次，
-// 根治办法就是让探针从这里取模块，而不是自己 import。
-//
-// 动态 import 在 main.js 里发出，URL 由 Vite 自己重写，因此拿到的一定是应用那份。
-// 生产构建里 `import.meta.env.DEV` 为假，这段整块被摇掉，不会把内部模块暴露给页面。
-// （构建时会为此打印几条 `INEFFECTIVE_DYNAMIC_IMPORT` 警告——这些模块本来就在主包里，
-//   这里要的只是「同一个实例」，不是代码分割，属预期噪声。）
+// 开发期调试桥（仅 dev 构建）：走查脚本需要读到应用自己的模块实例；Vite 改动文件后会改模块 URL，脚本自己 import 会拿到第二份实例（两份状态、两份监听）。
+// 由此动态 import，URL 由 Vite 自己重写，拿到的必是应用那份；生产构建此段被剔除，不暴露内部模块。
 if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
   void Promise.all([
-    import('./core/constants.js'),
-    import('./scene/scene.js'),
-    import('./interaction/interaction.js'),
-    import('./interaction/gizmo.js'),
+    import('./state/constants.js'),
+    import('./viewport/scene.js'),
+    import('./viewport/interaction.js'),
+    import('./viewport/gizmo.js'),
     import('./ui/prop-panel.js'),
     import('./state/undo.js'),
   ]).then(([constants, sceneMod, inter, gizmo, pp, undoMod]) => {
     window.__pe = {
       state: constants.state, scene: sceneMod, inter, gizmo, pp, undo: undoMod,
-      // 效果线（阶段 2）：走查与调试用同一套入口——插入模板后立刻能看到预览点
+      // 走查与调试用同一套入口：插入模板后立刻能看到预览点
       effects: {
         insertTemplate: (id, opts) => {
           const r = insertEffectFromTemplate(state.effects, id, opts || {});
@@ -829,7 +799,7 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
           return null;
         },
         timelineView: () => ({ viewStart: timelineViewStart, pxPerMs: TL_PX_PER_MS, w: (document.getElementById('tl-layers-canvas') || {}).clientWidth, h: (document.getElementById('tl-layers-canvas') || {}).clientHeight }),
-        // 效果包（.pdpack）走查入口：打包 → 验签 / 篡改 → 导入往返，全在页面内完成（不弹文件框）
+        // 效果包（.pdpack）走查入口：打包 → 验签 / 篡改 → 导入回来，全在页面内完成（不弹文件框）
         packBuild: async () => {
           const fx = activeEffect(state);
           if (!fx) return { ok: false, error: 'no-effect' };
@@ -852,13 +822,12 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
           const r = await importEffectPack(state, built.bytes);
           return { ok: r.ok, added: state.effects.length - before, id: r.effect && r.effect.id, name: r.effect && r.effect.name, verify: r.verify, merged: r.merged, renamed: r.renamed };
         },
-        // 走查用：导出当前效果并**在页面内解码**核对（不弹文件框），证明产物真的带上了
-        // 贴图与混合字段——「生成了一个文件」不算证据。
+        // 走查用：导出当前效果并在页面内解码核对（不弹文件框），证明产物确实带上了贴图与混合字段。
         exportSummary: async () => {
           try {
             const fx = activeEffect(state);
             if (!fx) return { ok: false, error: 'no-effect' };
-            const mod = await import('./core/effects/effect-export.js');
+            const mod = await import('./effects/effect-export.js');
             const bytes = await mod.exportEffectAsPdrawc(fx, { key: state.key, textures: state.textures });
             // 只负责产出字节：解码交给调用方（走查页面自己 import pdrawc 解码）
             return { ok: true, len: bytes.length, magic: String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]), version: bytes[4] };

@@ -1,0 +1,461 @@
+// 变换控制器（gizmo）与坐标工具：吸附、选中质心、移动/旋转 gizmo 的显示与点选判断、
+// 屏幕/世界坐标换算、形状绘制（line/circle/rect）。gizmo 网格几何体在 scene.js 构建，
+// 这里只管它的显示更新与交互判断。
+
+
+import * as THREE from 'three';
+import { state, SNAP_STEP, getFunction } from '../state/constants.js';
+import { shiftHeld } from './input-state.js';
+import { camera, controls, renderer, raycaster, pointer, pointsPick, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoScaleHandles, gizmoScalePlanes, GIZMO_SCALE_PLANE_DEFS, gizmoAxisHint, AXIS_RING_COLORS, RING_NORMALS, RING_SEG_ARC, GIZMO_FACE_DEFS, setWorldAxisVisible, setWorldAxisGlow, resetWorldAxisState, setMatColor } from './scene.js';
+import { AXIS_COLORS, AXIS_VECTORS, modal, setGizmoHover, selectedOwnerId, selectedCameraForRotate, selectionHasDerived, derivedFxIdFromSelection, fxCurrentPos, hoverColor, currentSpinTarget, currentRotTarget, spinQuaternion } from './interaction.js';
+import { currentVisual, orbitCenterAt, spinVectorAt } from '../objects/animation.js';
+import {
+  GIZMO_SCREEN_SCALE as GIZMO_LAYOUT_SCREEN_SCALE, ARROW_HIT_LEN, arrowHeadAt,
+  RING_HIT_PX, AXIS_HIT_PX, RING_RADIUS, VIEW_RING_RADIUS, RING_TUBE as RING_TUBE_BASE, VIEW_RING_TUBE as VIEW_TUBE_BASE,
+} from './gizmo-layout.js';
+import { paletteNum } from '../ui/palette.js';
+import { ownerCurrentCentroid } from '../ui/object-tree.js';
+import { cameraPoseAt, camOrientationQuaternion } from '../objects/cameras.js';
+export function snapValue(v) {
+  return Math.round(v / SNAP_STEP) * SNAP_STEP;
+}
+
+export function snapGrid(v) {
+  return shiftHeld ? snapValue(v) : v;
+}
+
+export function selectionCentroid() {
+  const sel = state.particles.filter(p => state.selected.has(p.id));
+  if (sel.length === 0) return null;
+  const c = [0, 0, 0];
+  for (const p of sel) { const v = currentVisual(p).pos; c[0] += v[0]; c[1] += v[1]; c[2] += v[2]; }
+  return [c[0] / sel.length, c[1] / sel.length, c[2] / sel.length];
+}
+
+// 公转模式下 gizmo 应定位到公转中心，并根据对象中心到公转中心的距离缩放。
+// 仅当能唯一确定目标时返回；多选粒子无法唯一显示公转中心时回退普通 gizmo。
+// 摄像机（camera: true）：定位到看向目标点、环半径 = 相机到目标距离（环经过摄像机），
+// 但环管径动态收细，保持与其他 gizmo 一致的屏显线宽。
+export function orbitGizmoTarget() {
+  if (state.tool !== 'rotate') return null;
+  const cam = selectedCameraForRotate();
+  if (cam) {
+    const pose = cameraPoseAt(cam.id, state.time);
+    if (!pose) return null;
+    return { objectCenter: pose.pos, orbitCenter: pose.target, camera: true };
+  }
+  if (state.rotMode !== 'orbit') return null;
+  const fx = getFunction(state.selectedFunction);
+  if (fx) {
+    const objectCenter = fxCurrentPos(fx.id, state.time);
+    const orbitCenter = orbitCenterAt('f:' + fx.id, state.time);
+    return { objectCenter, orbitCenter };
+  }
+  const oid = selectedOwnerId();
+  if (oid && (oid.startsWith('g:') || oid.startsWith('t:'))) {
+    const objectCenter = ownerCurrentCentroid(oid, 'pos');
+    const orbitCenter = orbitCenterAt(oid, state.time);
+    return { objectCenter, orbitCenter };
+  }
+  const sel = state.particles.filter(p => state.selected.has(p.id));
+  if (sel.length === 1) {
+    const objectCenter = currentVisual(sel[0]).pos;
+    const orbitCenter = orbitCenterAt(sel[0].id, state.time);
+    return { objectCenter, orbitCenter };
+  }
+  return null;
+}
+
+// —— 变换控制器：move=箭头+面移动器；rotate=三轴环+视图环；scale=小方块+面手柄；transform=三套一起；select=不显示 ——
+// 用世界坐标系；尺寸全部来自 ./gizmo-layout.js，点选判断与几何体用同一份数字。
+export const GIZMO_SCREEN_SCALE = GIZMO_LAYOUT_SCREEN_SCALE;
+export const TRANSFORM_TOOLS = ['move', 'rotate', 'scale', 'transform'];
+export const _gizmoTmp = new THREE.Vector3();
+// 拖拽中选中的控制器高亮：向白色混合 30%
+export function gizmoHl(c) { return hoverColor(c); }
+
+
+// 局部自转/局部公转模式下，旋转 gizmo 的轴向应跟随对象当前自转姿态。
+// 摄像机旋转空间为局部时，环跟随摄像机「看向目标后」的朝向（lookAt + roll）；
+// 拖动期间轴冻结（使用按下瞬间记录的 startQ），松开后随新朝向更新。
+export function spinGizmoQuaternion() {
+  if (state.tool !== 'rotate') return null;
+  const cam = selectedCameraForRotate();
+  if (cam) {
+    if (modal && (modal.type === 'camera-rotate' || modal.type === 'camera-view-rotate') && modal.startQ) {
+      return modal.startQ;
+    }
+    if (cam.rotSpace === 'world') return null;
+    return camOrientationQuaternion(cam.id, state.time);
+  }
+  if (state.rotMode === 'orbit') {
+    const t = currentRotTarget();
+    if (!t || t.space !== 'local') return null;
+  } else {
+    const t = currentSpinTarget();
+    if (!t || t.space !== 'local') return null;
+  }
+  const t = currentSpinTarget();
+  if (!t) return null;
+  const spin = spinVectorAt(t.prefix, state.time);
+  if (spin[0] === 0 && spin[1] === 0 && spin[2] === 0) return null;
+  return spinQuaternion(spin, t.space);
+}
+
+export function updateGizmo() {
+  // 非移动、旋转类工具：隐藏控制器
+  if (!TRANSFORM_TOOLS.includes(state.tool)) {
+    gizmoGroup.visible = false;
+    resetWorldAxisState();
+    return;
+  }
+  let c = null;
+  const cam = selectedCameraForRotate();
+  if (cam && state.tool === 'rotate') {
+    // 摄像机：旋转 gizmo 定位到看向目标点
+    const pose = cameraPoseAt(cam.id, state.time);
+    if (pose) c = pose.target;
+  } else if (cam && state.tool === 'move') {
+    // 摄像机：移动 gizmo 定位到摄像机当前位置
+    const pose = cameraPoseAt(cam.id, state.time);
+    if (pose) c = pose.pos;
+  } else {
+    // 效果线：选中效果时 gizmo 落在效果中心；面板选中了具体层时落在「中心 + 层位移」点
+    const efx = state.effects && state.selectedEffectId
+      ? state.effects.find(e => e && e.id === state.selectedEffectId)
+      : null;
+    if (efx) {
+      const center = Array.isArray(efx.center) ? efx.center : [0, 0, 0];
+      const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
+      const layer = li >= 0 ? (efx.layers || [])[li] : null;
+      const off = layer && layer.kind === 'emitter' && Array.isArray(layer.offset) ? layer.offset : [0, 0, 0];
+      c = [center[0] + off[0], center[1] + off[1], center[2] + off[2]];
+    } else {
+      const fx = getFunction(state.selectedFunction);
+      if (fx) {
+        // 函数对象：gizmo 跟随整体位置（center + 当前 pos 增量），随拖动/时间轴移动
+        c = fxCurrentPos(fx.id, state.time);
+      } else {
+        const oid = selectedOwnerId();
+        if (oid && (oid.startsWith('g:') || oid.startsWith('t:'))) c = ownerCurrentCentroid(oid, 'pos');
+        else if (selectionHasDerived()) {
+          // 派生粒子选中：gizmo 显示在所属函数对象中心
+          const fxId = derivedFxIdFromSelection();
+          if (fxId) c = fxCurrentPos(fxId, state.time);
+        } else c = selectionCentroid();
+      }
+    }
+  }
+  if (!c) { gizmoGroup.visible = false; return; }
+  gizmoGroup.visible = true;
+  const orbitT = orbitGizmoTarget();
+  if (orbitT) gizmoGroup.position.set(orbitT.orbitCenter[0], orbitT.orbitCenter[1], orbitT.orbitCenter[2]);
+  else gizmoGroup.position.set(c[0], c[1], c[2]);
+  gizmoGroup.rotation.set(0, 0, 0); // 移动控制器：世界朝向
+  const spinQ = spinGizmoQuaternion();
+  if (spinQ) gizmoRotateGroup.quaternion.copy(spinQ); // 局部自转：环跟随对象姿态
+  else gizmoRotateGroup.quaternion.identity(); // 世界自转/公转：环保持世界朝向
+  updateGizmoFrame();
+  setGizmoHover(null, null, null, false);
+}
+
+// 环管径：默认值来自 gizmo-layout（与场景构建同一份）；摄像机模式按屏显线宽恒定动态收细。
+const _lastRingTube = { ring: RING_TUBE_BASE, view: VIEW_TUBE_BASE };
+// 动态重设环管径（重建 torus 几何；相对变化 <3% 时不重建）。摄像机环半径随「相机到
+// 目标距离」放大，管径同步收细，使屏幕上的线宽与其他 gizmo 一致；退出摄像机模式时
+// 恢复默认管径。
+function setRingTubeWidths(ringTube, viewTube) {
+  const last = _lastRingTube;
+  const rel = (a, b) => Math.abs(a - b) / Math.max(b, 1e-9);
+  if (rel(ringTube, last.ring) < 0.03 && rel(viewTube, last.view) < 0.03) return;
+  last.ring = ringTube;
+  last.view = viewTube;
+  const zAxis = new THREE.Vector3(0, 0, 1);
+  for (const ax of ['X', 'Y', 'Z']) {
+    const align = new THREE.Quaternion().setFromUnitVectors(zAxis, new THREE.Vector3().fromArray(RING_NORMALS[ax]));
+    gizmoRingSegs[ax].forEach((m, i) => {
+      const geo = new THREE.TorusGeometry(RING_RADIUS, ringTube, 6, 6, RING_SEG_ARC);
+      geo.rotateZ(i * RING_SEG_ARC);
+      geo.applyQuaternion(align);
+      m.geometry.dispose();
+      m.geometry = geo;
+    });
+  }
+  const vGeo = new THREE.TorusGeometry(VIEW_RING_RADIUS, viewTube, 10, 96);
+  gizmoViewRing.geometry.dispose();
+  gizmoViewRing.geometry = vGeo;
+}
+
+// 每帧调用：恒定屏幕大小 + 白环正对相机 + 轴环半圆环可见性（alpha 渐变防突变）
+// 拖拽某个环时：隐藏其他圆环与视图环，选中环整环显示
+export function updateGizmoFrame() {
+  if (!gizmoGroup.visible) return;
+  const c = gizmoGroup.position;
+  // 恒定屏幕大小：用「沿视线方向的深度」补偿，抵消透视下 gizmo 偏离
+  // 屏幕中心时的误差，使缩放/移动视角时 gizmo 屏幕尺寸真正不变。
+  // toGizmo：相机 -> gizmo 中心；depth：gizmo 沿视线方向的深度（正数）
+  const toGizmo = _gizmoTmp.set(c.x - camera.position.x, c.y - camera.position.y, c.z - camera.position.z);
+  const viewDir = camera.getWorldDirection(new THREE.Vector3());
+  const depth = Math.max(0.5, toGizmo.dot(viewDir));
+  const orbitT = orbitGizmoTarget();
+  if (orbitT) {
+    // 公转模式：环半径 = 对象中心到公转中心的距离（环局部半径 0.5 → 缩放 2×距离）。
+    // 摄像机拖动期间用按下瞬间的距离（轴/环半径冻结，避免拖动中环体再变化）。
+    let dist = Math.hypot(
+      orbitT.objectCenter[0] - orbitT.orbitCenter[0],
+      orbitT.objectCenter[1] - orbitT.orbitCenter[1],
+      orbitT.objectCenter[2] - orbitT.orbitCenter[2],
+    );
+    if (orbitT.camera && modal && (modal.type === 'camera-rotate' || modal.type === 'camera-view-rotate')
+      && modal.startDist != null) {
+      dist = modal.startDist;
+    }
+    gizmoGroup.scale.setScalar(Math.max(dist * 2, depth * GIZMO_SCREEN_SCALE));
+  } else {
+    gizmoGroup.scale.setScalar(depth * GIZMO_SCREEN_SCALE);
+  }
+  // 摄像机环随距离放大后，管径按屏显线宽恒定收细；其余模式恢复默认管径。
+  if (orbitT && orbitT.camera) {
+    const s = Math.max(gizmoGroup.scale.x, 1e-6);
+    setRingTubeWidths(
+      Math.max(0.0008, RING_TUBE_BASE * depth * GIZMO_SCREEN_SCALE / s),
+      Math.max(0.0008, VIEW_TUBE_BASE * depth * GIZMO_SCREEN_SCALE / s),
+    );
+  } else {
+    setRingTubeWidths(RING_TUBE_BASE, VIEW_TUBE_BASE);
+  }
+  gizmoRotateGroup.scale.setScalar(1);
+  // 外部视图环：始终正对摄像头（环面垂直于视线）
+  gizmoViewRing.lookAt(camera.position);
+  // 面移动器：固定朝向该面（构建时已设定），不做 billboard
+
+  const m = modal;
+  const isGrab = m && (m.type === 'grab' || m.type === 'fx-grab' || m.type === 'camera-grab' || m.type === 'obj-grab');
+  const rotDragging = m && (m.type === 'rotate' || m.type === 'group-rotate' || m.type === 'fx-rotate'
+    || m.type === 'view-rotate' || m.type === 'group-view-rotate' || m.type === 'fx-view-rotate'
+    || m.type === 'camera-rotate' || m.type === 'camera-view-rotate' || m.type === 'obj-rotate'
+    || m.type === 'pt-rotate');
+  const scaleDragging = m && (m.type === 'scale' || m.type === 'fx-scale' || m.type === 'obj-scale' || m.type === 'pt-scale');
+  const viewDragging = rotDragging && (m.type === 'view-rotate' || m.type === 'group-view-rotate'
+    || m.type === 'fx-view-rotate' || m.type === 'camera-view-rotate');
+  const camDir = toGizmo.clone().negate().normalize(); // gizmo -> 相机方向（环可见性依据）
+
+  // 三件控制器各按自己在哪些工具下可见（「变换」工具三件全开）
+  const showMove = state.tool === 'move' || state.tool === 'transform';
+  const showRotate = state.tool === 'rotate' || state.tool === 'transform';
+  const showScale = state.tool === 'scale' || state.tool === 'transform';
+
+  // 箭头：柱身在「移动」与「缩放」下都要画（缩放靠它连到小方块），锥头只有移动/变换显示；
+  // 锥头位置按工具切换，实现「变换工具下箭头悬空」。
+  const headAt = arrowHeadAt(state.tool);
+  for (const ax of ['X', 'Y', 'Z']) {
+    const a = gizmoArrows[ax];
+    a.group.visible = showMove || showScale;
+    a.shaft.visible = true;
+    a.head.visible = showMove;
+    a.head.position.y = headAt;
+  }
+  for (const h of Object.values(gizmoScaleHandles)) h.group.visible = showScale;
+  for (const p of Object.values(gizmoScalePlanes)) p.visible = showScale;
+  for (const f of Object.values(gizmoFaces)) f.visible = showMove;
+
+  if (rotDragging) {
+    // 旋转拖拽：选中轴环整环显示并高亮；其他环与白环隐藏
+    for (const ax of ['X', 'Y', 'Z']) {
+      const active = showRotate && !viewDragging && m.axisKey === ax;
+      for (const seg of gizmoRingSegs[ax]) {
+        seg.visible = active;
+        seg.material.opacity = 1;
+        seg.material.color.set(active ? gizmoHl(AXIS_RING_COLORS[ax]) : AXIS_RING_COLORS[ax]);
+      }
+    }
+    gizmoViewRing.visible = showRotate && viewDragging;
+    // 视图环：拖拽中高亮用强调色，平时用前景色
+    setMatColor(gizmoViewRing.material, viewDragging ? paletteNum('accent') : paletteNum('text'));
+  } else if (scaleDragging) {
+    // 缩放拖拽：环与视图环隐藏；被拖的轴方块（或面手柄）高亮，其余保持轴色。
+    // 柱身跟着一起高亮——它在这套 gizmo 里就是「中心 → 方块」的那根连线。
+    for (const ax of ['X', 'Y', 'Z']) for (const seg of gizmoRingSegs[ax]) seg.visible = false;
+    gizmoViewRing.visible = false;
+    for (const ax of ['X', 'Y', 'Z']) {
+      const a = gizmoArrows[ax];
+      setMatColor(a.shaft.material, m.axisKey === ax ? gizmoHl(AXIS_COLORS[ax]) : AXIS_COLORS[ax]);
+      setMatColor(a.head.material, AXIS_COLORS[ax]);
+    }
+    for (const [ax, h] of Object.entries(gizmoScaleHandles)) {
+      setMatColor(h.cube.material, m.axisKey === ax ? gizmoHl(AXIS_COLORS[ax]) : AXIS_COLORS[ax]);
+    }
+    for (const [name, p] of Object.entries(gizmoScalePlanes)) {
+      const col = GIZMO_SCALE_PLANE_DEFS[name].color;
+      setMatColor(p.material, m.face === name ? gizmoHl(col) : col);
+    }
+  } else if (isGrab) {
+    // 移动拖拽：选中箭头/面高亮；环与视图环隐藏
+    for (const ax of ['X', 'Y', 'Z']) for (const seg of gizmoRingSegs[ax]) seg.visible = false;
+    gizmoViewRing.visible = false;
+    for (const ax of ['X', 'Y', 'Z']) {
+      const a = gizmoArrows[ax];
+      const col = m.axis === ax ? gizmoHl(AXIS_COLORS[ax]) : AXIS_COLORS[ax];
+      setMatColor(a.shaft.material, col);
+      setMatColor(a.head.material, col);
+    }
+    for (const [name, f] of Object.entries(gizmoFaces)) {
+      setMatColor(f.material, m.face === name ? gizmoHl(GIZMO_FACE_DEFS[name].color) : GIZMO_FACE_DEFS[name].color);
+    }
+  } else {
+    // 非拖拽：只显示「从相机能看到」的半圆环（本地坐标轴，应用对象旋转）。
+    // 仅当视角位于该坐标轴上（视线沿轴，|n·camDir| 接近 1）才整环显示；
+    // 否则按角度隐藏位于「球体」后方的半边弧线（径向朝向相机一侧显示）。
+    const rotQ = gizmoRotateGroup.quaternion;
+    for (const ax of ['X', 'Y', 'Z']) {
+      const n = new THREE.Vector3().fromArray(RING_NORMALS[ax]).applyQuaternion(rotQ);
+      const align = Math.abs(n.dot(camDir));
+      const faceOn = align > 0.999; // 只有几乎正对该轴（视线沿轴）才整环显示
+      const segs = gizmoRingSegs[ax], dirs = gizmoRingSegDirs[ax];
+      for (let i = 0; i < segs.length; i++) {
+        const d = dirs[i].clone().applyQuaternion(rotQ).dot(camDir);
+        const t = THREE.MathUtils.clamp(d / 0.03, 0, 1); // 更窄的过渡带，后半弧线严格隐藏
+        const half = t * t * (3 - 2 * t); // 平滑半边
+        const op = showRotate ? (faceOn ? 1 : half) : 0;
+        segs[i].visible = op > 0.02;
+        segs[i].material.opacity = op;
+      }
+    }
+    gizmoViewRing.visible = showRotate;
+  }
+
+  // 操作轴提示线：拖拽移动/旋转/缩放的某个轴时，在 gizmo 中心画一条高亮轴线（与移动线同粗）
+  const hintAxis = m && m.axisKey;
+  if (hintAxis && (isGrab || rotDragging || scaleDragging)) {
+    gizmoAxisHint.visible = true;
+    const baseDir = new THREE.Vector3().fromArray(AXIS_VECTORS[hintAxis]);
+    // 旋转时提示线沿本地轴；移动时沿世界轴
+    const dir = rotDragging ? baseDir.applyQuaternion(gizmoRotateGroup.quaternion) : baseDir;
+    gizmoAxisHint.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    setMatColor(gizmoAxisHint.material, gizmoHl(AXIS_COLORS[hintAxis]));
+  } else {
+    gizmoAxisHint.visible = false;
+  }
+}
+
+// —— 坐标工具 ——
+
+export function screenToNdc(clientX, clientY) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+}
+
+// —— 视图绘制平面 ——
+// 粒子绘制一律在「过轨道枢轴（controls.target）、垂直于相机朝向」的平面上进行，
+// u/v 基 = 相机右/上向量。拖动期间相机被锁定，整笔内平面参数稳定。
+const _viewN = new THREE.Vector3(), _viewU = new THREE.Vector3(), _viewV = new THREE.Vector3(), _viewA = new THREE.Vector3();
+const _viewRel = new THREE.Vector3();
+
+export function viewPlaneInfo() {
+  camera.getWorldDirection(_viewN);
+  _viewU.crossVectors(_viewN, camera.up);
+  // 视线近乎竖直时 cross 失效，退回世界 X 轴作右向量
+  if (_viewU.lengthSq() < 1e-10) _viewU.set(1, 0, 0);
+  _viewU.normalize();
+  _viewV.crossVectors(_viewU, _viewN).normalize();
+  _viewA.set(controls.target.x, controls.target.y, controls.target.z);
+  return {
+    plane: new THREE.Plane(_viewN, -_viewN.dot(_viewA)),
+    anchor: _viewA.clone(),
+    u: _viewU.clone(),
+    v: _viewV.clone(),
+  };
+}
+
+export function planePointAt(clientX, clientY) {
+  screenToNdc(clientX, clientY);
+  raycaster.setFromCamera(pointer, camera);
+  const hit = new THREE.Vector3();
+  return raycaster.ray.intersectPlane(viewPlaneInfo().plane, hit) ? hit : null;
+}
+
+// 让指定轴发光（轴视图切换脉冲用）：显示并变亮（透过网格线也能看到）
+export function setAxisGlow(axes, glow) {
+  for (const axis of axes) {
+    setWorldAxisVisible(axis, true);
+    setWorldAxisGlow(axis, glow);
+  }
+}
+
+export function restoreAxisColors() { resetWorldAxisState(); }
+
+export function pickParticleAt(clientX, clientY) {
+  screenToNdc(clientX, clientY);
+  raycaster.setFromCamera(pointer, camera);
+  // 世界空间阈值随相机距离换算，使屏幕上的点击容差固定（约 8px），
+  // 避免放大后误选邻近粒子、缩小后点不中粒子。
+  const rect = renderer.domElement.getBoundingClientRect();
+  const dist = Math.max(0.1, camera.position.distanceTo(controls.target));
+  const worldPerPx = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / Math.max(1, rect.height);
+  raycaster.params.Points.threshold = Math.max(0.02, Math.min(0.5, 8 * worldPerPx));
+  const hits = raycaster.intersectObject(pointsPick);
+  const hit = hits[0];
+  if (!hit) return -1;
+  const idx = hit['index'];
+  return typeof idx === 'number' ? idx : -1;
+}
+
+export function particleAt(index) { return state.particles[index] || null; }
+
+/**
+ * 在世界坐标点云里挑离光标最近的点（阈值按屏幕像素算），点中返回下标，否则 -1。
+ * 不用射线求交：控制点无拾取网格，且要的是「离光标最近」而非视线无遮挡。
+ */
+const _cpVec = new THREE.Vector3();
+export function pickPointInCloud(positions, count, clientX, clientY, maxPx = 10) {
+  if (!positions || !count) return -1;
+  const rect = renderer.domElement.getBoundingClientRect();
+  const px = clientX - rect.left, py = clientY - rect.top;
+  let best = -1, bestD = maxPx;
+  for (let i = 0; i < count; i++) {
+    _cpVec.set(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]).project(camera);
+    // 相机背后的点投影后会落回屏幕范围内（|z| > 1）：不排除的话会出现
+    // 「点空白处却选中了物体背面的控制点」。
+    if (_cpVec.z < -1 || _cpVec.z > 1) continue;
+    const sx = (_cpVec.x + 1) / 2 * rect.width;
+    const sy = (1 - _cpVec.y) / 2 * rect.height;
+    const d = Math.hypot(px - sx, py - sy);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+
+// 世界点 → 画布像素坐标。`z` 是 NDC 深度：|z| > 1 表示点在相机背后/裁剪面外，
+// 调用方（控制点点选、走查脚本）要靠它排除「投影后落回屏幕内」的物体背面的点。
+export function projectToScreen(x, y, z) {
+  const v = new THREE.Vector3(x, y, z).project(camera);
+  const rect = renderer.domElement.getBoundingClientRect();
+  return { x: (v.x + 1) / 2 * rect.width, y: (1 - v.y) / 2 * rect.height, z: v.z };
+}
+
+export function distToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  let t = lenSq === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / lenSq;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+// 世界点 → 视图平面 UV（相对锚点、沿相机右/上轴的坐标）
+export function worldToUV(p) {
+  const info = viewPlaneInfo();
+  _viewRel.set(p.x - info.anchor.x, p.y - info.anchor.y, p.z - info.anchor.z);
+  return [_viewRel.dot(info.u), _viewRel.dot(info.v)];
+}
+
+// 视图平面 UV → 世界坐标
+export function viewToWorld(u, v) {
+  const info = viewPlaneInfo();
+  return [
+    info.anchor.x + info.u.x * u + info.v.x * v,
+    info.anchor.y + info.u.y * u + info.v.y * v,
+    info.anchor.z + info.u.z * u + info.v.z * v,
+  ];
+}
+

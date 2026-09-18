@@ -20,9 +20,9 @@ import {
 import { indentWithTab, insertNewlineAndIndent, history, historyKeymap, defaultKeymap } from '@codemirror/commands';
 import { linter } from '@codemirror/lint';
 import { highlightSelectionMatches } from '@codemirror/search';
-import { parseProgram, parseExpression, ARRAY_METHOD_NAMES } from '../core/script/script-lang.js';
-import { CONSTANTS } from '../core/script/lexical.js';
-import { localizeScriptError } from '../core/script/script-error-i18n.js';
+import { parseProgram, parseExpression, ARRAY_METHOD_NAMES } from '../script/script-lang.js';
+import { CONSTANTS } from '../script/lexical.js';
+import { localizeScriptError } from '../script/script-error-i18n.js';
 
 // .pdraw 脚本语言（func setup/tick/process + 自定义函数）的 CodeMirror 编辑器封装：
 // 语法高亮 + 自动补全 + 解析错误诊断。fx.source 是唯一源码字段。
@@ -1159,7 +1159,7 @@ export function createScriptEditor(parent, opts) {
         }, 160);
       });
     }
-  } catch (e) { /* 测试桩 / 旧浏览器忽略 */ }
+  } catch (e) { /* 测试环境 / 旧浏览器忽略 */ }
 
   parent.addEventListener('mousedown', (event) => {
     const target = event.target;

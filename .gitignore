@@ -1,11 +1,7 @@
-/test/
 /node_modules/
 /dist/
 build-err.txt
-AGENT.md
-HANDOFF.md
-TODO.md
-PROMPT.md
 .env
 /demo/
 codegraph.json
+/docs/work/

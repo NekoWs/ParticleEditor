@@ -1,15 +1,12 @@
-// 「导入」菜单：导入图片 / 导入动图，按像素生成粒子并自动建组。
-// 选中文件后先读图片尺寸，弹窗询问横向/纵向粒子数（默认=图片像素分辨率）；缩放采样按目标网格
-// 做面积平均（box filter），避免最近邻抽点丢细节。静态图用 createImageBitmap 解码、透明像素跳过；
-// GIF 用 WebCodecs ImageDecoder 逐帧解析，复用 col.r/g/b/a 颜色关键帧驱动粒子变色，某像素从某帧
-// 起永久透明时把粒子寿命截止到该帧；所有生成粒子归入新组。
+// 导入菜单：图片/GIF 按像素生成粒子并自动建组；缩放采样按目标网格做面积平均（box filter），避免最近邻丢细节。
+// 静态图跳过透明像素；GIF 逐帧解码，用 col.r/g/b/a 颜色关键帧驱动粒子变色，永久透明的像素寿命截止到该帧；粒子归入新组。
 
-import { t, tf } from '../core/i18n.js';
-import { state, EASING_NONE, PARTICLE_SIZE_FACTOR } from '../core/constants.js';
-import { resampleRGBA } from '../core/resample.js';
-import { addParticle, autoGroup } from '../core/edit.js';
+import { t, tf } from '../i18n/i18n.js';
+import { state, EASING_NONE, PARTICLE_SIZE_FACTOR } from '../state/constants.js';
+import { resampleRGBA } from './resample.js';
+import { addParticle, autoGroup } from '../objects/edit.js';
 import { pushUndo } from '../state/undo.js';
-import { rebuildPoints } from '../core/animation.js';
+import { rebuildPoints } from '../objects/animation.js';
 import { buildModal, modalAlert } from './ui.js';
 import { refreshTimelineTree } from './timeline-tree.js';
 import { refreshAllPanelsLight } from './timeline-layers.js';
@@ -18,7 +15,7 @@ const MAX_PARTICLES = 100000;
 const MAX_CHANGES = 300000;    // GIF 颜色关键帧变化总量上限
 const MAX_DIMENSION = 4096;    // 单边粒子数上限
 const ALPHA_THRESHOLD = 10;          // alpha < 10/255 视为透明并跳过
-const ALPHA_THRESHOLD_N = ALPHA_THRESHOLD / 255;  // 归一化 0..1 阈值（GIF 采样值已 /255）
+const ALPHA_THRESHOLD_N = ALPHA_THRESHOLD / 255;  // 缩到 0..1 的阈值（GIF 采样值已 /255）
 const COLOR_COMPS = ['r', 'g', 'b', 'a'];
 
 export function initImportMenu() {
@@ -130,7 +127,7 @@ async function askResolution(defCols, defRows) {
   });
 }
 
-// 由源像素尺寸与目标网格计算粒子间距/缩放/居中偏移（静态图与 GIF 共用）。
+// 源像素尺寸→粒子间距/缩放/居中偏移（静态图与 GIF 共用）
 function importGridMetrics(w, h, cols, rows) {
   const scaleX = w / cols, scaleY = h / rows;
   const cellW = PARTICLE_SIZE_FACTOR * scaleX;
@@ -149,8 +146,7 @@ async function importStaticPrepared(prepared, cols, rows) {
   ctx.drawImage(bitmap, 0, 0);
   const data = ctx.getImageData(0, 0, w, h).data;
   const rgba = resampleRGBA(data, w, h, cols, rows);
-  // 粒子间距 = 粒子实际显示大小；缩小时每个粒子代表多个源像素，按比例放大粒子与间距，
-  // 使导入后的整体尺寸不随目标分辨率变化，且相邻粒子互相贴合。
+  // 粒子间距=显示大小：缩小采样时按比例放大，整体尺寸不随分辨率变化、相邻粒子贴合
   const g = importGridMetrics(w, h, cols, rows);
 
   pushUndo();
@@ -160,7 +156,7 @@ async function importStaticPrepared(prepared, cols, rows) {
       const o = (r * cols + c) * 4;
       if (rgba[o + 3] < ALPHA_THRESHOLD_N) continue;
       const p = addParticle({
-        // 源图行 0 = 顶部；世界 Z 越小离相机越远，故 row 0 放最远处（屏幕上方），避免上下镜像
+        // 源图行 0 = 顶部；世界 Z 越小离相机越远，故 row 0 放最远处（屏幕上方），避免上下颠倒
         pos: [c * g.cellW - g.offX, 0, r * g.cellH - g.offZ],
         color: [rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]],
         scale: [g.scaleX, g.scaleY, 1],
@@ -231,13 +227,11 @@ async function importGifPrepared(prepared, cols, rows) {
     res.image.close();
   }
 
-  // 帧起始毫秒
   const msOf = new Int32Array(frameCount);
   let acc = 0;
   for (let i = 0; i < frameCount; i++) { msOf[i] = acc; acc += frameDurMs[i]; }
   const totalMs = acc;
 
-  // 按粒子/分量归组颜色关键帧
   const changeMap = new Map();
   for (const [gi, comp, fi, value] of changes) {
     let m = changeMap.get(gi);
@@ -256,7 +250,7 @@ async function importGifPrepared(prepared, cols, rows) {
     const r = Math.floor(gi / cols), c = gi % cols;
     const base = gi * 4;
     const p = addParticle({
-      // 源图行 0 = 顶部；世界 Z 越小离相机越远，故 row 0 放最远处（屏幕上方），避免上下镜像
+      // 源图行 0 = 顶部；世界 Z 越小离相机越远，故 row 0 放最远处（屏幕上方），避免上下颠倒
       pos: [c * g.cellW - g.offX, 0, r * g.cellH - g.offZ],
       color: [firstColor[base], firstColor[base + 1], firstColor[base + 2], firstColor[base + 3]],
       scale: [g.scaleX, g.scaleY, 1],
@@ -286,7 +280,7 @@ function finishImport(ids, cols, rows) {
   state.selected.clear();
   state.selectedGroup = groupName;
   state.selectedFunction = null;
-  state.selectedCamera = null; // 导入后选中新组，取消摄像机选中
+  state.selectedCamera = null; // 导入后选中新组
   rebuildPoints();
   refreshTimelineTree();
   refreshAllPanelsLight();

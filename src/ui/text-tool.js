@@ -1,25 +1,23 @@
-// 文字工具：视口点按立即创建文字对象（默认文本、时长 3s）并生成粒子，无弹窗。
-// 样式编辑全部在属性面板（panels.js 的文字区）进行，改样式即时重新生成粒子。
-// 重新生成保留对象级 't:' 轨道（位置/旋转等动画），对象级广告牌设置沿用。
+// 文字工具：视口点按立即创建文字对象（默认文本、3s）并生成粒子；样式编辑在属性面板，改动即时重新生成粒子。
+// 重新生成保留对象级 't:' 轨道动画，广告牌设置沿用。
 
-import { t, tf } from '../core/i18n.js';
-import { state } from '../core/constants.js';
+import { t, tf } from '../i18n/i18n.js';
+import { state } from '../state/constants.js';
 import { modalPrompt, modalConfirm, modalAlert } from './ui.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
-import { rebuildPoints } from '../core/animation.js';
+import { rebuildPoints } from '../objects/animation.js';
 import {
   buildTextObject, generateTextParticles, removeTextParticles, deleteTextObject,
   ensureTextFonts, findTextObjectByName, textMembersHaveKeyframes,
-} from '../core/text-objects.js';
+} from '../objects/text-objects.js';
 import { refreshTimelineTree } from './timeline-tree.js';
 import { refreshAllPanelsLight } from './timeline-layers.js';
 import { ensurePanelOpen } from './workspace.js';
-import { selectTextObject } from '../interaction/interaction.js';
+import { selectTextObject } from '../viewport/interaction.js';
 
-// 文字样式连续编辑会话令牌（applyTextStyle 与 endTextStyleEdit 共用）
+// 样式连续编辑会话标记（applyTextStyle/endTextStyleEdit 共用）
 let _styleTok = null;
 
-// 工具栏「文字」工具：在视口点按处立即新建文字对象并生成粒子，选中并切到属性页。
 export async function openTextCreate(pos) {
   await ensureTextFonts();
   pushUndo();
@@ -53,9 +51,8 @@ function textCenterNow(tx) {
   return [0, 0, 0];
 }
 
-// 样式实时编辑：写入样式字段并立即重新生成粒子（保留 't:' 轨道）。
-// continuous=true 表示连续编辑（输入过程），撤销只在第一次推。
-// 成员粒子带关键帧时先确认一次：只在一次连续编辑会话里问第一次，避免改字号时逐字弹窗。
+// 样式实时编辑：写字段并立即重新生成（保留 't:' 轨道）；continuous 连续编辑只在第一次推撤销。
+// 成员粒子带关键帧时先确认一次（一个连续会话只问一次，避免改字号逐字弹窗）。
 let kfLossOkFor = null;
 let kfLossPrompting = false;
 
@@ -65,7 +62,7 @@ export function applyTextStyle(tx, patch, continuous = false) {
     kfLossPrompting = true;
     void modalConfirm(t('textObj.regenTitle'), t('textObj.regenWarn')).then(ok => {
       kfLossPrompting = false;
-      // 拒绝时不重生成，输入框会由属性面板的每帧回显还原成原值
+      // 拒绝时输入框由属性面板回显还原
       if (!ok) return;
       kfLossOkFor = tx.id;
       applyTextStyle(tx, patch, continuous);
@@ -91,7 +88,6 @@ export function applyTextStyle(tx, patch, continuous = false) {
 // 结束连续样式编辑（输入框 change 调用）
 export function endTextStyleEdit() { kfLossOkFor = null; endContinuous(_styleTok); _styleTok = null; }
 
-// 对象级广告牌批量设置：应用到文字全部成员粒子
 export function setTextBillboard(tx, on) {
   pushUndo();
   tx.billboard = !!on;
@@ -162,7 +158,7 @@ export async function deleteTextObjectUI(tx) {
 
 // 时间轴文字行右键菜单
 export function showTextContextMenu(x, y, tx) {
-  import('./tree.js').then(({ showContextMenu }) => {
+  import('./object-tree.js').then(({ showContextMenu }) => {
     showContextMenu(x, y, [
       { label: t('textObj.editStyle'), action: () => { selectTextObject(tx.id); rebuildPoints(); refreshTimelineTree(); ensurePanelOpen('props'); } },
       { label: t('common.rename'), action: () => renameTextObject(tx) },

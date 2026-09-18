@@ -1,11 +1,10 @@
 // 缓动函数编辑器：贝塞尔曲线可视化编辑与预设选择。
 
-
-import { t } from '../core/i18n.js';
-import { palette } from '../core/palette.js';
-import { EASINGS, EASING_NONE } from '../core/constants.js';
-import { easeVal, cubicBezierX, cubicBezierY } from '../core/script/easing.js';
-import { refreshFunctionPanel } from './panels.js';
+import { t } from '../i18n/i18n.js';
+import { palette } from './palette.js';
+import { EASINGS, EASING_NONE } from '../state/constants.js';
+import { easeVal, cubicBezierX, cubicBezierY } from '../script/easing.js';
+import { refreshFunctionPanel } from './fx-panel.js';
 import { customSelect } from './select.js';
 export function easingToBezier(easing) {
   if (easing === EASING_NONE) return null; // 无缓动不是贝塞尔，编辑器以阶跃曲线展示
@@ -114,7 +113,7 @@ export function openEasingEditor(easing, applyFn, anchor) {
     o.value = String(i); o.textContent = t(EASINGS[i][0]);
     presetSel.appendChild(o);
   }
-  if (Number.isInteger(easing)) presetSel.value = String(easing); // 预设/无缓动下拉回显当前值
+  if (Number.isInteger(easing)) presetSel.value = String(easing); // 预设/无缓动下拉框显示当前值
   presetSel.onchange = () => {
     if (presetSel.value === '') return;
     if (presetSel.value === String(EASING_NONE)) {
@@ -133,7 +132,7 @@ export function openEasingEditor(easing, applyFn, anchor) {
     refreshFunctionPanel();
   };
   pop.appendChild(presetSel);
-  document.body.appendChild(pop); // 先入 body：下拉列表是 body 下的单例，晚插入才排在同一层级的后面
+  document.body.appendChild(pop); // 先放进 body：下拉列表只有 body 下一份，晚插入才能排到它后面
   customSelect(presetSel);
   const r = anchor.getBoundingClientRect();
   pop.style.left = Math.min(r.left, window.innerWidth - 236) + 'px';
@@ -168,7 +167,7 @@ export function closeEasingEditor() {
   easingEditor = null;
   document.removeEventListener('pointerdown', onEasingDocPointerDown);
   window.removeEventListener('keydown', onEasingEsc, true);
-  const list = document.querySelector('.csel-list'); // 下拉单例是 body 下的独立节点，弹层走了别让它留在屏幕上
+  const list = document.querySelector('.csel-list'); // 下拉列表只有一份、挂在 body 下，弹窗关了别让它留在屏幕上
   if (list && list.style.display !== 'none') list.style.display = 'none';
   const pop = document.getElementById('easing-editor');
   if (!pop || pop.classList.contains('closing')) return;

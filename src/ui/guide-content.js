@@ -1,7 +1,6 @@
-// 「教程」面板的章节目录与正文结构。正文文字全部走 i18n（guide.*），这里只放结构。
-// 本期写完第 1、2、7 章；第 3-6 章先留标题占位。
+// 「教程」面板的章节目录与正文结构；正文文字走 i18n（guide.*），这里只放结构。占位章用 pending: true 标记。
 
-export const GUIDE_VIDEO_URLS = {};   // 章 id → 视频地址（录好后填，空着显示占位）
+export const GUIDE_VIDEO_URLS = {};   // 章 id → 视频地址；空则显示占位
 
 export const GUIDE_CHAPTERS = [
   {

@@ -1,10 +1,8 @@
 // 贴图编辑器 + 取色板 + 贴图文件管理 + UV 面板。
-// 贴图数据：state.textures = { name: { width, height, data(Uint8ClampedArray RGBA) } }；
-// UV 参数按继承覆盖（函数对象 fx.uv > 组 state.groupUV[gname] > 粒子 p.uv）。
+// 数据格式：state.textures[name] = { width, height, data(Uint8ClampedArray RGBA) }；UV 来源优先级：fx.uv > state.groupUV[gname] > p.uv。
 
-
-import {t, tf} from '../core/i18n.js';
-import { palette, paletteRgba } from '../core/palette.js';
+import {t, tf} from '../i18n/i18n.js';
+import { palette, paletteRgba } from './palette.js';
 import {
   autoFramesFor,
   defaultUV,
@@ -15,20 +13,20 @@ import {
   setDirty,
   state,
   UV_MODES
-} from '../core/constants.js';
-import {groupMemberIndexCache, rebuildPoints} from '../core/animation.js';
-import {validateUvExpression} from '../core/uv-eval.js';
-import {rebuildAtlas} from '../scene/scene.js';
-import {selectedGroupName} from '../interaction/interaction.js';
+} from '../state/constants.js';
+import {groupMemberIndexCache, rebuildPoints} from '../objects/animation.js';
+import {validateUvExpression} from '../objects/uv-eval.js';
+import {rebuildAtlas} from '../viewport/scene.js';
+import {selectedGroupName} from '../viewport/interaction.js';
 import {pushUndo} from '../state/undo.js';
-import {showContextMenu} from './tree.js';
+import {showContextMenu} from './object-tree.js';
 import {customSelect} from './select.js';
-import {refreshTexBase64Cache, bitmapPixels} from '../io/io.js';
-import * as tauriBridge from '../io/tauri-bridge.js';
+import {refreshTexBase64Cache, bitmapPixels} from '../project/io.js';
+import * as tauriBridge from '../app/tauri-bridge.js';
 import {modalAlert, modalConfirm, modalPrompt} from './ui.js';
 import {makeFloatWindow} from './float-window.js';
 import {openColorPicker} from './color-picker.js';
-import {isNarrowLayout} from '../core/device.js';
+import {isNarrowLayout} from '../app/device.js';
 
 // UV 预览描边 / 选区描边 / 动画帧范围线框：随主题取色
 export function texUvColor() { return palette('accent'); }
@@ -41,15 +39,15 @@ export const texState = {
   brushSize: 1,             // 铅笔/橡皮大小，1~128
   zoom: 8,                  // 显示缩放，0.1~32
   panX: 0, panY: 0,         // 平移（CSS px）
-  selection: null,          // { x0, y0, x1, y1 } 像素，未归一化
+  selection: null,          // { x0, y0, x1, y1 } 像素坐标
   selecting: null,          // 正在拖选区的起始点
   hover: null,              // 当前悬停像素 { x, y }（铅笔/橡皮悬停描边用）
   undoStack: [], redoStack: [],
 };
 
-export let texActive = false; // 鼠标是否在贴图编辑器区域内（用于 Ctrl+Z/Y 分流到贴图撤销）
+export let texActive = false; // 鼠标是否在贴图编辑器内（决定 Ctrl+Z/Y 走贴图撤销）
 
-// 实时时间（秒），驱动 flipbook 帧（与 shader uTime 一致）
+// 实时时间（秒），决定 flipbook 帧（与 shader uTime 一致）
 export function texAnimTime() { return performance.now() / 1000; }
 
 // —— 贴图数据访问 ——
@@ -72,13 +70,13 @@ export function refreshLoadedTextures() {
   if (typeof rebuildPoints === 'function') rebuildPoints();
 }
 
-// 当前空/新贴图尺寸（无贴图时 16×16）
+// 当前贴图尺寸（没有贴图时 16×16）
 export function currentTexSize() {
   const t = getCurrentTexture();
   return t ? { w: t.width, h: t.height } : { w: 16, h: 16 };
 }
 
-// 规范化 UV 参数（贴图大小默认贴图分辨率，其余数值字段默认 0）
+// 把 UV 参数补上默认值（贴图大小默认贴图分辨率，其余数值字段默认 0）
 export function normalizeUV(uv) {
   if (!uv) uv = {};
   const t = getTexture(uv.texture);
@@ -105,8 +103,8 @@ export function normalizeUV(uv) {
   };
 }
 
-// UV 继承查询（f > g > p）；返回「生效的 UV 参数」与「来源」。
-// 无贴图时返回共享的只读默认对象，避免高频粒子循环中反复分配。
+// 按 f > g > p 顺序查 UV 用谁的；返回「生效的 UV 参数」与「来源」。
+// 无贴图时返回同一个只读默认对象，避免循环里反复新建。
 const DEFAULT_UV_OBJECT = defaultUV(16, 16);
 export function resolveUV(p) {
   if (p.uv && p.uv.texture) return { uv: normalizeUV(p.uv), src: p.id };
@@ -124,7 +122,7 @@ export function resolveUV(p) {
   return { uv: DEFAULT_UV_OBJECT, src: null };
 }
 
-// 当前编辑作用域（函数对象 > 组 > 粒子多选）
+// 当前要编辑的对象（函数对象 > 组 > 粒子多选）
 export function currentUVTarget() {
   if (state.selectedFunction) return { kind: 'fx', key: state.selectedFunction };
   const g = selectedGroupName();
@@ -155,7 +153,7 @@ export function writeTargetUV(t, uv) {
 export const texCanvas = () => document.getElementById('tex-canvas');
 export const texCanvasWrap = () => document.getElementById('tex-canvas-wrap');
 
-// 只在尺寸变化时设置 canvas 内尺寸（设置 width/height 会清空内容，避免无谓重置）
+// 只在尺寸变化时设置 canvas 内尺寸（改 width/height 会清空内容）
 export function ensureCanvasSize() {
   const c = texCanvas();
   const { w, h } = currentTexSize();
@@ -189,7 +187,7 @@ export function renderTexCanvas() {
   updateTexMeta();
 }
 
-// 黑白对比描边颜色：采样矩形外圈像素亮度判断
+// 黑白对比描边颜色：取矩形外圈像素亮度判断
 export function contrastColorAt(x0, y0, w, h) {
   const t = getCurrentTexture();
   if (!t) return '#ffffff';
@@ -206,8 +204,8 @@ export function contrastColorAt(x0, y0, w, h) {
   return avg > 128 ? '#000000' : '#ffffff';
 }
 
-// UV 预览当前帧（动画模式按墙钟计算；与 shader uTime 一致）。
-// 帧数 = 常量层共享的自动帧数（按 UV 步长+贴图尺寸）∩ 用户上限，与渲染 render 完全一致。
+// UV 预览当前帧（动画模式按真实时间算；与 shader uTime 一致）。
+// 帧数 = 自动帧数（按 UV 步长+贴图尺寸）与用户上限取小值，与实际渲染完全一致。
 export function currentUVFrame(uv) {
   if (!uv) return 0;
   const t = getTexture(uv.texture);
@@ -234,7 +232,7 @@ export function updateTexOverlay() {
   const z = texState.zoom;
   const { w: texWpx, h: texHpx } = currentTexSize();
   // 实际每个贴图像素占的 CSS px：用 canvas 真实尺寸反推，避免 zoom 为小数时
-  // 画布 CSS 尺寸被 Math.round 后网格/描边与像素边界逐格漂移（尺寸改变后尤其明显）。
+  // 画布 CSS 尺寸被 Math.round 后网格/描边与像素边界一格一格错位（改尺寸后尤其明显）。
   const scaleX = texWpx > 0 ? cr.width / texWpx : z;
   const scaleY = texHpx > 0 ? cr.height / texHpx : z;
 
@@ -258,9 +256,8 @@ export function updateTexOverlay() {
     el.style.borderStyle = dashed ? 'dashed' : 'solid';
   };
 
-  // UV 预览框（浅蓝实线；fill 全图；静态/动画显示当前采样区域）。
-  // 仅当目标 UV 引用的贴图 == 当前打开的贴图时才显示：预览框的像素坐标是相对贴图自身的，
-  // 若画布打开的是另一张贴图会绘制到错误位置/尺寸（表现为「显示另一个贴图/错误的 UV 大小预览」）。
+  // UV 预览框：仅当目标 UV 引用的贴图 == 当前打开的贴图时才显示（预览框像素坐标相对贴图自身，
+  // 画布打开另一张贴图时会绘到错误位置/尺寸）
   const t = currentUVTarget();
   const u = t ? readTargetUV(t) : null;
   const uvMatches = !!(u && u.texture && u.texture === state.currentTexture);
@@ -277,7 +274,7 @@ export function updateTexOverlay() {
       if (u.mode === 'animated') {
         const f = currentUVFrame(u);
         // 行主 flipbook，与 Kotlin currentUvStart / shader 完全一致：
-        // 先沿 x 步进填满一行，再换行沿 y 步进；单列（stepx=0）退化为纯竖向。
+        // 先沿 x 步进填满一行，再换行沿 y 步进；单列（stepx=0）时就是纯竖向。
         const texW = ttex ? ttex.width : 16;
         const stepx = u.uvStep[0] || 0;
         const startX = u.uvStart[0] || 0;
@@ -444,7 +441,7 @@ const texTouch = { pointers: new Map(), pinch: null };
 let texFwin = null;
 let texFwinMoved = null;
 
-// —— 画笔放大镜：铅笔绘制时在编辑器下方显示当前像素及邻域 ——
+// —— 画笔放大镜：铅笔绘制时在编辑器下方显示当前像素及周围像素 ——
 const TEX_MAG_RADIUS = 6;   // 邻域半径（总 13×13 像素）
 const TEX_MAG_CELL = 12;    // 每个源像素在放大镜中的 CSS px
 let magSrc = null, magSrcCtx = null;
@@ -491,7 +488,6 @@ export function updateTexMagnifier(x, y) {
   ctx.clearRect(0, 0, el.width, el.height);
   ctx.drawImage(magSrc, 0, 0, size, size, 0, 0, el.width, el.height);
 
-  // 邻域网格线
   ctx.strokeStyle = paletteRgba('text', 0.12);
   ctx.lineWidth = 1;
   for (let i = 1; i < size; i++) {
@@ -499,7 +495,6 @@ export function updateTexMagnifier(x, y) {
     ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, el.height); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(el.width, p); ctx.stroke();
   }
-  // 中心当前像素高亮框
   const c0 = Math.round(half * TEX_MAG_CELL);
   ctx.strokeStyle = palette('playhead');
   ctx.lineWidth = 1.5;
@@ -539,7 +534,7 @@ export function updateTexMagnifier(x, y) {
   el.style.display = 'block';
 }
 
-// 选区像素矩形（取整归一化）；无选区/宽高为 0 返回 null
+// 选区像素矩形（坐标取整）；无选区/宽高为 0 返回 null
 export function selectionRect() {
   const s = texState.selection;
   if (!s) return null;
@@ -557,7 +552,7 @@ export function clearRegion(x, y, w, h) {
   }
 }
 export function stampRegion(t, snap, x, y, w, h) {
-  // 允许目标位置在贴图外：仅盖章贴图内的部分（溢出舍弃）
+  // 允许目标位置在贴图外：只贴贴图内的部分（超出部分丢弃）
   const x0 = Math.max(0, x), y0 = Math.max(0, y);
   const x1 = Math.min(t.width, x + w), y1 = Math.min(t.height, y + h);
   for (let yy = y0; yy < y1; yy++) {
@@ -660,7 +655,7 @@ export function initTextureEditor() {
 
   wrap.addEventListener('pointerenter', () => { texActive = true; });
   wrap.addEventListener('pointerleave', () => { texActive = false; });
-  // 禁止浏览器原生手势接管（滚动/页面缩放），双指捏合由编辑器自行处理。
+  // 不让浏览器默认手势（滚动/页面缩放）抢走操作，双指捏合由编辑器自己处理。
   wrap.style.touchAction = 'none';
   // 右侧面板宽度/窗口尺寸变化会让 wrap 重排：重新定位网格与各描边层，避免网格偏移。
   try {
@@ -750,7 +745,6 @@ export function initTextureEditor() {
       renderTexCanvas();
     }
     if (texState.tool === 'select' || (texState.tool === 'selmove' && !insideSel)) {
-      // 拖出新矩形选区
       texDrag = { mode: 'select', x0: p.x, y0: p.y };
       texState.selecting = { x0: p.x, y0: p.y };
       wrap.setPointerCapture(ev.pointerId);
@@ -815,12 +809,12 @@ export function initTextureEditor() {
         const p = texPixelAt(ev);
         const t = getCurrentTexture();
         if (t) {
-          // 允许移动到贴图外：不 clamp，越界部分由 clear/stamp 裁剪舍弃
+          // 允许移到贴图外：越界部分由 clear/stamp 自动丢掉
           const nx = p.x - texDrag.grabX;
           const ny = p.y - texDrag.grabY;
           if (nx !== texDrag.prevX || ny !== texDrag.prevY) {
-            clearRegion(texDrag.prevX, texDrag.prevY, texDrag.w, texDrag.h); // 清除上一盖章位置残影（边界内部分）
-            stampRegion(t, texDrag.snap, nx, ny, texDrag.w, texDrag.h);     // 贴图内部分才盖章
+            clearRegion(texDrag.prevX, texDrag.prevY, texDrag.w, texDrag.h); // 清除上一次贴的位置（边界内部分）
+            stampRegion(t, texDrag.snap, nx, ny, texDrag.w, texDrag.h);     // 只贴贴图内的部分
             texDrag.prevX = nx; texDrag.prevY = ny;
             texState.selection = { x0: nx, y0: ny, x1: nx + texDrag.w, y1: ny + texDrag.h };
             renderTexCanvas();
@@ -890,7 +884,7 @@ export function initTextureEditor() {
   wrap.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
   // 右键/中键拖拽时，指针可能离开编辑器页面并在外部释放——window 级抑制浏览器右键菜单。
-  // 用「时间窗口」而非 texDrag 现场判断：contextmenu 事件普遍在 pointerup 之后派发，
+  // 用「时间窗口」而非 texDrag 现场判断：contextmenu 事件通常在 pointerup 之后触发，
   // 此时 texDrag 已复位，故松开时打一个 400ms 抑制标记。
   let texCtxSuppressUntil = 0;
   window.addEventListener('contextmenu', (ev) => {
@@ -924,7 +918,6 @@ export function initTextureEditor() {
     });
   });
 
-  // 右下角全屏按钮
   const fsBtn = document.getElementById('tex-fullscreen-btn');
   if (fsBtn) fsBtn.addEventListener('click', () => openTexFullscreen());
 
@@ -945,7 +938,7 @@ export function updateColorButton() {
   if (btn) btn.style.background = rgbaToCss(texState.color);
 }
 
-// 铅笔/橡皮一笔（连线补间）
+// 铅笔/橡皮一笔（两点间补上连线）
 export function applyStroke(p, mode) {
   if (!texDrag || !texDrag.last) { paintAt(p, mode); texDrag.last = p; return; }
   const a = texDrag.last, b = p;
@@ -1155,8 +1148,7 @@ export function refreshTexList() {
 
 // —— 修改大小悬浮框：悬停在贴图条目下方（同曲线编辑器风格），外部点击关闭 ——
 export let texResizePop = null;
-// 外部点击关闭用的 document 级监听：与浮层同生共死（旧实现只加不删，每次打开浮层
-// 都往 document 上叠一个匿名监听，闭包里的浮层引用永久累积）。
+// document 级关闭监听与浮层同生共死，避免监听与闭包引用累积
 let texResizeDismiss = null;
 export function closeTexResizePop() {
   if (texResizeDismiss) { document.removeEventListener('pointerdown', texResizeDismiss); texResizeDismiss = null; }
@@ -1230,7 +1222,7 @@ export function refreshTexturePanel() {
 }
 
 // 选中对象变化时自动把贴图编辑器切换到该对象使用的贴图。
-// 在主循环中每帧调用（内部按目标签名去重，几乎零开销）。
+// 在主循环里每帧调用（目标没变就立刻返回，几乎不花时间）。
 export let _uvTargetSig = null;
 export function syncTextureSelection() {
   const t = currentUVTarget();
@@ -1319,9 +1311,8 @@ export function refreshAutoFrameHint() {
   document.querySelectorAll('.uv-auto-count').forEach(el => { el.textContent = String(auto); });
 }
 
-// 是否需要在主渲染循环中逐帧刷新贴图编辑器 overlay（UV 动画预览跟随帧移动）。
-// 仅当贴图 tab 激活、当前编辑目标的 UV 为动画模式、且其贴图 == 当前打开的贴图时才逐帧刷新
-// （与 updateTexOverlay 的显示条件一致，避免画布打开其它贴图时无谓逐帧重算与错误显示）。
+// 主循环是否逐帧刷新 overlay：仅当贴图 tab 激活、目标 UV 为动画模式且贴图 == 当前打开的贴图时
+// （与 updateTexOverlay 的显示条件一致，避免其它贴图时白白逐帧重算）
 export function texAnimOverlayActive() {
   const pane = document.getElementById('pane-tex-editor');
   if (!pane || !pane.classList.contains('active')) return false;
@@ -1331,7 +1322,7 @@ export function texAnimOverlayActive() {
   return !!(uv && uv.texture && uv.texture === state.currentTexture && uv.mode === 'animated');
 }
 
-// 时间轴分组的字段行骨架：行 + 标签 + 字段容器（uvVec/uvNum/uvFrame 共用）
+// 时间轴分组的字段行：行 + 标签 + 字段容器（uvVec/uvNum/uvFrame 共用）
 function uvFieldRow(labelText) {
   const row = document.createElement('div'); row.className = 'row';
   const lab = document.createElement('span'); lab.textContent = t(labelText);

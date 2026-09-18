@@ -1,35 +1,33 @@
-// 底部时间轴 · lane 画布（与左侧 HTML 标签轨共用 tlTreeFlatRows）。
-// 行模型完全来自 timeline-tree.js 的 tlTreeFlatRows()；顶层对象行（组/粒子/函数对象）保留
-// st/life 拖拽条；属性/分量/变量行画关键帧菱形（隐藏 0t 默认关键帧）；播放头与刻度横跨整块
-// 画布，与上方 #timeline 标尺共享 timelineViewStart / TL_PX_PER_MS；垂直滚动由 #tl-tree 驱动。
+// 底部时间轴 lane 画布（与左侧 HTML 标签轨共用 tlTreeFlatRows）。行怎么排完全由 timeline-tree.js 的 tlTreeFlatRows() 决定；
+// 顶层对象行保留 st/life 拖拽条，属性/分量/变量行画关键帧菱形（0t 不画）；与 #timeline 标尺共享 timelineViewStart / TL_PX_PER_MS，垂直滚动跟着 #tl-tree 走。
 
-import { t } from '../core/i18n.js';
-import { palette, paletteRgba } from '../core/palette.js';
-import { addLongPress, hasTouch } from '../core/device.js';
-import { state, propComps, compPr, getParticle } from '../core/constants.js';
-import { TL_PX_PER_MS, timelineViewStart, setTimelineViewStart, setTLPxPerMs, drawTimeline, scrubAutoPan, tlNiceStep, commitFunctionRebuild } from './panels.js';
-import { rebuildPoints, maxMs, invalidateMaxMsCache } from '../core/animation.js';
-import { findTrackByPr } from '../core/animation-eval.js';
-import { removeKeyframe } from '../core/edit.js';
+import { t } from '../i18n/i18n.js';
+import { palette, paletteRgba } from './palette.js';
+import { addLongPress, hasTouch } from '../app/device.js';
+import { state, propComps, compPr, getParticle } from '../state/constants.js';
+import { TL_PX_PER_MS, timelineViewStart, setTimelineViewStart, setTLPxPerMs, drawTimeline, scrubAutoPan, tlNiceStep, commitFunctionRebuild } from './fx-panel.js';
+import { rebuildPoints, maxMs, invalidateMaxMsCache } from '../objects/animation.js';
+import { findTrackByPr } from '../objects/animation-eval.js';
+import { removeKeyframe } from '../objects/edit.js';
 import { applyTimeChange, syncPlayButton } from '../main.js';
 import { pushUndo } from '../state/undo.js';
 import { refreshTimelineTree, tlTreeFlatRows, TL_TREE_ROW_H, showEffectRowMenu } from './timeline-tree.js';
-import { openKeyframeEditor, openVarKeyframeEditor, openEffKeyframeEditor, removeVarKeyframe, showContextMenu, drawDiamond } from './tree.js';
+import { openKeyframeEditor, openVarKeyframeEditor, openEffKeyframeEditor, removeVarKeyframe, showContextMenu, drawDiamond } from './object-tree.js';
 import { fitCanvasDpr } from './canvas-fit.js';
-import { selectEffect } from '../core/effects/effect-actions.js';
-import { clampEffectStart, clampEffectDuration, hitEffectLane } from '../core/effects/timeline-effects.js';
-import { effTrackSetKf, effTrackDelKf, effTrackValueAt } from '../core/effects/effect-kf.js';
-import { quantizePreviewTime } from '../core/script/emitter-preview.js';
+import { selectEffect } from '../effects/effect-actions.js';
+import { clampEffectStart, clampEffectDuration, hitEffectLane } from '../effects/timeline-effects.js';
+import { effTrackSetKf, effTrackDelKf, effTrackValueAt } from '../effects/effect-kf.js';
+import { quantizePreviewTime } from '../script/emitter-preview.js';
 
 export const tlLayerState = { scroll: 0, drag: null, hit: [], selectedKf: null };
 const TL_KF_HIT_PX = 6;
 let laneKfHits = [];
 
-// 效果块拖动时回调（main.js 注入：刷新效果预览）。拖动是连续事件，不逐帧整棵重建面板。
+// 效果块拖动时回调（main.js 设进来：刷新效果预览）。拖动是连续事件，不用每帧重建整棵面板。
 let onEffectDrag = null;
 export function setEffectDragHandler(fn) { onEffectDrag = fn; }
 
-/** 效果行的块命中：返回 { fx, mode: 'effmove'|'effdur' } 或 null（AE 式：点块拖动、右缘拉长）。 */
+/** 效果行的块点到检测：返回 { fx, mode: 'effmove'|'effdur' } 或 null（AE 式：点块拖动、右缘拉长）。 */
 function effectLaneHitAt(clientX, clientY) {
   const canvas = document.getElementById('tl-layers-canvas');
   if (!canvas) return null;
@@ -48,8 +46,7 @@ function effectLaneHitAt(clientX, clientY) {
   return null;
 }
 
-/** 效果块：与函数对象等对象条同一套视觉（细条 + 两端手柄 + 未开始压暗）。
- *  右缘命中带仍是 6px（FX_EDGE_PX），手柄画成与函数对象寿命终点同款的 3px 竖条。 */
+/** 效果块：与对象条同款视觉；右缘 6px 是点击区域（FX_EDGE_PX），手柄画成 3px 竖条 */
 function drawEffectLane(ctx, row, y, w, rowH, X) {
   const fx = row.fx;
   const s = Number(fx.start) || 0;
@@ -71,8 +68,8 @@ function drawEffectLane(ctx, row, y, w, rowH, X) {
   }
 }
 
-// —— 效果属性关键帧轨道（第三轮重构）：菱形 + 拖拽 + 点空处建帧 ——
-let effKfHits = [];   // 每次 drawTimelineLayers 重建的菱形命中表
+// —— 效果属性关键帧轨道：菱形 + 拖拽 + 点空处建帧 ——
+let effKfHits = [];   // 每次 drawTimelineLayers 重建的菱形位置表
 
 function drawEffKfLane(ctx, row, y, w, rowH, X) {
   const fx = row.fx;
@@ -96,7 +93,7 @@ function drawEffKfLane(ctx, row, y, w, rowH, X) {
   }
 }
 
-/** 菱形命中（画布 CSS 坐标）：垂直容差放宽到整行高——行有 28px，原来只给 ±7px 太浪费空间 */
+/** 菱形点到检测（画布 CSS 坐标）：上下放宽到整行高都能点中 */
 function effKfHitAt(clientX, clientY) {
   const canvas = document.getElementById('tl-layers-canvas');
   if (!canvas) return null;
@@ -109,7 +106,7 @@ function effKfHitAt(clientX, clientY) {
   return null;
 }
 
-/** 某 effkf 行（不含菱形）的命中：返回 { row }；只在该行的效果时间范围内命中。 */
+/** 某 effkf 行（不含菱形）的点到检测：返回 { row }；只在该行的效果时间范围内点到。 */
 function effKfRowHitAt(clientX, clientY) {
   const canvas = document.getElementById('tl-layers-canvas');
   if (!canvas) return null;
@@ -131,7 +128,7 @@ function effKfRowHitAt(clientX, clientY) {
   return null;
 }
 
-// 分量关键帧菱形配色（与左侧标签轨的 CSS class 同名令牌一致）
+// 分量关键帧菱形配色（与左侧标签轨的 CSS class 同名一致）
 const LANE_KF_KEYS = { x: 'kfX', y: 'kfY', z: 'kfZ', r: 'kfR', g: 'kfG', b: 'kfB', a: 'kfA' };
 function laneKfColor(comp) {
   return palette(LANE_KF_KEYS[comp] || 'kfDefault');
@@ -143,7 +140,7 @@ export function particleLifeEnd(p) {
   return life < 0 ? Infinity : s + life;
 }
 
-/** 函数对象所有变量关键帧的最大毫秒（约束对象时长的下限）。 */
+/** 函数对象所有变量关键帧的最大毫秒（对象时长至少这么大）。 */
 export function fxVarMaxMs(fx) {
   let max = 0;
   for (const v of Object.values(fx.vars || {})) {
@@ -193,8 +190,6 @@ function barRowFor(row) {
   if (row.kind === 'audio') return { kind: 'audio', a: row.a };
   return { kind: 'fx', fx: row.fx };
 }
-
-
 
 // 0t 关键帧一律不画：0t 编辑属于基础值修改，不是关键帧
 function isDefaultKf(kf) {
@@ -249,7 +244,7 @@ function drawVarLane(ctx, row, y, w, rowH, X) {
   }
 }
 
-// 对象条底色：视觉语义与左轨同名（组/函数对象/粒子/文字/音频/摄像机）
+// 对象条底色：与左侧同名轨保持一致（组/函数对象/粒子/文字/音频/摄像机）
 const BAR_KEYS = { group: 'barGroup', fx: 'barFx', particle: 'barParticle', text: 'barText', audio: 'barAudio', camera: 'barCamera' };
 
 function drawBarLane(ctx, row, y, w, rowH, X) {
@@ -263,7 +258,7 @@ function drawBarLane(ctx, row, y, w, rowH, X) {
   ctx.fillStyle = palette(BAR_KEYS[row.kind] || 'barDefault');
   ctx.fillRect(bx, y + 3, bw, bh);
 
-  // 音频行：用响度列画波形包络（逐像素采样，列缺失时跳过）
+  // 音频行：用响度列画波形轮廓（逐像素取点，列缺失时跳过）
   if (row.kind === 'audio' && r.a.rms && r.a.rms.length > 0) {
     const pxPerMs = TL_PX_PER_MS;
     const hopCount = r.a.rms.length;
@@ -356,12 +351,11 @@ export function drawTimelineLayers() {
   const minor = major / 5;
   const start = Math.max(0, Math.floor(timelineViewStart / minor) * minor);
   const count = Math.ceil((viewEnd - start) / minor) + 1;
-  // 竖网格线只作对位参考，必须比上方标尺弱：laneLine 贴底色看不见，但上一版提到 0.45/0.8
-  // 又太抢眼；这里退到 0.14/0.36，主刻度仍能一眼分出整秒分档，次刻度近乎背景纹理。
+  // 竖网格线只作对位参考，必须弱于上方标尺（0.14/0.36 透明度）
   const gridMinor = paletteRgba('muted', 0.14);
   const gridMajor = paletteRgba('muted', 0.36);
   const isMajorTick = ms => Math.abs(ms / major - Math.round(ms / major)) < 1e-6;
-  // 同色竖线合成一条路径再 stroke，逐帧只为两档颜色各付一次绘制开销
+  // 同色竖线合成一条路径再 stroke，每帧每种颜色只画一次
   for (let pass = 0; pass < 2; pass++) {
     const wantMajor = pass === 1;
     ctx.beginPath();
@@ -398,13 +392,13 @@ export function drawTimelineLayers() {
   ctx.stroke();
 }
 
-/** 顶层对象条的命中检测：返回 {hit, zone}；zone ∈ 'start'|'life'|'body'。 */
+/** 顶层对象条的点到检测：返回 {hit, zone}；zone ∈ 'start'|'life'|'body'。 */
 export function tlLayerHitAt(clientX, clientY) {
   const canvas = document.getElementById('tl-layers-canvas');
   if (!canvas) return null;
   const rect = canvas.getBoundingClientRect();
   const lx = clientX - rect.left;
-  const ly = clientY - rect.top;   // 命中坐标与绘制坐标同为画布视觉坐标（不再加 scroll）
+  const ly = clientY - rect.top;   // 点到坐标与绘制坐标同为画布视觉坐标（不再加 scroll）
   for (const hsp of tlLayerState.hit) {
     if (ly < hsp.y || ly >= hsp.y + hsp.rowH) continue;
     if (lx < hsp.bx - 5 || lx > hsp.bx + hsp.bw + 5) continue;
@@ -452,7 +446,7 @@ function hitKeyframeAt(clientX, clientY) {
   if (!canvas) return null;
   const rect = canvas.getBoundingClientRect();
   const lx = clientX - rect.left;
-  const ly = clientY - rect.top;   // 命中坐标与绘制坐标同为画布视觉坐标（不再加 scroll）
+  const ly = clientY - rect.top;   // 点到坐标与绘制坐标同为画布视觉坐标（不再加 scroll）
   for (const h of laneKfHits) {
     if (Math.abs(lx - h.x) <= TL_KF_HIT_PX && Math.abs(ly - h.y) <= TL_KF_HIT_PX) return h;
   }
@@ -461,7 +455,7 @@ function hitKeyframeAt(clientX, clientY) {
 
 /** 轻刷新：st/life 改动后同步时长显示、标尺、lane 区与预览。 */
 export function refreshAllPanelsLight() {
-  // 先失效 maxMs 缓存：st/life/duration 改动会改变时间轴总长，必须在读取前失效，
+  // 先把 maxMs 缓存作废：st/life/duration 改动会改变时间轴总长，必须在读取前作废，
   // 否则 #tl-max 与循环播放边界仍取到上一次的缓存值（rebuildPoints 内部的失效发生在读值之后）。
   invalidateMaxMsCache();
   const maxEl = document.getElementById('tl-max');
@@ -604,7 +598,7 @@ export function tlInitLayerEvents() {
     }
     const ekRow = effKfRowHitAt(ev.clientX, ev.clientY);
     if (ekRow) {
-      // 与面板/轨道写入同一套 50ms 量化（round 会在拖动与打帧之间造出相差 1–49ms 的两个帧）
+      // 与面板/轨道写入同一套 50ms 取整（round 会在拖动与打帧之间造出相差 1–49ms 的两个帧）
       const ms = quantizePreviewTime(ekRow.localMs);
       const val = effTrackValueAt(ekRow.row.obj, ekRow.row.target, ms);
       pushUndo();
@@ -665,7 +659,7 @@ export function tlInitLayerEvents() {
       }
       return;
     }
-    // 点击瞬间不跳位：记录「指针-当前值」抓取偏移，拖动后按偏移平移
+    // 点击瞬间不跳位：记录「指针-当前值」的差距，拖动后按差距平移
     if (zone === 'life') {
       if (hit.r.kind === 'fx') {
         const fx = hit.r.fx;
@@ -694,7 +688,7 @@ export function tlInitLayerEvents() {
   });
 
   canvas.addEventListener('pointermove', ev => {
-    // 触屏手势优先：捏合缩放 / 单指平移接管，不进入关键帧/寿命条/scrub 逻辑。
+    // 触屏手势优先：捏合缩放 / 单指平移处理，不进入关键帧/寿命条/scrub 逻辑。
     if (ev.pointerType === 'touch' && touchGest.pointers.has(ev.pointerId)) {
       touchGest.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
       if (touchGest.mode === 'pinch') { updateTouchPinch(); return; }
@@ -809,9 +803,9 @@ export function tlInitLayerEvents() {
       d.fx.duration = Math.max(minDur, Math.round(ptrMs - d.grabOff));
       const durEl = document.getElementById('fx-duration');
       if (durEl && document.activeElement !== durEl) durEl.value = (d.fx.duration / 1000).toFixed(3);
-      // duration 改变会 (1) 失效脚本/life 求值缓存 (2) 重建派生轨道采样范围；
+      // duration 改变会 (1) 作废脚本/life 求值缓存 (2) 重建派生轨道采样范围；
       // 否则缩短时长后 state.tracks 残留毫秒 > duration 的旧派生关键帧，maxMs() 仍取旧长度，
-      // 编辑器预览会「设置 50 却播放到 100」。与 varkf 分支一致地重建。
+      // 编辑器预览会「设置 50 却播放到 100」。与 varkf 分支一样重建。
       commitFunctionRebuild(d.fx);
     } else if (d.kind === 'audiodur') {
       d.a.durMs = Math.max(1, Math.round(ptrMs - d.grabOff));
@@ -923,14 +917,13 @@ export function tlInitLayerEvents() {
         showEffectRowMenu(eHit.fx.id, clientX, clientY);
         return;
       }
-      // 空白处：新建菜单（摄像机/文字对象——这两类对象的创建入口曾经只剩视口 Shift+A「添加」，
-      // 入口消失后补到这里，与其它对象的右键创建习惯一致）
+      // 空白处右键：新建摄像机/文字对象
       showContextMenu(clientX, clientY, [
         {
           label: t('common.new'),
           submenu: [
-            { label: t('add.camera'), action: () => { void import('../interaction/interaction.js').then(m => m.addCameraAtViewCenter()); } },
-            { label: t('add.text'), action: () => { void import('../interaction/interaction.js').then(m => m.addTextAtViewCenter()); } },
+            { label: t('add.camera'), action: () => { void import('../viewport/interaction.js').then(m => m.addCameraAtViewCenter()); } },
+            { label: t('add.text'), action: () => { void import('../viewport/interaction.js').then(m => m.addTextAtViewCenter()); } },
           ],
         },
       ]);
@@ -979,7 +972,7 @@ export function tlInitLayerEvents() {
   // 右键关键帧菱形 → 「编辑 / 删除」菜单（桌面）
   canvas.addEventListener('contextmenu', ev => {
     ev.preventDefault();
-    // 触屏长按已经弹出菜单时，忽略随后可能派发的 contextmenu，避免重复。
+    // 触屏长按已经弹出菜单时，忽略随后可能跟来的 contextmenu，避免重复。
     if (Date.now() - lastLongPressAt < 900) return;
     openLaneContextMenu(ev.clientX, ev.clientY);
   });
@@ -1007,7 +1000,7 @@ export function tlInitLayerEvents() {
     });
   }
 
-  // canvas 滚轮 → 滚动左侧 HTML 标签轨（其 scroll 事件会驱动本画布重绘）
+  // canvas 滚轮 → 滚动左侧 HTML 标签轨（其 scroll 事件会触发本画布重绘）
   canvas.addEventListener('wheel', ev => {
     ev.preventDefault();
     if (!tree) return;

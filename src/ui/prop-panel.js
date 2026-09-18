@@ -1,24 +1,21 @@
-// 动态属性面板：按当前选中对象渲染可调属性。
-// 每个可动画属性行左侧有菱形按钮：点亮 = 该属性轨道出现在下拉时间轴（下拉默认不显示任何轨道）；
-// 再点熄灭 = 移除轨道（有 t>0 关键帧时弹确认删除轨道）。
-// 值编辑语义：播放头恰在该分量关键帧刻度时编辑该帧，否则改基础值（0t 永不建帧）。
-// 面板重建只在选中对象/启用集/语言变化时进行；文字样式与其他非轨道字段在刷新时轻量回显。
+// 动态属性面板：按当前选中对象渲染可调属性。行首菱形 = 属性轨道开关（点亮进入时间轴，熄灭移除，有帧时弹确认）。
+// 约定：播放头恰在关键帧刻度时编辑该帧，否则改基础值（0t 不建帧）；结构变化时重建面板，其余仅轻量回显。
 
-import { t, tf, LANG } from '../core/i18n.js';
-import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../core/constants.js';
-import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../core/animation.js';
-import { currentSelected, selectedGroupName } from '../interaction/interaction.js';
-import { targetComponentValue } from './tree.js';
+import { t, tf, LANG } from '../i18n/i18n.js';
+import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../state/constants.js';
+import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../objects/animation.js';
+import { currentSelected, selectedGroupName } from '../viewport/interaction.js';
+import { targetComponentValue } from './object-tree.js';
 import { modalConfirm, rgbaToHex, hexToRgba } from './ui.js';
 import { openColorPicker } from './color-picker.js';
-import { palette } from '../core/palette.js';
+import { palette } from './palette.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
-import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '../core/edit.js';
-import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../core/text-objects.js';
+import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '../objects/edit.js';
+import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../objects/text-objects.js';
 
 const FONT_CUSTOM = '__custom__';
 
-// 半透明色块底衬：与 .checker-bg 同一组令牌（色板覆盖其上时用）
+// 半透明色块底衬：与 .checker-bg 同一组 token（色板覆盖其上时用）
 function checkerBg() {
   return `repeating-conic-gradient(${palette('checkerA')} 0 25%, ${palette('checkerB')} 0 50%) 0 0 / 10px 10px`;
 }
@@ -29,13 +26,7 @@ function el(tag, cls) {
   return node;
 }
 
-/**
- * 行右侧的**图标槽**（Blender 的行内图标也在值列右边）。
- *
- * 行的排布是 `[标签右对齐] [控件] [图标…]` 三列，所以图标必须**最后** append 到行上、
- * 而不是塞进标签格里。早先关键帧菱形、上下移、删除按钮都在最左边，
- * 读起来像「标签的一部分」，而且标签宽度一变它们就跟着漂。
- */
+// 行内图标槽：排布为 [标签] [控件] [图标…]，图标必须最后 append（塞进标签格会随标签宽度漂移）
 function rowIcons(row) {
   const box = el('div', 'prow-icons');
   row.appendChild(box);
@@ -45,12 +36,7 @@ function fmt(v) {
   return (typeof v === 'number' && isFinite(v)) ? String(Math.round(v * 100) / 100) : '';
 }
 
-/**
- * 一个数值输入格：**轴字母 + 输入框**（X/Y/Z 或 R/G/B/A）。
- *
- * 字母用真 `<span>`（不是 placeholder）——placeholder 一输入就没了，也看不出「这一格是哪个轴」。
- * 三格共用外框（`css/text-tool.css` 的 `.vec3`），所以这里不给输入框任何边框。
- */
+// 数值输入格：轴字母用真 span 而非 placeholder；三格共用 .vec3 外框
 function vec3Seg(comp) {
   const seg = el('div', 'vec3-seg');
   if (comp) {
@@ -61,8 +47,7 @@ function vec3Seg(comp) {
   return seg;
 }
 
-// —— 当前面板目标 ——
-// 普通粒子的轨道按粒子 id 归属（与时间轴树一致）；派生粒子由脚本生成，不参与轨道。
+// 当前面板目标：普通粒子轨道按 id 归属（与时间轴树一致）；派生粒子由脚本生成，不参与轨道
 function particleSelIds() {
   const ids = [];
   for (const id of state.selected) {
@@ -73,7 +58,6 @@ function particleSelIds() {
 }
 
 function propPanelTarget() {
-  // 物体模型（v18 那条线）已从界面摘除：面板不再把物体当目标渲染。
   if (state.selectedFunction) return { kind: 'fx', key: 'f:' + state.selectedFunction };
   if (state.selectedText) return { kind: 'text', key: 't:' + state.selectedText };
   const g = selectedGroupName();
@@ -86,13 +70,12 @@ function propPanelTarget() {
   return null;
 }
 
-// —— 菱形（时间轴轨道开关） ——
 function refreshTlAfterToggle() {
   import('./timeline-tree.js').then(m => m.refreshTimelineTree(true)).catch(() => {});
   import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
   updatePropPanel();
 }
-// 菱形开关的属主状态：多选粒子时全部点亮才算点亮
+// 菱形开关状态：多选粒子时全部点亮才算点亮
 function tracksOn(keys, prop) {
   return keys.length > 0 && keys.every(k => isPropEnabled(k, prop));
 }
@@ -129,7 +112,6 @@ function diamondBtn(keys, prop, disabledTitle) {
   return b;
 }
 
-// —— 输入行 ——
 function bindNumInput(inp, kind, key, prop, comp) {
   inp.dataset.kind = kind;
   inp.dataset.key = key || '';
@@ -277,7 +259,6 @@ function colorRow(body, kind, key, title, keys, diamondTitle, onColor) {
   return { inp, sw, updSwatch };
 }
 
-// 普通（非动画）行：标签 + 控件
 function plainRow(body, labelText, ctrl) {
   const row = el('label', 'row');
   const lab = el('span', '');
@@ -288,26 +269,14 @@ function plainRow(body, labelText, ctrl) {
   return row;
 }
 
-// —— 分区（Blender 式折叠面板）——
-//
-// 面板信息密度的关键不是「把字改小」，而是**分类 + 折叠**：
-// 一屏只留用户此刻要看的那几类，其余折成一行标题。
-// 所以每个分区 = 可点击的标题条 + 内容体，标题条上带折叠箭头。
-//
-// 折叠状态存 localStorage（按分区 id）：面板每帧可能重建，状态不能只活在 DOM 上。
+// 分区 = 可点击标题条 + 内容体（带折叠箭头）；折叠状态存 localStorage（面板会重建，不能只活 DOM 上）
 const PP_SEC_KEY = 'pdraw-pp-sections';
-// 默认展开的分区：最常用的那几类。其余默认折起——「一眼能看到全部」不等于「一眼能读到重点」。
-// 按**后缀**匹配，这样粒子/函数对象/摄像机面板的 `xxx-transform` 也是默认展开的
-// （那些面板里「变换」就是全部内容，折起来等于什么都不显示）。早先只按全名匹配，
-// 于是函数对象面板默认只剩一个折起来的标题（截图里一眼看出来）。
+// 默认展开集按**后缀**匹配，粒子/函数对象/摄像机面板的 xxx-transform 也默认展开
+// （「变换」就是那些面板的全部内容，折起来等于什么都不显示）
 const PP_SEC_DEFAULT_OPEN = new Set(['shape', 'sampling', 'transform', 'emitter']);
 let ppSecState = null;
 
-// —— 面板的分类标签条（Blender 属性编辑器左侧那排图标；本编辑器放到面板**右缘**）——
-//
-// 为什么要有它：一个物体的可调项有形状/采样/变换/外观/修改器/发射器/资产库七类、几十个控件，
-// 折成一行行标题也还是「一面墙」。Blender 的答案是**一次只看一类**：标签条切换，
-// 只渲染当前那一类的分区。标签条放在右缘是用户明确要求的（Blender 在左侧）。
+// 分类标签条放在面板**右缘**（用户要求；Blender 在左侧）：一次只看一类，只渲染当前类的分区
 export const PP_TABS = [
   {
     id: 'object',
@@ -324,7 +293,6 @@ function ppTabMap() {
   catch (e) { ppTabState = { id: 'object' }; }
   return ppTabState;
 }
-/** 当前分类标签 */
 export function ppActiveTab() {
   const id = ppTabMap().id;
   return PP_TABS.some(t2 => t2.id === id) ? id : 'object';
@@ -334,7 +302,7 @@ export function setPpActiveTab(id) {
   ppTabMap().id = id;
   try { localStorage.setItem(PP_TAB_KEY, id); } catch (e) { /* 存不了就只活在本会话 */ }
 }
-/** 纯测试用：丢掉缓存的标签状态 */
+/** 测试用：重置缓存 */
 export function _resetPpTabs() { ppTabState = null; }
 
 /** 分区 → 它属于哪个标签。属性面板现在只有「物体」一类，所有分区都归它。 */
@@ -342,11 +310,8 @@ export function ppTabOfSection(secId) {
   return 'object';
 }
 
-// 本次渲染**实际生效**的标签：通常等于持久化的选择，但当持久化的那个在当前目标下没有
-// 内容时（例如从「发射器」标签切到一个没有发射器的物体、或从资产库标签切到有选中物体时）
-// 会回退到第一个可用标签。section() 必须按**生效**的这个判，不能按持久化的那个——
-// 否则会一块分区都不渲染、面板整片空白（第 62 轮踩过：走查里「在面板改宽度」那条因此
-// 连输入框都找不到，Ctrl+Z 于是撤掉的是「新建物体」而不是「改宽度」）。
+// 本次渲染**实际生效**的标签：持久化的标签在当前目标下无内容时退到第一个可用标签；
+// section() 必须按生效的这个判，否则一块分区都不渲染、面板整片空白
 let ppEffectiveTab = 'object';
 
 function ppSecMap() {
@@ -374,20 +339,16 @@ export function setPpSectionOpen(id, open) {
   try { localStorage.setItem(PP_SEC_KEY, JSON.stringify(m)); } catch (e) { /* 存不了就只活在本会话 */ }
 }
 
-/** 纯测试用：丢掉缓存的分区状态 */
+/** 测试用：重置缓存 */
 export function _resetPpSections() { ppSecState = null; }
 
 /**
- * 建一个分区，返回**内容体**（调用方把行 append 到它上面，而不是 panel 上）。
- *
- * 不在当前分类标签里的分区**返回一个游离的 body**（照常 append 行，但不接进面板）：
- * 这样调用方不需要到处判空，也不会出现「少 append 一行就抛异常」。
- *
+ * 建分区，返回内容体（调用方把行 append 到它上面）。不在当前标签的分区返回游离 body，
+ * 调用方无需判空。
  * @param {HTMLElement} panel
- * @param {string} id      折叠状态与分类归属的键（同一物体类型下要唯一）
+ * @param {string} id      折叠状态与分类归属键（同一对象类型下唯一）
  * @param {string} titleKey i18n 键
  * @param {{extra?:HTMLElement, cls?:string, open?:boolean}} [opts] `open` 覆盖默认展开状态
- *        （用于「有内容才展开」的分区，例如物体真配了发射器时的发射器分区）
  */
 function section(panel, id, titleKey, opts = {}) {
   const bodyEl = el('div', 'pp-sec-body');
@@ -419,7 +380,6 @@ function section(panel, id, titleKey, opts = {}) {
   return bodyEl;
 }
 
-// —— 各对象类型面板区 ——
 function buildTrackRows(body, kind, key, props, opts) {
   const keys = (opts && opts.keys) || [key];
   const diamondTitle = opts && opts.diamondTitle;
@@ -453,7 +413,7 @@ function buildTrackRows(body, kind, key, props, opts) {
   return body;
 }
 
-// 寿命行（粒子区与对象区共用结构；change 行为由调用方挂接）
+// 寿命行：粒子区与对象区共用结构；change 行为由调用方挂接
 function lifeRowEl() {
   const row = el('label', 'row');
   const lab = el('span', '');
@@ -598,7 +558,7 @@ function buildOwnerSection(body, kind, key, withLife) {
   lookBody.appendChild(bbRow);
 }
 
-// —— 文字样式区（改动即时重生成粒子） ——
+// 文字样式区（改动即时重生成粒子）
 function textStyleApply(tx, patch) {
   import('./text-tool.js').then(({ applyTextStyle }) => applyTextStyle(tx, patch, true)).catch(() => {});
 }
@@ -606,8 +566,7 @@ function textStyleEnd() {
   import('./text-tool.js').then(({ endTextStyleEdit }) => endTextStyleEdit()).catch(() => {});
 }
 function buildTextSection(body, tx) {
-  // 文字对象：内容本身就是一个大输入框，折起来等于什么都看不到——
-  // 所以这一块**不做折叠**，只借 .pp-sec 的边框/间距保持视觉一致。
+  // 文字内容本身是大输入框，不做折叠，只借 .pp-sec 的边框/间距保持视觉一致
   const sec = el('div', 'pp-sec pp-sec-plain');
   const head = el('div', 'pp-sec-head static');
   const title = el('span', 'pp-sec-title');
@@ -655,7 +614,6 @@ function buildTextSection(body, tx) {
   customInp.addEventListener('input', fontApply);
   customInp.addEventListener('change', textStyleEnd);
   plainRow(sec, t('textObj.font'), fontSel);
-  // 自定义字体行：仅在选择自定义字体时显示
   const customRow = plainRow(sec, t('textObj.fontCustom'), customInp);
   customRow.id = 'pp-text-font-row';
   customRow.style.display = isCustom ? '' : 'none';
@@ -798,8 +756,7 @@ function buildFxSection(body) {
   const tfBody = section(body, 'fx-transform', 'obj.sec.transform');
   buildTrackRows(tfBody, 'fx', propPanelTarget().key, ['pos', 'rot', 'spin', 'center', 'scl']);
   const lookBody = section(body, 'fx-look', 'obj.sec.look');
-  // 广告牌：函数对象级覆盖（派生粒子由脚本生成，单粒子覆盖会被下一次求值抹掉——这是
-  // 「派生粒子不能单点设置广告牌/自转」的正确答案：在函数对象上设）
+  // 广告牌只能设在函数对象级：派生粒子由脚本生成，单粒子覆盖会被下一次求值抹掉
   const bbRow = el('label', 'row chk');
   const bbChk = el('input', 'pp-chk');
   bbChk.type = 'checkbox';
@@ -823,19 +780,14 @@ function buildCameraSection(body) {
   buildTrackRows(tfBody, 'camera', propPanelTarget().key, ['pos', 'rot', 'target', 'fov']);
 }
 
-
 // —— 面板装配 ——
 
-/**
- * 当前目标下**可能有内容**的分类标签。用来决定标签条上哪些可点，
- * 以及「当前标签在这一类目标下没有内容」时该退到哪个标签。
- * 预测而非事后统计，是为了避免「先渲染一遍、发现是空的再渲染一遍」。
- */
+/** 当前目标下可用的分类标签：决定标签条哪些可点、当前标签无内容时退到哪个 */
 function ppTabsForTarget(o) {
   return ['object'];                                // 资产库已拆出，属性面板只剩「物体」一类
 }
 
-/** 右缘的分类标签条（Blender 的图标标签页，位置按用户要求放到右侧） */
+/** 右缘的分类标签条（位置按用户要求放右侧） */
 function buildTabStrip(panel, available, active) {
   const strip = el('div', 'pp-tabs');
   strip.setAttribute('role', 'tablist');
@@ -866,8 +818,7 @@ function rebuildPropPanel(panel) {
   const o = propPanelTarget();
   panel.innerHTML = '';
   const available = ppTabsForTarget(o);
-  // 当前标签在这一类目标下没有内容 → 退到第一个可用标签。
-  // 只改「这次渲染用哪个」，不动持久化的选择。
+  // 当前标签无内容 → 退到第一个可用标签；只改本次渲染用哪个，不动持久化选择
   let active = ppActiveTab();
   if (!available.includes(active)) active = available[0];
   ppEffectiveTab = active;
@@ -896,8 +847,8 @@ function rebuildPropPanel(panel) {
   buildTabStrip(panel, available, active);
 }
 
-// 面板重建签名（文字样式字段不入签名：输入过程中不重建，避免打断输入/丢焦点；
-// 样式与 st/life/广告牌等字段由 updatePropPanelValues 在未聚焦时轻量回显）
+// 重建判定串：文字样式字段不参与（输入中不重建，避免打断输入/丢焦点），
+// 样式等字段由 updatePropPanelValues 在未聚焦时轻量回显
 let lastSig = null;
 function propPanelSig() {
   const o = propPanelTarget();
@@ -1034,7 +985,6 @@ function updatePropPanelValues(panel) {
         ? 'linear-gradient(' + rgbaToHex(rgba[0], rgba[1], rgba[2], rgba[3]) + ', ' + rgbaToHex(rgba[0], rgba[1], rgba[2], rgba[3]) + '), ' + checkerBg()
         : checkerBg();
     }
-    // W/L 空间按钮回显
     panel.querySelectorAll('.pp-space').forEach(b => {
       const which = b.dataset.which;
       if (!which) return;
@@ -1074,13 +1024,8 @@ function COMP_LABELS_INDEX(comp) {
   return { x: 0, y: 1, z: 2, r: 0, g: 1, b: 2, a: 3 }[comp] || 0;
 }
 
-// —— 面板重建的触发源 ——
-//
-// 面板**不是**每帧重建的：`updatePropPanel` 只在 `writePointBuffers(full)` 里被调用
-// （也就是「结构变了、要重写粒子缓冲」的时候）。所以凡是「让面板内容该变、但没重写缓冲」
-// 的动作都得自己喊一声，否则面板会停在旧内容上。
-// 订阅只调 `updatePropPanel`（签名没变就不重建），所以开销 = 一次签名比较。
-// 早先这里还订阅了模式变化（编辑模式的元素/控制点选择变了要重画）——物体线删除后没有第二个触发源了。
+// 面板不每帧重建：updatePropPanel 只在 writePointBuffers(full) 里被调（结构变化时）；
+// 让面板内容该变、但没重写缓冲的动作必须自己触发刷新，否则面板停在旧内容上
 
 // 主入口（render.js 里 writePointBuffers 调用）
 export function updatePropPanel() {

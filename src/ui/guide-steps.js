@@ -1,18 +1,17 @@
-// 分步引导的步骤定义：高亮目标、文案键、实操校验与引导代劳的动作。
-// 步骤数按 11 计；需要连做两个动作的步骤（8 打帧、9 回到 0 秒并播放、10 导出）拆成子步，
-// 显示为「第 8 步（1/2）」。
+// 分步引导步骤定义：高亮目标、提示文字键、完成检查与代做的动作。
+// 两动作步骤（8 打帧、9 回 0 秒并播放、10 导出）拆子步，显示「第 8 步（1/2）」。
 
-import { state, setPropEnabled } from '../core/constants.js';
-import { t } from '../core/i18n.js';
-import { rebuildPoints } from '../core/animation.js';
+import { state, setPropEnabled } from '../state/constants.js';
+import { t } from '../i18n/i18n.js';
+import { rebuildPoints } from '../objects/animation.js';
 import { refreshTimelineTree, tlTreeState } from './timeline-tree.js';
 import { ensurePanelOpen } from './workspace.js';
-import { refreshPropPanel } from './panels.js';
+import { refreshPropPanel } from './fx-panel.js';
 import { welcomeSelectTab } from './welcome.js';
 
 export const TOUR_STEP_COUNT = 11;
 
-// 引导期间的一次性状态锁存：某些「做过就算」的动作（播放、导出）只在轮询里能观察到
+// 一次性动作（播放、导出）的状态记录，只在轮询里能观察到
 export const latch = { played: false, exportClicked: false, kf0: 0, baseVal: null };
 
 function setPlayhead(ms) {
@@ -27,7 +26,7 @@ function setPlayhead(ms) {
   refreshTimelineTree(true);
 }
 
-// 打帧与「再播放一次」这两步要先停下播放，否则播放头一直在动
+// 打帧/再播放前先停下播放，否则播放头一直在动
 function pausePlayback() {
   if (!state.playing) return;
   state.playing = false;
@@ -64,7 +63,7 @@ function kfValAt(ms) {
   return hit ? hit[1] : null;
 }
 
-// 引导代劳：选中函数对象、点亮位置轨道、展开到分量行、播放头吸到 1000ms
+// 引导代劳：选中函数对象、点亮位置轨道、展开到分量行、播放头放到 1000ms
 function prepareKeyframe() {
   const fx = firstFx();
   if (!fx) return;
@@ -92,21 +91,18 @@ function welcomeCard(id) {
 function panelEl(id) { return document.querySelector('.ws-icon[data-panel="' + id + '"]'); }
 function modalOpen() { return !!document.querySelector('.ui-modal-overlay .ui-modal'); }
 
-// 文件菜单是否展开
 function fileMenuOpen() {
   const dd = document.getElementById('menu-file');
   return !!dd && getComputedStyle(dd).display !== 'none';
 }
 
-// 收起所有菜单：从 10.2 退回 10.1 时用，免得「我们又把它打开 → 又自动前进」来回踢
+// 10.2 退回 10.1 时收起菜单，免得再打开又自动前进来回踢
 function closeAllMenus() {
   document.querySelectorAll('.menu.open').forEach(m => m.classList.remove('open'));
 }
 
-// 文件菜单：展开后把「按钮 + 下拉列表」作为一个整体高亮，
-// 这样鼠标停在按钮上时不会被遮罩挡掉 hover、菜单也就不会自己收起。
-// allowButtonFallback=true（10.1）在菜单未展开时退到按钮；false（10.2）则返回 null，
-// 让引擎能识别「菜单被关掉、目标丢失」，从而退回上一步而不是只能跳过。
+// 菜单展开时把「按钮+下拉」整体高亮，鼠标停在按钮上不会被遮罩触发 hover 失效。
+// allowButtonFallback=false 时菜单未展开返回 null，让引擎识别目标丢失、退回上一步。
 function fileMenuTarget(allowButtonFallback) {
   const btn = document.querySelector('.menu-btn[data-menu="file"]');
   if (!btn) return null;
@@ -118,7 +114,7 @@ function fileMenuTarget(allowButtonFallback) {
   return { el: dd, rect: { left, top, width: right - left, height: bottom - top } };
 }
 
-// 每轮轮询调用：锁存「播放过」这类一次性事实
+// 轮询钩子：记下「播放过」这类一次性事实
 export function tourTick() {
   if (state.playing) latch.played = true;
 }
@@ -163,7 +159,7 @@ export const TOUR_STEPS = [
     step: 6,
     target: () => document.getElementById('pane-timeline') || document.getElementById('tl-tree'),
     body: 'guide.s6.body',
-    // 停下播放并把播放头放到 1 秒：否则时间轴一直在跑，讲不清「播放头在哪」
+    // 停播放、播放头放 1 秒，否则时间轴一直在跑
     prepare: () => { pausePlayback(); ensurePanelOpen('timeline'); setPlayhead(1000); },
   },
   {

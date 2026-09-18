@@ -1,35 +1,33 @@
-// 底部时间轴左侧标签轨（与 #tl-layers-canvas 的 lane 行一一对应）。
-// 这里只渲染 HTML 标签/三角形/数值输入/添加关键帧按钮；关键帧菱形、播放头、刻度由
-// timeline-layers.js 在 canvas 上画。tlTreeState.expanded 是展开状态的唯一来源，
-// tlTreeFlatRows() 输出与 HTML 完全一致的扁平行列表，给 canvas 读。
+// 底部时间轴左侧标签轨（与 #tl-layers-canvas 的 lane 行一一对应）。HTML 只渲染标签/三角形/输入/加帧按钮，
+// 菱形/播放头/刻度由 timeline-layers.js 画在 canvas；tlTreeState.expanded 是展开状态唯一来源，tlTreeFlatRows() 给 canvas 输出一致的扁平行。
 
-import { t, tf, LANG } from '../core/i18n.js';
-import { hasTouch, addLongPress } from '../core/device.js';
+import { t, tf, LANG } from '../i18n/i18n.js';
+import { hasTouch, addLongPress } from '../app/device.js';
 import {
   state, setDirty, propComps, COMP_LABELS, FUNCTION_PRESETS, enabledPropsOf, setPropEnabled,
   getParticle, getFunction, getCamera, isDerivedParticle, plainParticleCache,
-} from '../core/constants.js';
-import { getTextObject } from '../core/text-objects.js';
+} from '../state/constants.js';
+import { getTextObject } from '../objects/text-objects.js';
 import { renameTextObjectDirect, deleteTextObjectUI } from './text-tool.js';
 import { renameAudioAssetDirect, deleteAudioAssetUI } from './audio-tool.js';
 import {
   editComponentValue, addComponentKeyframe, renameGroup, renameParticle,
   removeGroupAndTracks, removePropTracks, propHasKeyframes,
-} from '../core/edit.js';
-import { targetComponentValue, startRename, showContextMenu, deleteGroup } from './tree.js';
-import { deleteFunctionObject } from '../core/generators.js';
+} from '../objects/edit.js';
+import { targetComponentValue, startRename, showContextMenu, deleteGroup } from './object-tree.js';
+import { deleteFunctionObject } from '../objects/generators.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
-import { varKfValue } from '../core/script/easing.js';
-import { SCRIPT_FUNCTION_NAMES } from '../core/script/script-lang.js';
+import { varKfValue } from '../script/easing.js';
+import { SCRIPT_FUNCTION_NAMES } from '../script/script-lang.js';
 import { modalAlert, modalConfirm } from './ui.js';
-import { rebuildPoints } from '../core/animation.js';
-import { refreshFunctionPanel, refreshPropPanel, commitFunctionRebuild } from './panels.js';
-import { camTrackId, unlockCamera } from '../core/cameras.js';
+import { rebuildPoints } from '../objects/animation.js';
+import { refreshFunctionPanel, refreshPropPanel, commitFunctionRebuild } from './fx-panel.js';
+import { camTrackId, unlockCamera } from '../objects/cameras.js';
 import { refreshCameraTabs } from '../main.js';
-import { updateGizmo } from '../interaction/gizmo.js';
+import { updateGizmo } from '../viewport/gizmo.js';
 import { getRowH } from './row-scale.js';
-import { selectEffect, renameEffect, duplicateEffect, removeEffect } from '../core/effects/effect-actions.js';
-import { effTrackRemove, layerTrackTargets, effectTrackTargets } from '../core/effects/effect-kf.js';
+import { selectEffect, renameEffect, duplicateEffect, removeEffect } from '../effects/effect-actions.js';
+import { effTrackRemove, layerTrackTargets, effectTrackTargets } from '../effects/effect-kf.js';
 import { refreshEffectPanel } from './effect-panel.js';
 
 // 行高由 ui/row-scale.js 统一管理（Ctrl+滚轮缩放；桌面默认 28，触屏默认 32），
@@ -140,8 +138,7 @@ function hashStr(s, h) {
 function structureSignature() {
   const parts = [];
   parts.push('L:' + LANG);
-  // 效果行（新模型）：id/名字/起止/轨道都进签名——块拖动会改 start/duration，
-  // 建轨/删轨会增删轨道行，行标签也要跟着走
+  // 效果行：id/名字/起止/轨道都进签名（块拖动改 start/duration，建删轨增删轨道行）
   for (const fx of state.effects || []) {
     let trH = 0;
     (fx.layers || []).forEach((ly, li) => {
@@ -213,8 +210,7 @@ function pushPropRows(rows, id, prop, depth, readOnly) {
 export function tlTreeFlatRows() {
   const rows = [];
 
-  // 效果行（阶段 2 起的新模型，AE 式轨道：每条效果一行，块画在 #tl-layers-canvas 对应行）。
-  // 行首 ▾ 展开后显示该效果的中心点轨道与各层的属性关键帧轨道（与函数对象行同一套折叠交互）。
+  // 效果行：每条效果一行，块画在 lane 画布对应行；展开显示中心点轨道与各层属性轨道
   for (const fx of state.effects || []) {
     const ekey = 'eff:' + fx.id;
     const eexpanded = tlTreeState.expanded.has(ekey);
@@ -226,7 +222,7 @@ export function tlTreeFlatRows() {
       if (!tr || !Array.isArray(tr.kf) || tr.kf.length === 0) continue;
       rows.push({ key: 'effkf:' + fx.id + '::' + target, kind: 'effkf', fx, obj: fx, target, ownerKind: 'effect', depth: 1 });
     }
-    // 属性关键帧轨道（第三轮重构）：每条已建轨的属性一行，菱形画在 lane 画布
+    // 属性关键帧轨道：每条已建轨的属性一行，菱形画在 lane 画布
     (fx.layers || []).forEach((layer, li) => {
       for (const target of Object.keys(layer.tracks || {})) {
         const tr = layer.tracks[target];
@@ -449,12 +445,12 @@ function renderFlatRow(row) {
       break;
     }
     case 'prop': {
-      // 右键菜单靠行上的 owner/prop 反查，不做逐行扫描
+      // 右键菜单靠行上的 owner/prop 查找，不做逐行扫描
       div.dataset.owner = row.id;
       div.dataset.prop = row.prop;
       div.appendChild(makeArrow(row.key, expanded));
       const label = el('span', 'tt-plabel');
-      // 摄像机的 rot 行语义是「围绕看向目标点公转」，标签用「旋转」；其余对象沿用「公转」
+      // 摄像机的 rot 行表示「围绕看向目标点公转」，标签用「旋转」；其余对象沿用「公转」
       label.textContent = t((row.prop === 'rot' && row.id.startsWith('c:')) ? 'prop.rotCam' : 'prop.' + row.prop);
       div.appendChild(label);
 
@@ -496,7 +492,7 @@ function renderFlatRow(row) {
       div.appendChild(vec);
 
       // 空间切换按钮（W/L）放在 XYZ 之后：
-      // 自转行 → 组/函数对象；公转行 → 组/函数对象 + 摄像机（旋转空间，缺省 L=local）
+      // 自转行 → 组/函数对象；公转行 → 组/函数对象 + 摄像机（旋转空间，默认 L=local）
       if (row.prop === 'spin' && (row.id.startsWith('g:') || row.id.startsWith('f:'))) {
         const spaceBtn = el('button', 'tt-spin-space');
         spaceBtn.type = 'button';
@@ -621,8 +617,7 @@ function renderFlatRow(row) {
 
 // —— 刷新 / 初始化 ——
 
-// 变量输入框回显当前播放头处的插值（编辑中的输入框不覆盖）。
-// 播放/拖动播放头只走这里，不重建 DOM；函数对象面板的旧 kf-synced 通路已并入。
+// 变量输入框显示播放头处的插值（编辑中不覆盖）；播放/拖播放头只走这里，不重建 DOM
 export function syncVarInputs() {
   const root = document.getElementById('tl-tree');
   if (!root) return;
@@ -723,9 +718,7 @@ export function initTimelineTree() {
 
 // —— 交互 ——
 
-// 左轨选中统一收口：所有类型的行共用一个「单选」不变量——任何一行被选中，
-// 其余类型的选中全部清空（选效果不再残留函数对象/摄像机的选中）。
-// 新增行类型只需在这里补一行，不必在每条点击分支里手补「取消其他选中」。
+// 左轨选中统一走这里：所有类型的行共用「单选」约定——任一类型被选中，其余类型的选中全部清空
 function clearTreeSelection() {
   state.selected.clear();
   state.selectedGroup = null;
@@ -746,7 +739,6 @@ function selectTextRow(txtid) {
   syncSelectionClasses();
   rebuildPoints();
   refreshPropPanel();
-  // 选中文字对象即切到属性页编辑样式
   import('./workspace.js').then(({ ensurePanelOpen }) => ensurePanelOpen('props')).catch(() => {});
 }
 
@@ -772,7 +764,7 @@ function onTreeClick(ev) {
     const id = addKf.dataset.id;
     const prop = addKf.dataset.prop;
     const comp = addKf.dataset.comp;
-    if (Math.round(state.time) <= 0) return; // 0t 不建帧（按钮禁用，兜底）
+    if (Math.round(state.time) <= 0) return; // 0t 不建帧（按钮禁用，保底）
     addComponentKeyframe(id, prop, comp);
     refreshTimelineTree();
     return;
@@ -798,7 +790,7 @@ function onTreeClick(ev) {
   // 选中底部列表中的组 / 粒子 / 函数对象；支持 Ctrl 多选与 Shift 连续选择。
   const rowEl = ev.target.closest('.tt-row');
   if (!rowEl) return;
-  // 展开/折叠改为双击行触发；三角形点击仍即时切换（见 onTreeClick 顶部与 onTreeDblClick）。
+  // 展开/折叠走双击；三角形点击仍即时切换
   const selkind = rowEl.dataset.selkind;
   if (!selkind) return;
   const multi = ev.ctrlKey || ev.metaKey;
@@ -834,7 +826,7 @@ function onTreeClick(ev) {
     clearTreeSelection();
     selectEffect(state, eid);
     // 只轻量同步高亮，不重建 DOM：重建会让双击的两下落在两个不同元素上，
-    // 浏览器把 dblclick 派发到已摘除的节点、事件到不了根上——双击重命名就失效了。
+    // 浏览器把 dblclick 发给已被移除的节点、事件到不了根上——双击重命名就失效了。
     syncSelectionClasses();
     refreshEffectPanel();
     import('./timeline-layers.js').then(m => { if (m.drawTimelineLayers) m.drawTimelineLayers(); }).catch(() => {});
@@ -870,7 +862,6 @@ function onTreeClick(ev) {
     clearTreeSelection();
     state.selectedCamera = camid;
     tlTreeAnchor = { kind: 'camera', id: camid };
-    // 展开该摄像机属性行，便于直接编辑
     tlTreeState.expanded.add('c:' + camid);
     refreshTimelineTree();
     refreshPropPanel();
@@ -950,7 +941,7 @@ function onTreeDblClick(ev) {
         return;
       }
     }
-    // 未命中的标签双击按普通行处理：继续走展开/折叠
+    // 双击没落在标签上时按普通行处理：继续走展开/折叠
   }
   const tlkey = rowEl.dataset.tlkey;
   if (!tlkey) return;
@@ -1001,7 +992,7 @@ function refreshAfterDelete() {
   import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
 }
 
-// 删除类菜单项统一先确认（撤销由各自的删除实现或调用方推入）
+// 删除类菜单项统一先确认（撤销由各自的删除实现或调用方记录）
 function confirmed(title, message, action) {
   void modalConfirm(title, message).then((ok) => { if (ok) action(); });
 }
@@ -1063,7 +1054,7 @@ function buildRowMenu(rowEl) {
         label: t('tree.deleteGroup'),
         danger: true,
         action: () => confirmed(t('tree.deleteGroup'), tf('objectTree.confirmDelete', name), () => {
-          deleteGroup(name); // 内部推撤销并删除组内粒子与轨道
+          deleteGroup(name); // 内部记录撤销并删除组内粒子与轨道
           refreshAfterDelete();
         }),
       },
@@ -1107,7 +1098,7 @@ function buildRowMenu(rowEl) {
       },
       {
         label: t('eff.export.button'),
-        action: () => { void import('../io/io.js').then(m => m.exportEffectFile(fx.id)); },
+        action: () => { void import('../project/io.js').then(m => m.exportEffectFile(fx.id)); },
       },
       null,
       {
@@ -1139,7 +1130,7 @@ function buildRowMenu(rowEl) {
         label: t('tree.deleteFx'),
         danger: true,
         action: () => confirmed(t('tree.deleteFx'), tf('objectTree.confirmDelete', fx.name), () => {
-          deleteFunctionObject(fx.id); // 内部推撤销并移除其派生粒子与轨道
+          deleteFunctionObject(fx.id); // 内部记录撤销并移除其派生粒子与轨道
           refreshAfterDelete();
         }),
       },
@@ -1258,14 +1249,14 @@ export function showEffectRowMenu(effectId, x, y) {
 }
 
 function onTreeContextMenu(ev) {
-  // 触屏长按已经弹过菜单时，忽略随后可能派发的 contextmenu，避免重复
+  // 触屏长按已经弹过菜单时，忽略随后可能发来的 contextmenu，避免重复
   if (Date.now() - lastLongPressAt < 900) return;
   const rowEl = ev.target.closest('.tt-row');
   if (!rowEl || !openRowContextMenu(rowEl, ev.clientX, ev.clientY)) return;
   ev.preventDefault();
 }
 
-// 行内数值输入写入：播放头恰在该分量关键帧刻度上时改那一帧，否则改基础值（见 core/edit.js）
+// 行内数值输入写入：播放头恰在该分量关键帧刻度上时改那一帧，否则改基础值（见 ../objects/edit.js）
 function commitTreeValue(target) {
   const id = target.dataset.id;
   const prop = target.dataset.prop;

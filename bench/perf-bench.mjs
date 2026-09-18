@@ -1,6 +1,6 @@
 // 性能基准（编辑器侧热点路径）：node bench/perf-bench.mjs
 //
-// 度量口径：预热 3 次后取 9 次中位数（解释器类路径的抖动主要来自 GC，中位数比均值诚实）。
+// 度量方式：预热 3 次后取 9 次中位数（这类基准的波动主要来自 GC，中位数比均值诚实）。
 // 结果写入 docs/performance.md（数字以最近一次运行为准）。
 //
 // 覆盖的热点：
@@ -11,14 +11,14 @@
 // - PNG 编码（程序贴图 / 贴图导入）
 // - 编译链（排布+发射+行为 → 播放端脚本）
 
-import { previewEffect, previewEffectCached, clearEffectPreviewCache } from '../src/core/effects/effect-preview.js';
-import { buildFromTemplate } from '../src/core/effects/effect-templates.js';
-import { normalizeEffect, defaultEmitterLayer } from '../src/core/effects/effect-model.js';
-import { exportEffectAsPdrawc, compileEffectLayers } from '../src/core/effects/effect-export.js';
-import { buildEffectPack, parseEffectPack } from '../src/core/effects/effect-pack.js';
-import { encodePNG } from '../src/core/format/png.js';
-import { buildZip, parseZip } from '../src/core/format/zip.js';
-import { generateKeyPair } from '../src/core/format/crypto.js';
+import { previewEffect, previewEffectCached, clearEffectPreviewCache } from '../src/effects/effect-preview.js';
+import { buildFromTemplate } from '../src/effects/effect-templates.js';
+import { normalizeEffect, defaultEmitterLayer } from '../src/effects/effect-model.js';
+import { exportEffectAsPdrawc, compileEffectLayers } from '../src/effects/effect-export.js';
+import { buildEffectPack, parseEffectPack } from '../src/effects/effect-pack.js';
+import { encodePNG } from '../src/export/png.js';
+import { buildZip, parseZip } from '../src/export/zip.js';
+import { generateKeyPair } from '../src/export/crypto.js';
 
 const median = (xs) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 async function bench(name, fn, n = 9, warm = 3) {

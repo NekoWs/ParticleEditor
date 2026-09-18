@@ -36,7 +36,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['test/*.test.js'],
+    include: ['test/**/*.test.js'],
     globals: true,
     setupFiles: ['test/setup.js'],
   },

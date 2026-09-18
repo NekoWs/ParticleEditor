@@ -1,9 +1,8 @@
 // 撤回 / 重做：对 state 做深拷贝快照，undo/redo 用快照恢复；连续编辑期间只推一次栈。
 
-
-import { state, setDirty } from '../core/constants.js';
-import { rebuildPoints } from '../core/animation.js';
-import { refreshFunctionPanel, updateLoopIndicator } from '../ui/panels.js';
+import { state, setDirty } from './constants.js';
+import { rebuildPoints } from '../objects/animation.js';
+import { refreshFunctionPanel, updateLoopIndicator } from '../ui/fx-panel.js';
 import { refreshCameraTabs } from '../main.js';
 export const undoStack = [];
 export const redoStack = [];
@@ -40,9 +39,7 @@ function cloneTexts(texts) {
     chars: (tx.chars || []).map(c => ({ ...c, pos: (c.pos || [0, 0, 0]).slice(), size: (c.size || [0, 0]).slice(), particles: (c.particles || []).slice() })),
   }));
 }
-// 贴图表：结构（条目/尺寸）进快照，像素数组**共享引用**——像素级编辑有自己的
-// pushTexUndo/texUndo 局部栈，不该把每张贴图的字节都复制进全局快照（快照是每次
-// pushUndo 都拍的，复制像素会让撤销栈内存随贴图尺寸爆炸）。
+// 贴图表：结构进快照，像素数组共用同一份；像素级编辑走自己的局部栈，全量复制会让撤销栈内存暴涨。
 function cloneTextures(textures) {
   const o = {};
   for (const [name, t] of Object.entries(textures || {})) {
@@ -51,8 +48,7 @@ function cloneTextures(textures) {
   }
   return o;
 }
-// 音频资产：元数据与量化特征列复制，原始音频字节（data）共享引用——只在导入时整体替换，
-// 从不就地改写，大字节不进快照。
+// 音频资产：元数据与取整特征列复制，原始音频字节共享引用——只在导入时整体替换，大字节不进快照。
 function cloneAudios(audios) {
   return (audios || []).map(a => ({
     ...a,
@@ -90,9 +86,7 @@ export function snapshot() {
     effects: JSON.parse(JSON.stringify(state.effects || [])),
     timeline: JSON.parse(JSON.stringify(state.timeline || {})),
     selectedEffectId: state.selectedEffectId || null,
-    // 资产与音频（v19 后补进快照）：结构进栈、大字节共享引用；签名的库对象整体进栈。
-    // 以前不含这些字段——删贴图/改名/导入音频后 Ctrl+Z 毫无反应，与「用户可见写操作
-    // 都走撤销栈」的约定冲突。
+    // 资产与音频：结构进快照、大字节共享引用；签名的库对象整体进快照。
     textures: cloneTextures(state.textures),
     audios: cloneAudios(state.audios),
     selectedAudio: state.selectedAudio,
@@ -125,7 +119,7 @@ export function restore(s) {
   state.effects = JSON.parse(JSON.stringify(s.effects || []));
   state.timeline = JSON.parse(JSON.stringify(s.timeline || { blocks: [] }));
   state.selectedEffectId = s.selectedEffectId || null;
-  // 新字段在旧快照里不存在（同一会话内不会发生；防御旧调用方直接 restore）时保留现状
+  // 旧快照没有这些字段时保留现状（兼容旧代码直接 restore）
   state.textures = s.textures ? cloneTextures(s.textures) : state.textures;
   state.audios = s.audios ? cloneAudios(s.audios) : state.audios;
   state.selectedAudio = s.selectedAudio || null;
@@ -140,7 +134,7 @@ export function restore(s) {
   rebuildPoints();
   if (typeof refreshFunctionPanel === 'function') refreshFunctionPanel();
   if (typeof refreshCameraTabs === 'function') refreshCameraTabs();
-  // 效果线 UI 跟着快照恢复（动态加载避免与 main/panel 的静态环）
+  // 效果线 UI 跟着快照恢复（动态加载，避免与 main/panel 循环引用）
   import('../ui/timeline-tree.js').then(m => { if (m.refreshTimelineTree) m.refreshTimelineTree(true); }).catch(() => {});
   import('../ui/effect-panel.js').then(m => { if (m.refreshEffectPanel) m.refreshEffectPanel(); }).catch(() => {});
   import('../ui/texture-editor.js').then(m => {
@@ -162,11 +156,8 @@ export function pushUndo() {
 }
 export function popUndo() { undoStack.pop(); }
 
-// 连续编辑会话：beginContinuous(token) 开新会话时推一次快照、返回会话令牌；
-// 传回上一枚令牌 = 同一会话继续（不再推快照）。endContinuous(token) 只认自己的令牌——
-// 两个编辑交错结束时，先结束的不会把另一个会话的标志清掉（旧实现只有一个全局标志，
-// 交错结束会合并/丢失对方的撤销点）。会话被放弃（元素在 change 之前被移除、没人调
-// endContinuous）也不会卡死：下一次 beginContinuous 照常推新快照并接管令牌。
+// beginContinuous 开新会话时推一次快照并返回标记；标记没变就继续，不重推。
+// endContinuous 只认自己的标记——两个编辑交错结束时，先结束的不会清掉对方会话；会话被放弃后，下一次 beginContinuous 照常接管。
 let _continuousToken = 0;
 export let continuousDirty = false;
 export function beginContinuous(token) {
@@ -177,14 +168,11 @@ export function beginContinuous(token) {
   return _continuousToken;
 }
 export function endContinuous(token) {
-  // token 为 null/undefined = 旧式调用（无令牌），按单会话语义直接结束
+  // token 为 null/undefined = 旧式调用（没传标记），直接结束会话
   if (token == null || token === _continuousToken) continuousDirty = false;
 }
 
-// —— 撤销 / 重做：单栈快照 ——
-//
-// UI 只有这一个入口（Ctrl+Z / 撤回菜单）。每次操作前 pushUndo() 存一份快照，
-// undo 把「当前状态」压进 redo 栈再还原快照；redo 反过来。
+// UI 唯一的撤销/重做入口（Ctrl+Z）：undo 先把「当前状态」压进 redo 栈再还原快照，redo 反过来。
 export function undo() {
   if (undoStack.length === 0) return;
   const snap = undoStack.pop();

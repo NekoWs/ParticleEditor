@@ -1,25 +1,23 @@
-// 欢迎面板：未打开项目时全屏覆盖，IDEA 式选项卡布局——
-// 左侧竖向选项卡（项目/模板），选中后切换右侧内容。
-// 模板页展示各函数对象预设的实时渲染预览；项目页放「新建项目」。
-// 预览图按预设真实求值第一帧后离屏渲染成 PNG（内存缓存，不落盘、不写本地存储）。
+// 欢迎面板：未打开项目时全屏覆盖。左选项卡（项目/模板）+ 右内容区，模板页实时预览各预设。
+// 预览按预设真实算出第一帧后离屏渲染成 PNG（内存缓存，不写磁盘、不写本地存储）。
 
 import * as THREE from 'three';
-import { t } from '../core/i18n.js';
-import { state, FUNCTION_PRESETS, PRESET_PREVIEW_OVERRIDES, PARTICLE_SIZE_FACTOR } from '../core/constants.js';
-import { LANGS } from '../core/langs.js';
-import { palette, paletteNum, onPaletteChange } from '../core/palette.js';
-import { pointsMaterial, makeParticleQuadGeometry, writePreviewPoint, camera, controls } from '../scene/scene.js';
-import { applyPreset, evaluateFxFrame } from '../core/generators.js';
-import { invalidateMaxMsCache } from '../core/animation.js';
-import { confirmDiscardChanges, createBlankProject, createProjectFromPreset, openFile, loadFile, promptProjectName } from '../io/io.js';
+import { t } from '../i18n/i18n.js';
+import { state, FUNCTION_PRESETS, PRESET_PREVIEW_OVERRIDES, PARTICLE_SIZE_FACTOR } from '../state/constants.js';
+import { LANGS } from '../i18n/langs.js';
+import { palette, paletteNum, onPaletteChange } from './palette.js';
+import { pointsMaterial, makeParticleQuadGeometry, writePreviewPoint, camera, controls } from '../viewport/scene.js';
+import { applyPreset, evaluateFxFrame } from '../objects/generators.js';
+import { invalidateMaxMsCache } from '../objects/animation.js';
+import { confirmDiscardChanges, createBlankProject, createProjectFromPreset, openFile, loadFile, promptProjectName } from '../project/io.js';
 
 const PREVIEW_SIZE = 256;
 
 const previewCache = new Map();
 let welcomeEl = null;
-let activeTabId = 'projects';   // 默认项目页（IDEA 式：项目在前）；引导第 2 步会切到模板页
+let activeTabId = 'projects';   // 默认项目页；引导第 2 步切到模板页
 
-// 与主场景地面网格同款：跳过 x=0 / z=0 中心线（由彩色轴线承担），网格颜色跟随主题。
+// 与主场景地面网格同款：跳过 x=0/z=0 中心线（由彩色轴线承担）。
 function makePreviewGrid() {
   const group = new THREE.Group();
   const half = 500, step = 1;
@@ -35,7 +33,7 @@ function makePreviewGrid() {
   const mat = new THREE.LineBasicMaterial({ color: paletteNum('gridColor'), transparent: true, opacity: 0.9 });
   group.add(new THREE.LineSegments(geo, mat));
 
-  // 离屏场景没有世界轴，补上 x=0 / z=0 中心线：X 红、Z 蓝，与编辑器世界轴配色一致。
+  // 离屏场景没有世界轴：补 x=0/z=0 中心线，X 红、Z 蓝与编辑器配色一致。
   const xGeo = new THREE.BufferGeometry().setFromPoints([
     new THREE.Vector3(-half, 0, 0), new THREE.Vector3(half, 0, 0),
   ]);
@@ -59,10 +57,10 @@ function ensureOffscreen() {
   offScene = new THREE.Scene();
   offScene.add(makePreviewGrid());
   offCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
-  offMaterial = pointsMaterial.clone(); // 预设无贴图，纯色分支即可；复用一个材质避免每张图 clone/dispose
+  offMaterial = pointsMaterial.clone(); // 预设无贴图；复用材质避免每张图 clone/dispose
 }
 
-// 主题切换：缓存的预览图与离屏场景都带着旧配色，整体丢弃，下次预览时按新配色重建。
+// 主题切换：缓存的预览与离屏场景带着旧配色，整体丢弃，下次预览按新配色重建。
 onPaletteChange(() => {
   previewCache.clear();
   if (offScene) {
@@ -85,7 +83,7 @@ function setZeroUV(geo, n) {
   geo.setAttribute('aQuat', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
 }
 
-// 把粒子缓冲画成一张离屏 PNG（256×256）。fx.center 仅作平移，默认 [0,0,0]。
+// 把粒子缓冲画成 256×256 离屏 PNG（fx.center 仅作平移）。
 function renderParticlesToImage(parts, fx, pos, fov) {
   ensureOffscreen();
   const n = parts.length;
@@ -137,7 +135,7 @@ function renderBlankPreview() {
 }
 
 // 渲染单个预设的第一帧预览；空白预设返回纯背景占位图。
-// 求值期间临时隔离 state.particles/functions，结束后还原，不污染主工程。
+// 计算期间临时隔离 state.particles/functions，结束后还原，不污染主工程。
 function renderPresetPreview(presetId) {
   if (presetId === 'blank') return renderBlankPreview();
   const ov = PRESET_PREVIEW_OVERRIDES[presetId] || {};
@@ -180,7 +178,7 @@ function renderPresetPreview(presetId) {
   return url || renderBlankPreview();
 }
 
-// 预设英文名 → 全小写下划线项目名（与 my_animation 风格一致）。
+// 预设英文名 → 全小写下划线项目名（如 my_animation）。
 function autoProjectName(id) {
   const en = (LANGS.en && LANGS.en['fx.preset.' + id]) || id;
   const slug = en.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
@@ -245,7 +243,7 @@ async function startPreviewCompute(cards) {
   }
 }
 
-/** 切换欢迎面板选项卡（引导第 2 步高亮预设卡前切到模板页；外部也可用）。 */
+/** 切换欢迎面板选项卡（引导第 2 步高亮预设卡前调用）。 */
 export function welcomeSelectTab(id) {
   activeTabId = id;
   if (!welcomeEl || !welcomeEl.isConnected) return;
@@ -289,7 +287,6 @@ export function showWelcome() {
   header.appendChild(openBtn);
   welcomeEl.appendChild(header);
 
-  // 主体：左选项卡栏 + 右内容区
   const body = document.createElement('div');
   body.className = 'welcome-body';
 
@@ -312,7 +309,6 @@ export function showWelcome() {
   const content = document.createElement('div');
   content.className = 'welcome-content';
 
-  // —— 项目页：新建项目 ——
   const projectsPane = document.createElement('div');
   projectsPane.className = 'welcome-pane';
   projectsPane.dataset.pane = 'projects';
@@ -332,7 +328,6 @@ export function showWelcome() {
   projectsPane.appendChild(newBtn);
   content.appendChild(projectsPane);
 
-  // —— 模板页：预设卡片列表（原欢迎页内容原样搬入）——
   const templatesPane = document.createElement('div');
   templatesPane.className = 'welcome-pane';
   templatesPane.dataset.pane = 'templates';
@@ -372,7 +367,7 @@ export function showWelcome() {
 }
 
 // 欢迎面板打开时：屏蔽全局快捷键与文件拖放，避免绕过模态进入编辑态。
-// 上层 ui-modal（项目命名/未保存确认）打开时不拦截，保证其 Esc/Enter 正常。
+// 上层弹窗（命名/未保存确认）打开时不拦截，保证其 Esc/Enter 正常。
 window.addEventListener('keydown', (ev) => {
   if (!welcomeOpen()) return;
   if (document.querySelector('.ui-modal-overlay')) return;
@@ -395,8 +390,7 @@ window.addEventListener('drop', async (ev) => {
   if (state.hasProject) await finishCreate();
 }, true);
 
-// 欢迎面板打开时接管隐藏的文件选择框：无 File System Access 的路径由
-// openFile 点击该 input 后走这里，避免等不到 main.js 的 change 监听而卡在欢迎页。
+// 无 File System Access 时 openFile 点 input 走这里，避免等不到 main.js 的 change 监听而卡在欢迎页。
 const fileInput = document.getElementById('file-import');
 if (fileInput) {
   fileInput.addEventListener('change', async (ev) => {

@@ -1,13 +1,12 @@
-// 自定义悬停气泡提示（替代浏览器原生 title 提示）。悬停 50ms 后显示黑色气泡，跟随目标元素
-// 而非鼠标；定位按「右 → 上 → 下 → 左」依次回退，放不下的方向会裁进视口；气泡与目标元素保持
-// 边距；显示期间临时移除目标的 title 来压住浏览器原生提示，离开时还原。
+// 自定义悬停气泡（替代原生 title）：悬停 50ms 后显示，跟随目标元素；定位按「右→上→下→左」依次尝试，并裁进视口。
+// 显示期间临时移除目标 title 压住原生提示，离开时还原。
 
 const DELAY = 50;         // 悬停延迟（ms）
 const MARGIN = 8;         // 气泡与目标元素的边距（px）
 
 let tipEl = null;
-let hoverEl = null;       // 当前触发提示的元素
-let pendingTitle = null;  // 等待显示的文案
+let hoverEl = null;
+let pendingTitle = null;
 let timer = null;
 
 function ensureTip() {
@@ -20,7 +19,7 @@ function ensureTip() {
   document.body.appendChild(tipEl);
 }
 
-// 从触发点向上找最近一个带非空 title（或 alt）的元素
+// 从触发点向上找最近带非空 title 的元素
 function findTipTarget(node) {
   let el = node;
   while (el && el.nodeType === 1 && el !== document.body) {
@@ -47,12 +46,11 @@ function positionFor(el) {
   const vh = window.innerHeight;
   const m = MARGIN;
 
-  // 四个候选，优先级：右 → 上 → 下 → 左
   const candidates = [
-    { x: rect.right + m,                                  y: rect.top + rect.height / 2 - th / 2 }, // 右·上下居中
-    { x: rect.left + rect.width / 2 - tw / 2,             y: rect.top - th - m },                      // 上·左右居中
-    { x: rect.left + rect.width / 2 - tw / 2,             y: rect.bottom + m },                        // 下·左右居中
-    { x: rect.left - tw - m,                              y: rect.top + rect.height / 2 - th / 2 }, // 左·上下居中
+    { x: rect.right + m,                                  y: rect.top + rect.height / 2 - th / 2 },
+    { x: rect.left + rect.width / 2 - tw / 2,             y: rect.top - th - m },
+    { x: rect.left + rect.width / 2 - tw / 2,             y: rect.bottom + m },
+    { x: rect.left - tw - m,                              y: rect.top + rect.height / 2 - th / 2 },
   ];
 
   for (const c of candidates) {
@@ -60,7 +58,7 @@ function positionFor(el) {
       return c;
     }
   }
-  // 都放不下：回退到右侧并把坐标裁进视口
+  // 都放不下：改用右侧位置，并裁进视口
   const c = candidates[0];
   return {
     x: Math.max(4, Math.min(c.x, vw - tw - 4)),
@@ -69,7 +67,6 @@ function positionFor(el) {
 }
 
 function show(el, title) {
-  // 目标已被移除则不显示
   if (!el.isConnected) return;
   el.setAttribute('data-orig-title', title);
   el.removeAttribute('title');
@@ -100,10 +97,10 @@ function arm(target) {
 }
 
 export function initTooltip() {
-  // 触屏没有可靠的 hover，原生 title 也不会出现；自定义气泡在触屏反而会误触/残留，直接关闭。
+  // 触屏无可靠 hover：自定义气泡会误触/残留，关闭
   try {
     if (typeof window !== 'undefined' && window.matchMedia && !window.matchMedia('(hover: hover)').matches) return;
-  } catch (e) { /* 测试桩忽略 */ }
+  } catch (e) { /* 测试时忽略 */ }
   ensureTip();
 
   document.addEventListener('mouseover', (e) => {
@@ -115,15 +112,15 @@ export function initTooltip() {
   document.addEventListener('mouseout', (e) => {
     if (!hoverEl) return;
     const rel = e.relatedTarget;
-    // 仍停留在目标元素子树内则保留
+    // 仍停留在目标子树内则保留
     if (rel && rel.nodeType === 1 && hoverEl.contains && hoverEl.contains(rel)) return;
     hide();
   });
 
-  // 目标随滚动/缩放移动或视图尺寸变化时，隐藏以免错位
+  // 目标随滚动/缩放/尺寸变化时隐藏，避免错位
   window.addEventListener('scroll', hide, true);
   window.addEventListener('resize', hide);
-  // 视野外的目标（如滚出时间轴）不显示
+  // 目标被移出 DOM 时隐藏
   document.addEventListener('scroll', () => {
     if (hoverEl && !hoverEl.isConnected) hide();
   }, true);

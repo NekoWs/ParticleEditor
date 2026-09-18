@@ -1,9 +1,8 @@
-// 共享 canvas 取色器：SV 面板 + 色相条 + 右侧竖直透明度条 + 8 位 hex 输入框，
-// 给拼图颜色块与主属性面板复用。自包含：首次调用时创建 canvas 与 hex input 挂到
-// document.body，所有交互都在本模块里处理。
+// 共享 canvas 取色器：SV 面板 + 色相条 + 透明度条 + hex 输入框，供拼图颜色块与属性面板复用。
+// 自包含：首次调用时创建 canvas 与 hex input 挂到 body，交互全在本模块处理。
 
 import { hexToRgba, rgbaToHex } from './ui.js';
-import { palette, paletteRgba } from '../core/palette.js';
+import { palette, paletteRgba } from './palette.js';
 
 const W = 172, H = 178;
 const SV_X = 8, SV_Y = 8, SV_W = 118, SV_H = 118;
@@ -91,7 +90,7 @@ function emit(commit) {
   if (commit) draw();
 }
 
-/** 透明棋盘格：所有 canvas 绘制处共用（CSS 侧对应 .checker / .checker-bg）。 */
+/** 透明棋盘格绘制（对应 CSS 里的 .checker / .checker-bg）。 */
 export function drawCheckerboard(c, x, y, w, h, size) {
   const s = size || 6;
   c.save();
@@ -120,7 +119,7 @@ function draw() {
 
   const [r, g, b] = hsvToRgb(state.h, state.s, state.v);
 
-  // SV 方块与色相条是纯色彩算法（HSV 空间），颜色随 h/s/v 计算，不走主题调色板
+  // SV 方块与色相条是纯 HSV 色彩，不走主题调色板
   const hueCss = 'hsl(' + state.h + ',100%,50%)';
   const g1 = ctx.createLinearGradient(SV_X, SV_Y, SV_X + SV_W, SV_Y);
   g1.addColorStop(0, '#ffffff'); g1.addColorStop(1, hueCss);
@@ -137,7 +136,7 @@ function draw() {
   ctx.beginPath(); ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
   ctx.strokeStyle = paletteRgba('bg', 0.9); ctx.lineWidth = 1; ctx.stroke();
 
-  // 色相条（竖直）：七色是 HSV 色相环本身的常量，不随主题变化
+  // 色相条：七色是 HSV 色相环常量，不随主题变化
   const hg = ctx.createLinearGradient(HUE_X, HUE_Y, HUE_X, HUE_Y + HUE_H);
   hg.addColorStop(0, '#f00'); hg.addColorStop(0.17, '#ff0'); hg.addColorStop(0.34, '#0f0');
   hg.addColorStop(0.5, '#0ff'); hg.addColorStop(0.67, '#00f'); hg.addColorStop(0.84, '#f0f'); hg.addColorStop(1, '#f00');
@@ -150,7 +149,7 @@ function draw() {
   ctx.lineWidth = 1;
   ctx.strokeRect(HUE_X - 2, hy - 1, HUE_W + 4, 3);
 
-  // 透明度条（竖直，右侧）：渐变端点由当前色计算，属于色彩算法
+  // 透明度条：渐变端点由当前色计算
   drawCheckerboard(ctx, ALPHA_X, ALPHA_Y, ALPHA_W, ALPHA_H, 5);
   const ag = ctx.createLinearGradient(ALPHA_X, ALPHA_Y, ALPHA_X, ALPHA_Y + ALPHA_H);
   ag.addColorStop(0, 'rgba(' + Math.round(r * 255) + ',' + Math.round(g * 255) + ',' + Math.round(b * 255) + ',1)');
@@ -163,7 +162,7 @@ function draw() {
   ctx.strokeStyle = paletteRgba('bg', 0.5);
   ctx.strokeRect(ALPHA_X - 2, ay - 1, ALPHA_W + 4, 3);
 
-  // 色块（含透明度棋盘格）
+  // 色块
   drawCheckerboard(ctx, SWATCH_X, SWATCH_Y, SWATCH_W, SWATCH_H, 5);
   ctx.fillStyle = 'rgba(' + Math.round(r * 255) + ',' + Math.round(g * 255) + ',' + Math.round(b * 255) + ',' + state.rgba[3] + ')';
   ctx.fillRect(SWATCH_X, SWATCH_Y, SWATCH_W, SWATCH_H);
@@ -178,7 +177,6 @@ function draw() {
   else ctx.rect(HEX_X, HEX_Y, HEX_W, HEX_H);
   ctx.fill();
 
-  // 外框
   ctx.strokeStyle = palette('border');
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -229,7 +227,7 @@ export function closeColorPicker() {
   if (cb) cb();
 }
 
-/** 取色器当前是否打开（供其它浮层协调 Esc 行为）。 */
+/** 是否打开（供其它浮层协调 Esc）。 */
 export function colorPickerOpen() { return !!state; }
 
 function localPoint(e) {
@@ -247,7 +245,7 @@ function onDown(e) {
   else if (p.x >= HUE_X - 3 && p.x <= HUE_X + HUE_W + 3 && p.y >= HUE_Y && p.y <= HUE_Y + HUE_H) { drag = 'hue'; hit = true; }
   else if (p.x >= ALPHA_X - 3 && p.x <= ALPHA_X + ALPHA_W + 3 && p.y >= ALPHA_Y && p.y <= ALPHA_Y + ALPHA_H) { drag = 'alpha'; hit = true; }
   if (!hit) return;
-  // 捕获指针，拖出画布/触屏上被浏览器接管前仍持续收到 move 事件
+  // 捕获指针：拖出画布/触屏被浏览器接管前仍收到 move
   try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 忽略 */ }
   updateDrag(e);
 }

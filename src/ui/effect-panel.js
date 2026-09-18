@@ -1,34 +1,24 @@
 // 效果面板：模板一键插入 + 当前效果的层/参数/轨道/上色点编辑。
-//
-// 设计约束（都来自设计文档，别在这里破）：
-// - 参数分「常用 / 高级」两层，常用区同屏不超过 12 个（effect-params.js 的 MAX_COMMON_PARAMS，
-//   测试里有断言）。面板只按模式表渲染，不自己拼键名、不自己定范围。
-// - 参数改动直接写回 state.effects，然后通知外部（main.js）刷新预览——预览是唯一的反馈。
-// - 面板里的模型改动都走撤销栈：离散动作改之前 pushUndo()；拖动/逐字输入用
-//   beginContinuous()/endContinuous() 合并成一步（与 prop-panel 同一套约定）。
-// - 模板是「插入一个普通效果」：插入后和手搭的效果完全一样（可以改、可以删、可以导出）。
-// - 视觉对齐属性面板（prop-panel）那套：可折叠分区标题条（.eff-sec）、三列行网格
-//   （标签右对齐 | 控件 | 图标）、颜色走 hex + 取色器、全部颜色/尺度吃主题令牌。
-// - 效果列表不在面板里：唯一入口是底部时间轴左轨（同一份列表画两处只会不同步）。
+// 约定：常用区 ≤ MAX_COMMON_PARAMS（有测试断言）；参数写 state.effects 后通知 main.js 刷预览；模型改动走撤销栈；效果列表唯一入口在时间轴左轨。
 
-import { t } from '../core/i18n.js';
-import { state, setDirty } from '../core/constants.js';
+import { t } from '../i18n/i18n.js';
+import { state, setDirty } from '../state/constants.js';
 import { modalAlert, rgbaToHex, hexToRgba } from './ui.js';
 import { openColorPicker } from './color-picker.js';
-import { EFFECT_TEMPLATES } from '../core/effects/effect-templates.js';
-import { layerParamGroups, behaviorParams } from '../core/effects/effect-params.js';
+import { EFFECT_TEMPLATES } from '../effects/effect-templates.js';
+import { layerParamGroups, behaviorParams } from '../effects/effect-params.js';
 import {
   insertEffectFromTemplate, insertBlankEffect, selectEffect, activeEffect,
-} from '../core/effects/effect-actions.js';
-import { addEmitterLayer, addScriptLayer, removeLayer, moveLayer, toggleLayer, changePlacement } from '../core/effects/effect-layers.js';
-import { validateScriptSource } from '../core/effects/script-layer.js';
-import { THUMB_TYPES, drawPlacementThumb } from '../core/effects/placement-thumbs.js';
-import { behaviorTypes, addBehavior, removeBehaviorAt, setBehaviorAt } from '../core/effects/effect-behaviors.js';
+} from '../effects/effect-actions.js';
+import { addEmitterLayer, addScriptLayer, removeLayer, moveLayer, toggleLayer, changePlacement } from '../effects/effect-layers.js';
+import { validateScriptSource } from '../effects/script-layer.js';
+import { THUMB_TYPES, drawPlacementThumb } from '../effects/placement-thumbs.js';
+import { behaviorTypes, addBehavior, removeBehaviorAt, setBehaviorAt } from '../effects/effect-behaviors.js';
 import {
   layerTrackTargets, effTrackExists, effTrackEnsure, effTrackRemove, effTrackValueAt,
   effTrackWrite, effTrackSetKf, effLoopKeys, effBaseValue,
-} from '../core/effects/effect-kf.js';
-import { quantizePreviewTime } from '../core/script/emitter-preview.js';
+} from '../effects/effect-kf.js';
+import { quantizePreviewTime } from '../script/emitter-preview.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 
 let host = null;
@@ -102,7 +92,6 @@ function effSection(box, id, titleKey, opts = {}) {
   return body;
 }
 
-// 提示行
 function hintRow(box, textKey) {
   const p = document.createElement('div');
   p.className = 'eff-hint';
@@ -197,8 +186,7 @@ function colorControl(value, onWrite) {
   return wrap;
 }
 
-// 参数控件（含 kf 意识：有轨道时显示播放头时刻的值、编辑即打帧；◆ 建轨/删轨）。
-// owner = layer 或 effect（效果级 center 轨道）；writeBase 是「无轨道时」的写入口。
+// 参数行：有轨道时显示播放头时刻的值、编辑即打帧；◆ 建轨/删轨
 function paramRow(def, value, write, opts = {}) {
   const icons = [];
   if (opts.kf) icons.push(kfButton(!!opts.kfOn, (btn) => {
@@ -313,7 +301,7 @@ function renderLayerFields(box, fx, layer) {
     { value: 'additive', label: t('eff.blend.additive') },
   ], layer.blend || 'normal', (v) => { layer.blend = v; }));
 
-  // 层位移（世界单位）：三条 kf 意识行（offset.x/y/z 轨道，编译成位移伪行为）
+  // 层位移（世界单位）：三条带关键帧的行（offset.x/y/z 轨道，编译成位移伪行为）
   if (!Array.isArray(layer.offset)) layer.offset = [0, 0, 0];
   for (const [i, pair] of [['eff.param.x', 'x'], ['eff.param.y', 'y'], ['eff.param.z', 'z']].entries()) {
     const labelKey = pair[0], axis = pair[1];
@@ -336,7 +324,7 @@ function renderLayerFields(box, fx, layer) {
     }));
   }
 
-  // 层整体旋转（绕层中心，度）：三条 kf 意识行（rot.x/y/z 轨道）
+  // 层整体旋转（绕层中心，度）：三条带关键帧的行（rot.x/y/z 轨道）
   if (!Array.isArray(layer.rot)) layer.rot = [0, 0, 0];
   for (const [i, pair] of [['eff.param.rotX', 'x'], ['eff.param.rotY', 'y'], ['eff.param.rotZ', 'z']].entries()) {
     const labelKey = pair[0], axis = pair[1];
@@ -360,7 +348,7 @@ function renderLayerFields(box, fx, layer) {
   }
 }
 
-// —— 效果块字段：起始/时长 + 中心位置（kf 意识：center.x/y/z 是效果级轨道） ——
+// —— 效果块字段：起始/时长 + 中心位置（带关键帧：center.x/y/z 是效果级轨道） ——
 function renderEffectTiming(box, fx) {
   const localT = () => Math.max(0, (state.time || 0) - (Number(fx.start) || 0));
   const mkNum = (labelKey, key, min, max, step) => {
@@ -424,7 +412,7 @@ function renderParams(box, fx, layerIndex) {
   const { common, advanced } = layerParamGroups(layer);
   const cur = (def) => (def.group === 'placement' ? layer.placement.params[def.key] : layer.emit[def.key]);
 
-  // kf 意识行：有轨道时显示轨道在播放头时刻的值、编辑即打帧；◆ 建轨/删轨。
+  // 带关键帧的行：有轨道时显示轨道在播放头时刻的值、编辑即打帧；◆ 建轨/删轨。
   // target：数量轨道挂在排布的数量行上（模型里 emit.count 与 placement.count 同源，见 effect-kf）。
   const kfRow = (def, target) => {
     const hasKf = effTrackExists(layer, target);
@@ -520,8 +508,7 @@ function renderLifeRow(box, fx, layer) {
   box.appendChild(row);
 }
 
-// —— 脚本层编辑器（阶段 4 接回）：源码 textarea + 语法校验 + 变量暴露 ——
-// 校验只报语法错，**不改语义**（编辑器不重写用户的脚本）。
+// —— 脚本层编辑器：源码 textarea + 语法校验 + 变量暴露；校验只报语法错，不改含义 ——
 function renderScriptEditor(box, layer) {
   const srcBody = effSection(box, 'script', 'eff.layer.source', { open: true });
   const ta = document.createElement('textarea');
@@ -616,7 +603,7 @@ function renderScriptEditor(box, layer) {
   varsBody.appendChild(varsBox);
 }
 
-// —— 层列表（阶段 3 多层）：每层一行（启用 / 选中 / 上移 / 下移 / 删除）+ 添加按钮 ——
+// —— 层列表：每层一行（启用 / 选中 / 上移 / 下移 / 删除）+ 添加按钮 ——
 function renderLayerList(box, fx) {
   const body = effSection(box, 'layers', 'eff.layer.section', { open: true });
   const list = document.createElement('div');
@@ -881,7 +868,7 @@ function renderBehaviors(box, fx, layer) {
       if (r.ok) {
         bhvCollapsed.add(layer.behaviors.length - 1);   // 新卡默认收起，列表不整片摊开
         changed();
-        refreshEffectPanel();   // 结构变了才重建；滚动位置有快照还原，不跳顶
+        refreshEffectPanel();   // 结构变了才重建；滚动位置有记录会还原，不跳顶
       }
     });
     menu.appendChild(mi);
@@ -1086,7 +1073,7 @@ function renderTemplates(box) {
   body.appendChild(bar);
 }
 
-/** 重绘整个面板（选中变化、语言切换都调它）；滚动位置接回，避免跳顶。 */
+/** 记下宿主链上的滚动位置（重绘后接回，避免跳顶） */
 function scrollSnapshot() {
   const anchors = [];
   let el = host;
@@ -1114,7 +1101,7 @@ export function refreshEffectPanel() {
   renderTemplates(wrap);
 
   const fx = activeEffect(state);
-  // 换效果时把选中层归零；选中层越界（层被删/导入不同工程）时夹回 0
+  // 换效果时把选中层归零；选中层超出范围（层被删/导入不同工程）时拉回 0
   if (fx !== lastFx) { lastFx = fx; layerSel = 0; state.selectedLayerIndex = -1; }
   if (fx && layerSel >= (fx.layers || []).length) layerSel = 0;
   if (fx) {
@@ -1127,7 +1114,7 @@ export function refreshEffectPanel() {
     renderLayerList(wrap, fx);
     renderParams(wrap, fx, layerSel);
 
-    // 导出效果包（导入移到了顶栏「导入」菜单，导出此效果走行/块右键菜单，作者指南已移除）
+    // 导出效果包（导入入口在顶栏「导入」菜单）
     const bar = document.createElement('div');
     bar.className = 'eff-export-bar';
     const pkBtn = document.createElement('button');

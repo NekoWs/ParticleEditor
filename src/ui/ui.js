@@ -1,6 +1,6 @@
 // UI 弹窗：替代浏览器原生 prompt / alert / confirm，风格跟着主题走。
 
-import { t } from '../core/i18n.js';
+import { t } from '../i18n/i18n.js';
 
 export function rgbToHex(r, g, b) {
   const c = v => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0');
@@ -31,7 +31,7 @@ export function rgbaToHex(r, g, b, a) {
   return '#' + c(r) + c(g) + c(b) + c(a == null ? 1 : a);
 }
 
-// 取色器按钮底色：纯色 + 透明棋盘格（透明度低于 1 时露出棋盘）。
+// 取色器按钮底色：纯色叠透明棋盘格（透明度<1 时露出棋盘）。
 export function rgbaGradientCss(rgba) {
   const r = Math.round(rgba[0] * 255), g = Math.round(rgba[1] * 255), b = Math.round(rgba[2] * 255), a = rgba[3];
   const solid = 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
@@ -41,8 +41,7 @@ export function rgbaGradientCss(rgba) {
 export let uiModalOverlay = null;
 export let uiModalClosePromise = Promise.resolve();
 
-// 关闭当前弹窗：播放消失动画，动画结束后再移除 DOM。
-// 返回的 Promise 在移除后 resolve，buildModal 靠它等待，避免新旧弹窗动画重叠。
+// 播放消失动画后再移除 DOM；Promise 在移除后 resolve，buildModal 靠它避免新旧弹窗动画重叠。
 export function closeUIModal() {
   if (!uiModalOverlay) return Promise.resolve();
   const ov = uiModalOverlay;
@@ -56,21 +55,19 @@ export function closeUIModal() {
       ov.remove();
       res();
     };
-    // 等遮罩自己的淡出动画结束（卡片与 ::before 的 animationend 会一起冒泡上来，按动画名过滤），
-    // 只靠定时器时主线程被渲染占满可能一帧都没画就移除，表现为「偶发没有关闭动画」。
+    // 等遮罩淡出动画结束：只靠定时器时主线程被渲染占满可能一帧都没画就移除（偶发没有关闭动画）。
     ov.addEventListener('animationend', (ev) => { if (ev.animationName === 'modalFadeOut') finish(); });
-    setTimeout(finish, 300); // 兜底：动画被禁用/未触发时也要移除
+    setTimeout(finish, 300); // 保底：动画被禁用/没触发时也要移除
   });
   return uiModalClosePromise;
 }
 
-// 底层：构建弹窗，返回 Promise<resolve 值>。input 为单输入框；fields 为多输入框表单。
-// 可选 status(fields) 显示普通状态文本；validate(fields) 校验：返回 { ok, message }，
-// ok=false 时显示红字并禁用 primary 确认按钮。
+// 底层：构建弹窗，返回 Promise<resolve 值>。input 单输入框；fields 多输入框表单。
+// status(fields) 显示状态文本；validate(fields) 返回 { ok, message }，ok=false 时红字并禁用 primary。
 export async function buildModal(opts) {
   const { title, message, input, fields, buttons, content, status, validate } = opts;
   const cancelValue = opts.cancelValue == null ? null : opts.cancelValue;
-  void closeUIModal();          // 触发旧弹窗关闭动画
+  void closeUIModal();
   await uiModalClosePromise; // 等旧弹窗动画结束再显示新弹窗（避免重叠）
   // 同一 tick 里连开两个弹窗时，两者等的是同一个 promise，先插入的那个遮罩没人回收，这里补一次
   if (uiModalOverlay) await closeUIModal();
@@ -160,7 +157,6 @@ export async function buildModal(opts) {
       }
       if (primaryBtnEl) primaryBtnEl.disabled = bad;
     };
-    // 单输入框校验：非法时红框 + 错误提示，并禁用 primary 按钮。
     const validateInput = () => {
       if (!inp || typeof input.validate !== 'function') return true;
       const res = input.validate(inp.value);
@@ -229,7 +225,7 @@ export async function buildModal(opts) {
     invisibleFocus(overlay);
   });
 }
-// 让无输入框的弹窗也能响应键盘（Esc）
+// 无输入框弹窗也能响应 Esc
 export function invisibleFocus(el) {
   el.tabIndex = -1;
   el.focus();
@@ -260,7 +256,6 @@ export function modalConfirm(title, message) {
   });
 }
 
-// 关于弹窗（替代顶部悬停展示）
 export function showAboutModal() {
   const content = document.createElement('div');
   content.className = 'about-body';

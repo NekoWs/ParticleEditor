@@ -1,0 +1,357 @@
+// 右上角 Blender 风格视口导航器。六轴球：正轴实心带字、负轴半透明+描边，全局吸附最近球；
+// 点击切轴视图（连续同轴切反方向）；自由旋转与中键统一为 turntable；透明度随深度渐变（正面 1、背面 0.45）。
+
+import * as THREE from 'three';
+import { state, DEFAULT_CAMERA_ID } from '../state/constants.js';
+import { camera, renderer, controls, worldAxes, camTransition, setCamTransition } from './scene.js';
+import { palette, paletteHex, paletteRgba } from '../ui/palette.js';
+export const gizmoCanvas = document.getElementById('axis-gizmo');
+export const gizmoCtx = gizmoCanvas.getContext('2d');
+
+export const GIZMO_SIZE = 112;
+// 背板至少 2× 超采样（高分屏按 DPR 加码，上限 3×），否则系统缩放/高分屏下 gizmo 发糊；
+// 逻辑坐标仍是 112，每帧 setTransform 缩回。
+const GIZMO_DPR = Math.min(3, Math.max(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1));
+gizmoCanvas.width = Math.round(GIZMO_SIZE * GIZMO_DPR);
+gizmoCanvas.height = Math.round(GIZMO_SIZE * GIZMO_DPR);
+gizmoCanvas.style.width = GIZMO_SIZE + 'px';
+gizmoCanvas.style.height = GIZMO_SIZE + 'px';
+export const GIZMO_CENTER = GIZMO_SIZE / 2;
+export const SPHERE_R = 33;        // 球面半径（轴球中心到球心）
+export const BALL_R = 10;          // 轴球半径
+export const PI2 = Math.PI * 2;
+export const NEG_FILL_ALPHA = 0.22;// 负轴球填充透明度
+export const HOVER_ALPHA = 0.28;   // 悬停白圆透明度
+export const ROT_SPEED = 0.01;     // 旋转速度（弧度/像素）
+
+// 正轴单位向量（用于计算目标视图方向）
+export const AXIS_DIRS = {
+  X: new THREE.Vector3(1, 0, 0),
+  Y: new THREE.Vector3(0, 1, 0),
+  Z: new THREE.Vector3(0, 0, 1),
+};
+
+// 六轴球：正轴实心（红X/绿Y/蓝Z），负轴填充半透明 + 描边（同轴色）。
+// color 用 getter 实时读调色板，主题切换后不留旧色。
+export const AXIS_DEFS = [
+  { key: '+X', axis: 'X', dir: new THREE.Vector3(1, 0, 0), get color() { return paletteHex('axisX'); }, sign: +1 },
+  { key: '-X', axis: 'X', dir: new THREE.Vector3(-1, 0, 0), get color() { return paletteHex('axisX'); }, sign: -1 },
+  { key: '+Y', axis: 'Y', dir: new THREE.Vector3(0, 1, 0), get color() { return paletteHex('axisY'); }, sign: +1 },
+  { key: '-Y', axis: 'Y', dir: new THREE.Vector3(0, -1, 0), get color() { return paletteHex('axisY'); }, sign: -1 },
+  { key: '+Z', axis: 'Z', dir: new THREE.Vector3(0, 0, 1), get color() { return paletteHex('axisZ'); }, sign: +1 },
+  { key: '-Z', axis: 'Z', dir: new THREE.Vector3(0, 0, -1), get color() { return paletteHex('axisZ'); }, sign: -1 },
+];
+
+export let gizmoHovering = false;   // 鼠标是否悬停在 gizmo 上（决定白圆）
+export let snappedAxis = null;       // 当前吸附的轴球 key（'+X'/'-X'/...）
+export let navDrag = null;           // gizmo 拖拽 { x, y, moved }
+export let midDrag = null;           // 中键拖拽 = 视角旋转 { x, y }
+export let shiftPanDrag = null;      // Shift+中键拖拽 = 视角平移 { x, y }
+export let lastAxis = null;          // 上次点击 { axis:'X'|'Y'|'Z', sign:+1|-1 }
+export let navOriented = false;      // 切到轴视图后为 true，转动视角时恢复轴遮挡并置 false
+
+export const _invQ = new THREE.Quaternion();
+export const _pv = new THREE.Vector3();
+export const _right = new THREE.Vector3();
+export const _forward = new THREE.Vector3();
+export const _yAxis = new THREE.Vector3(0, 1, 0);
+export const _qEnd = new THREE.Quaternion();
+export const _qInterp = new THREE.Quaternion();
+
+// 世界方向 → 屏幕坐标（返回相机空间深度 z，范围约 [-1,1]，z 越小越靠前）
+export function projectDir(dir) {
+  _invQ.copy(camera.quaternion).invert();
+  _pv.copy(dir).applyQuaternion(_invQ);
+  return {
+    x: GIZMO_CENTER + _pv.x * SPHERE_R,
+    y: GIZMO_CENTER - _pv.y * SPHERE_R,
+    z: _pv.z,
+  };
+}
+
+// 深度渐变：朝向相机一侧实(1)，背面渐淡到 0.45（z 越大越朝向相机）
+export function depthAlpha(z) {
+  return 0.45 + 0.55 * ((z + 1) / 2);
+}
+
+export function drawAxisGizmo() {
+  const c = gizmoCtx;
+  const cx = GIZMO_CENTER, cy = GIZMO_CENTER;
+  // 每帧先按 DPR 把坐标系缩回「逻辑 112」（画布背板是 112×DPR）——不清这一下，
+  // 第二帧起会按 DPR² 累计放大（见文件头的 GIZMO_DPR 注释）。
+  c.setTransform(GIZMO_DPR, 0, 0, GIZMO_DPR, 0, 0);
+  c.clearRect(0, 0, GIZMO_SIZE, GIZMO_SIZE);
+
+  // 悬停高亮圆（覆盖 gizmo，底层）：前景色半透明，两种主题下都与球面形成对比
+  if (gizmoHovering) {
+    c.fillStyle = paletteRgba('text', HOVER_ALPHA);
+    c.beginPath(); c.arc(cx, cy, SPHERE_R + BALL_R, 0, PI2); c.fill();
+  }
+
+  // 投影 + 按深度排序（背面 z 大先画，正面 z 小后画覆盖）
+  const proj = AXIS_DEFS
+    .map(def => ({ def, p: projectDir(def.dir) }))
+    .sort((a, b) => a.p.z - b.p.z);
+
+  // 正轴球与中心的颜色连线
+  c.lineWidth = 2;
+  for (const it of proj) {
+    if (it.def.sign < 0) continue;
+    c.globalAlpha = depthAlpha(it.p.z);
+    c.strokeStyle = it.def.color;
+    c.beginPath(); c.moveTo(cx, cy); c.lineTo(it.p.x, it.p.y); c.stroke();
+  }
+  c.globalAlpha = 1;
+
+  // 球 + 文字（按深度排序，球与文字成对绘制）
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.font = 'bold 10px "Segoe UI", "Microsoft YaHei", sans-serif';
+  for (const it of proj) {
+    drawAxisBall(it.def, it.p);
+    drawAxisLabel(it.def, it.p);
+  }
+  c.globalAlpha = 1;
+}
+
+export function drawAxisBall(def, p) {
+  const c = gizmoCtx;
+  const base = depthAlpha(p.z);
+  const r = BALL_R;
+  if (def.sign > 0) {
+    c.globalAlpha = base;
+    c.fillStyle = def.color;
+    c.beginPath(); c.arc(p.x, p.y, r, 0, PI2); c.fill();
+    c.lineWidth = 1.5;
+    c.strokeStyle = paletteRgba('bg', 0.35); // 底色描边：把轴球与视口背景分开
+    c.stroke();
+  } else {
+    // 负轴球：填充半透明轴色 + 不透明描边
+    c.globalAlpha = base * NEG_FILL_ALPHA;
+    c.fillStyle = def.color;
+    c.beginPath(); c.arc(p.x, p.y, r, 0, PI2); c.fill();
+    c.globalAlpha = base;
+    c.lineWidth = 2;
+    c.strokeStyle = def.color;
+    c.stroke();
+  }
+}
+
+export function drawAxisLabel(def, p) {
+  const c = gizmoCtx;
+  const base = depthAlpha(p.z);
+  const isSnap = snappedAxis === def.key;
+  if (def.sign > 0) {
+    // 正轴球用轴色填充：平时压深色字，吸附时球面提亮改用白字
+    c.globalAlpha = base;
+    c.fillStyle = isSnap ? palette('onAccent') : palette('ink');
+    c.fillText(def.axis, p.x, p.y + 0.5);
+  } else if (isSnap) {
+    // 负轴球：吸附时在球内显示 -X/-Y/-Z
+    c.globalAlpha = base;
+    c.fillStyle = palette('onAccent');
+    c.fillText('-' + def.axis, p.x, p.y + 0.5);
+  }
+}
+
+export function canvasPoint(ev) {
+  const rect = gizmoCanvas.getBoundingClientRect();
+  return {
+    x: (ev.clientX - rect.left) * (GIZMO_SIZE / rect.width),
+    y: (ev.clientY - rect.top) * (GIZMO_SIZE / rect.height),
+  };
+}
+
+// 全局吸附：取距鼠标最近的轴球（不设半径限制）
+export function nearestBall(pt) {
+  let best = null, bestD = Infinity;
+  for (const def of AXIS_DEFS) {
+    const p = projectDir(def.dir);
+    const d = Math.hypot(pt.x - p.x, pt.y - p.y);
+    if (d < bestD) { bestD = d; best = def.key; }
+  }
+  return best;
+}
+
+// 统一的自由旋转（turntable）：水平绕世界 Y，垂直绕相机右轴。
+// 旋转中心跟随 controls.target（初始为世界原点；右键平移后跟随平移中心）。
+// 视角始终保持正立：camera.up 固定为世界 Y，球坐标俯仰角夹紧避免翻过极点产生翻滚。
+export function turntableRotate(dx, dy) {
+  const target = controls.target;
+  const offset = camera.position.clone().sub(target);
+  const radius = offset.length();
+  if (radius < 1e-6) return;
+
+  const y = THREE.MathUtils.clamp(offset.y / radius, -1, 1);
+  let theta = Math.atan2(offset.x, offset.z); // 绕 Y 的方位角（0 = +Z）
+  let phi = Math.acos(y);                     // 与 +Y 的夹角（0=顶，π/2=地平线，π=底）
+
+  theta -= dx * ROT_SPEED;
+  phi -= dy * ROT_SPEED;
+
+  const polarEps = 0.05;
+  phi = THREE.MathUtils.clamp(phi, polarEps, Math.PI - polarEps);
+
+  const sinPhi = Math.sin(phi);
+  offset.set(
+    radius * sinPhi * Math.sin(theta),
+    radius * Math.cos(phi),
+    radius * sinPhi * Math.cos(theta)
+  );
+
+  camera.position.copy(target).add(offset);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(target);
+}
+
+// Shift+中键平移：相机与 controls.target 同步平移，方向取相机局部轴（屏幕右 = 局部 X、上方 = 局部 Y）。
+// 正俯视时视线与世界 Y 平行、叉积会失效，局部轴来自四元数因此始终有定义。
+export function panCamera(dx, dy) {
+  const dist = Math.max(1e-4, camera.position.distanceTo(controls.target));
+  const halfH = dist * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+  const scale = 2 * halfH / (renderer.domElement.clientHeight || 1);
+  const right = _right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+  const up = _pv.set(0, 1, 0).applyQuaternion(camera.quaternion);
+  const pan = new THREE.Vector3()
+    .addScaledVector(right, -dx * scale)
+    .addScaledVector(up, dy * scale);
+  camera.position.add(pan);
+  controls.target.add(pan);
+}
+
+// gizmo 拖动自由旋转：打断过渡动画、恢复轴遮挡后走 turntable
+export function orbitCamera(dx, dy) {
+  if (camTransition) setCamTransition(null);
+  if (navOriented) { setWorldAxesOccluded(true); navOriented = false; }
+  turntableRotate(dx, dy);
+}
+
+// 点击轴球切视图：连续再点同轴 → 反方向视图；中途离开过轴视图（转动视角、切摄像机等）
+// → 重新回到该轴正视图。判断看**当前视线是否还对着上一轴视图**，而不是只翻 navOriented
+// 标志——切摄像机/过渡被打断这类路径不经过标志位，旧实现会在「点 Y → 转走 → 再点 Y」
+// 时跳到 -Y。
+function stillOnAxisView(axis, sign) {
+  // orientToAxis 把相机放到 target − axis·sign 的一侧，所以「还在该轴视图」
+  // 判的是**相机偏移**与 −axis·sign 对齐（点积接近 1），不是视线方向。
+  const offset = camera.position.clone().sub(controls.target).normalize();
+  const want = AXIS_DIRS[axis].clone().multiplyScalar(-sign);
+  return offset.dot(want) > 0.98;
+}
+
+export function clickAxis(def) {
+  let sign;
+  if (lastAxis && lastAxis.axis === def.axis && stillOnAxisView(def.axis, lastAxis.sign)) {
+    sign = -lastAxis.sign;
+  } else {
+    sign = +1;
+  }
+  lastAxis = { axis: def.axis, sign };
+  orientToAxis(AXIS_DIRS[def.axis].clone().multiplyScalar(sign));
+}
+
+gizmoCanvas.addEventListener('pointerdown', (ev) => {
+  gizmoCanvas.setPointerCapture(ev.pointerId);
+  navDrag = { x: ev.clientX, y: ev.clientY, startX: ev.clientX, startY: ev.clientY, moved: false };
+  snappedAxis = nearestBall(canvasPoint(ev));
+  gizmoCanvas.style.cursor = 'grabbing';
+});
+
+gizmoCanvas.addEventListener('pointermove', (ev) => {
+  if (navDrag) {
+    const dx = ev.clientX - navDrag.x, dy = ev.clientY - navDrag.y;
+    navDrag.x = ev.clientX; navDrag.y = ev.clientY;
+    if (!navDrag.moved && Math.abs(ev.clientX - navDrag.startX) + Math.abs(ev.clientY - navDrag.startY) > 4) navDrag.moved = true;
+    if (navDrag.moved) orbitCamera(dx, dy);
+  } else {
+    gizmoHovering = true;
+    snappedAxis = nearestBall(canvasPoint(ev));
+    gizmoCanvas.style.cursor = 'pointer';
+  }
+});
+
+gizmoCanvas.addEventListener('pointerleave', () => {
+  if (!navDrag) { gizmoHovering = false; snappedAxis = null; }
+});
+
+gizmoCanvas.addEventListener('pointerup', (ev) => {
+  if (!navDrag) return;
+  const wasClick = !navDrag.moved;
+  navDrag = null;
+  if (wasClick && snappedAxis) {
+    const def = AXIS_DEFS.find(d => d.key === snappedAxis);
+    if (def) clickAxis(def);
+  }
+  const pt = canvasPoint(ev);
+  const inside = pt.x >= 0 && pt.x <= GIZMO_SIZE && pt.y >= 0 && pt.y <= GIZMO_SIZE;
+  gizmoHovering = inside;
+  snappedAxis = inside ? nearestBall(pt) : null;
+  gizmoCanvas.style.cursor = inside ? 'pointer' : 'default';
+});
+
+// 中键自由旋转（与 gizmo 共用 turntable）；Shift+中键平移视线（右键留给上下文菜单）。
+// 摄像机视角（activeCamera）下禁用中键旋转/平移（视角由关键帧驱动）。
+renderer.domElement.addEventListener('pointerdown', (ev) => {
+  if (state.activeCamera && state.activeCamera !== DEFAULT_CAMERA_ID) return;
+  if (ev.button === 1) {
+    if (camTransition) setCamTransition(null);
+    if (navOriented) { setWorldAxesOccluded(true); navOriented = false; }
+    if (ev.shiftKey) shiftPanDrag = { x: ev.clientX, y: ev.clientY };
+    else midDrag = { x: ev.clientX, y: ev.clientY };
+    renderer.domElement.setPointerCapture(ev.pointerId);
+  }
+});
+
+renderer.domElement.addEventListener('pointermove', (ev) => {
+  if (midDrag) {
+    const dx = ev.clientX - midDrag.x, dy = ev.clientY - midDrag.y;
+    midDrag.x = ev.clientX; midDrag.y = ev.clientY;
+    turntableRotate(dx, dy);
+    return;
+  }
+  if (shiftPanDrag) {
+    const dx = ev.clientX - shiftPanDrag.x, dy = ev.clientY - shiftPanDrag.y;
+    shiftPanDrag.x = ev.clientX; shiftPanDrag.y = ev.clientY;
+    panCamera(dx, dy);
+  }
+});
+
+renderer.domElement.addEventListener('pointerup', (ev) => {
+  if (ev.button === 1) { midDrag = null; shiftPanDrag = null; }
+});
+
+renderer.domElement.addEventListener('pointercancel', () => { midDrag = null; shiftPanDrag = null; });
+
+// 触屏 OrbitControls 开始旋转/缩放时，若仍处于轴视图则恢复轴遮挡，
+// 否则穿透显示的世界轴随手指旋转会出现错位。
+controls.addEventListener('start', () => {
+  if (camTransition) setCamTransition(null);
+  if (navOriented) { setWorldAxesOccluded(true); navOriented = false; }
+});
+
+// 世界轴遮挡开关：切 2D 视图时穿透显示（避免被网格遮挡），移动视角后恢复遮挡
+export function setWorldAxesOccluded(occluded) {
+  if (typeof worldAxes === 'undefined') return;
+  for (const key of Object.keys(worldAxes)) {
+    worldAxes[key].mesh.material.depthTest = occluded;
+  }
+}
+
+// 四元数球面插值（main.js 相机过渡动画使用）——方向反了也不会出错的稳健版
+export function slerp(a, b, t) {
+  _qEnd.setFromUnitVectors(a, b);
+  _qInterp.set(0, 0, 0, 1);
+  _qInterp.slerp(_qEnd, t);
+  return a.clone().applyQuaternion(_qInterp);
+}
+
+// 平滑切到 dir 方向的正交视图：保持当前距离、绕当前旋转中心转过去
+export function orientToAxis(dir) {
+  const target = controls.target.clone();
+  const dist = camera.position.distanceTo(target);
+  const startDir = camera.position.clone().sub(target).normalize();
+  const endPos = target.clone().sub(dir.clone().normalize().multiplyScalar(dist));
+  const endDir = endPos.clone().sub(target).normalize();
+  const endUp = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+  setCamTransition({ startDir, endDir, startUp: camera.up.clone(), endUp, target, dist, t0: performance.now(), dur: 320 });
+  setWorldAxesOccluded(false); // 2D 视图穿透显示世界轴
+  navOriented = true;
+}

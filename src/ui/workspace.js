@@ -1,22 +1,18 @@
-// 工作区系统 v3：
-// - 左右竖向图标栏（各分上/下半区），图标点击展开/收起面板；
-// - 侧边区域（左/右）与底部坞都由「面板组」构成：一个组内多个面板用 tab 切换，组与组之间拖分隔条调整比例；
-// - 图标/标签页/面板头/浮动窗标题栏都可拖动：同栏重排、拖到标签条并入该组成为 tab、拖到区域空白处新建叠放组、
-//   拖出视口浮动、拖到左右图标栏半区改归属；
-// - 面板头有统一的 最大化/浮动/关闭 按钮，双击面板头最大化，底部坞顶边把手调高度；
-// - 自定义工作区保存/管理/自动布局/重置保留，自动记住上一次布局。
+// 工作区系统：左右图标栏 + 面板组（组内 tab 切换、分隔条调比例）。
+// 交互约定：图标/标签页/面板头/浮动窗标题栏可拖（同栏重排、并入组成为 tab、空白处新建叠放组、拖出浮动、改半区归属）；
+// 双击面板头最大化，底部坞顶边把手调高度；自定义工作区与上次布局存 localStorage。
 
-import { t, applyI18nDom } from '../core/i18n.js';
+import { t, applyI18nDom } from '../i18n/i18n.js';
 import { modalPrompt, modalConfirm } from './ui.js';
-import { GUIDE_ENABLED } from '../core/features.js';
+import { GUIDE_ENABLED } from '../state/features.js';
 
 const LS_ACTIVE = 'pdraw-workspace-active-v3';
 const LS_ACTIVE_LEGACY = 'pdraw-workspace-active-v2';
 const LS_CUSTOM = 'pdraw-workspace-custom-v2';
 const LS_CUSTOM_LEGACY = 'pdraw-workspace-custom';
 
-// 面板注册表：图标栏、停靠归属、工作区存档的合法性都以它为准。
-// 引导停用时把 guide 摘掉，旧存档里的 guide 会被 normalize() 自动过滤，不会留下点不开的图标。
+// 面板注册表是图标栏/停靠/存档合法性的唯一依据。
+// 引导停用时把 guide 摘掉，旧存档里的 guide 会被 normalize() 自动过滤，不留点不开的图标。
 const PANELS = ['effects', 'props', 'fx', 'texEditor', 'uv', 'assets', 'timeline', 'guide']
   .filter((id) => id !== 'guide' || GUIDE_ENABLED);
 const SECTIONS = ['left', 'right', 'bottom'];
@@ -124,7 +120,7 @@ function normalizeSizes(arr, n) {
   return used.map(() => Math.round(100 / n));
 }
 
-/** 把一份组数据（v3 对象或 v2 的面板 id 字符串）归一成合法组；非法返回 null。 */
+/** 把一份组数据（v3 对象或 v2 面板 id 字符串）整理成合法组；非法返回 null */
 function normalizeGroup(raw, seen) {
   const ids = [];
   let active = null;
@@ -143,10 +139,10 @@ function normalizeGroup(raw, seen) {
 function normalize(s) {
   const out = defaultState();
   if (!s || typeof s !== 'object') return out;
-  // 旧版(v3 之前)工作区状态没有图标栏结构，直接退回默认，避免旧字段被误读成错误分布。
+  // 旧版工作区状态没有图标栏结构，直接用默认布局，避免旧字段被读成错误的布局
   if (!s.strips || typeof s.strips !== 'object') return out;
 
-  // 图标布局：每个面板恰好在四个半区之一出现一次。
+  // 图标布局：每个面板恰好在四个半区之一出现一次
   const seenIcon = new Set();
   for (const strip of ['left', 'right']) {
     for (const half of ['top', 'bottom']) {
@@ -159,7 +155,6 @@ function normalize(s) {
   }
   for (const id of PANELS) if (!seenIcon.has(id)) out.strips.right.top.push(id);
 
-  // 停靠归属
   for (const id of PANELS) {
     const d = s.dock && s.dock[id];
     out.dock[id] = (d === 'left' || d === 'right' || d === 'bottom' || d === 'float') ? d : defaultDockFor(id, out);
@@ -211,7 +206,7 @@ function normalize(s) {
   out.open.right = sanitize('right', s.open && s.open.right);
   out.open.bottom = sanitize('bottom', s.open && s.open.bottom);
 
-  // 精灵面板原本在侧边/浮动展开、但归属必须是底部坞时，补进底部坞，避免「面板被打开却看不到」。
+  // 原本在侧边/浮动展开、但归属必须是底部坞的面板，补进底部坞，避免「面板被打开却看不到」。
   for (const id of PANELS) {
     if (out.dock[id] !== 'bottom' || seenTab.has(id)) continue;
     if (out.open.bottom.length >= 2) break;
@@ -331,10 +326,7 @@ function buildActionBtn(act, title, icon, onClick) {
   return b;
 }
 
-/**
- * 构建一个面板组：标签条 + 当前激活面板的容器。
- * 组内只挂载激活的那个面板，其余面板留在 #panes 仓库里，切 tab 时再交换。
- */
+/** 构建面板组：标签条 + 当前激活面板。只挂载激活面板，其余留在 #panes 容器，切 tab 时交换 */
 function buildGroup(section, index, group, panes) {
   const wrap = document.createElement('div');
   wrap.className = 'ws-group';
@@ -444,7 +436,7 @@ function renderSection(section, panes) {
     c.remove();
   });
 
-  // 渲染只读状态：真正的不变量收敛在 commit 里的 pruneOpen()，渲染期回写会把瞬时不一致固化。
+  // 渲染期间只读：清理统一在 commit 里的 pruneOpen() 做，渲染时回写会把临时的不一致固化。
   const groups = _state.open[section]
     .map((g) => ({ tabs: g.tabs.filter((id) => panes[id] && _state.dock[id] === section), active: g.active }))
     .filter((g) => g.tabs.length);
@@ -534,7 +526,7 @@ function ensureSizes() {
   }
 }
 
-// 结构收敛：每个面板全局只属于一个组、active 必须是本组成员、归属与停靠位置不符的成员移除；
+// 结构整理：每个面板全局只属于一个组、active 必须是本组成员、归属与停靠位置不符的成员移除；
 // 组空了才消失（组内其它 tab 保留）。返回是否真的改动了结构。
 function pruneOpen() {
   const seen = new Set();
@@ -613,7 +605,7 @@ function togglePanel(id) {
   commit(true);
 }
 
-// 图标点击的默认行为：整个区域切到这一个面板。上下叠放只在拖拽落点时产生，
+// 图标点击的默认行为：整个区域切到这一个面板。上下叠放只在拖拽放下时产生，
 // 否则点图标会悄悄把区域变成上下分隔视图。
 function setSectionSingle(section, id) {
   removeFromGroups(id);
@@ -678,7 +670,7 @@ function refreshPanelHook(id) {
   else if (id === 'effects') import('./effect-panel.js').then((m) => m.refreshEffectPanel()).catch(() => {});
 }
 
-// 确保某面板在停靠区打开（已在其他槽位打开则不动）；供「选中文字对象自动切到属性页」等路径使用。
+// 确保某面板在停靠区打开（已在其他位置打开则不动）；供「选中文字对象自动切到属性页」等路径使用。
 export function ensurePanelOpen(id) {
   if (isOpen(id)) {
     // 已经在某个组里：把它切成该组的当前 tab，保证真的看得见
@@ -727,7 +719,7 @@ function placeZone(key, r) {
 function showZones(keys) { Object.keys(zones).forEach((k) => zones[k].classList.toggle('visible', keys.includes(k))); }
 function clearZones() { Object.keys(zones).forEach((k) => zones[k].classList.remove('visible', 'active', 'replace')); }
 
-/** 命中某个组的标签条则返回该组坐标信息，用于「并入该组成为 tab」。 */
+/** 落在某个组的标签条上则返回该组坐标信息，用于「并入该组成为 tab」。 */
 function hitTabBar(ev) {
   const bars = document.querySelectorAll('.ws-tabs[data-section]');
   for (const bar of bars) {
@@ -824,7 +816,7 @@ function updateZones(id, ev) {
   let rect = rectOf(node);
   let replace = false;
   if (target.kind === 'side' || target.kind === 'bottom') {
-    // 预览必须与落点结果一致：半区插入就框半个区域，已满两块就框住将被替换的那一块
+    // 预览必须与放下后的结果一致：半区插入就框半个区域，已满两块就框住将被替换的那一块
     const info = sectionDropInfo(target.kind === 'side' ? target.side : 'bottom', ev);
     if (info) { rect = info.rect; replace = info.replace; }
   }
@@ -834,7 +826,7 @@ function updateZones(id, ev) {
   zones[target.zoneKey].classList.add('active');
 }
 
-/** 区域落点信息：新面板组会插到第几块之前（index），以及是插入还是替换已有的一块。 */
+/** 区域放下位置信息：新面板组会插到第几块之前（index），以及是插入还是替换已有的一块。 */
 function sectionDropInfo(section, ev) {
   const area = sectionEl(section);
   if (!area) return null;
@@ -851,7 +843,7 @@ function sectionDropInfo(section, ev) {
   if (n === 0) {
     rect = areaRect;
   } else if (n >= 2) {
-    // 已满两块：替换指针所在的那一块，预览直接框住它
+    // 已满两块：替换所在的那一块，预览直接框住它
     let hit = wraps.findIndex((w) => inRect(ev.clientX, ev.clientY, rectOf(w)));
     if (hit < 0) hit = Math.min(index, n - 1);
     index = hit;
@@ -870,7 +862,7 @@ function sectionDropInfo(section, ev) {
   return { index, replace: n >= 2, count: n, rect };
 }
 
-// 在区域第 index 块之前插入一个新组；区域最多两块，超出时替换最后一块（不静默改别人的顺序）。
+// 在区域第 index 块之前插入一个新组；区域最多两块，超出时替换最后一块（不会悄悄改动其他组的顺序）。
 function insertGroupAt(section, index, id) {
   removeFromGroups(id);
   delete _state.floats[id];
@@ -885,7 +877,7 @@ function insertGroupAt(section, index, id) {
   _state.maximized[section] = -1;
 }
 
-// 按落点把面板落到侧栏/底部坞：半区插入或替换，与 sectionDropInfo 的预览一一对应。
+// 按放下位置把面板放进侧栏/底部坞：半区插入或替换，与 sectionDropInfo 的预览一一对应。
 function dropGroupInto(section, ev, id) {
   const info = sectionDropInfo(section, ev);
   const index = info ? info.index : _state.open[section].length;
@@ -956,7 +948,7 @@ function applyDrop(id, target, ev, tabHit) {
     movePanelIcon(id, target.side, 'top', _state.strips[target.side].top.length);
   } else if (target.kind === 'bottom') {
     dropGroupInto('bottom', ev, id);
-    // 图标跟随：按落点在底部坞的左/右半，移到左栏或右栏的下半区。
+    // 图标跟随：按放下位置在底部坞的左/右半，移到左栏或右栏的下半区。
     const bb = rectOf(el('dock-bottom'));
     const strip = (ev.clientX < bb.left + bb.width / 2) ? 'left' : 'right';
     movePanelIcon(id, strip, 'bottom', _state.strips[strip].bottom.length);

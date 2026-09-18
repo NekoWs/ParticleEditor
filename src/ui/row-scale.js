@@ -1,7 +1,7 @@
 // 表格行高缩放：时间轴左轨、lane 画布、属性面板/变量行共用一个行高值。
 // Ctrl+滚轮在表格区上缩放（拦掉浏览器页面缩放），行高与字号一起变，设置存本地。
 
-import { cssVar } from '../core/theme.js';
+import { cssVar } from './theme.js';
 
 const KEY = 'pdraw-row-h';
 export const ROW_H_MIN = 20;
