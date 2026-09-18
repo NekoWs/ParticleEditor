@@ -51,6 +51,7 @@
   --fw-normal: 400;
   --fw-medium: 500;
   --fw-strong: 600;
+  /*noinspection CssNonIntegerLengthInPixels*/
   --ls-label: 0.4px;
 
   --sp-1: 2px;
@@ -76,6 +77,14 @@
   --h-pane-head: 32px;
   --h-statusbar: 24px;
   --w-strip: 44px;
+
+  /* 运行时由 JS 写入的尺寸（拖拽面板宽高、纹理网格步进），这里只给兜底默认 */
+  --tl-tree-w: 320px;   /* 时间轴左轨宽 */
+  --tl-h: 0px;          /* 底部坞高 */
+  --area-left-w: 0px;   /* 左侧槽位宽 */
+  --area-right-w: 0px;  /* 右侧槽位宽 */
+  --cell-x: 8px;        /* 纹理网格横步进 */
+  --cell-y: 8px;        /* 纹理网格纵步进 */
 
   /* 控件尺寸 */
   --h-input: 28px;

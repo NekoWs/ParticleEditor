@@ -125,7 +125,7 @@
 .tt-val, .tt-var-val {
   height: calc(var(--row-h) - 8px); padding: 0 var(--sp-2); box-sizing: border-box;
   background: transparent; border: 1px solid var(--border); border-radius: var(--r-xs);
-  color: var(--text); font-family: var(--font-mono); font-size: calc(var(--row-fs) - 2px);
+  color: var(--text); font-family: var(--font-mono), monospace; font-size: calc(var(--row-fs) - 2px);
   font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap;
   transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
 }
@@ -407,7 +407,7 @@ body:has(> .curve-editor) > .csel-list {
   width: 100%; box-sizing: border-box; resize: none; overflow: hidden;
   background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--r-sm);
   padding: var(--sp-4); color: var(--text);
-  font-family: var(--font-mono); font-size: var(--fs-sm); line-height: var(--lh);
+  font-family: var(--font-mono), monospace; font-size: var(--fs-sm); line-height: var(--lh);
 }
 .fx-code:focus { border-color: var(--accent); outline: none; }
 .fx-code .cm-editor { width: 100%; }
@@ -416,7 +416,7 @@ body:has(> .curve-editor) > .csel-list {
   display: none; max-height: 140px; overflow: auto;
   padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-sm);
   background: var(--terminal-bg); color: var(--text);
-  font-family: var(--font-mono); font-size: var(--fs-sm); line-height: var(--lh);
+  font-family: var(--font-mono), monospace; font-size: var(--fs-sm); line-height: var(--lh);
   white-space: pre-wrap; word-break: break-word; user-select: text;
 }
 .fx-terminal-line { color: var(--text); }
@@ -472,7 +472,7 @@ body:has(> .curve-editor) > .csel-list {
 .vec3 input {
   width: 42px; height: 100%; padding: 0; text-align: right;
   background: transparent; border: none; box-shadow: none;
-  color: var(--text); font-family: var(--font-mono); font-size: calc(var(--row-fs) - 2px);
+  color: var(--text); font-family: var(--font-mono), monospace; font-size: calc(var(--row-fs) - 2px);
   font-variant-numeric: tabular-nums;
 }
 .vec3 input:focus { outline: none; }

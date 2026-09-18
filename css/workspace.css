@@ -185,7 +185,7 @@ body.ws-dragging .ws-pane-head { cursor: grabbing; }
   border-bottom: 2px solid transparent;
   background: none;
   color: var(--muted);
-  font-family: var(--font-ui);
+  font-family: var(--font-ui), sans-serif;
   font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
   white-space: nowrap;
@@ -344,7 +344,7 @@ body.ws-dragging .ws-pane-head { cursor: grabbing; }
   border-radius: var(--r-sm);
   background: var(--panel-3);
   color: var(--text);
-  font-family: var(--font-ui);
+  font-family: var(--font-ui), sans-serif;
   font-size: var(--fs-xs);
   cursor: pointer;
 }
@@ -401,7 +401,7 @@ body.ws-dragging .ws-pane-head { cursor: grabbing; }
   border-radius: var(--r-sm);
   background: none;
   color: var(--text);
-  font-family: var(--font-ui);
+  font-family: var(--font-ui), sans-serif;
   font-size: var(--fs-sm);
   cursor: pointer;
   overflow: hidden;

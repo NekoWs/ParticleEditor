@@ -1,4 +1,6 @@
-/* 亮色主题：只覆盖与暗色不同的颜色令牌。 */
+/* 亮色主题：只覆盖与暗色不同的颜色令牌。
+   积木色段与暗色主题刻意一致，下面这行抑制重复代码提示 */
+/*noinspection DuplicatedCode*/
 :root[data-theme="light"] {
   color-scheme: light;
 

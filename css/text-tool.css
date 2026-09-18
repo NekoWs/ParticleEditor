@@ -113,7 +113,7 @@
   transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
 #prop-panel .prow > input[type="number"] {
-  font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: right;
+  font-family: var(--font-mono), monospace; font-variant-numeric: tabular-nums; text-align: right;
 }
 #prop-panel .prow > select { text-align: left; cursor: pointer; }
 #prop-panel .prow > input:hover,
@@ -196,8 +196,8 @@
   flex: none;
   width: 0; height: 0;
   border-left: 4px solid currentColor;
-  border-top: 3.5px solid transparent;
-  border-bottom: 3.5px solid transparent;
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
   transform: rotate(90deg);
   transition: transform var(--dur-collapse) var(--ease);
   color: var(--muted);
@@ -244,7 +244,7 @@
   width: 100%; min-height: 56px; /* 56px：多行文本的三行最小可视高度，无对应令牌 */
   padding: var(--sp-3) var(--sp-4);
   background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
-  color: var(--text); font-family: var(--font-ui); font-size: var(--row-fs); line-height: var(--lh);
+  color: var(--text); font-family: var(--font-ui), sans-serif; font-size: var(--row-fs); line-height: var(--lh);
   resize: vertical;
   transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
@@ -287,7 +287,7 @@
 .prow-color input.pp-color {
   flex: 1 1 auto; min-width: 0; height: var(--h-input-sm); padding: 0 var(--sp-3);
   background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
-  color: var(--text); font-family: var(--font-mono); font-size: var(--fs-sm);
+  color: var(--text); font-family: var(--font-mono), monospace; font-size: var(--fs-sm);
   transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
 .prow-color input.pp-color:focus { border-color: var(--accent); outline: none; box-shadow: var(--focus-ring); }
@@ -307,7 +307,7 @@
 .pp-space {
   flex: 0 0 auto; width: 20px; height: 17px; padding: 0;
   background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
-  color: var(--text); font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1;
+  color: var(--text); font-family: var(--font-mono), monospace; font-size: var(--fs-2xs); line-height: 1;
   cursor: pointer;
   transition: border-color var(--dur-2) var(--ease);
 }

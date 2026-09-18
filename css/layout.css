@@ -118,7 +118,7 @@
   background: none;
   border: none;
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-mono), monospace;
   font-size: var(--fs-xs);
 }
 .dd-check { margin-left: auto; color: var(--accent); font-weight: var(--fw-strong); }
@@ -320,7 +320,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   background: var(--panel-3);
   border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
-  font-family: var(--font-mono);
+  font-family: var(--font-mono), monospace;
   font-size: var(--fs-sm);
   line-height: 1.5;
   white-space: nowrap;
@@ -424,7 +424,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   border: 1px solid var(--border-soft);
   border-radius: var(--r-sm);
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-mono), monospace;
   font-size: var(--fs-xs);
   line-height: var(--lh-tight);
   pointer-events: none;
@@ -452,7 +452,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   color: var(--text);
-  font-family: var(--font-mono);
+  font-family: var(--font-mono), monospace;
 }
 .transport input[type="number"]:focus { border-color: var(--accent); outline: none; box-shadow: var(--focus-ring); }
 .tl-speed-group,
@@ -536,7 +536,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
 /* 数值列对齐更稳；十六进制色值用等宽字体 */
-.row input[type="number"] { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.row input[type="number"] { font-family: var(--font-mono), monospace; font-variant-numeric: tabular-nums; }
 .row select { text-align: left; cursor: pointer; }
 .row input[type="text"]:hover,
 .row input[type="number"]:hover,

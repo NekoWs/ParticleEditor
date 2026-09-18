@@ -1,4 +1,6 @@
-/* 暗色主题（默认）：只定义颜色令牌，尺度令牌在 css/tokens.css。 */
+/* 暗色主题（默认）：只定义颜色令牌，尺度令牌在 css/tokens.css。
+   积木色段与 light.css 刻意一致（色编码不随主题变），下面这行抑制重复代码提示 */
+/*noinspection DuplicatedCode*/
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;

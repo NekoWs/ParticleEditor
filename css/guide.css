@@ -144,7 +144,7 @@ body.guide-lock .app-tooltip { display: none !important; }
 .guide-body ul { margin: 0 0 var(--sp-3); padding-left: var(--sp-5); }
 .guide-body li { line-height: 1.65; margin-bottom: var(--sp-1); }
 .guide-body code {
-  font-family: var(--font-mono);
+  font-family: var(--font-mono), monospace;
   font-size: var(--fs-xs);
   background: var(--panel-3);
   padding: 0 3px;
@@ -182,7 +182,7 @@ body.guide-lock .app-tooltip { display: none !important; }
   vertical-align: top;
 }
 .guide-table th { color: var(--muted); font-weight: var(--fw-strong); }
-.guide-table td.mono { font-family: var(--font-mono); white-space: nowrap; }
+.guide-table td.mono { font-family: var(--font-mono), monospace; white-space: nowrap; }
 .guide-ch-foot {
   display: flex;
   align-items: center;

@@ -38,6 +38,7 @@
 .eff-sec-head:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 /* 下箭头统一放右侧（DOM 顺序：标题在前、箭头在后） */
 .eff-sec-caret { margin-left: auto; width: 1em; flex: none; color: var(--muted); font-size: var(--fs-xs); transition: transform var(--dur-collapse) var(--ease); }
+.eff-sec-caret::before { content: '▾'; }
 .eff-sec.collapsed .eff-sec-caret { transform: rotate(-90deg); }
 .eff-sec-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 展开/收起 0.2s：height 在 auto 与 0 之间过渡（同属性面板 .pp-sec-body，见 text-tool.css） */
@@ -171,7 +172,8 @@
   flex-wrap: wrap;
   gap: var(--sp-1);
 }
-.eff-tpl {
+.eff-tpl,
+.eff-export-bar button {
   flex: 1 1 auto;
   min-width: 0;
   height: var(--h-input-sm);
@@ -182,11 +184,11 @@
   color: var(--text);
   font-size: var(--fs-xs);
   cursor: pointer;
-  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.eff-tpl { transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
 .eff-tpl:hover { background: var(--hover); border-color: var(--accent); }
 .eff-tpl:focus-visible { outline: var(--focus-ring); }
 
@@ -433,7 +435,7 @@
   border: 1px solid var(--border-soft);
   border-radius: var(--r-sm);
   color: var(--text);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono), monospace;
   font-size: var(--fs-xs);
   padding: var(--sp-2);
   box-sizing: border-box;
@@ -477,20 +479,6 @@
   gap: var(--sp-1);
   margin-top: var(--sp-1);
 }
-.eff-export-bar button {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: var(--h-input-sm);
-  padding: 0 var(--sp-2);
-  border: 1px solid var(--border-soft);
-  border-radius: var(--r-sm);
-  background: var(--panel);
-  color: var(--text);
-  font-size: var(--fs-xs);
-  cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* 按钮外观与 .eff-tpl 共用（见上方模板区） */
 .eff-export-bar button:hover { background: var(--hover); border-color: var(--accent); }
 .eff-export-bar button:focus-visible { outline: var(--focus-ring); }
