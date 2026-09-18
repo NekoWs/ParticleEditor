@@ -138,8 +138,9 @@ function gpuEmitterOpts(fx, layer) {
     centerBase: (fx && fx.center) || [0, 0, 0],
   };
 }
-// 建/复用 GPU 预览条目；层数据（layerKey）变了先销毁重建
-function ensureGpuEntry(key, layerKey, preview) {
+// 建/复用 GPU 预览条目；层数据（layerKey）变了先销毁重建。
+// 返回 null 表示 setup（首次 GPU 建图）失败：实例已销毁，调用方回退 VM 并明示一次。
+function ensureGpuEntry(key, layerKey, preview, noticeKey) {
   let ent = gpuPreviewEntries.get(key);
   if (ent && ent.layerKey !== layerKey) {
     ent.preview.dispose();
@@ -147,7 +148,16 @@ function ensureGpuEntry(key, layerKey, preview) {
     ent = null;
   }
   if (!ent) {
-    preview.setup(renderer);
+    try {
+      preview.setup(renderer);
+    } catch (e) {
+      preview.dispose();
+      if (!gpuScriptNoticeShown.has(noticeKey)) {
+        gpuScriptNoticeShown.add(noticeKey);
+        console.warn('GPU 预览建图失败，回退 CPU：', e);
+      }
+      return null;
+    }
     preview.mesh.visible = true;
     gpuPreviewGroup.add(/** @type {THREE.Object3D} */ (preview.mesh));
     ent = { layerKey, preview, fxId: key.split(':')[0] };
@@ -156,7 +166,7 @@ function ensureGpuEntry(key, layerKey, preview) {
   return ent;
 }
 
-// 取/建一个发射器层的 GPU 预览；编译失败如实返回错误（与 VM 路径同口径，不悄悄没点）
+// 取/建一个发射器层的 GPU 预览；编译失败/GPU 建图失败如实返回错误，调用方回退 VM 并明示
 function gpuLayerResult(fx, li, layer, local) {
   const key = fx.id + ':' + li;
   const layerKey = gpuLayerKey(fx, layer);
@@ -172,11 +182,18 @@ function gpuLayerResult(fx, li, layer, local) {
       raw, behaviors, opts,
       layer.blend === 'additive' ? THREE.AdditiveBlending : THREE.NormalBlending,
     );
-    ensureGpuEntry(key, layerKey, preview);
+    if (!ensureGpuEntry(key, layerKey, preview, 'e:' + key)) return { cpu: true };
   }
   const ent = gpuPreviewEntries.get(key);
   ent.preview.mesh.visible = true;
-  ent.preview.advance(renderer, local);
+  try {
+    ent.preview.advance(renderer, local);
+  } catch (e) {
+    ent.preview.dispose();
+    gpuPreviewEntries.delete(key);
+    console.warn('GPU 预览推进失败，回退 CPU：', e);
+    return { cpu: true };
+  }
   return { n: ent.preview.n };
 }
 
@@ -198,11 +215,18 @@ function gpuScriptResult(fx, li, layer, local) {
       }
       return { cpu: true };
     }
-    ensureGpuEntry(key, layerKey, preview);
+    if (!ensureGpuEntry(key, layerKey, preview, 's:' + key)) return { cpu: true };
   }
   const ent = gpuPreviewEntries.get(key);
   ent.preview.mesh.visible = true;
-  ent.preview.advance(renderer, local);
+  try {
+    ent.preview.advance(renderer, local);
+  } catch (e) {
+    ent.preview.dispose();
+    gpuPreviewEntries.delete(key);
+    console.warn('GPU 脚本预览推进失败，回退 CPU：', e);
+    return { cpu: true };
+  }
   return { n: ent.preview.n };
 }
 
@@ -271,6 +295,7 @@ export function refreshEffectPreview() {
           }
           const r = gpuLayerResult(fx, li, layer, local);
           if (r.error) errors.push(r.error);
+          else if (r.cpu) cpuLayers.push(layer);
           else { total += r.n; gpuRendered = true; }
         } else if (layer.kind === 'script' && !gated) {
           const r = gpuScriptResult(fx, li, layer, local);
