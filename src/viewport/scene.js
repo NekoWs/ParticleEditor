@@ -279,19 +279,9 @@ export function focalLengthPx() {
   return h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
 }
 
-// 所有粒子共用的小四边形（4 顶点，uv 0..1）。渲染时在顶点着色器里按相机右/上轴把四角
-// 展开成朝向相机的 billboard，绕开 GL_POINTS 的硬件最大点尺寸限制（手机 GPU 常见 64~256px，超过会被卡住/闪烁）。
-export function makeParticleQuadGeometry() {
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
-    -0.5, -0.5, 0,   0.5, -0.5, 0,   0.5, 0.5, 0,   -0.5, 0.5, 0,
-  ]), 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([
-    0, 0,   1, 0,   1, 1,   0, 1,
-  ]), 2));
-  geo.setIndex([0, 1, 2, 0, 2, 3]);
-  return geo;
-}
+// 所有粒子共用的小四边形（4 顶点，uv 0..1）：定义移进 particle-quad.js（GPU 预览等模块复用，
+// 它们不能拉 scene.js 这条 DOM 依赖链）。
+export { makeParticleQuadGeometry } from './particle-quad.js';
 
 // —— 粒子着色公共节点（TSL）：主/选中/预览四份材质共用同一套定义 ——
 // 图集纹理与全局时间是可替换的共享节点：rebuildAtlas 换 value，main.js 每帧 setShaderTime。
