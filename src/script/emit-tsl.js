@@ -520,6 +520,19 @@ export function buildEmitterComputeTSL(rawShape, rawBehaviors = [], opts = {}) {
     })().compute(1);
   }
 
+  // —— 帧状态复位（单调用）：倒退重放时把 FrameState 写回初始值（哨兵 -99999、环初始计数）——
+  let reset = null;
+  if (needsFrame) {
+    const initVals = frameStateInitial(evenRing ? Math.max(1, Math.round(Number(evenRing.params.n) || 0)) : 0);
+    reset = Fn(() => {
+      If(equal(instanceIndex, uint(0)), () => {
+        initVals.forEach((v, i) => {
+          frameState.element(uint(i)).assign(v);
+        });
+      });
+    })().compute(1);
+  }
+
   // —— process（逐粒子）——
   const process = Fn(() => {
     const idx = instanceIndex;
@@ -543,5 +556,5 @@ export function buildEmitterComputeTSL(rawShape, rawBehaviors = [], opts = {}) {
     });
   })().compute(n);
 
-  return { setup, frame, process, attr, frameAttr, time: timeN, dt: dtN, n, needsFrame };
+  return { setup, frame, reset, process, attr, frameAttr, time: timeN, dt: dtN, n, needsFrame };
 }

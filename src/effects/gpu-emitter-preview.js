@@ -89,7 +89,7 @@ function makeGpuPreviewMaterial(particlesNode, blending) {
  * @param {object[]} rawBehaviors 行为数组
  * @param {object} opts 与 compileEmitter 同形状（tracks/colorPoints/rot/offset/centerTracks/centerBase）
  * @param {number} [blending] 混合模式（Normal/Additive，按层 blend）
- * @returns {{mesh:object, n:number, setup:(renderer:object)=>void, update:(renderer:object,timeMs:number,dtMs:number)=>void, dispose:()=>void}}
+ * @returns {{mesh:object, n:number, setup:(renderer:object)=>void, advance:(renderer:object,timeMs:number)=>void, dispose:()=>void}}
  */
 export function createGpuEmitterPreview(rawShape, rawBehaviors, opts, blending = THREE.NormalBlending) {
   const built = buildEmitterComputeTSL(rawShape, rawBehaviors, opts);
@@ -98,6 +98,8 @@ export function createGpuEmitterPreview(rawShape, rawBehaviors, opts, blending =
   const geo = makeParticleQuadGeometry();
   const mesh = new THREE.InstancedMesh(geo, material, built.n);
   mesh.frustumCulled = false;
+  // 推进状态：与 VM runner 的 advanceTo 同一套语义（tick 50ms 网格 + 末帧精确步长 + 倒退全量重建）
+  const st = { lastT: -50, lastTick: 0, lastProcessT: -50 };
   return {
     mesh,
     n: built.n,
@@ -105,12 +107,30 @@ export function createGpuEmitterPreview(rawShape, rawBehaviors, opts, blending =
     setup(renderer) {
       renderer.compute(built.setup);
     },
-    /** 每帧：写 time/dt uniform，先帧前导再逐粒子 */
-    update(renderer, timeMs, dtMs) {
-      built.time.value = timeMs;
-      built.dt.value = dtMs;
-      if (built.frame) renderer.compute(built.frame);
-      renderer.compute(built.process);
+    /** 推进到 timeMs（局部时间，毫秒；与 VM 同样的步进语义，倒退时复位帧状态并重放） */
+    advance(renderer, timeMs) {
+      const T = Math.max(0, Number(timeMs) || 0);
+      if (T < st.lastT) {
+        st.lastT = -50;
+        st.lastTick = 0;
+        st.lastProcessT = -50;
+        if (built.reset) renderer.compute(built.reset);
+      }
+      while (st.lastTick + 50 <= T) {
+        st.lastTick += 50;
+        built.time.value = st.lastTick;
+        built.dt.value = 50;
+        if (built.frame) renderer.compute(built.frame);
+        renderer.compute(built.process);
+      }
+      if (T !== st.lastProcessT) {
+        built.time.value = T;
+        built.dt.value = T - st.lastProcessT;
+        if (built.frame) renderer.compute(built.frame);
+        renderer.compute(built.process);
+        st.lastProcessT = T;
+      }
+      st.lastT = T;
     },
     dispose() {
       mesh.removeFromParent();
