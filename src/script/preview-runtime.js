@@ -4,6 +4,7 @@
 import {
   parseProgram, createObjectState, runSetup, runTick, runProcessFrame, runTopLevel,
 } from './script-lang.js';
+import { EMITTER_COUNT_MAX } from './emitters.js';
 
 // this.spawn(config) 的可选配置字段与校验。config 是脚本层对象值 { t:'obj', fields }。
 const SPAWN_CONFIG_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv']);
@@ -136,7 +137,7 @@ export function createPreviewRunner(source, opts = {}) {
   const src = String(source || '').trim();
   if (!src) return null;
   const program = parseProgram(src);
-  const cap = Math.max(1, opts.maxParticles == null ? 20000 : opts.maxParticles | 0);
+  const cap = Math.max(1, opts.maxParticles == null ? EMITTER_COUNT_MAX : opts.maxParticles | 0);
   const stepMs = Math.max(1, opts.stepMs == null ? 50 : opts.stepMs | 0);
   const particles = [];
   let truncated = false;

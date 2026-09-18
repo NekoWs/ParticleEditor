@@ -1,6 +1,8 @@
 // 内置效果模板：点一下插入成普通效果（normalizeEffect/validateProject 能收）。
 // 约束：每模板参数 5–8 个、每个参数须落到编译支持的字段（发射器/排布参数不能挂曲线）；additive 已由播放端完整支持。
 
+import { EMITTER_COUNT_MAX } from '../script/emitters.js';
+
 const num = (v, d, min, max) => {
   const n = Number(v);
   if (!Number.isFinite(n)) return d;
@@ -17,7 +19,7 @@ export const EFFECT_TEMPLATES = [
     descKey: 'tpl.magicCircle.desc',
     params: [
       { key: 'radius', labelKey: 'tpl.p.radius', def: 2, min: 0.2, max: 24, step: 0.1 },
-      { key: 'count', labelKey: 'tpl.p.count', def: 96, min: 8, max: 2048, step: 8, int: true },
+      { key: 'count', labelKey: 'tpl.p.count', def: 96, min: 8, max: EMITTER_COUNT_MAX, step: 8, int: true },
       { key: 'spinSpeed', labelKey: 'tpl.p.spinSpeed', def: 45, min: -720, max: 720, step: 5 },
       { key: 'expand', labelKey: 'tpl.p.expand', def: 2.5, min: 0, max: 64, step: 0.1 },
       { key: 'size', labelKey: 'tpl.p.size', def: 0.35, min: -5, max: 5, step: 0.01 },
@@ -27,7 +29,7 @@ export const EFFECT_TEMPLATES = [
     ],
     build(p) {
       const radius = num(p.radius, 2, 0.2, 24);
-      const count = Math.round(num(p.count, 96, 8, 2048));
+      const count = Math.round(num(p.count, 96, 8, EMITTER_COUNT_MAX));
       const spin = num(p.spinSpeed, 45, -720, 720);
       const expand = num(p.expand, 2.5, 0, 64);
       const size = num(p.size, 0.35, -5, 5);
@@ -64,7 +66,7 @@ export const EFFECT_TEMPLATES = [
     descKey: 'tpl.shield.desc',
     params: [
       { key: 'radius', labelKey: 'tpl.p.radius', def: 2.4, min: 0.2, max: 24, step: 0.1 },
-      { key: 'count', labelKey: 'tpl.p.count', def: 640, min: 16, max: 4096, step: 16, int: true },
+      { key: 'count', labelKey: 'tpl.p.count', def: 640, min: 16, max: EMITTER_COUNT_MAX, step: 16, int: true },
       { key: 'pulseAmp', labelKey: 'tpl.p.pulseAmp', def: 0.12, min: 0, max: 2, step: 0.01 },
       { key: 'pulseSpeed', labelKey: 'tpl.p.pulseSpeed', def: 1.6, min: 0, max: 16, step: 0.1 },
       { key: 'size', labelKey: 'tpl.p.size', def: 0.22, min: -5, max: 5, step: 0.01 },
@@ -73,7 +75,7 @@ export const EFFECT_TEMPLATES = [
     ],
     build(p) {
       const radius = num(p.radius, 2.4, 0.2, 24);
-      const count = Math.round(num(p.count, 640, 16, 4096));
+      const count = Math.round(num(p.count, 640, 16, EMITTER_COUNT_MAX));
       const amp = num(p.pulseAmp, 0.12, 0, 2);
       const pulseSpeed = num(p.pulseSpeed, 1.6, 0, 16);
       const size = num(p.size, 0.22, -5, 5);

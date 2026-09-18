@@ -240,6 +240,17 @@ describe('效果预览：点数上限与缓存', () => {
     expect(r.count).toBe(4096);
   });
 
+  it('全局上限 100000：数量拉满不截断（编辑器亮点是性能，上限给足）', () => {
+    const layer = defaultEmitterLayer();
+    layer.placement = { type: 'ring', params: { count: 100000, radius: 2, y: 0 } };
+    const fx = { id: 'ring-max2', name: '满环十万', start: 0, duration: 2000, layers: [layer] };
+    const r = previewEffect(fx, { timeMs: 0 });
+    expect(r.errors).toEqual([]);
+    expect(r.truncated).toBe(false);
+    expect(r.count).toBe(100000);
+    expect(r.positions.length).toBe(100000 * 3);
+  });
+
   it('缓存：同一效果同一时刻返回同一个对象；时刻变了换新对象', () => {
     clearEffectPreviewCache();
     const fx = circle();

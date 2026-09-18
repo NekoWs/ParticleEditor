@@ -79,7 +79,7 @@ describe('模板：产物就是普通效果', () => {
     expect(types).not.toContain('fade');
     const spray = ly.behaviors.find(b => b.type === 'spray');
     expect(spray.params.damp).toBeUndefined();
-    expect(spray.params.maxR).toBeUndefined();
+    expect(spray.params['maxR']).toBeUndefined();
     expect(ly.behaviors.find(b => b.type === 'drag').params.factor).toBe(0.96);
   });
 
@@ -113,7 +113,7 @@ describe('模板：产物就是普通效果', () => {
   it('参数超范围会被夹回（面板拖动/手改 JSON 都不该造出非法效果）', () => {
     const fx = buildFromTemplate('magic-circle', { radius: -100, count: 1e9, duration: 1 });
     expect(fx.layers[0].placement.params.radius).toBeGreaterThanOrEqual(0.2);
-    expect(fx.layers[0].emit.count).toBeLessThanOrEqual(2048);
+    expect(fx.layers[0].emit.count).toBeLessThanOrEqual(100000);
     expect(fx.duration).toBeGreaterThanOrEqual(200);
     expect(Number.isFinite(fx.layers[0].placement.params.radius)).toBe(true);
   });

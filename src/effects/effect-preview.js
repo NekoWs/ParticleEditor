@@ -4,13 +4,14 @@
 import { compileEmitter } from '../script/emit-compile.js';
 import { emitterParticlesChunk, particleColorInto } from '../script/emitter-preview.js';
 import { createPreviewRunner } from '../script/preview-runtime.js';
+import { EMITTER_COUNT_MAX } from '../script/emitters.js';
 import { flatEmitterOf } from './effect-export.js';
 import { validateScriptSource } from './script-layer.js';
 import { PARTICLE_SIZE_FACTOR } from '../state/constants.js';
 
-// 每层预览点数上限 = 发射器参数上限 4096（所有排布的 count/网格/点阵都钳到这里，见 emitters.js）：
+// 每层预览点数上限 = 发射器参数上限（所有排布的 count/网格/点阵都钳到这里，见 emitters.js）：
 // 合法配置永不被截断；上限只拦脚本层无界 spawn 与手改工程的脏数据。
-export const PREVIEW_LAYER_CAP = 4096;
+export const PREVIEW_LAYER_CAP = EMITTER_COUNT_MAX;
 
 /**
  * 一条效果在某个时刻的预览点，按**层混合模式**分成普通/加法两组
