@@ -139,7 +139,10 @@ export function refreshEffectPreview() {
   let total = 0;
   let layers = 0;
   let gpuRendered = false;
-  const gpuBackend = !!(renderer && renderer.backend && /** @type {any} */ (renderer.backend).isWebGPUBackend);
+  const gpuBackend = (() => {
+    const backend = /** @type {any} */ (renderer && renderer.backend);
+    return !!(backend && backend.isWebGPUBackend);
+  })();
   const consumeCpu = (r, fx, countLayers) => {
     if (!r || r.gated) return;
     for (const bucket of ['normal', 'additive']) {
