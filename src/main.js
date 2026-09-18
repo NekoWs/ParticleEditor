@@ -244,7 +244,9 @@ export function refreshEffectPreview() {
   let gpuRendered = false;
   const gpuBackend = (() => {
     const backend = /** @type {any} */ (renderer && renderer.backend);
-    return !!(backend && backend.isWebGPUBackend);
+    const r = /** @type {any} */ (renderer);
+    // 未初始化的渲染器走 VM：compute 在 init 前只会排队，预览路径不能依赖它
+    return !!(backend && backend.isWebGPUBackend && r && r.isInitialized);
   })();
   const consumeCpu = (r, fx, countLayers) => {
     if (!r || r.gated) return;

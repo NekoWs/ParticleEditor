@@ -48,7 +48,7 @@ function stats(samples) {
 /**
  * 跑基准。
  * @param {{renderer:object, scene:object, camera:object, refresh:function, layers?:number, count?:number, durationMs?:number, frames?:number}} deps
- * @returns {{gpu:boolean, total:number, targetMs:number, ok:boolean, play:{p95:number,mean:number,max:number,samples:number}, scrub:{p95:number,mean:number,max:number,samples:number}}}
+ * @returns {{gpu:boolean, total:number, targetMs:number, ok:boolean, note:string, play:{p95:number,mean:number,max:number,samples:number}, scrub:{p95:number,mean:number,max:number,samples:number}}}
  */
 export function runGpuEmitterBench(deps) {
   const { renderer, scene, camera, refresh } = deps;
@@ -91,5 +91,13 @@ export function runGpuEmitterBench(deps) {
     refresh();
   }
   const worst = Math.max(play.p95, scrub.p95);
-  return { gpu, total: layers * count, play, scrub, ok: worst <= 6.25, targetMs: 6.25 };
+  return {
+    gpu,
+    total: layers * count,
+    play,
+    scrub,
+    ok: gpu && worst <= 6.25,
+    targetMs: 6.25,
+    note: gpu ? '' : '后端不是 WebGPU（或未初始化），跑的是 VM 路径，数据不作验收',
+  };
 }
