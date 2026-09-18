@@ -104,6 +104,8 @@ export function createGpuEmitterPreview(rawShape, rawBehaviors, opts, blending =
   return {
     mesh,
     n: built.n,
+    /** 粒子存储缓冲（P3 拾取回读用：backend.getArrayBufferAsync(attr)） */
+    attr: built.attr,
     /** 首次创建时调用一次（跑 spawn/setup compute） */
     setup(renderer) {
       renderer.compute(built.setup);

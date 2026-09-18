@@ -109,6 +109,8 @@ export function createGpuScriptPreview(source, opts = {}) {
     mesh,
     n: init.length,
     cap,
+    /** 粒子存储缓冲（P3 拾取回读用） */
+    attr: compiled.attr,
     /** 首次创建时调用一次：让两个缓冲带着初始数据完成创建（复位一次，幂等） */
     setup(renderer) {
       renderer.compute(resetFn);
