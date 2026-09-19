@@ -5,7 +5,7 @@ import { COMP_INDEX, compPr, DEG2RAD, RAD2DEG, state, getParticle, getFunction, 
 import { easeVal } from '../script/easing.js';
 import { scriptMatMul, scriptRotX, scriptRotY, scriptRotZ, scriptRotAxis } from '../script/script-lang.js';
 import { rotateVector } from '../viewport/interaction.js';
-import { audioContentMs, audioInContent, audioOwnerId, audioPropBase } from './audio-props.js';
+import { audioContentMs, audioInContent, audioOwnerId, audioPropBase, audioSpeedOf } from './audio-props.js';
 
 // 粒子基础分量值（无轨道）
 export function baseComponent(p, prop, comp) {
@@ -837,7 +837,8 @@ export function maxMs() {
   for (const a of state.audios) {
     const s = a.st || 0;
     if (s > m) m = s;
-    const end = s + (a.durMs || 0);
+    // 内容长度按基础倍速折算到时间轴（倍速 2 = 听完只需一半时间）；倍速打关键帧时不追，属近似
+    const end = s + (a.durMs || 0) / audioSpeedOf(audioPropBase(a, 'speed'));
     if (end > m) m = end;
   }
   _maxMsCache = Math.ceil(m);
