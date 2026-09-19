@@ -18,6 +18,7 @@ import { selectEffect } from '../effects/effect-actions.js';
 import { clampEffectStart, clampEffectDuration, hitEffectLane } from '../effects/timeline-effects.js';
 import { effTrackSetKf, effTrackDelKf, effTrackValueAt } from '../effects/effect-kf.js';
 import { quantizePreviewTime } from '../script/emitter-preview.js';
+import { audioPropBase } from '../objects/audio-props.js';
 
 export const tlLayerState = { scroll: 0, drag: null, hit: [], selectedKf: null };
 const TL_KF_HIT_PX = 6;
@@ -46,6 +47,18 @@ function effectLaneHitAt(clientX, clientY) {
   return null;
 }
 
+// 条两端的手柄 + 「播放头还没到起点」时把整条压暗：效果块与对象条共用一套视觉。
+// endX 为 null 表示这一端没有手柄（无限条：终点不固定）。
+function drawBarHandles(ctx, { bx, endX, y, w, rowH, bh, s }) {
+  ctx.fillStyle = palette('text');
+  if (endX != null) ctx.fillRect(endX - 1.5, y + 2, 3, rowH - 4);
+  ctx.fillRect(bx - 1.5, y + 2, 3, rowH - 4);
+  if (state.time < s) {
+    ctx.fillStyle = paletteRgba('laneBg', 0.55);
+    ctx.fillRect(bx, y + 3, Math.max(0, w - bx), bh);
+  }
+}
+
 /** 效果块：与对象条同款视觉；右缘 6px 是点击区域（FX_EDGE_PX），手柄画成 3px 竖条 */
 function drawEffectLane(ctx, row, y, w, rowH, X) {
   const fx = row.fx;
@@ -59,13 +72,7 @@ function drawEffectLane(ctx, row, y, w, rowH, X) {
   const bh = rowH - 6;
   ctx.fillStyle = palette('barFx');   // 与函数对象条同色
   ctx.fillRect(bx, y + 3, bw, bh);
-  ctx.fillStyle = palette('text');
-  ctx.fillRect(Math.min(w, x1) - 1.5, y + 2, 3, rowH - 4);   // 右缘手柄（拉长度）
-  ctx.fillRect(bx - 1.5, y + 2, 3, rowH - 4);                // 起点手柄
-  if (state.time < s) {
-    ctx.fillStyle = paletteRgba('laneBg', 0.55);
-    ctx.fillRect(bx, y + 3, Math.max(0, w - bx), bh);
-  }
+  drawBarHandles(ctx, { bx, endX: Math.min(w, x1), y, w, rowH, bh, s });   // 两端手柄（右缘那根是拉长度用的）
 }
 
 // —— 效果属性关键帧轨道：菱形 + 拖拽 + 点空处建帧 ——
@@ -180,7 +187,9 @@ export function rowSpan(r) {
   if (r.kind === 'audio') {
     const a = r.a;
     const s = a.st || 0;
-    return [s, s + Math.max(1, a.durMs || 0)];
+    // 条长 = 内容长度 ÷ 倍速（基础值近似；倍速打了关键帧时条长不跟着抖，实际结束时间以播放为准）
+    const speed = audioPropBase(a, 'speed');
+    return [s, s + Math.max(1, (a.durMs || 0) / speed)];
   }
   const s = r.p.st || 0, e = particleLifeEnd(r.p);
   return [s, e];
@@ -208,13 +217,14 @@ function drawKfsForTrack(ctx, tr, id, prop, comp, w, cy, color, X) {
 
 function drawPropLane(ctx, row, y, w, rowH, X) {
   const cy = y + rowH / 2;
-  if (row.prop === 'fov') {
-    // FOV 标量行：无分量，直接画 fov 轨道菱形
-    const tr = findTrackByPr('fov', row.id);
-    if (tr) drawKfsForTrack(ctx, tr, row.id, 'fov', '', w, cy, palette('kfDefault'), X);
+  const comps = propComps(row.id, row.prop);
+  if (comps.length === 0) {
+    // 标量属性（fov、音频的音量/倍速/声像/淡入淡出）：pr 就是属性名本身
+    const tr = findTrackByPr(row.prop, row.id);
+    if (tr) drawKfsForTrack(ctx, tr, row.id, row.prop, '', w, cy, palette('kfDefault'), X);
     return;
   }
-  for (const comp of propComps(row.id, row.prop)) {
+  for (const comp of comps) {
     const tr = findTrackByPr(compPr(row.prop, comp), row.id);
     if (!tr) continue;
     drawKfsForTrack(ctx, tr, row.id, row.prop, comp, w, cy, laneKfColor(comp), X);
@@ -255,18 +265,19 @@ function drawBarLane(ctx, row, y, w, rowH, X) {
   ctx.fillStyle = palette(BAR_KEYS[row.kind] || 'barDefault');
   ctx.fillRect(bx, y + 3, bw, bh);
 
-  // 音频行：用响度列画波形轮廓（逐像素取点，列缺失时跳过）
+  // 音频行：用响度列画波形轮廓（逐像素取点，列缺失时跳过）；横轴按倍速映射到内容位置
   if (row.kind === 'audio' && r.a.rms && r.a.rms.length > 0) {
     const pxPerMs = TL_PX_PER_MS;
     const hopCount = r.a.rms.length;
     const durMs = Math.max(1, r.a.durMs || 0);
     const st = r.a.st || 0;
+    const speed = audioPropBase(r.a, 'speed');
     const x0 = Math.max(bx, 0), x1 = Math.min(bx + bw, w);
     ctx.strokeStyle = paletteRgba('onAccent', 0.55);
     ctx.beginPath();
     for (let px = Math.floor(x0); px <= x1; px++) {
       const t = timelineViewStart + px / pxPerMs;
-      const localMs = Math.min(Math.max(t - st, 0), durMs);
+      const localMs = Math.min(Math.max((t - st) * speed, 0), durMs);
       const idx = Math.min(hopCount - 1, Math.floor(localMs / durMs * hopCount));
       const v = (r.a.rms[idx] / 65535) * (bh / 2);
       const cy = y + 3 + bh / 2;
@@ -288,16 +299,9 @@ function drawBarLane(ctx, row, y, w, rowH, X) {
       ctx.textBaseline = 'middle';
       ctx.fillText('∞', Math.min(w - 14, bx + bw - 12), y + rowH / 2);
     }
-  } else {
-    ctx.fillStyle = palette('text');
-    ctx.fillRect(X(e) - 1.5, y + 2, 3, rowH - 4);   // 寿命终点手柄
   }
-  ctx.fillStyle = palette('text');
-  ctx.fillRect(bx - 1.5, y + 2, 3, rowH - 4);       // 起点(入场)手柄
-  if (state.time < s) {
-    ctx.fillStyle = paletteRgba('laneBg', 0.55);
-    ctx.fillRect(bx, y + 3, Math.max(0, w - bx), bh);
-  }
+  // 起点手柄 + 终点寿命手柄（无限条没有终点手柄）
+  drawBarHandles(ctx, { bx, endX: inf ? null : X(e), y, w, rowH, bh, s });
 
   tlLayerState.hit.push({ y, rowH, r, s, e, inf, bx, bw });
 }
@@ -808,7 +812,9 @@ export function tlInitLayerEvents() {
       // 编辑器预览会「设置 50 却播放到 100」。与 varkf 分支一样重建。
       commitFunctionRebuild(d.fx);
     } else if (d.kind === 'audiodur') {
-      d.a.durMs = Math.max(1, Math.round(ptrMs - d.grabOff));
+      // 条长按倍速折算：拖到哪儿，内容长度就乘回倍速
+      const speed = audioPropBase(d.a, 'speed');
+      d.a.durMs = Math.max(1, Math.round((ptrMs - d.grabOff) * speed));
     } else if (d.kind === 'grouplife') {
       const t = Math.round(ptrMs);
       const delta = t - d.lastMs;

@@ -145,7 +145,11 @@ export function parseColor(str) {
 
 function clamp255(n) { return Math.max(0, Math.min(255, Math.round(n))); }
 
-/** 颜色名 → 原始 CSS 值（可能是 hex 或 rgba()）。 */
+/**
+ * 颜色名 → 原始 CSS 值（可能是 hex 或 rgba()）。
+ * @param {string} key 调色板名（PALETTE_TOKENS 的键）
+ * @returns {string} 未知名字返回空串
+ */
 export function palette(key) {
   const token = PALETTE_TOKENS[key];
   if (!token) return '';

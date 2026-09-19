@@ -13,7 +13,7 @@
 
 帧调度（`evaluateFxFrame`）：`T < st` 只保证 setup 已执行；超过 `duration` 不再跑 tick/process。正常帧先按经过毫秒连续递减粒子寿命，再补跑 `(cursorMs, T]` 内每个 50ms 边界的 `tick()`（边界为绝对毫秒的 50 倍数且 ≥ `fx.st`），最后跑一次 `process()`。向后 seek 重建运行时（清空粒子、重跑 setup）。
 
-工程格式为 `.pdraw v17`、`.pdrawc v17`；旧版本一律拒绝打开，不自动迁移。
+工程格式为 `.pdraw v19`、`.pdrawc v18`；旧版本一律拒绝打开，不自动迁移。
 
 ## 2. `this` 上下文
 
@@ -145,18 +145,21 @@ for (const c of t.chars) {
 句柄与 `particle` 不同：所有字段只读，无方法；写字段抛错。文字对象本身的粒子是普通粒子
 （有轨道），不经脚本读写。`print` 显示为 `text(名称)` / `char(序号)`。
 
-### audio（音频资产句柄，只读）
+### audio（音频对象句柄，只读）
 
-`this.get("名称")` 返回 `audio` 句柄，对应工程里的音频资产（`docs/pdraw-format.md` §5.3）。
+`this.get("名称")` 返回 `audio` 句柄，对应工程里的音频对象（`docs/pdraw-format.md` §5.3）。
 随时间变化的字段按**当前帧时刻**查表 + 线性插值（特征表 hop 宽 512/44100 ≈ 11.61ms），
 编辑器与播放器用同一量化与插值公式（`audioValueAt` / `ScriptAudio.valueAt`），结果逐位一致。
+音频对象自己的播放属性（音量/倍速/声像/淡入淡出）可在编辑器里打关键帧；**倍速**参与时间映射：
+内容位置 = `(全局毫秒 − st) × 倍速`，所以 `a.progress` 与随时间的特征读数都按它取
+（公式见 `src/objects/audio-props.js`，播放端同一条）。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `a.name` | string | 资产名称（this.get 的查找键） |
+| `a.name` | string | 对象名称（this.get 的查找键） |
 | `a.st` | num | 时间轴起点（毫秒） |
 | `a.length` | num | 时长（毫秒） |
-| `a.progress` | num | 当前播放位置（毫秒，= clamp(当前全局毫秒 − st, 0, length)） |
+| `a.progress` | num | 当前内容位置（毫秒，= clamp((当前全局毫秒 − st) × 倍速, 0, length)） |
 | `a.playing` | bool | 是否正在播放（编辑器 = 播放/scrub 且播放头在区间内；播放器 = 播放头在区间内） |
 | `a.loud` | num | 响度（RMS，0..1 量级） |
 | `a.peak` | num | 峰值幅度（0..1） |

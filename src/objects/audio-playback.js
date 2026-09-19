@@ -5,16 +5,21 @@
 // - 播放中拖动播放头 → 位置按时间轴缩放吸附跳格（吸附在 main/timeline-layers 的拖动处做），
 //   音源发现「实际位置 vs 播放头」差超过阈值就停源、从新位置重开，于是听到的是一格一格的跳播。
 // - 换源时做 4ms 淡入 / 淡出：跳格与循环回卷不会「咔」一声。
+// - 音频对象的属性（音量/倍速/声像/淡入淡出，可打关键帧）每帧按播放头求值后应用到音源：
+//   音量与淡入淡出合成一个增益、声像走 StereoPanner、倍速走 playbackRate（同时决定内容位置）。
 
 import { state } from '../state/constants.js';
-import { audioWindowAt } from './audio-assets.js';
+// 只依赖求值层（animation-eval）：animation.js 会连带 render.js 与整片 UI，音频播放用不着那些。
+import { audioActiveAt, audioContentMsAt, audioPropAt } from './animation-eval.js';
+import { audioFadeEnv, audioSpeedOf } from './audio-props.js';
 import { setAssetPcm, clearAllAssetPcm } from './audio-pcm.js';
 
 const FADE_S = 0.004;             // 换源淡入淡出时长（秒）
+const GAIN_SMOOTH_S = 0.02;       // 音量/包络变化的平滑时长（秒）：逐帧设值也不爆音
 const DRIFT_TOL_S = 0.06;         // 实际播放位置与播放头差超过它就重开
 const decodedCache = new Map();   // assetId -> AudioBuffer（解码中暂存 Promise，并发调用共用同一份）
 let audioCtx = null;
-let current = null;               // { id, src, gain, rate, startCtxTime, startOffset }
+let current = null;               // { id, src, gain, panner, rate, posSec, lastCtxTime, gainTarget, panTarget }
 let cacheGen = 0;                 // clearAudioCache 的代数：清空后，还在飞行的解码不再回填
 let updating = false;             // updateAudioPlayback 重入闸：解码期间每帧调用不能各开一路
 
@@ -84,6 +89,33 @@ function stopCurrent() {
 }
 export function stopAudio() { stopCurrent(); }
 
+// 把音频对象的属性（可关键帧）按播放头应用到音源：增益 = 音量 × 淡入淡出包络，
+// 声像走 StereoPanner，倍速走 playbackRate。返回本帧实际生效的播放速率（内容位置的推进率）。
+function applyMix(a, c) {
+  const ms = state.time;
+  const gain = Math.max(0, audioPropAt(a, 'vol', ms));
+  const pan = Math.max(-1, Math.min(1, audioPropAt(a, 'pan', ms)));
+  const speed = audioSpeedOf(audioPropAt(a, 'speed', ms));
+  const contentMs = audioContentMsAt(a, ms);
+  const env = audioFadeEnv(contentMs, a.durMs || 0, audioPropAt(a, 'fadeIn', ms), audioPropAt(a, 'fadeOut', ms));
+  const now = ctx().currentTime;
+  const target = gain * env;
+  if (Math.abs(target - c.gainTarget) > 1e-4) {
+    const g = c.gain.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(target, now + GAIN_SMOOTH_S);   // 20ms 平滑：逐帧设值也不阶跃爆音
+    c.gainTarget = target;
+  }
+  if (c.panner && Math.abs(pan - c.panTarget) > 1e-4) {
+    c.panner.pan.value = pan;
+    c.panTarget = pan;
+  }
+  const rate = (state.playSpeed || 1) * speed;
+  if (Math.abs(rate - c.rate) > 1e-4) c.src.playbackRate.value = rate;
+  return rate;
+}
+
 // 主循环每帧调用：只有 state.playing 才出声（scrub 本身不发声）；
 // 播放头跳格（拖动吸附 / 循环回卷）时按漂移阈值停源重开，听到的是一格一格跳播。
 export async function updateAudioPlayback() {
@@ -92,29 +124,26 @@ export async function updateAudioPlayback() {
   updating = true;
   try {
     if (!state.playing) { stopCurrent(); return; }   // 只有播放时会播放
-    const a = state.audios.find(x => audioWindowAt(x, state.time) && (x.hopCount || 0) > 0);
+    const a = state.audios.find(x => audioActiveAt(x, state.time) && (x.hopCount || 0) > 0);
     if (!a) { stopCurrent(); return; }
 
-    const rate = state.playSpeed || 1;
     const buf = await decodeAsset(a);
     if (!buf) { stopCurrent(); return; }
-    const localMs = Math.min(Math.max(state.time - (a.st || 0), 0), a.durMs || 0);
-    const clamped = Math.min(localMs / 1000, Math.max(0, buf.duration - 0.02));
+    // 目标内容位置（秒）：倍速参与映射（内容位置 = (播放头 − 起点) × 倍速）
+    const target = Math.min(audioContentMsAt(a, state.time) / 1000, Math.max(0, buf.duration - 0.02));
 
     if (current && current.id === a.id) {
-      const actual = current.startOffset + (ctx().currentTime - current.startCtxTime) * current.rate;
-      if (Math.abs(actual - clamped) > DRIFT_TOL_S) {
+      // 内容位置按播放速率积分推进（倍速可关键帧），与目标位置比漂移
+      const now = ctx().currentTime;
+      current.posSec += (now - current.lastCtxTime) * current.rate;
+      current.lastCtxTime = now;
+      if (Math.abs(current.posSec - target) > DRIFT_TOL_S) {
         stopCurrent(); // 播放头跳格（拖动吸附 / 循环回卷）：停源，下面从新位置重开
       } else {
-        if (Math.abs(current.rate - rate) > 1e-3) {
-          current.rate = rate;
-          current.src.playbackRate.value = rate;
-          current.startCtxTime = ctx().currentTime;
-          current.startOffset = actual; // 换速率后从当前实际位置重新起算
-        }
+        current.rate = applyMix(a, current);
         return;
       }
-    } else if (current && current.id !== a.id) {
+    } else if (current) {
       stopCurrent();
     }
 
@@ -122,14 +151,27 @@ export async function updateAudioPlayback() {
     const src = c.createBufferSource();
     const gain = c.createGain();
     src.buffer = buf;
+    // 声像：浏览器支持就串一个 StereoPanner（老环境没有就退回纯增益）
+    const panner = typeof c.createStereoPanner === 'function' ? c.createStereoPanner() : null;
+    const speed = audioSpeedOf(audioPropAt(a, 'speed', state.time));
+    const rate = (state.playSpeed || 1) * speed;
     src.playbackRate.value = rate;
     src.connect(gain);
-    gain.connect(c.destination);
-    // 淡入 4ms：从静止起播或跳格重开都不会「咔」一声
+    if (panner) gain.connect(panner); else gain.connect(c.destination);
+    if (panner) panner.connect(c.destination);
+    // 淡入 4ms：从静止起播或跳格重开都不会「咔」一声；音量与包络随后逐帧覆盖
+    const startGain = Math.max(0, audioPropAt(a, 'vol', state.time))
+      * audioFadeEnv(audioContentMsAt(a, state.time), a.durMs || 0,
+        audioPropAt(a, 'fadeIn', state.time), audioPropAt(a, 'fadeOut', state.time));
     gain.gain.setValueAtTime(0, c.currentTime);
-    gain.gain.linearRampToValueAtTime(1, c.currentTime + FADE_S);
-    try { src.start(0, clamped); } catch (e) { return; }
-    current = { id: a.id, src, gain, rate, startCtxTime: c.currentTime, startOffset: clamped };
+    gain.gain.linearRampToValueAtTime(startGain, c.currentTime + FADE_S);
+    if (panner) panner.pan.value = Math.max(-1, Math.min(1, audioPropAt(a, 'pan', state.time)));
+    try { src.start(0, target); } catch (e) { return; }
+    current = {
+      id: a.id, src, gain, panner, rate,
+      posSec: target, lastCtxTime: c.currentTime,
+      gainTarget: startGain, panTarget: panner ? panner.pan.value : 0,
+    };
   } finally {
     updating = false;
   }

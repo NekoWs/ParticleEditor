@@ -1,33 +1,17 @@
 /* 编辑器与播放端保持一致（跨仓库自动核对）：这是「编辑器能导、游戏里读不了」唯一能被自动抓住的地方。
- * 播放端路径从 formats.md 里读；文档路径删掉或改错时这条测试会提醒。
- * 播放端不在本机时跳过而不是失败，绝不制造误报失败。 */
+ * 播放端路径从 formats.md 里读（见 player-path.js）；播放端不在本机时跳过而不是失败，绝不制造误报失败。 */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { PDRAWC_MAGIC, PDRAWC_VERSION } from '../../src/export/pdrawc.js';
 import { SCRIPT_FUNCTION_NAMES } from '../../src/script/script-lang.js';
+import { playerRepoPath, playerFile, editorRoot } from './player-path.js';
 
-const ROOT = process.cwd();
-
-/** 从 formats.md 里取播放端仓库路径（以文档为准，别把路径硬编码进测试） */
-function playerPathFromAgentMd() {
-  const md = fs.readFileSync(path.join(ROOT, 'docs/work/formats.md'), 'utf8');
-  for (const line of md.split(/\r?\n/)) {
-    // 路径里有空格（IDEA Projects），按文档里的反引号取，别用「到空白为止」
-    const m = line.match(/`([^`\r\n]*ParticleDrawing[^`\r\n]*)`/);
-    if (m) return m[1];
-  }
-  return null;
-}
-
-const PLAYER = playerPathFromAgentMd();
-const READER = PLAYER
-  ? path.join(PLAYER, 'src', 'main', 'kotlin', 'work', 'nekow', 'particledrawing', 'animation', 'PdrawcReader.kt')
-  : null;
-const RUNTIME = PLAYER
-  ? path.join(PLAYER, 'src', 'main', 'kotlin', 'work', 'nekow', 'particledrawing', 'animation', 'script', 'ScriptRuntime.kt')
-  : null;
+const ROOT = editorRoot();
+const PLAYER = playerRepoPath();
+const READER = playerFile('src', 'main', 'kotlin', 'work', 'nekow', 'particledrawing', 'animation', 'PdrawcReader.kt');
+const RUNTIME = playerFile('src', 'main', 'kotlin', 'work', 'nekow', 'particledrawing', 'animation', 'script', 'ScriptRuntime.kt');
 const havePlayer = !!(READER && fs.existsSync(READER) && RUNTIME && fs.existsSync(RUNTIME));
 
 describe('formats.md 里记着播放端路径', () => {

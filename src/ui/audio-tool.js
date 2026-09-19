@@ -8,6 +8,7 @@ import { importAudioFile, deleteAudioAsset, findAudioAssetByName } from '../obje
 import { modalPrompt, modalAlert, modalConfirm } from './ui.js';
 import { refreshTimelineTree } from './timeline-tree.js';
 import { refreshAllPanelsLight } from './timeline-layers.js';
+import { refreshPropPanel } from './prop-panel.js';
 
 export function initAudioImportMenu() {
   const menu = document.getElementById('menu-import');
@@ -43,6 +44,7 @@ export function initAudioImportMenu() {
       setDirty(true);
       refreshTimelineTree();
       refreshAllPanelsLight();
+      refreshPropPanel();   // 选中面板若停在音频上，信息行（长度/BPM 等）要跟着更新
     } catch (e) {
       await modalAlert(t('audioObj.errTitle'), e.message || String(e));
     }
@@ -91,8 +93,9 @@ export async function deleteAudioAssetUI(a) {
   pushUndo();
   deleteAudioAsset(a);
   setDirty(true);
-  refreshTimelineTree();
+  refreshTimelineTree(true);
   refreshAllPanelsLight();
+  refreshPropPanel();
 }
 
 // 时间轴音频行右键菜单

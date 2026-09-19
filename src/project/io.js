@@ -2,7 +2,7 @@
 
 import { t, tf } from '../i18n/i18n.js';
 import { hasCoarsePointer, isNarrowLayout } from '../app/device.js';
-import { state, setDirty, DEFAULT_EASING, UV_MODES, PROP_LABELS, splitCompPr, nextId, clearObjectState, MAX_PROJECT_NAME_LEN } from '../state/constants.js';
+import { state, setDirty, DEFAULT_EASING, UV_MODES, isKnownTrackPr, nextId, clearObjectState, MAX_PROJECT_NAME_LEN } from '../state/constants.js';
 import { pushUndo, cloneVars } from '../state/undo.js';
 import { rebuildPoints } from '../objects/animation.js';
 import { updateLoopIndicator, refreshFunctionPanel } from '../ui/fx-panel.js';
@@ -20,6 +20,7 @@ import { selectEffect } from '../effects/effect-actions.js';
 import { PROJECT_VERSION, normalizeEffect, defaultTimeline } from '../effects/effect-model.js';
 import { checkProjectVersion, parseProjectDoc } from './project-format.js';
 import { encodePNG } from '../export/png.js';
+import { audioPropBase, normalizeAudioProps } from '../objects/audio-props.js';
 import * as tauriBridge from '../app/tauri-bridge.js';
 
 export const r3 = x => Math.round(x * 1000) / 1000;
@@ -84,7 +85,7 @@ export let _texBase64Cache = {};
 export async function refreshTexBase64Cache() {
   const c = {};
   for (const [name, t] of Object.entries(state.textures)) {
-    try { c[name] = await textureToBase64(t); } catch (e) { /* skip */ }
+    try { c[name] = textureToBase64(t); } catch (e) { /* skip */ }
   }
   _texBase64Cache = c;
 }
@@ -200,6 +201,7 @@ export function serializeFunction(fx) {
   if (fx.spinSpace === 'local') o.ss = 1;
   if (fx.rotSpace === 'local') o.rs = 1;
   // 由物体编译出的生成程序：导出进 functions 供播放端用；编辑器打开时按 `of` 丢弃，避免出现在函数列表并防止重复导出。
+  //noinspection JSUnresolvedVariable  （标记只在本模块导出/导入的一对函数里往返，不是数据模型字段）
   if (fx._fromObject) o.of = 1;
   return o;
 }
@@ -299,6 +301,12 @@ export function serializeAudioAsset(a) {
     id: a.id, name: a.name, fmt: a.fmt === 'wav' ? 'wav' : 'ogg',
     st: a.st || 0,
     durMs: a.durMs || 0,
+    // 播放属性（可关键帧；轨道在 state.tracks 里按 'a:<id>' 属主存）
+    vol: r3(audioPropBase(a, 'vol')),
+    speed: r3(audioPropBase(a, 'speed')),
+    pan: r3(audioPropBase(a, 'pan')),
+    fadeIn: Math.round(audioPropBase(a, 'fadeIn')),
+    fadeOut: Math.round(audioPropBase(a, 'fadeOut')),
     hopCount: a.hopCount || 0,
     bpm: r3(a.bpm || 0),
     beatOffsetMs: r3(a.beatOffsetMs || 0),
@@ -309,12 +317,13 @@ export function serializeAudioAsset(a) {
   };
 }
 export function parseAudioAsset(o) {
-  return {
+  return normalizeAudioProps({
     id: String(o.id || ''), name: o.name || '',
     fmt: o.fmt === 'wav' ? 'wav' : 'ogg',
     data: null,   // 原始音频字节从 audioData 读入
     st: o.st || 0,
     durMs: o.durMs || 0,
+    vol: o.vol, speed: o.speed, pan: o.pan, fadeIn: o.fadeIn, fadeOut: o.fadeOut,
     hopCount: o.hopCount || 0,
     bpm: Number(o.bpm) || 0,
     beatOffsetMs: Number(o.beatOffsetMs) || 0,
@@ -322,7 +331,7 @@ export function parseAudioAsset(o) {
     beats: (o.beats || []).map(Number),
     rms: b64ToU16(o.rms), peak: b64ToU16(o.peak), centroid: b64ToU16(o.centroid),
     onset: b64ToU8(o.onset), rolloff: b64ToU8(o.rolloff), bands: b64ToU8(o.bands),
-  };
+  });
 }
 
 // 导出工程（.pdraw）：独立粒子 + 函数对象以外的轨道 + 函数对象定义
@@ -423,14 +432,13 @@ export function parseParticlesTracks(obj) {
   state.groupRotSpace = {};
   for (const [name, v] of Object.entries(obj.grs || {})) state.groupRotSpace[name] = v === 1 ? 'local' : 'world';
   state.tracks = (obj.t || []).map(tr => {
-    const [prop] = splitCompPr(tr.pr);
     return {
-      pr: PROP_LABELS[prop] ? tr.pr : 'pos.x',
+      pr: tr.pr,
       m: tr.m === 'op' ? 'op' : 'set',
       ids: (tr.ids || []).slice(),
       kf: (tr.kf || []).map(k => [k[0], k[1], Array.isArray(k[2]) ? k[2].slice() : (Number.isInteger(k[2]) ? k[2] : DEFAULT_EASING)]),
     };
-  });
+  }).filter(tr => isKnownTrackPr(tr.pr));   // 属性名不认识的轨道丢掉，不改成假轨道
   state.loop = !!obj.loop;
   state.cameras = (obj.cam || []).map(c => {
     const pos = (c.pos || [0, 0, 0]).map(Number).slice(0, 3);
@@ -550,7 +558,7 @@ export function download(json, filename) {
 // 文件名默认取库名，符号全部换成 `-`（避免空格等转义问题）。
 
 /** 导出资产库：items 为空时返回 null（调用方提示「库里还没有条目」） */
-export function exportLibraryFile({ items, name, author } = {}) {
+export function exportLibraryFile({ items, name } = {}) {
   const lib = state.assetLib || { v: LIB_VERSION, name: '资产库', author: '', items: [] };
   const picked = Array.isArray(items) && items.length
     ? { ...lib, items: lib.items.filter(it => items.some(x => x.id === it.id && x.version === it.version)) }

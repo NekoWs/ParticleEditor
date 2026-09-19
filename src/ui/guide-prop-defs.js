@@ -12,6 +12,11 @@ export const GUIDE_PROP_DEFS = {
   scl: { label: 'prop.scl', comps: ['x', 'y'], def: '1 / 1', desc: 'guide.prop.scl.desc' },
   fov: { label: 'prop.fov', comps: [], def: '50', desc: 'guide.prop.fov.desc' },
   target: { label: 'prop.target', comps: ['x', 'y', 'z'], def: '0 / 0 / 0', desc: 'guide.prop.target.desc' },
+  vol: { label: 'prop.vol', comps: [], def: '1', desc: 'guide.prop.vol.desc' },
+  speed: { label: 'prop.speed', comps: [], def: '1', desc: 'guide.prop.speed.desc' },
+  pan: { label: 'prop.pan', comps: [], def: '0', desc: 'guide.prop.pan.desc' },
+  fadeIn: { label: 'prop.fadeIn', comps: [], def: '0', desc: 'guide.prop.fadeIn.desc' },
+  fadeOut: { label: 'prop.fadeOut', comps: [], def: '0', desc: 'guide.prop.fadeOut.desc' },
 };
 
 // 非关键帧字段（静态属性或对象级设置）
@@ -71,7 +76,7 @@ export const GUIDE_KINDS = [
   {
     kind: 'audio',
     label: 'guide.kind.audio',
-    props: [],
+    props: ['vol', 'speed', 'pan', 'fadeIn', 'fadeOut'],
     extra: ['bpm', 'beats', 'loud', 'onset', 'centroid', 'rolloff'],
   },
 ];

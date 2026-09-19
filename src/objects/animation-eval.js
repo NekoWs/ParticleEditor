@@ -5,6 +5,7 @@ import { COMP_INDEX, compPr, DEG2RAD, RAD2DEG, state, getParticle, getFunction, 
 import { easeVal } from '../script/easing.js';
 import { scriptMatMul, scriptRotX, scriptRotY, scriptRotZ, scriptRotAxis } from '../script/script-lang.js';
 import { rotateVector } from '../viewport/interaction.js';
+import { audioContentMs, audioInContent, audioOwnerId, audioPropBase } from './audio-props.js';
 
 // 粒子基础分量值（无轨道）
 export function baseComponent(p, prop, comp) {
@@ -105,8 +106,8 @@ export function buildTrackIndex() {
     if (tr.ids.length === 1) {
       const id = tr.ids[0];
       const c0 = id.charCodeAt(0);
-      // 排除 'g:' 组 / 't:' 文字 / 'f:' 函数 / 'c:' 摄像机轨道（普通/派生粒子轨道）
-      if (c0 !== 103 && c0 !== 116 && c0 !== 102 && c0 !== 99) {
+      // 排除 'g:' 组 / 't:' 文字 / 'f:' 函数 / 'c:' 摄像机 / 'a:' 音频轨道（普通/派生粒子轨道）
+      if (c0 !== 103 && c0 !== 116 && c0 !== 102 && c0 !== 99 && c0 !== 97) {
         let idx = tr._idx;
         if (idx === undefined) { idx = PR_TO_IDX[tr.pr]; tr._idx = (idx === undefined) ? -1 : idx; }
         if (idx >= 0) {
@@ -842,6 +843,26 @@ export function maxMs() {
   _maxMsCache = Math.ceil(m);
   _maxMsValid = true;
   return _maxMsCache;
+}
+
+// 音频对象的播放属性（轨道属主 'a:<资产id>'，pr = 属性名）：有轨道取轨道值，没有取基础值。
+// 表里没有的属性名返回 0（调用方只应该问 audio-props.js 里列出的键）。
+export function audioPropAt(a, key, ms) {
+  if (!a) return 0;
+  const base = audioPropBase(a, key);
+  const tr = findTrackByPr(key, audioOwnerId(a.id));
+  if (!tr || tr.kf.length === 0) return base;
+  return trackValueAt(tr, ms, base);
+}
+
+// 播放头处的「内容本地毫秒」（倍速参与映射，钳到 [0, durMs]）：脚本 a.progress / 特征查表用。
+export function audioContentMsAt(a, ms) {
+  return audioContentMs(ms, a.st || 0, a.durMs || 0, audioPropAt(a, 'speed', ms));
+}
+
+// 播放头是否落在音频内容内（a.playing / 预览播放找当前音频用）。
+export function audioActiveAt(a, ms) {
+  return audioInContent(ms, a.st || 0, a.durMs || 0, audioPropAt(a, 'speed', ms));
 }
 
 // 轨道分段积分（线性近似，忽略缓动）：trackValueAt 的常数段 + 线性段面积

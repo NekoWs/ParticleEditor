@@ -38,7 +38,7 @@ import { buildParticleIndex, buildTrackIndex, buildGroupIndex, findTrackByPr } f
 import { pushUndo } from '../../src/state/undo.js';
 import {
   applyBaseValue, upsertKeyframe, defaultTrackMode, ensureTrack,
-  addComponentKeyframe, editComponentBase, editValueAtPlayheadInner, keyframeForEdit,
+  addComponentKeyframe, editComponentBase, editValueAtPlayheadInner, keyframeForEdit, baseValueFor,
   removeKeyframe, removePropTracks, propHasKeyframes,
   addParticle, autoGroup, removeGroupAndTracks,
   renameParticle, renameGroup, moveParticlesToGroup, removeParticlesFromGroups,
@@ -58,6 +58,7 @@ beforeEach(() => {
   state.functions = [];
   state.cameras = [];
   state.texts = [];
+  state.audios = [];
   state.selected = new Set();
   state.selectedGroup = null;
   state.selectedFunction = null;
@@ -287,6 +288,54 @@ describe('editComponentBase', () => {
     editComponentBase('c:cam1', 'rot', 'x', 30);
     reindex();
     expect(findTrackByPr('rot.x', 'c:cam1').kf[0][1]).toBe(30);
+  });
+
+  it('音频对象：属性写回资产基础值并钳制，同时同步已有 set 轨 kf0', () => {
+    state.audios = [{ id: 'aud1', name: 'bgm', vol: 1, speed: 1, pan: 0, fadeIn: 0, fadeOut: 0 }];
+    state.tracks.push({ pr: 'vol', m: 'set', ids: ['a:aud1'], kf: [[0, 1, 3]] });
+    reindex();
+    editComponentBase('a:aud1', 'vol', '', 0.4);
+    expect(state.audios[0].vol).toBe(0.4);
+    expect(findTrackByPr('vol', 'a:aud1').kf[0][1]).toBe(0.4);
+
+    editComponentBase('a:aud1', 'speed', '', 99);   // 越界 → 夹到上限
+    expect(state.audios[0].speed).toBe(4);
+    editComponentBase('a:aud1', 'pan', '', -5);
+    expect(state.audios[0].pan).toBe(-1);
+    editComponentBase('a:aud1', 'fadeIn', '', 250);
+    expect(state.audios[0].fadeIn).toBe(250);
+
+    editComponentBase('a:aud1', 'loud', '', 1);     // 不是可编辑的音频属性：不写
+    editComponentBase('a:nope', 'vol', '', 1);      // 不存在的对象不炸
+    expect(state.audios[0].vol).toBe(0.4);
+  });
+
+  it('音频对象：轨道键就是属性名（标量），基础值取资产字段', () => {
+    state.audios = [{ id: 'aud1', name: 'bgm', vol: 0.5, speed: 2, pan: 0, fadeIn: 0, fadeOut: 0 }];
+    reindex();
+    expect(baseValueFor('a:aud1', 'vol', '')).toBe(0.5);
+    expect(baseValueFor('a:aud1', 'speed', '')).toBe(2);
+    expect(baseValueFor('a:aud1', 'fadeOut', '')).toBe(0);
+
+    state.time = 500;
+    expect(addComponentKeyframe('a:aud1', 'vol', '')).toBe(true);
+    reindex();
+    const tr = findTrackByPr('vol', 'a:aud1');
+    expect(tr.m).toBe('set');
+    expect(tr.kf).toEqual([[0, 0.5, 3], [500, 0.5, 3]]);
+
+    // 有关系帧后改值落在“播放头之前的那一帧”，基础值同步到 0t 帧
+    editValueAtPlayheadInner('a:aud1', 'vol', '', 1.5, 500);
+    expect(tr.kf[1][1]).toBe(1.5);
+    editValueAtPlayheadInner('a:aud1', 'vol', '', 0.25, 0);
+    expect(tr.kf[0][1]).toBe(0.25);
+    expect(state.audios[0].vol).toBe(0.25);
+
+    expect(propHasKeyframes('a:aud1', 'vol')).toBe(true);
+    expect(propHasKeyframes('a:aud1', 'pan')).toBe(false);
+    removePropTracks('a:aud1', 'vol');
+    reindex();
+    expect(findTrackByPr('vol', 'a:aud1')).toBeNull();
   });
 });
 

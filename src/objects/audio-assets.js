@@ -4,6 +4,7 @@
 import { t } from '../i18n/i18n.js';
 import { state } from '../state/constants.js';
 import { setAssetPcm, clearAssetPcm } from './audio-pcm.js';
+import { normalizeAudioProps, audioOwnerId } from './audio-props.js';
 
 // 与播放器 ScriptAudio 保持一致的分析常量
 export const AUDIO_SR = 44100;
@@ -95,12 +96,8 @@ export function audioValueAt(a, localMs) {
   return out;
 }
 
-// 播放头是否在音频区间内（脚本 a.playing 用；编辑器另看 state.playing/scrubbing）
-export function audioWindowAt(a, ms) {
-  const st = a.st || 0;
-  const dur = a.durMs || 0;
-  return ms >= st && ms < st + dur;
-}
+// 播放头是否在音频区间内见 animation-eval.js 的 audioActiveAt：那里要算上倍速（属性可能有关键帧），
+// 所以区间判断不在这个纯内容模块里，避免逆向依赖。
 
 export async function importAudioFile(file) {
   if (file.size > MAX_AUDIO_BYTES) throw new Error(t('audioObj.tooBig'));
@@ -127,6 +124,7 @@ export async function importAudioFile(file) {
     beats: [],
     onsetMax: 1,
     rms: null, peak: null, centroid: null, onset: null, rolloff: null, bands: null,
+    vol: 1, speed: 1, pan: 0, fadeIn: 0, fadeOut: 0,   // 可关键帧的播放属性（见 audio-props.js）
   };
   const cols = await analyzeSamples(samples);
   quantizeColumns(asset, cols);
@@ -137,7 +135,7 @@ export async function importAudioFile(file) {
   asset.bpm = beat.bpm;
   asset.beatOffsetMs = beat.offsetMs;
   asset.beats = beatGrid(asset.durMs, beat.bpm, beat.offsetMs);
-  return asset;
+  return normalizeAudioProps(asset);
 }
 
 // 由 BPM 网格 + 首拍偏移生成逐拍毫秒事件表（整数毫秒，与 .pdrawc 的 varint 编码一致；变速曲会漂，已知限制）
@@ -153,5 +151,7 @@ export function deleteAudioAsset(a) {
   const idx = state.audios.indexOf(a);
   if (idx >= 0) state.audios.splice(idx, 1);
   if (state.selectedAudio === a.id) state.selectedAudio = null;
+  // 属性轨道跟着对象走：留下 'a:<id>' 轨道会变成没有属主的孤儿轨道（导出时会被丢掉，预览也不该留着）
+  state.tracks = state.tracks.filter(tr => !(tr.ids || []).includes(audioOwnerId(a.id)));
   clearAssetPcm(a.id);   // 采样级缓存跟着资产走，别留下几十 MB 的孤儿 PCM
 }

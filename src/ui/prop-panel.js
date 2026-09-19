@@ -1,7 +1,7 @@
 // 动态属性面板：按当前选中对象渲染可调属性。行首菱形 = 属性轨道开关（点亮进入时间轴，熄灭移除，有帧时弹确认）。
 // 约定：有关键帧时改播放头之前的那一帧，没有关键帧则改基础值（改值永不建帧）；结构变化时重建面板，其余仅轻量回显。
 
-import { t, tf, LANG } from '../i18n/i18n.js';
+import { t, LANG } from '../i18n/i18n.js';
 import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../state/constants.js';
 import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../objects/animation.js';
 import { currentSelected, selectedGroupName } from '../viewport/interaction.js';
@@ -12,6 +12,7 @@ import { palette } from './palette.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '../objects/edit.js';
 import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../objects/text-objects.js';
+import { AUDIO_PROPS, audioOwnerId, audioPropDef, isAudioProp } from '../objects/audio-props.js';
 
 const FONT_CUSTOM = '__custom__';
 
@@ -60,6 +61,7 @@ function particleSelIds() {
 function propPanelTarget() {
   if (state.selectedFunction) return { kind: 'fx', key: 'f:' + state.selectedFunction };
   if (state.selectedText) return { kind: 'text', key: 't:' + state.selectedText };
+  if (state.selectedAudio) return { kind: 'audio', key: audioOwnerId(state.selectedAudio) };
   const g = selectedGroupName();
   if (g) return { kind: 'group', key: 'g:' + g };
   if (state.selected.size > 0) {
@@ -183,11 +185,17 @@ function numericRow(body, { kind, key, keys, prop, title, comps, withSpace, diam
   lab.textContent = title;
   row.appendChild(lab);
   const vec = el('div', 'vec3');
+  // 音频属性有自己的量纲与范围（0..2 音量、0.25..4 倍速…），步长/上下限取自属性表
+  const adef = isAudioProp(prop) ? audioPropDef(prop) : null;
+  const setRange = (inp) => {
+    if (adef) { inp.step = adef.step; inp.min = String(adef.min); inp.max = String(adef.max); return; }
+    inp.step = prop === 'pos' || prop === 'center' || prop === 'target' ? '0.1' : '1';
+  };
   const mk = (comp) => {
     const seg = vec3Seg(comp);
     const inp = el('input', 'pp-num');
     inp.type = 'number';
-    inp.step = prop === 'pos' || prop === 'center' || prop === 'target' ? '0.1' : '1';
+    setRange(inp);
     bindNumInput(inp, kind, key, prop, comp);
     seg.appendChild(inp);
     vec.appendChild(seg);
@@ -196,7 +204,7 @@ function numericRow(body, { kind, key, keys, prop, title, comps, withSpace, diam
     const seg = vec3Seg(null);
     const inp = el('input', 'pp-num');
     inp.type = 'number';
-    inp.step = '1';
+    setRange(inp);
     bindNumInput(inp, kind, key, prop, '');
     seg.appendChild(inp);
     vec.appendChild(seg);
@@ -306,7 +314,7 @@ export function setPpActiveTab(id) {
 export function _resetPpTabs() { ppTabState = null; }
 
 /** 分区 → 它属于哪个标签。属性面板现在只有「物体」一类，所有分区都归它。 */
-export function ppTabOfSection(secId) {
+export function ppTabOfSection() {
   return 'object';
 }
 
@@ -352,7 +360,7 @@ export function _resetPpSections() { ppSecState = null; }
  */
 function section(panel, id, titleKey, opts = {}) {
   const bodyEl = el('div', 'pp-sec-body');
-  if (ppTabOfSection(id) !== ppEffectiveTab) return bodyEl;   // 不在当前标签：不接进 DOM
+  if (ppTabOfSection() !== ppEffectiveTab) return bodyEl;   // 不在当前标签：不接进 DOM
   const sec = el('div', 'pp-sec' + (opts.cls ? ' ' + opts.cls : ''));
   sec.dataset.secId = id;
   const head = el('button', 'pp-sec-head');
@@ -780,10 +788,32 @@ function buildCameraSection(body) {
   buildTrackRows(tfBody, 'camera', propPanelTarget().key, ['pos', 'rot', 'target', 'fov']);
 }
 
+// 音频对象：可关键帧的播放属性（音量/倍速/声像/淡入/淡出）+ 只读的音频信息
+function buildAudioSection(body, a) {
+  const bodyEl = section(body, 'audio-play', 'audioObj.sec.play', { open: true });
+  buildTrackRows(bodyEl, 'audio', audioOwnerId(a.id), AUDIO_PROPS.map(d => d.key));
+  const infoBody = section(body, 'audio-info', 'audioObj.sec.info');
+  const addInfo = (labelKey, value) => {
+    const row = el('div', 'row info');
+    const lab = el('span', '');
+    lab.textContent = t(labelKey);
+    const val = el('span', 'info-val');
+    val.textContent = value;
+    row.append(lab, val);
+    infoBody.appendChild(row);
+  };
+  addInfo('audioObj.info.file', a.name + '.' + (a.fmt || 'ogg'));
+  addInfo('audioObj.info.length', ((a.durMs || 0) / 1000).toFixed(3) + 's');
+  addInfo('audioObj.info.bpm', String(a.bpm || 0));
+  addInfo('audioObj.info.beats', String((a.beats || []).length));
+  addInfo('audioObj.info.hops', String(a.hopCount || 0));
+  addInfo('audioObj.info.start', ((a.st || 0) / 1000).toFixed(3) + 's');
+}
+
 // —— 面板装配 ——
 
 /** 当前目标下可用的分类标签：决定标签条哪些可点、当前标签无内容时退到哪个 */
-function ppTabsForTarget(o) {
+function ppTabsForTarget() {
   return ['object'];                                // 资产库已拆出，属性面板只剩「物体」一类
 }
 
@@ -817,7 +847,7 @@ function buildTabStrip(panel, available, active) {
 function rebuildPropPanel(panel) {
   const o = propPanelTarget();
   panel.innerHTML = '';
-  const available = ppTabsForTarget(o);
+  const available = ppTabsForTarget();
   // 当前标签无内容 → 退到第一个可用标签；只改本次渲染用哪个，不动持久化选择
   let active = ppActiveTab();
   if (!available.includes(active)) active = available[0];
@@ -844,6 +874,10 @@ function rebuildPropPanel(panel) {
   } else if (o.kind === 'group') buildOwnerSection(panel, 'group', o.key, true);
   else if (o.kind === 'fx') buildFxSection(panel);
   else if (o.kind === 'camera') buildCameraSection(panel);
+  else if (o.kind === 'audio') {
+    const a = state.audios.find(x => x.id === o.key.slice(2));
+    if (a) buildAudioSection(panel, a);
+  }
   buildTabStrip(panel, available, active);
 }
 

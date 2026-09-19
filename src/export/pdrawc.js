@@ -4,15 +4,16 @@
 
 import { base64ToBytes, bytesToBase64, signData, verifyData } from './crypto.js';
 import { EASING_NONE } from '../script/easing-constants.js';
+import { audioPropBase } from '../objects/audio-props.js';
 
 export const PDRAWC_MAGIC = new Uint8Array([0x50, 0x44, 0x43, 0x31]); // "PDC1"
-export const PDRAWC_VERSION = 17;
+export const PDRAWC_VERSION = 18;
 
 /**
  * 能读的最低版本。body 各段是多次追加出来的，decodePdrawc 按当前布局读全部段、没有按版本分支的解析路径，
- * 旧包读进来只会段计数错位——所以只认 17（和播放端保持一致）。
+ * 旧包读进来只会段计数错位——所以只认 18（和播放端保持一致）。
  */
-export const PDRAWC_MIN_VERSION = 17;
+export const PDRAWC_MIN_VERSION = 18;
 export const PDRAWC_SIG_LEN = 64;
 export const PDRAWC_PUB_LEN = 32;
 
@@ -27,6 +28,8 @@ export const PR_ENUM = {
   'center.x': 19, 'center.y': 20, 'center.z': 21,
   'fov': 22,
   'target.x': 23, 'target.y': 24, 'target.z': 25,
+  // v18：音频对象的播放属性（标量，属主是音频对象）
+  'vol': 26, 'speed': 27, 'pan': 28, 'fadeIn': 29, 'fadeOut': 30,
 };
 export const PR_BY_ENUM = Object.fromEntries(Object.entries(PR_ENUM).map(([k, v]) => [v, k]));
 
@@ -371,8 +374,10 @@ function encodeBody(state, texPngOf) {
   }
   const textIndex = new Map(texts.map((tx, i) => [tx.id, i]));
 
-  // 音频资产（v16）：元数据 + 取整后的特征列（u16/u8 小端）+ 原始音频字节；列布局和播放器 ScriptAudio 算出来的一模一样。
+  // 音频对象（v16 起；v18 起带可关键帧的播放属性）：元数据 + 取整后的特征列（u16/u8 小端）+ 原始音频字节；
+  // 列布局和播放器 ScriptAudio 算出来的一模一样。
   const audios = state.audios || [];
+  const audioIndex = new Map(audios.map((a, i) => [a.id, i]));
   const u16le = (arr) => (arr && arr.length ? new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength) : new Uint8Array(0));
   w.varint(audios.length);
   for (const a of audios) {
@@ -381,6 +386,11 @@ function encodeBody(state, texPngOf) {
     w.u8(a.fmt === 'wav' ? 1 : 0);
     w.varint(a.st || 0);
     w.varint(a.durMs || 0);
+    w.f32(audioPropBase(a, 'vol'));
+    w.f32(audioPropBase(a, 'speed'));
+    w.f32(audioPropBase(a, 'pan'));
+    w.varint(Math.round(audioPropBase(a, 'fadeIn')));
+    w.varint(Math.round(audioPropBase(a, 'fadeOut')));
     const hopCount = a.hopCount || 0;
     if (hopCount > 2000000) throw new Error('pdrawc: audio hopCount too large');
     w.varint(hopCount);
@@ -423,6 +433,9 @@ function encodeBody(state, texPngOf) {
       } else if (id.startsWith('t:')) {
         const ti = textIndex.get(id.slice(2));
         if (ti != null) refs.push([4, ti]);
+      } else if (id.startsWith('a:')) {
+        const ai = audioIndex.get(id.slice(2));
+        if (ai != null) refs.push([5, ai]);
       } else {
         const pi = particleIndex.get(id);
         if (pi != null) refs.push([0, pi]);
@@ -685,7 +698,7 @@ export async function decodePdrawc(bytes) {
     });
   }
 
-  // 音频资产（v16）：元数据 + 取整后的特征列 + 原始音频字节
+  // 音频对象（v16；播放属性 v18 起）
   const audioCount = br.varint();
   const audios = [];
   for (let i = 0; i < audioCount; i++) {
@@ -694,6 +707,11 @@ export async function decodePdrawc(bytes) {
     const fmt = br.u8() === 1 ? 'wav' : 'ogg';
     const st = br.varint();
     const durMs = br.varint();
+    const vol = br.f32();
+    const speed = br.f32();
+    const pan = br.f32();
+    const fadeIn = br.varint();
+    const fadeOut = br.varint();
     const hopCount = br.varint();
     if (hopCount > 2000000) throw new Error('pdrawc: audio hopCount too large');
     const bpm = br.f32();
@@ -715,7 +733,7 @@ export async function decodePdrawc(bytes) {
       rolloff = br.bytes(hopCount);
       bands = br.bytes(hopCount * 16);
     }
-    audios.push({ id, name, fmt, data, st, durMs, hopCount, bpm, beatOffsetMs, onsetMax, beats, rms, peak, centroid, onset, rolloff, bands });
+    audios.push({ id, name, fmt, data, st, durMs, vol, speed, pan, fadeIn, fadeOut, hopCount, bpm, beatOffsetMs, onsetMax, beats, rms, peak, centroid, onset, rolloff, bands });
   }
 
   const trackCount = br.varint();
@@ -728,7 +746,7 @@ export async function decodePdrawc(bytes) {
     const ids = [];
     for (let j = 0; j < idCount; j++) {
       const kind = br.u8();
-      if (kind > 4) throw new Error('pdrawc: unknown ref kind');
+      if (kind > 5) throw new Error('pdrawc: unknown ref kind');
       ids.push({ kind, index: br.varint() });
     }
     const kf = readKf(br);

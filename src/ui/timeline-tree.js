@@ -29,6 +29,7 @@ import { getRowH } from './row-scale.js';
 import { selectEffect, renameEffect, duplicateEffect, removeEffect } from '../effects/effect-actions.js';
 import { effTrackRemove, layerTrackTargets, effectTrackTargets } from '../effects/effect-kf.js';
 import { refreshEffectPanel } from './effect-panel.js';
+import { audioOwnerId, audioPropDef, isAudioProp } from '../objects/audio-props.js';
 
 // 行高由 ui/row-scale.js 统一管理（Ctrl+滚轮缩放；桌面默认 28，触屏默认 32），
 // 标签轨与右侧 lane 画布共用同一个值，避免两边错位。
@@ -183,7 +184,8 @@ function structureSignature() {
     parts.push('TE:' + tx.id + ':' + enabledPropsOf('t:' + tx.id).join(','));
   }
   for (const a of state.audios) {
-    parts.push('A:' + a.id + ':' + hashStr(a.name || '', 0));
+    const akey = audioOwnerId(a.id);
+    parts.push('A:' + a.id + ':' + hashStr(a.name || '', 0) + ':' + enabledPropsOf(akey).join(','));
   }
   // 下拉时间轴启用集参与结构签名（菱形开关/面板操作后重建）
   const enKeys = Object.keys(state.tlEnabled).sort();
@@ -313,9 +315,13 @@ export function tlTreeFlatRows() {
     }
   }
 
-  // 音频资产：顶层资产行（波形在 lane 画布上）
+  // 音频对象：顶层行（波形在 lane 画布上）；展开显示被启用的播放属性轨道（音量/倍速/声像/淡入淡出）
   for (const a of state.audios) {
-    rows.push({ key: 'a:' + a.id, kind: 'audio', a, expanded: false, depth: 0 });
+    const akey = audioOwnerId(a.id);
+    const aexpanded = tlTreeState.expanded.has(akey);
+    rows.push({ key: akey, kind: 'audio', a, expanded: aexpanded, depth: 0 });
+    if (!aexpanded) continue;
+    for (const prop of enabledPropsOf(akey)) pushPropRows(rows, akey, prop, 1, false);
   }
 
   return rows;
@@ -420,6 +426,7 @@ function renderFlatRow(row) {
       div.dataset.selkind = 'audio';
       div.dataset.audid = row.a.id;
       if (state.selectedAudio === row.a.id) div.classList.add('selected');
+      div.appendChild(makeArrow(row.key, expanded));
       const icon = el('span', 'tt-audio-icon');
       icon.textContent = '♪';
       div.appendChild(icon);
@@ -454,12 +461,14 @@ function renderFlatRow(row) {
       label.textContent = t((row.prop === 'rot' && row.id.startsWith('c:')) ? 'prop.rotCam' : 'prop.' + row.prop);
       div.appendChild(label);
 
-      // FOV 标量行：单输入框 + 加帧按钮（无 XYZ 三段、无展开分量）
-      if (row.prop === 'fov') {
+      // 标量属性行（FOV、音频的音量/倍速/声像/淡入淡出）：单输入框 + 加帧按钮（无 XYZ 三段、无展开分量）
+      const comps = propComps(row.id, row.prop);
+      if (comps.length === 0) {
         const inp = el('input', 'tt-val tt-cval');
         inp.type = 'number';
-        inp.step = '1';
-        inp.min = '1'; inp.max = '179';
+        const adef = isAudioProp(row.prop) ? audioPropDef(row.prop) : null;
+        if (adef) { inp.step = adef.step; inp.min = String(adef.min); inp.max = String(adef.max); }
+        else { inp.step = '1'; inp.min = '1'; inp.max = '179'; }
         inp.dataset.id = row.id;
         inp.dataset.prop = row.prop;
         inp.dataset.comp = '';
@@ -469,6 +478,7 @@ function renderFlatRow(row) {
         add.dataset.id = row.id;
         add.dataset.prop = row.prop;
         add.dataset.comp = '';
+        if (row.readOnly) { inp.disabled = true; add.disabled = true; }
         div.appendChild(inp);
         div.appendChild(add);
         break;
@@ -476,7 +486,7 @@ function renderFlatRow(row) {
 
       // XYZ 行：合并为组合输入框（不显示 XYZ 字样，靠分隔线区分三个属性）
       const vec = el('div', 'vec3');
-      propComps(row.id, row.prop).forEach((comp) => {
+      comps.forEach((comp) => {
         const seg = el('div', 'vec3-seg');
         const inp = el('input', 'tt-val vec3-input');
         inp.type = 'number';
@@ -877,8 +887,11 @@ function onTreeClick(ev) {
     clearTreeSelection();
     state.selectedAudio = audid;
     tlTreeAnchor = { kind: 'audio', id: audid };
+    tlTreeState.expanded.add(audioOwnerId(audid));   // 展开播放属性轨道
     syncSelectionClasses();
     rebuildPoints();
+    refreshTimelineTree();
+    refreshPropPanel();
   }
 }
 

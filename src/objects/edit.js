@@ -5,6 +5,7 @@ import { baseComponent, findTrackByPr, rebuildPoints, ownerMemberIds, trackValue
 import { groupCentroidValue, ownerCentroidValue, ownerCurrentCentroid } from '../ui/object-tree.js';
 import { pushUndo } from '../state/undo.js';
 import { selectedGroupName } from '../viewport/interaction.js';
+import { audioIdOf, audioPropBase, clampAudioProp, isAudioProp } from './audio-props.js';
 
 // 普通粒子某属性的可编辑分量列表（粒子 scl 仅 X/Y，无 Z）。
 function particleComps(prop) { return prop === 'scl' ? PARTICLE_SCALE_COMPS : TRACK_COMPS[prop]; }
@@ -16,7 +17,7 @@ export function applyBaseValue(p, prop, values) {
   else if (prop === 'scl') p.scale = [values[0], values[1], 1]; // 粒子缩放无 Z 分量
 }
 
-// 某 id（'p0' | 'g:g0' | 't:txt1' | 'f:fx0' | 'c:cam1'）在某分量的基础值
+// 某 id（'p0' | 'g:g0' | 't:txt1' | 'f:fx0' | 'c:cam1' | 'a:aud1'）在某分量的基础值
 export function baseValueFor(id, prop, comp) {
   if (id.startsWith('g:')) {
     const gname = id.slice(2);
@@ -41,9 +42,15 @@ export function baseValueFor(id, prop, comp) {
     if (prop === 'target') return (cam.target || [0, 0, 0])[COMP_INDEX[comp]];
     return 0;
   }
+  if (id.startsWith('a:')) return audioPropBase(audioAssetOf(id), prop);
   // 不再有 'o:' 前缀的轨道属主（物体线已删除）
   const p = getParticle(id);
   return p ? baseComponent(p, prop, comp) : 0;
+}
+
+function audioAssetOf(ownerId) {
+  const aid = audioIdOf(ownerId);
+  return state.audios.find(a => a.id === aid) || null;
 }
 
 // 在关键帧数组中按毫秒时刻插入/更新，保持按时间排序（返回该关键帧）。
@@ -141,6 +148,16 @@ export function editComponentBase(id, prop, comp, value) {
     kf0Set(); // rot：无基础存储
     return;
   }
+  if (id.startsWith('a:')) {
+    // 音频属性写回资产基础值（钳到合法范围），并同步已有的 set 轨 kf0
+    const a = audioAssetOf(id);
+    if (!a || !isAudioProp(prop)) return;
+    const v = clampAudioProp(prop, value);
+    a[prop] = v;
+    const tr = findTrackByPr(prop, id);
+    if (tr && tr.m !== 'op') { const kf0 = tr.kf.find(k => k[0] === 0); if (kf0) kf0[1] = v; }
+    return;
+  }
   const p = getParticle(id);
   if (!p || isDerivedParticle(p)) return; // 派生粒子基础属性只读
   if (prop === 'pos') p.pos[COMP_INDEX[comp]] = value;
@@ -204,7 +221,7 @@ function cameraValueInline(id, prop, comp, t) {
 }
 
 function currentValueOf(id, prop, comp, t) {
-  if (id.startsWith('g:') || id.startsWith('t:') || id.startsWith('f:')) {
+  if (id.startsWith('g:') || id.startsWith('t:') || id.startsWith('f:') || id.startsWith('a:')) {
     const base = baseValueFor(id, prop, comp);
     const tr = findTrackByPr(compPr(prop, comp), id);
     if (!tr || tr.kf.length === 0) return base;
@@ -349,19 +366,25 @@ export function removeKeyframe(id, pr, t) {
 
 // 移除某 id 某属性（全分量）的轨道（菱形熄灭用）。有 t>0 关键帧时调用方需先确认。
 export function removePropTracks(id, prop) {
-  const prs = prop === 'fov' ? ['fov'] : propCompsFor(id, prop).map(c => compPr(prop, c));
+  const prs = propPrsFor(id, prop);
   state.tracks = state.tracks.filter(tr => !(tr.ids.includes(id) && prs.includes(tr.pr)));
   rebuildPoints();
 }
 
 // 某 id 某属性是否有关键帧（0t 帧也算：它现在是可编辑的过渡起点；菱形熄灭时据此判断要不要确认）
 export function propHasKeyframes(id, prop) {
-  const prs = prop === 'fov' ? ['fov'] : propCompsFor(id, prop).map(c => compPr(prop, c));
+  const prs = propPrsFor(id, prop);
   for (const tr of state.tracks) {
     if (!tr.ids.includes(id) || !prs.includes(tr.pr)) continue;
     if (tr.kf.length > 0) return true;
   }
   return false;
+}
+
+// 某属性对应的全部轨道 pr：标量属性（fov、音频属性）就是属性名本身，其余按分量展开
+function propPrsFor(id, prop) {
+  if (prop === 'fov' || isAudioProp(prop)) return [prop];
+  return (propCompsFor(id, prop) || []).map(c => compPr(prop, c));
 }
 
 function propCompsFor(id, prop) {

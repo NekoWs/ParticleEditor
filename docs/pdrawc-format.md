@@ -29,7 +29,10 @@
 ```
 
 **版本**：
-- `v17`（当前）：文字对象**去组**（轨道引用新增 kind=4=文字对象，合成 `t:<id>`）；粒子 flags 新增 bit4=非广告牌、bit5=自转空间 world；文字 flags 新增 bit3=自转空间 world、bit4=公转空间 world、bit5=非广告牌；读取端**拒绝**旧版。
+- `v18`（当前）：音频从「素材」升级为**对象**：audio section 在 `durMs` 后新增 5 个可打关键帧的播放属性
+  （`vol`/`speed`/`pan`/`fadeIn`/`fadeOut`）；轨道引用新增 kind=5=音频对象（合成 `a:<id>`）；
+  `pr` 枚举新增 26..30（音频属性，标量）。读取端**拒绝**旧版。
+- `v17`（旧版）：文字对象**去组**（轨道引用新增 kind=4=文字对象，合成 `t:<id>`）；粒子 flags 新增 bit4=非广告牌、bit5=自转空间 world；文字 flags 新增 bit3=自转空间 world、bit4=公转空间 world、bit5=非广告牌；读取端**拒绝**旧版。
 
 ### 空间（自转/公转）flags 位极性对照
 
@@ -43,7 +46,7 @@
 | 组级 gflags | bit0 / bit1 | bit0=自转 **local**；bit1=公转 **local** |
 | 摄像机 flags | bit0 | 旋转空间 **local** |
 
-即「粒子/文字：置位=world」与「函数对象/组/摄像机：置位=local」两套约定并存，自 v7–v17 沿用。
+即「粒子/文字：置位=world」与「函数对象/组/摄像机：置位=local」两套约定并存，自 v7 起沿用（至今未变）。
 若要统一约定，必须升 `PDRAWC_VERSION` 并两端同改（读取端拒绝旧版）。
 - `v16`（旧版）：新增**音频资产** audio section（元数据 + 量化特征列 + 原始音频字节，供游戏内播放与脚本 `this.get(id)` 只读访问）；读取端**拒绝**旧版。
 - `v15`（旧版）：新增**文字对象** `texts` section（生成器源记录：文本/样式/字符→粒子映射，供脚本 `this.get(id)` 只读访问；粒子本体已按普通粒子烘焙）；读取端**拒绝**旧版。
@@ -235,7 +238,7 @@ count × {
 - `particleIdx` 指向的粒子即该字符光栅化时生成的像素粒子；播放端据此还原
   「字符 → 粒子」映射。缺失的粒子索引（生成后被删除）编码时已跳过。
 
-### 2.8 audios（v16）
+### 2.8 audios（v16；播放属性 v18）
 
 ```
 count                       varint
@@ -246,7 +249,12 @@ count × {
   name                      nameLen 字节 UTF-8（this.get 的查找键）
   fmt                       1 byte：0=ogg, 1=wav
   st                        varint：时间轴起点（毫秒）
-  durMs                     varint：时长（毫秒）
+  durMs                     varint：内容时长（毫秒）
+  vol                       float32：音量倍率（0..2，缺省 1）
+  speed                     float32：倍速（0.25..4，缺省 1）
+  pan                       float32：声像（-1 全左 .. 1 全右，缺省 0）
+  fadeIn                    varint：开头淡入毫秒（缺省 0）
+  fadeOut                   varint：结尾淡出毫秒（缺省 0）
   hopCount                  varint：特征 hop 数（≤ 2,000,000）
   bpm                       float32
   beatOffsetMs              float32
@@ -271,6 +279,15 @@ count × {
 - 原始音频供游戏内播放（`AudioStreamPlayer`：STB Vorbis / 手写 WAV 解码 + OpenAL
   队列流式）；脚本 `this.get(id)` 只读访问特征（`loud/peak/band(i)/onset/centroid/rolloff/
   playing/progress/length/st/bpm/beats`）。
+- **播放属性（v18）语义，两端必须一致**（编辑器 `src/objects/audio-props.js` 是权威公式）：
+  - 内容本地毫秒 `local = (动画时间 t − st) × speed`；`speed` 同样作用于播放速率
+    （Web Audio `playbackRate` / OpenAL `AL_PITCH`，变调也变速）。
+  - 在区间内 = `0 ≤ local < durMs`；脚本读到的内容位置 = `clamp(local, 0, durMs)`
+    （`a.progress`、`a.loud` 等特征查表都用它）。
+  - 增益 `= clamp(vol,0,2) × 包络`，包络 `= min(1, local/fadeIn) × min(1, (durMs−local)/fadeOut)`
+    （对应项为 0 时按 1 处理），再 clamp 到 `[0,1]`。
+  - 这 5 个属性都可以打关键帧：轨道 `pr` 为 26..30、属主是本音频对象（kind=5），
+    set 模式；没有轨道/没有关键帧时用上面的基础值。
 - 音频 asset 解码失败（不支持声道数/位深）时该资产不出声，脚本读特征不受影响。
 
 ### 2.9 tracks
@@ -352,14 +369,16 @@ tag                        1 byte：
 | 5 | vel.z | 13 | rot.x | 21 | center.z |
 | 6 | col.r | 14 | rot.y | 22 | fov |
 | 7 | col.g | 15 | rot.z | 23 | target.x |
-| 24 | target.y | 25 | target.z | | |
+| 24 | target.y | 25 | target.z | 26 | vol (v18) |
+| 27 | speed (v18) | 28 | pan (v18) | 29 | fadeIn (v18) |
+| 30 | fadeOut (v18) | | | | |
 
 ---
 
 ## 5. 轨道 id 引用
 
 ```
-kind                        1 byte：0=粒子, 1=组, 2=函数对象, 3=摄像机, 4=文字对象(v17)
+kind                        1 byte：0=粒子, 1=组, 2=函数对象, 3=摄像机, 4=文字对象(v17), 5=音频对象(v18)
 index                       varint：对应数组的 0-based 索引
 ```
 
@@ -372,6 +391,7 @@ index                       varint：对应数组的 0-based 索引
 | 2 | `f:fx<index>` |
 | 3 | `c:<cameras[index].id>` |
 | 4 | `t:<texts[index].id>` |
+| 5 | `a:<audios[index].id>` |
 
 ---
 
@@ -383,6 +403,7 @@ index                       varint：对应数组的 0-based 索引
 - 派生粒子：`fx<函数索引>:p<序号>`。
 - 摄像机：`<cameras[index].id>`（保留编辑器用户可见 id，如 `cam1`）；其轨道 id 为 `c:<id>`。
 - 文字对象：`t:<texts[index].id>`（kind=4，v17）。
+- 音频对象：`a:<audios[index].id>`（kind=5，v18）；其播放属性轨道 pr 为 26..30。
 
 这些合成 id 与模组现有字符串运行时模型无缝衔接；编辑期用户可见命名
 （`粒子0`/`组A` 等）与播放无关，故不进入 `.pdrawc`（摄像机 id 除外，播放端按 id 查询姿态需要它）。
@@ -391,10 +412,10 @@ index                       varint：对应数组的 0-based 索引
 
 ## 7. 版本与拒绝语义
 
-- 魔数不是 `PDC1`、版本低于 17、或数据截断/越界 → **拒绝**（段布局在 v15/v16/v17 多次追加，
-  解码器只认当前布局，低于 17 的包不再尝试解读）。
-- 版本高于 17：编辑器解码端**照读已知段、忽略尾部未知段**（返回里标记 newer）；
-  播放端仍是硬相等——比 17 新的包在旧播放端上整体拒绝（新字段必须走「复用空闲位」或
+- 魔数不是 `PDC1`、版本低于 18、或数据截断/越界 → **拒绝**（段布局在 v15..v18 多次追加，
+  解码器只认当前布局，低于 18 的包不再尝试解读）。
+- 版本高于 18：编辑器解码端**照读已知段、忽略尾部未知段**（返回里标记 newer）；
+  播放端仍是硬相等——比 18 新的包在旧播放端上整体拒绝（新字段必须走「复用空闲位」或
   「两端同时升版本」两条路之一，见 `docs/work/formats.md`）。
 - 签名验证失败 → **拒绝播放**。
 - raw DEFLATE 解压失败 → **拒绝**。

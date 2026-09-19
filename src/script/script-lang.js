@@ -41,8 +41,9 @@ const particleList = (list) => ({ t: 'particleList', list });
 // 资产句柄（文字对象 / 字符 / 音频）。由宿主经 ctx.get 注入，只读。
 export const textValue = (w) => ({ t: 'text', w });
 export const textCharValue = (w) => ({ t: 'textChar', w });
-// at = 动画全局毫秒（取值基准），playing 由宿主注入（编辑器 = 播放/scrub 状态）
-export const audioValue = (w, at, playing) => ({ t: 'audio', w, at, playing });
+// at = 动画全局毫秒（取值基准），playing 由宿主注入（编辑器 = 播放/scrub 状态）；
+// speed = 该音频此刻的倍速（属性可打关键帧，由宿主按播放头求值），决定内容本地时间。
+export const audioValue = (w, at, playing, speed) => ({ t: 'audio', w, at, playing, speed: Number.isFinite(speed) && speed > 0 ? speed : 1 });
 
 const isNum = (v) => typeof v === 'number';
 const isBool = (v) => typeof v === 'boolean';
@@ -1449,9 +1450,12 @@ function textCharGetField(v, field, node) {
 // peakAt(ms, win[, ch])（窗口峰值）。
 // sampleAt/peakAt 读的是运行期解码出来的多声道 PCM（见 objects/audio-pcm.js）：采样不进工程文件，
 // 工程里只有原始音频字节；导入分析或载入/首次播放解码时注册，未就绪时这两个方法返回 0。
+// 内容本地时间：倍速把时间轴时间映射到音频内容位置（(t − 起点) × 倍速），再钳到内容长度。
+// 播放端（Kotlin）的 ScriptAudio 用同一条公式，两端 a.progress/a.loud 等读数一致。
 function audioLocalMs(v) {
   const st = v.w.st || 0;
-  return Math.min(Math.max(v.at - st, 0), v.w.durMs || 0);
+  const raw = (v.at - st) * (v.speed || 1);
+  return Math.min(Math.max(raw, 0), v.w.durMs || 0);
 }
 
 function audioGetField(v, field, node) {

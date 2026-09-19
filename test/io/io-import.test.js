@@ -36,11 +36,15 @@ describe('工程导入 importProject', () => {
     blank();
     const doc = {
       v: 19,
-      p: [], t: [], f: [], tex: [],
+      p: [], f: [], tex: [],
       effects: [{ id: 'a', name: '效果', start: 0, duration: 2000, center: [0, 0, 0], layers: [{ kind: 'emitter' }], tracks: {} }],
       timeline: { blocks: [] },
       lib: { v: 1, name: '库', author: '我', items: [{ id: 'x', version: '1.0.0', kind: 'object', name: 'X', obj: { type: 'points', points: [] } }] },
-      audios: [{ id: 'aud1', name: 'a.wav', fmt: 'wav', st: 0, durMs: 500, hopCount: 0, bpm: 120, beatOffsetMs: 0, onsetMax: 1, beats: [] }],
+      audios: [{
+        id: 'aud1', name: 'a.wav', fmt: 'wav', st: 0, durMs: 500, hopCount: 0, bpm: 120, beatOffsetMs: 0, onsetMax: 1, beats: [],
+        vol: 0.5, speed: 2, pan: -1, fadeIn: 120, fadeOut: 240,
+      }],
+      t: [{ pr: 'vol', m: 'set', ids: ['a:aud1'], kf: [[0, 0.5, 3], [300, 0.8, 3]] }],
     };
     await expect(importProject(doc)).resolves.toBeUndefined();
     expect(state.effects.length).toBe(1);
@@ -49,7 +53,33 @@ describe('工程导入 importProject', () => {
     expect(state.assetLib.name).toBe('库');
     expect(state.audios.length).toBe(1);
     expect(state.audios[0].id).toBe('aud1');
+    // 音频对象的播放属性与它的属性轨道（属主 'a:<id>'）都要落地
+    expect(state.audios[0].vol).toBe(0.5);
+    expect(state.audios[0].speed).toBe(2);
+    expect(state.audios[0].pan).toBe(-1);
+    expect(state.audios[0].fadeIn).toBe(120);
+    expect(state.audios[0].fadeOut).toBe(240);
+    // 效果线自己会建轨道，所以按属性找音频轨道
+    const volTr = state.tracks.find(tr => tr.pr === 'vol');
+    expect(volTr).toBeTruthy();
+    expect(volTr.ids).toEqual(['a:aud1']);
+    expect(volTr.kf.map(k => k[0])).toEqual([0, 300]);
     expect(state.hasProject).toBe(true);
+  });
+
+  it('旧音频数据（没有播放属性字段）导入后补缺省值', async () => {
+    blank();
+    const doc = {
+      v: 19, p: [], t: [], f: [], tex: [],
+      effects: [], timeline: { blocks: [] },
+      audios: [{ id: 'aud1', name: 'old.wav', fmt: 'wav', st: 0, durMs: 500, hopCount: 0, bpm: 0, beatOffsetMs: 0, onsetMax: 1, beats: [] }],
+    };
+    await importProject(doc);
+    expect(state.audios[0].vol).toBe(1);
+    expect(state.audios[0].speed).toBe(1);
+    expect(state.audios[0].pan).toBe(0);
+    expect(state.audios[0].fadeIn).toBe(0);
+    expect(state.audios[0].fadeOut).toBe(0);
   });
 
   it('旧版工程在闸门处被拒（不会留下半成品状态）', async () => {

@@ -322,6 +322,12 @@
 }
 #prop-panel .row input[type="checkbox"] { flex: none; width: 15px; height: 15px; accent-color: var(--accent); }
 #prop-panel .row input[type="range"] { flex: 1 1 auto; }
+/* 只读信息行（音频对象的文件/长度/BPM 等）：数值等宽右对齐，与可编辑行区分 */
+#prop-panel .row .info-val {
+  margin-left: auto;
+  color: var(--text); font-family: var(--font-mono), monospace;
+  font-variant-numeric: tabular-nums; font-size: var(--fs-2xs);
+}
 /* 色块统一 24×24 点击目标（覆盖 layout.css 里按行高缩放的 .color-swatch） */
 #prop-panel .color-swatch {
   flex: none; width: 24px; height: 24px; padding: 0;

@@ -31,6 +31,7 @@ function makeAudioAsset() {
     onset: Uint8Array.from([0, 128, 255, 128]),
     rolloff: Uint8Array.from([0, 64, 128, 64]),
     bands: new Uint8Array(n * AUDIO_BANDS),
+    vol: 0.5, speed: 2, pan: -1, fadeIn: 200, fadeOut: 400,
   };
   for (let i = 0; i < n; i++) {
     for (let b = 0; b < AUDIO_BANDS; b++) a.bands[i * AUDIO_BANDS + b] = i * 32 + b;
@@ -98,6 +99,26 @@ describe('脚本 this.get（音频句柄）', () => {
     runTopLevel(program, obj, env);
     expect(() => runProcessFrame(program, obj, env)).toThrow(/unknown asset/);
   });
+
+  it('倍速决定内容本地时间：a.progress 与特征读数都按 (t − st) × speed 取', () => {
+    const a = makeAudioAsset();
+    // 时间轴 350ms、st=100、speed=2 → 内容位置 (350−100)×2 = 500ms
+    const slow = parseProgram('let out = 0\nfunc process() { let a = this.get("bgm"); out = [a.progress, a.loud]; }');
+    const obj = createObjectState(0);
+    const env = { t: 350, duration: 5000, vars: {}, particles: [], spawn: () => null, get: () => audioValue(a, 350, true, 2) };
+    runTopLevel(slow, obj, env);
+    runProcessFrame(slow, obj, env);
+    const out = obj.globals.get('out');
+    expect(out[0]).toBeCloseTo(500, 10);
+    expect(out[1]).toBeCloseTo(audioValueAt(a, 500).rms, 10);   // 与按内容位置直接查表一致
+
+    // 缺省倍速 = 1：内容位置就是 t − st
+    const obj2 = createObjectState(0);
+    const env2 = { t: 350, duration: 5000, vars: {}, particles: [], spawn: () => null, get: () => audioValue(a, 350, true) };
+    runTopLevel(slow, obj2, env2);
+    runProcessFrame(slow, obj2, env2);
+    expect(obj2.globals.get('out')[0]).toBeCloseTo(250, 10);
+  });
 });
 
 describe('.pdraw / .pdrawc 音频序列化', () => {
@@ -112,6 +133,22 @@ describe('.pdraw / .pdrawc 音频序列化', () => {
     expect(rt.beats).toEqual([0, 469]);
     expect([...rt.rms]).toEqual([...a.rms]);
     expect([...rt.bands]).toEqual([...a.bands]);
+  });
+
+  it('播放属性进工程文件；旧工程缺字段时补缺省', () => {
+    const rt = parseAudioAsset(serializeAudioAsset(makeAudioAsset()));
+    expect(rt.vol).toBe(0.5);
+    expect(rt.speed).toBe(2);
+    expect(rt.pan).toBe(-1);
+    expect(rt.fadeIn).toBe(200);
+    expect(rt.fadeOut).toBe(400);
+
+    const legacy = parseAudioAsset({ id: 'aud9', name: 'old', durMs: 100 });
+    expect(legacy.vol).toBe(1);
+    expect(legacy.speed).toBe(1);
+    expect(legacy.pan).toBe(0);
+    expect(legacy.fadeIn).toBe(0);
+    expect(legacy.fadeOut).toBe(0);
   });
 
   it('exportProject v19 包含 audios + audioData', () => {
@@ -133,7 +170,7 @@ describe('.pdraw / .pdrawc 音频序列化', () => {
       particles: [], groups: {}, groupUV: {}, groupSpinSpace: {}, groupRotSpace: {},
       functions: [], cameras: [], texts: [],
       audios: [makeAudioAsset()],
-      tracks: [],
+      tracks: [{ pr: 'vol', m: 'set', ids: ['a:aud1'], kf: [[0, 0.5, 3], [500, 1.25, 3]] }],
     };
     const unsigned = await encodePdrawcUnsigned(st, () => null);
     const decoded = await decodePdrawc(unsigned);
@@ -151,9 +188,20 @@ describe('.pdraw / .pdrawc 音频序列化', () => {
     expect([...a.data]).toEqual([1, 2, 3, 4]);
     expect([...a.rms]).toEqual([...makeAudioAsset().rms]);
     expect([...a.bands]).toEqual([...makeAudioAsset().bands]);
+    // v18 播放属性 + 音频对象的属性轨道（引用 kind=5）
+    expect(a.vol).toBeCloseTo(0.5, 5);
+    expect(a.speed).toBeCloseTo(2, 5);
+    expect(a.pan).toBeCloseTo(-1, 5);
+    expect(a.fadeIn).toBe(200);
+    expect(a.fadeOut).toBe(400);
+    expect(decoded.tracks).toHaveLength(1);
+    expect(decoded.tracks[0].pr).toBe('vol');
+    expect(decoded.tracks[0].mode).toBe('set');
+    expect(decoded.tracks[0].ids).toEqual([{ kind: 5, index: 0 }]);
+    expect(decoded.tracks[0].kf.map(k => k[0])).toEqual([0, 500]);
   });
 
-  it('PDRAWC_VERSION 仍是 17（播放端本轮不改）', () => {
-    expect(PDRAWC_VERSION).toBe(17);
+  it('PDRAWC_VERSION = 18（音频播放属性一版；播放端同步升级）', () => {
+    expect(PDRAWC_VERSION).toBe(18);
   });
 });

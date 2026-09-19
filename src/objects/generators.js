@@ -6,21 +6,21 @@ import { FUNCTION_PRESETS, state, nextFunctionId, setDirty } from '../state/cons
 import { varKfValue } from '../script/easing.js';
 import { modalAlert } from '../ui/ui.js';
 import { pushUndo } from '../state/undo.js';
-import { rebuildPoints, maxMs } from './animation.js';
+import { rebuildPoints, maxMs, audioActiveAt, audioPropAt } from './animation.js';
 import { refreshFunctionPanel } from '../ui/fx-panel.js';
 import { parseProgram, createObjectState, runSetup, runTick, runProcessFrame, runTopLevel, textValue, audioValue } from '../script/script-lang.js';
 // spawn 配置解析与一次性预览在纯数据模块（预览那条链不能碰 UI）
 import { applySpawnConfig } from '../script/preview-runtime.js';
 import { localizeScriptError } from '../script/script-error-i18n.js';
-import { audioWindowAt } from './audio-assets.js';
 
 // this.get(资产名)：解析文字对象与音频资产，返回只读句柄。t = 取值基准（动画全局毫秒）；
-// playing = 当前是否在推进（编辑器播放/scrub 且播放头在音频区间内）。句柄按 ctx 临时构造，不缓存。
+// playing = 当前是否在推进（编辑器播放/scrub 且播放头在音频内容内）；speed = 该音频此刻的倍速
+//（属性可打关键帧，所以按播放头求值）。句柄按 ctx 临时构造，不缓存。
 function assetGet(name, t, enginePlaying) {
   const tx = (state.texts || []).find(x => x.name === name);
   if (tx) return textValue(tx);
   const au = (state.audios || []).find(x => x.name === name);
-  if (au) return audioValue(au, t, !!enginePlaying && audioWindowAt(au, t));
+  if (au) return audioValue(au, t, !!enginePlaying && audioActiveAt(au, t), audioPropAt(au, 'speed', t));
   throw new Error(`unknown asset '${name}'`);
 }
 

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { t } from '../i18n/i18n.js';
 import { EASING_NONE } from '../script/easing-constants.js';
+import { isAudioProp } from '../objects/audio-props.js';
 
 export { OrbitControls };
 export { EASING_NONE };
@@ -53,9 +54,9 @@ export const COMP_INDEX = { x: 0, y: 1, z: 2, r: 0, g: 1, b: 2, a: 3 };
 // 粒子缩放只有 X/Y 两个有效分量（billboard 无 Z 缩放）；组/函数对象缩放仍为 XYZ 三分量
 export const PARTICLE_SCALE_COMPS = ['x', 'y'];
 
-// 按对象 id 取属性的可编辑分量列表：粒子 scl 仅 X/Y；fov 无分量；其余按 TRACK_COMPS
+// 按对象 id 取属性的可编辑分量列表：粒子 scl 仅 X/Y；fov 与音频属性无分量；其余按 TRACK_COMPS
 export function propComps(id, prop) {
-  if (prop === 'fov') return [];
+  if (prop === 'fov' || isAudioProp(prop)) return [];
   // 粒子（含函数生成的）的 scale 只有 X/Y；带前缀的对象（组/函数对象/摄像机/文字/物体）是三分量
   if (prop === 'scl' && id && !id.startsWith('g:') && !id.startsWith('f:')
       && !id.startsWith('c:') && !id.startsWith('t:') && !id.startsWith('o:')) return PARTICLE_SCALE_COMPS;
@@ -64,6 +65,13 @@ export function propComps(id, prop) {
 
 // 属性 / 分量 显示标签
 export const PROP_LABELS = { pos: '位置', rot: '公转', spin: '自转', center: '公转中心', vel: '速度', col: '颜色', scl: '缩放', fov: 'FOV', target: '目标' };
+
+// 读工程文件时的属性名白名单（含音频对象的标量属性）：不认识的 pr 不入库，
+// 免得脏数据被悄悄改成 pos.x 这种「看起来合法」的假轨道。
+export function isKnownTrackPr(pr) {
+  const [prop] = splitCompPr(String(pr == null ? '' : pr));
+  return !!PROP_LABELS[prop] || isAudioProp(prop);
+}
 export const COMP_LABELS = { x: 'X', y: 'Y', z: 'Z', r: 'R', g: 'G', b: 'B', a: 'A' };
 
 // 分量轨道 pr 拼接 / 解析
@@ -175,12 +183,12 @@ export const state = {
   selectedCamera: null,  // 在底部时间轴树选中的摄像机 id（与 activeCamera 视角切换分离）
   texts: [],             // 文字对象数组（生成器源记录，见 objects/text-objects.js；粒子本身在 particles，轨道属主 't:id'）
   selectedText: null,    // 在底部时间轴树选中的文字对象 id
-  audios: [],            // 音频资产数组（见 objects/audio-assets.js：原始字节 + 取整特征列 + 拍点表）
-  selectedAudio: null,   // 在底部时间轴树选中的音频资产 id
+  audios: [],            // 音频对象数组（见 objects/audio-assets.js：原始字节 + 取整特征列 + 拍点表 + 可关键帧播放属性）
+  selectedAudio: null,   // 在底部时间轴树选中的音频对象 id
   // 资产库：本工程导入/制作的库条目。**随工程存**——
   // 条目要能单独在别的工程里用，不必额外文件。
   assetLib: { v: 1, name: '资产库', author: '', items: [] },
-  tlEnabled: {},         // 下拉时间轴启用集：对象键（'p0' | 'g:名' | 'f:fx0' | 'c:cam1' | 't:txt1'）→ [prop...]
+  tlEnabled: {},         // 下拉时间轴启用集：对象键（'p0' | 'g:名' | 'f:fx0' | 'c:cam1' | 't:txt1' | 'a:aud1'）→ [prop...]
   // 效果创作模型（v19，见 effects/effect-model.js）：
   // 一个工程 = 若干效果；效果 = 若干层；效果在时间轴上的位置 = start/duration。
   // 这里写字面量而不是 import effect-model：constants 是最底层模块，不引入新依赖，避免成环。

@@ -21,7 +21,7 @@ import java.util.zip.InflaterInputStream;
 /** 独立验证 Node(WebCrypto) 生成的 .pdrawc（v17）：签名验签 + 二进制布局解析。 */
 public class PdrawcInterop {
     private static final byte[] MAGIC = {0x50, 0x44, 0x43, 0x31};
-    private static final int VERSION = 17;
+    private static final int VERSION = 18;
 
     public static void main(String[] args) throws Exception {
         Path bin = Paths.get(args[0]);
@@ -184,16 +184,22 @@ public class PdrawcInterop {
         actual.put("text0charCount", String.valueOf(text0charCount));
         actual.put("text0char0particles", text0char0particles);
 
-        // 音频资产（v16+）
+        // 音频对象（v16+；v18 起带可关键帧的播放属性）
         int audioCount = r.varint();
         actual.put("audioCount", String.valueOf(audioCount));
         String audio0id = "";
         int audio0fmt = 0;
+        long audio0vol = 0, audio0speed = 0, audio0pan = 0, audio0fadeIn = 0, audio0fadeOut = 0;
         for (int i = 0; i < audioCount; i++) {
             String id = r.str();
             r.str();
             int fmt = r.u8();
             r.varint(); r.varint();
+            float vol = r.f32();
+            float speed = r.f32();
+            float pan = r.f32();
+            int fadeIn = r.varint();
+            int fadeOut = r.varint();
             int hopCount = r.varint();
             r.f32(); r.f32(); r.f32();
             int beatCount = r.varint();
@@ -204,15 +210,29 @@ public class PdrawcInterop {
                 r.bytes(hopCount * 2); r.bytes(hopCount * 2); r.bytes(hopCount * 2);
                 r.bytes(hopCount); r.bytes(hopCount); r.bytes(hopCount * 16);
             }
-            if (i == 0) { audio0id = id; audio0fmt = fmt; }
+            if (i == 0) {
+                audio0id = id; audio0fmt = fmt;
+                // 浮点用「×1000 取整」比较：避免两端数字转字符串的格式差异
+                audio0vol = Math.round(vol * 1000);
+                audio0speed = Math.round(speed * 1000);
+                audio0pan = Math.round(pan * 1000);
+                audio0fadeIn = fadeIn;
+                audio0fadeOut = fadeOut;
+            }
         }
         actual.put("audio0id", audio0id);
         actual.put("audio0fmt", String.valueOf(audio0fmt));
+        actual.put("audio0vol", String.valueOf(audio0vol));
+        actual.put("audio0speed", String.valueOf(audio0speed));
+        actual.put("audio0pan", String.valueOf(audio0pan));
+        actual.put("audio0fadeIn", String.valueOf(audio0fadeIn));
+        actual.put("audio0fadeOut", String.valueOf(audio0fadeOut));
 
         int trackCount = r.varint();
         actual.put("trackCount", String.valueOf(trackCount));
         int t0pr = 0, t0mode = 0, t0idCount = 0, t0kfCount = 0;
         int t1ref0kind = -1, t1ref1kind = -1;
+        int t2pr = -1, t2ref0kind = -1, t2idCount = 0, t2kfCount = 0;
         for (int i = 0; i < trackCount; i++) {
             int pr = r.u8();
             int mode = r.u8();
@@ -222,9 +242,11 @@ public class PdrawcInterop {
                 r.varint();
                 if (i == 1 && j == 0) t1ref0kind = kind;
                 if (i == 1 && j == 1) t1ref1kind = kind;
+                if (i == 2 && j == 0) t2ref0kind = kind;
             }
             int kfCount = readTrackKf(r);
             if (i == 0) { t0pr = pr; t0mode = mode; t0idCount = idCount; t0kfCount = kfCount; }
+            if (i == 2) { t2pr = pr; t2idCount = idCount; t2kfCount = kfCount; }
         }
         actual.put("track0pr", String.valueOf(t0pr));
         actual.put("track0mode", String.valueOf(t0mode));
@@ -232,6 +254,10 @@ public class PdrawcInterop {
         actual.put("track0kfCount", String.valueOf(t0kfCount));
         actual.put("track1ref0kind", String.valueOf(t1ref0kind));
         actual.put("track1ref1kind", String.valueOf(t1ref1kind));
+        actual.put("track2pr", String.valueOf(t2pr));
+        actual.put("track2ref0kind", String.valueOf(t2ref0kind));
+        actual.put("track2idCount", String.valueOf(t2idCount));
+        actual.put("track2kfCount", String.valueOf(t2kfCount));
 
         actual.put("remaining", String.valueOf(r.remaining()));
 

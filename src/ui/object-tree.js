@@ -162,10 +162,10 @@ function syncRenameWidth(input) {
 
 // —— 数据查询 ——
 
-// 目标分量值（id 可为 'p0' | 'g:g0' | 't:txt1' | 'f:fx0' | 'c:cam1'）
+// 目标分量值（id 可为 'p0' | 'g:g0' | 't:txt1' | 'f:fx0' | 'c:cam1' | 'a:aud1'）
 export function targetComponentValue(id, prop, comp, T) {
   const pr = compPr(prop, comp);
-  if (id.startsWith('g:') || id.startsWith('t:') || id.startsWith('f:')) {
+  if (id.startsWith('g:') || id.startsWith('t:') || id.startsWith('f:') || id.startsWith('a:')) {
     const base = baseValueFor(id, prop, comp);
     const tr = findTrackByPr(pr, id);
     if (!tr || tr.kf.length === 0) return base;

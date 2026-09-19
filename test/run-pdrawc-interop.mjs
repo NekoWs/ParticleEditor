@@ -15,7 +15,7 @@ if (!existsSync(javaSrc)) {
 }
 mkdirSync(outDir, { recursive: true });
 
-// 固定样例数据按**当前容器布局**（v17）造：粒子/组/组 UV/函数对象/摄像机/文字/音频/轨道各占一段，
+// 固定样例数据按**当前容器布局**（v18）造：粒子/组/组 UV/函数对象/摄像机/文字/音频/轨道各占一段，
 // Java 侧独立解析后逐项比较。函数对象是 spawn 模型（source 脚本 + seed），不再有 count/code。
 const project = {
   loop: true,
@@ -48,10 +48,14 @@ const project = {
     lineHeight: 1, letterSpacing: 0, st: 0, life: -1,
     chars: [{ index: 0, code: 65, pos: [0, 0, 0], size: [1, 1], particles: ['p0'] }],
   }],
-  audios: [{ id: 'aud1', name: 'a', fmt: 'wav', st: 0, durMs: 1000, hopCount: 0, bpm: 120, beatOffsetMs: 0, onsetMax: 1, beats: [], data: null }],
+  audios: [{
+    id: 'aud1', name: 'a', fmt: 'wav', st: 0, durMs: 1000, hopCount: 0, bpm: 120, beatOffsetMs: 0, onsetMax: 1, beats: [], data: null,
+    vol: 0.75, speed: 1.5, pan: -0.5, fadeIn: 120, fadeOut: 240,   // v18 播放属性
+  }],
   tracks: [
     { pr: 'pos.x', m: 'set', ids: ['p0'], kf: [[0, 1, 3], [10, 2, 3]] },
     { pr: 'pos.x', m: 'op', ids: ['g:g0', 'f:fx0'], kf: [[0, 0, 3]] },
+    { pr: 'vol', m: 'set', ids: ['a:aud1'], kf: [[0, 0.75, 3], [500, 1.5, 3]] },
   ],
 };
 
@@ -91,13 +95,22 @@ const expected = [
   'audioCount=1',
   'audio0id=aud1',
   'audio0fmt=1',
-  'trackCount=2',
+  'audio0vol=750',
+  'audio0speed=1500',
+  'audio0pan=-500',
+  'audio0fadeIn=120',
+  'audio0fadeOut=240',
+  'trackCount=3',
   'track0pr=0',
   'track0mode=0',
   'track0idCount=1',
   'track0kfCount=2',
   'track1ref0kind=1',
   'track1ref1kind=2',
+  'track2pr=26',
+  'track2ref0kind=5',
+  'track2idCount=1',
+  'track2kfCount=2',
   'remaining=0',
 ];
 writeFileSync(join(outDir, 'expected.txt'), expected.join('\n') + '\n');

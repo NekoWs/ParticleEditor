@@ -37,6 +37,7 @@ export var LANGS = {
     'props.glow': '发光', 'props.light': '光照等级',
     'props.life': '寿命(ms)', 'props.lifeHint': '-1 或留空 = 无限（活到动画结束）',
     'prop.pos': '位置', 'prop.target': '目标', 'prop.rot': '公转', 'prop.rotCam': '旋转', 'prop.spin': '自转', 'prop.center': '公转中心', 'prop.vel': '速度', 'prop.col': '颜色', 'prop.scl': '缩放', 'prop.fov': 'FOV',
+    'prop.vol': '音量', 'prop.speed': '倍速', 'prop.pan': '声像', 'prop.fadeIn': '淡入', 'prop.fadeOut': '淡出',
     // —— 函数对象 ——
     'fx.addPresetTitle': '按预设新建函数对象', 'fx.noSelection': '选中一个函数对象以编辑属性',
     'fx.exprError': '表达式错误', 'fx.center': '中心点 ',
@@ -232,6 +233,11 @@ export var LANGS = {
     'guide.prop.scl.desc': '缩放倍数。粒子只有 X / Y 两个分量。',
     'guide.prop.fov.desc': '摄像机视野角度，单位是度，只有摄像机对象有。',
     'guide.prop.target.desc': '摄像机看向的世界坐标点。摄像机朝向由它和位置共同决定。',
+    'guide.prop.vol.desc': '音频音量倍率，0 到 2，1 是原音量。',
+    'guide.prop.speed.desc': '音频倍速，0.25 到 4，1 是原速；倍速同时决定脚本读到的是音频的哪一段。',
+    'guide.prop.pan.desc': '音频声像，-1 全左、0 居中、1 全右。',
+    'guide.prop.fadeIn.desc': '音频开头的淡入时长（毫秒），0 表示不淡入。',
+    'guide.prop.fadeOut.desc': '音频结尾的淡出时长（毫秒），0 表示不淡出。',
     'guide.ex.life': '寿命（毫秒）', 'guide.ex.life.desc': '-1 表示无限，一直活到动画结束。',
     'guide.ex.glow': '发光', 'guide.ex.glow.desc': '让粒子带发光效果。',
     'guide.ex.lightLevel': '光照等级', 'guide.ex.lightLevel.desc': '0 到 15，影响粒子的受光亮度。',
@@ -329,6 +335,9 @@ export var LANGS = {
     'audioObj.nameEmpty': '名称不能为空', 'audioObj.nameTaken': '已存在同名对象「{0}」',
     'audioObj.deleteTitle': '删除音频资产', 'audioObj.deleteMsg': '删除「{0}」吗？引用它的脚本将报错。',
     'audioObj.rowInfo': '{0}s · {1} BPM',
+    'audioObj.sec.play': '播放属性', 'audioObj.sec.info': '音频信息',
+    'audioObj.info.file': '文件', 'audioObj.info.length': '内容长度', 'audioObj.info.bpm': 'BPM',
+    'audioObj.info.beats': '拍点数', 'audioObj.info.hops': '特征帧数', 'audioObj.info.start': '时间轴起点',
     // —— 摄像机 ——
     'cam.default': '默认',
     // —— 贴图提示 ——
@@ -486,6 +495,7 @@ export var LANGS = {
     'props.glow': 'Glow', 'props.light': 'Light Level',
     'props.life': 'Life (ms)', 'props.lifeHint': '-1 or empty = infinite (lives until animation ends)',
     'prop.pos': 'Position', 'prop.target': 'Target', 'prop.rot': 'Orbit', 'prop.rotCam': 'Rotate', 'prop.spin': 'Spin', 'prop.center': 'Orbit Center', 'prop.vel': 'Velocity', 'prop.col': 'Color', 'prop.scl': 'Scale', 'prop.fov': 'FOV',
+    'prop.vol': 'Volume', 'prop.speed': 'Speed', 'prop.pan': 'Pan', 'prop.fadeIn': 'Fade In', 'prop.fadeOut': 'Fade Out',
     // —— 函数对象 ——
     'fx.addPresetTitle': 'Create function object from preset', 'fx.noSelection': 'Select a function object to edit its properties',
     'fx.exprError': 'Expression Error', 'fx.center': 'Center ',
@@ -683,6 +693,11 @@ export var LANGS = {
     'guide.prop.scl.desc': 'Scale multiplier. Particles only have X / Y.',
     'guide.prop.fov.desc': 'Camera field of view in degrees. Cameras only.',
     'guide.prop.target.desc': 'World point the camera looks at; orientation follows from it and the position.',
+    'guide.prop.vol.desc': 'Audio volume multiplier, 0 to 2; 1 is the original level.',
+    'guide.prop.speed.desc': 'Audio speed, 0.25 to 4; 1 is the original speed. It also decides which part of the audio scripts read.',
+    'guide.prop.pan.desc': 'Audio pan: -1 hard left, 0 centered, 1 hard right.',
+    'guide.prop.fadeIn.desc': 'Fade-in length at the start of the audio in ms; 0 means no fade.',
+    'guide.prop.fadeOut.desc': 'Fade-out length at the end of the audio in ms; 0 means no fade.',
     'guide.ex.life': 'Life (ms)', 'guide.ex.life.desc': '-1 means unlimited: it lives until the animation ends.',
     'guide.ex.glow': 'Glow', 'guide.ex.glow.desc': 'Gives the particle a glowing look.',
     'guide.ex.lightLevel': 'Light level', 'guide.ex.lightLevel.desc': '0 to 15, affects how brightly the particle is lit.',
@@ -779,6 +794,9 @@ export var LANGS = {
     'audioObj.nameEmpty': 'Name cannot be empty', 'audioObj.nameTaken': 'An object named "{0}" already exists',
     'audioObj.deleteTitle': 'Delete Audio Asset', 'audioObj.deleteMsg': 'Delete "{0}"? Scripts referencing it will fail.',
     'audioObj.rowInfo': '{0}s · {1} BPM',
+    'audioObj.sec.play': 'Playback Properties', 'audioObj.sec.info': 'Audio Info',
+    'audioObj.info.file': 'File', 'audioObj.info.length': 'Content Length', 'audioObj.info.bpm': 'BPM',
+    'audioObj.info.beats': 'Beats', 'audioObj.info.hops': 'Feature Hops', 'audioObj.info.start': 'Timeline Start',
     // —— 摄像机 ——
     'cam.default': 'Default',
     // —— 贴图提示 ——
