@@ -48,10 +48,10 @@ ws.onmessage = (ev) => {
   if (m.method === 'Runtime.exceptionThrown') {
     const d = m.params.exceptionDetails;
     errors.push('exception: ' + (d.exception && d.exception.description ? d.exception.description : d.text));
-  } else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
-    errors.push('console.error: ' + m.params.args.map((a) => (a.value != null ? a.value : (a.description || ''))).join(' '));
-  } else if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') {
-    errors.push('log.error: ' + m.params.entry.text);
+  } else if (m.method === 'Runtime.consoleAPICalled') {
+    errors.push('console.' + m.params.type + ': ' + m.params.args.map((a) => (a.value != null ? a.value : (a.description || ''))).join(' '));
+  } else if (m.method === 'Log.entryAdded') {
+    errors.push('log.' + m.params.entry.level + ': ' + m.params.entry.text);
   }
 };
 const send = (method, params = {}) => new Promise((res) => {
@@ -142,12 +142,49 @@ const computeProbe = await evalJs(`(() => new Promise((res) => {
 }))()`);
 console.log('compute probe:', computeProbe);
 
+// 预览缓冲实况：GPU 预览网格的粒子存储缓冲 + CPU 预览几何的点数
+const bufferProbe = await evalJs(`(() => {
+  try {
+    const s = window.__pe.scene;
+    const gpuGroup = s.scene.getObjectByName('gpuEffectPreviews');
+    const meshes = gpuGroup ? gpuGroup.children : [];
+    const info = window.__pe.gpuInfo();
+    const rr = window.__pe.scene.renderer;
+    const cpuPreview = (s.previewPoints && s.previewPoints.geometry.getAttribute('aPosition'))
+      ? s.previewPoints.geometry.getAttribute('aPosition').count : -1;
+    return JSON.stringify({
+      gpuInfo: info,
+      rendererInitialized: !!rr.initialized,
+      backendName: rr.backend ? (rr.backend.isWebGPUBackend ? 'webgpu' : 'webgl') : 'none',
+      gpuMeshCount: meshes.length,
+      gpuMeshCounts: meshes.map(m => m.count),
+      cpuPreviewPoints: cpuPreview,
+    });
+  } catch (e) { return 'threw: ' + (e && e.message); }
+})()`);
+console.log('buffer probe:', bufferProbe);
+
+// 20w 基准 smoke（无头 SwiftShader，数字仅供参考，不作验收）
+const benchSmoke = await evalJs(`(async () => {
+  try {
+    const r = await window.__benchGpu20w({ frames: 60 });
+    return JSON.stringify(r);
+  } catch (e) { return 'threw: ' + (e && e.message); }
+})()`);
+console.log('bench smoke:', benchSmoke);
+
 // 直接驱动一个 GPU 发射器预览实例（不走模板），验证 setup/process/prune compute 在真后端上跑通
 const directProbe = await evalJs(`(() => {
   try { return JSON.stringify(window.__pe.gpuProbe()); }
   catch (e) { return 'threw: ' + (e && e.message); }
 })()`);
 console.log('direct gpu preview probe:', directProbe);
+
+const layerProbe = await evalJs(`(() => {
+  try { return JSON.stringify(window.__pe.gpuProbeLayer()); }
+  catch (e) { return 'threw: ' + (e && e.message); }
+})()`);
+console.log('layer probe:', layerProbe);
 
 console.log('console errors:', JSON.stringify(errors, null, 1));
 ws.close();

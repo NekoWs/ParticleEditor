@@ -35,7 +35,7 @@ const hashAtTsl = (seed, idx, lane) => hash01Tsl(uint(seed), idx.mul(uint(8)).ad
 const emitDirTsl = Fn(([a, b]) => {
   const aa = a.mul(6.2831853);
   const bb = b.mul(2.0).sub(1.0);
-  const rr = sqrt(max(0.0, 1.0.sub(bb.mul(bb))));
+  const rr = sqrt(max(0.0, float(1.0).sub(bb.mul(bb))));
   return vec3(rr.mul(cos(aa)), bb, rr.mul(sin(aa)));
 });
 
@@ -89,7 +89,7 @@ function curveTSL(raw, tNode) {
         local = lut.element(idx)
           .add(lut.element(idx.add(uint(1))).sub(lut.element(idx)).mul(local.mul(32.0).sub(floor(local.mul(32.0)))));
       }
-      if (c.type === 'smooth') local = local.mul(local).mul(3.0.sub(2.0.mul(local)));
+      if (c.type === 'smooth') local = local.mul(local).mul(float(3.0).sub(2.0.mul(local)));
     }
     const seg = float(f4Num(v0)).add(float(f4Num(v1)).sub(float(f4Num(v0))).mul(local));
     expr = select(expr, seg, tNode.lessThan(f4Num(tt[i + 1])));
@@ -140,14 +140,14 @@ function placementNodesTSL(em, idx, n) {
       return { x: u.mul(cos(ang)), y: f(em.radius).mul(zz), z: u.mul(sin(ang)) };
     }
     const zz = h0.mul(2.0).sub(1.0);
-    const rr = sqrt(max(0.0, 1.0.sub(zz.mul(zz))));
+    const rr = sqrt(max(0.0, float(1.0).sub(zz.mul(zz))));
     const u = f(em.radius).mul(rr);
     const w = h1.mul(6.2831853);
     return { x: u.mul(cos(w)), y: f(em.radius).mul(zz), z: u.mul(sin(w)) };
   }
   if (em.placement === 'ball') {
     const zz = h0.mul(2.0).sub(1.0);
-    const rr = sqrt(max(0.0, 1.0.sub(zz.mul(zz))));
+    const rr = sqrt(max(0.0, float(1.0).sub(zz.mul(zz))));
     const rr3 = pow(h2, f(1 / 3));
     const u = f(em.radius).mul(rr).mul(rr3);
     const v = f(em.radius).mul(zz).mul(rr3);
@@ -199,14 +199,14 @@ function emitSetupInto(particles, em, n) {
       const spd = f(em.speed);
       const jitSpd = f(em.speedJitter);
       const mag = spd > 0
-        ? spd.mul(1.0.add(jitSpd.mul(hashAtTsl(em.seed, idx, 4).sub(0.5)).mul(2.0)))
+        ? spd.mul(jitSpd.mul(hashAtTsl(em.seed, idx, 4).sub(0.5)).mul(2.0).add(1.0))
         : float(0);
       const jitScale = f(em.scaleJitter);
       const baseScale = f(em.scale)
-        .mul(jitScale > 0 ? 1.0.add(jitScale.mul(hashAtTsl(em.seed, idx, 8).sub(0.5)).mul(2.0)) : 1.0);
+        .mul(jitScale > 0 ? jitScale.mul(hashAtTsl(em.seed, idx, 8).sub(0.5)).mul(2.0).add(1.0) : 1.0);
       const jitLife = f(em.lifeJitter);
       const lifeExpr = Number(em.life) >= 0
-        ? f(em.life).mul(1.0.add(jitLife.mul(hashAtTsl(em.seed, idx, 7).sub(0.5)).mul(2.0)))
+        ? f(em.life).mul(jitLife.mul(hashAtTsl(em.seed, idx, 7).sub(0.5)).mul(2.0).add(1.0))
         : float(-1);
 
       W(idx, F.px).assign(pos.x);
@@ -308,7 +308,7 @@ function emitBehaviorTSL(b, c) {
     return;
   }
   if (b.type === 'drag') {
-    const k = max(0.0, 1.0.sub(num('factor').expr.mul(c.dt).div(1000.0)));
+    const k = max(0.0, float(1.0).sub(num('factor').expr.mul(c.dt).div(1000.0)));
     c.W(F_VX).assign(c.vx.mul(k));
     c.W(F_VY).assign(c.vy.mul(k));
     c.W(F_VZ).assign(c.vz.mul(k));
@@ -319,9 +319,9 @@ function emitBehaviorTSL(b, c) {
     const jx = hashAtTsl(c.em.seed, c.idx, 4).mul(2.0).sub(1.0);
     const jy = hashAtTsl(c.em.seed, c.idx, 5).mul(2.0).sub(1.0);
     const jz = hashAtTsl(c.em.seed, c.idx, 6).mul(2.0).sub(1.0);
-    const dx = c.dx.mul(1.0.add(spread.expr.mul(jx)));
-    const dy = c.dy.mul(1.0.add(spread.expr.mul(jy)));
-    const dz = c.dz.mul(1.0.add(spread.expr.mul(jz)));
+    const dx = c.dx.mul(spread.expr.mul(jx).add(1.0));
+    const dy = c.dy.mul(spread.expr.mul(jy).add(1.0));
+    const dz = c.dz.mul(spread.expr.mul(jz).add(1.0));
     const dl = max(1e-6, sqrt(dx.mul(dx).add(dy.mul(dy)).add(dz.mul(dz))));
     c.W(F_VX).assign(dx.div(dl).mul(sp.expr));
     c.W(F_VY).assign(dy.div(dl).mul(sp.expr));
@@ -363,7 +363,7 @@ function emitBehaviorTSL(b, c) {
       const ddx = c.px.sub(f(cp.pos[0]));
       const ddy = c.py.sub(f(cp.pos[1]));
       const ddz = c.pz.sub(f(cp.pos[2]));
-      const cw = max(0.0, 1.0.sub(sqrt(ddx.mul(ddx).add(ddy.mul(ddy)).add(ddz.mul(ddz))).div(f(r)))).mul(f(strength));
+      const cw = max(0.0, float(1.0).sub(sqrt(ddx.mul(ddx).add(ddy.mul(ddy)).add(ddz.mul(ddz))).div(f(r)))).mul(f(strength));
       if (cp.blend === 'add') {
         adds[0] = adds[0].add(cw.mul(f(cp._rgb[0])));
         adds[1] = adds[1].add(cw.mul(f(cp._rgb[1])));

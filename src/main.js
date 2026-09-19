@@ -246,7 +246,8 @@ export function refreshEffectPreview() {
     const backend = /** @type {any} */ (renderer && renderer.backend);
     const r = /** @type {any} */ (renderer);
     // 未初始化的渲染器走 VM：compute 在 init 前只会排队，预览路径不能依赖它
-    return !!(backend && backend.isWebGPUBackend && r && r.isInitialized);
+    // （注意是 `initialized` 不是 `isInitialized`——写错会静默关掉整个 GPU 路径）
+    return !!(backend && backend.isWebGPUBackend && r && r.initialized);
   })();
   const consumeCpu = (r, fx, countLayers) => {
     if (!r || r.gated) return;
@@ -1041,6 +1042,35 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
         renderer.compute = orig;
         p.dispose();
         return { ok: true, n: p.n, computeCalls: c };
+      },
+      // 逐阶段排查第一个效果第一层的 GPU 预览失败点
+      gpuProbeLayer: () => {
+        try {
+          const fx = (state.effects || [])[0];
+          const layer = fx && (fx.layers || [])[0];
+          if (!fx || !layer) return { stage: 'no-effect' };
+          const flat = flatEmitterOf(layer, fx);
+          const raw = { ...flat, duration: Number(fx.duration) > 0 ? Number(fx.duration) : 0 };
+          const behaviors = (layer.behaviors || []).filter(b => b && b.on !== false);
+          const opts = {
+            tracks: layer.tracks || {},
+            colorPoints: layer.colorPoints || [],
+            rot: layer.rot || [0, 0, 0],
+            offset: layer.offset || [0, 0, 0],
+            centerTracks: (fx && fx.tracks) || {},
+            centerBase: (fx && fx.center) || [0, 0, 0],
+          };
+          const built = compileEmitter(raw, behaviors, opts);
+          if (!built || !built.ok) return { stage: 'compile', reason: built && built.reason };
+          const preview = createGpuEmitterPreview(raw, behaviors, opts, THREE.AdditiveBlending);
+          preview.setup(renderer);
+          preview.advance(renderer, 500);
+          const n = preview.n;
+          preview.dispose();
+          return { stage: 'ok', n };
+        } catch (e) {
+          return { stage: 'throw', error: String(e && e.message ? e.message : e), stack: String((e && e.stack) || '').slice(0, 300) };
+        }
       },
       // 走查与调试用同一套入口：插入模板后立刻能看到预览点
       effects: {
