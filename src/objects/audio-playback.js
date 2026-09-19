@@ -46,21 +46,13 @@ export async function decodeAsset(a) {
   return p;
 }
 
-// 解码出来的多声道缓冲 → 单声道 PCM 注册给脚本（stereo 取平均；单声道直接复用原视图）。
+// 解码出来的缓冲 → 注册给脚本（a.sampleAt/a.peakAt）：逐声道原样保留（不降混），
+// 声道数组是 AudioBuffer 的视图，buffer 一起挂住防回收。脚本按声道号读。
 function registerPcm(id, buf) {
   try {
-    const n = buf.length;
-    const ch = buf.numberOfChannels;
-    const mono = ch <= 1 ? buf.getChannelData(0) : (() => {
-      const out = new Float32Array(n);
-      for (let c = 0; c < ch; c++) {
-        const src = buf.getChannelData(c);
-        for (let i = 0; i < n; i++) out[i] += src[i];
-      }
-      for (let i = 0; i < n; i++) out[i] /= ch;
-      return out;
-    })();
-    setAssetPcm(id, mono, buf.sampleRate);
+    const channels = [];
+    for (let c = 0; c < buf.numberOfChannels; c++) channels.push(buf.getChannelData(c));
+    setAssetPcm(id, channels, buf.sampleRate, buf);
   } catch (e) { /* 拿不到通道数据就算了：脚本那两个方法会回 0 */ }
 }
 

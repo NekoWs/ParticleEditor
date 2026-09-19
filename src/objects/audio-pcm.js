@@ -1,15 +1,34 @@
-// 采样级 PCM 运行期缓存：脚本 a.sampleAt(ms) / a.peakAt(ms, win) 读的就是这份数据。
+// 采样级 PCM 运行期缓存：脚本 a.sampleAt(ms[, ch]) / a.peakAt(ms, win[, ch]) 读的就是这份数据。
 //
-// 约定：**采样不进工程文件**（工程里存的是原始 OGG/WAV 字节，导入分析时与播放解码时各得到
-// 一份单声道 PCM，注册到这里供脚本逐采样读取）。缓存按资产 id 索引，删资产/清缓存时一并清掉。
+// 约定：**采样不进工程文件**（工程里存的是原始 OGG/WAV 字节，导入分析时与播放解码时各注册一份
+// PCM），缓存按资产 id 索引，删资产/清缓存时一并清掉。
+// 多声道：entry.channels 是逐声道的 Float32Array（0 = 左/单声道），原样保留解码出来的声道，
+// 不做降混——降混只发生在特征分析那条路上（16 频带/响度等列本身按单声道约定存）。
+// entry.keepAlive 用来挂住 AudioBuffer，防止底层样本被回收（声道数组是它的视图，零拷贝）。
 // 时间一律用「资产本地毫秒」（= 全局毫秒 − 资产 st），与 a.progress 同一坐标。
 
-const cache = new Map();   // assetId -> { data: Float32Array, rate: number, durationMs: number }
+const cache = new Map();   // assetId -> { channels: Float32Array[], rate, channelCount, frameCount, durationMs, keepAlive }
 
-/** 注册某个资产的单声道 PCM（data 为 [-1,1] 的样本，rate 为采样率）。 */
-export function setAssetPcm(id, data, rate) {
-  if (!id || !data || !(rate > 0)) return null;
-  const entry = { data, rate, durationMs: (data.length / rate) * 1000 };
+/**
+ * 注册某个资产的多声道 PCM。
+ * @param {string} id 资产 id
+ * @param {Float32Array[]|Float32Array} channels 逐声道样本（单个 Float32Array 视为单声道）
+ * @param {number} rate 采样率
+ * @param {object} [keepAlive] 需要一起挂住的对象（通常是 AudioBuffer）
+ */
+export function setAssetPcm(id, channels, rate, keepAlive = null) {
+  if (!id || !(rate > 0)) return null;
+  const list = Array.isArray(channels) ? channels.filter(c => c && c.length) : (channels ? [channels] : []);
+  if (list.length === 0) return null;
+  const frameCount = Math.min(...list.map(c => c.length));
+  const entry = {
+    channels: list,
+    rate,
+    channelCount: list.length,
+    frameCount,
+    durationMs: (frameCount / rate) * 1000,
+    keepAlive,
+  };
   cache.set(id, entry);
   return entry;
 }
@@ -23,49 +42,63 @@ export function clearAllAssetPcm() { cache.clear(); }
 /** 已注册的资产数量（测试/调试用） */
 export function assetPcmCount() { return cache.size; }
 
-// 本地毫秒 → 采样下标（可为小数，越界返回 NaN 交由调用方处理）
+// 取某声道的样本数组；声道号非法时返回 null（调用方决定报错还是回 0）
+function channelOf(entry, ch) {
+  if (!entry || !Number.isInteger(ch) || ch < 0 || ch >= entry.channelCount) return null;
+  return entry.channels[ch];
+}
+
+// 本地毫秒 → 采样下标（可为小数；越界返回 NaN）
 function sampleIndex(entry, ms) {
   const idx = (ms / 1000) * entry.rate;
-  if (!Number.isFinite(idx) || idx < 0 || idx > entry.data.length - 1) return NaN;
+  if (!Number.isFinite(idx) || idx < 0 || idx > entry.frameCount - 1) return NaN;
   return idx;
 }
 
 /**
- * 单点采样（线性插值）；越界（区间外/没数据）返回 0，等价于静音。
- * @param {{data:Float32Array, rate:number}} entry setAssetPcm 注册的条目
- * @param {number} ms 资产本地毫秒
+ * 单点采样（线性插值）；声道越界/时间越界/无数据一律返回 0（等同静音）。
+ * @param {number} [ch] 声道号，缺省 0（单声道文件就是它本身）
  */
-export function pcmSampleAt(entry, ms) {
-  if (!entry) return 0;
+export function pcmSampleAt(entry, ms, ch = 0) {
+  const data = channelOf(entry, ch);
+  if (!data) return 0;
   const idx = sampleIndex(entry, ms);
   if (Number.isNaN(idx)) return 0;
   const i0 = Math.floor(idx);
-  const i1 = Math.min(i0 + 1, entry.data.length - 1);
+  const i1 = Math.min(i0 + 1, data.length - 1);
   const f = idx - i0;
-  return entry.data[i0] * (1 - f) + entry.data[i1] * f;
+  return data[i0] * (1 - f) + data[i1] * f;
 }
 
 /**
  * 窗口内峰值（|sample| 最大）；窗口不足一个采样时取该点，越界返回 0。
  * 波形显示用：一列粒子代表一段时间，取峰值才是「真实波形」的包络（单点抽样会走样）。
- * @param {number} ms 窗口起点（资产本地毫秒）
  * @param {number} windowMs 窗口长度（毫秒，>0）
+ * @param {number} [ch] 声道号，缺省 0
  */
-export function pcmPeakAt(entry, ms, windowMs) {
-  if (!entry) return 0;
-  const len = entry.data.length;
+export function pcmPeakAt(entry, ms, windowMs, ch = 0) {
+  const data = channelOf(entry, ch);
+  if (!data) return 0;
   const from = (ms / 1000) * entry.rate;
   const to = ((ms + Math.max(0, windowMs)) / 1000) * entry.rate;
   let a = Math.floor(from);
   let b = Math.ceil(to);
   if (b <= a) b = a + 1;
-  if (b <= 0 || a >= len) return 0;          // 窗口整个在音频之外
+  if (b <= 0 || a >= data.length) return 0;   // 窗口整个在音频之外
   if (a < 0) a = 0;
-  if (b > len) b = len;
+  if (b > data.length) b = data.length;
   let peak = 0;
   for (let i = a; i < b; i++) {
-    const v = entry.data[i] < 0 ? -entry.data[i] : entry.data[i];
+    const v = data[i] < 0 ? -data[i] : data[i];
     if (v > peak) peak = v;
   }
   return peak;
+}
+
+/** 多声道平均（等权降混）在 ms 处的值；用于「想听个大概」或单声道文件之外的场景。 */
+export function pcmMixAt(entry, ms) {
+  if (!entry) return 0;
+  let sum = 0;
+  for (let ch = 0; ch < entry.channelCount; ch++) sum += pcmSampleAt(entry, ms, ch);
+  return sum / entry.channelCount;
 }

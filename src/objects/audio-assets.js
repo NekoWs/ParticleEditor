@@ -108,8 +108,10 @@ export async function importAudioFile(file) {
   if (ext !== 'ogg' && ext !== 'wav') throw new Error(t('audioObj.badFormat'));
 
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const { decodeToMono44100, analyzeSamples, detectBeats } = await import('./audio-analysis.js');
-  const samples = await decodeToMono44100(bytes);
+  const { decodeChannels, monoAt44100, analyzeSamples, detectBeats } = await import('./audio-analysis.js');
+  // 一次解码拿两样东西：逐声道 PCM（采样级脚本 API 用）与 44100 单声道（特征分析用）
+  const dec = await decodeChannels(bytes);
+  const samples = await monoAt44100(dec.buffer);
   if (!samples || samples.length < AUDIO_FFT) throw new Error(t('audioObj.decodeFail'));
 
   const asset = {
@@ -128,9 +130,9 @@ export async function importAudioFile(file) {
   };
   const cols = await analyzeSamples(samples);
   quantizeColumns(asset, cols);
-  // 采样级缓存：脚本 a.sampleAt()/a.peakAt() 直接读这份单声道 PCM（不进工程文件，
-  // 工程里只有原始字节；不导入的话会在首次播放解码时补注册）。
-  setAssetPcm(asset.id, samples, AUDIO_SR);
+  // 采样级缓存：脚本 a.sampleAt()/a.peakAt() 直接读这份多声道 PCM（不进工程文件，
+  // 工程里只有原始字节；不导入的话会在载入/首次播放解码时补注册）。
+  setAssetPcm(asset.id, dec.channels, dec.sampleRate, dec.buffer);
   const beat = await detectBeats(samples);
   asset.bpm = beat.bpm;
   asset.beatOffsetMs = beat.offsetMs;

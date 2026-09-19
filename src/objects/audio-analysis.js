@@ -73,25 +73,40 @@ function logBands(spec) {
   return out;
 }
 
-// 解码为 44100Hz 单声道 Float32Array（OfflineAudioContext 重采样；多声道取平均）
-export async function decodeToMono44100(bytes) {
+// 解码原始音频字节 → 逐声道 PCM（原采样率、不降混）。
+// 采样级脚本 API（a.sampleAt/a.peakAt）要的就是这份多声道数据；特征分析那条路再单独降混到 44100 单声道。
+// 返回的 channels 是 AudioBuffer 声道数据的视图（零拷贝），buffer 一并带出去让调用方挂住防回收。
+export async function decodeChannels(bytes) {
   // noinspection JSUnresolvedVariable
   const AC = window.AudioContext || window.webkitAudioContext;
   const audioCtx = new AC();
   try {
-    const decoded = await audioCtx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-    const len = Math.ceil(decoded.duration * AUDIO_SR);
-    const off = new OfflineAudioContext(1, len, AUDIO_SR);
-    const src = off.createBufferSource();
-    src.buffer = decoded;
-    src.connect(off.destination);
-    src.start();
-    const rendered = await off.startRendering();
-    return rendered.getChannelData(0);
+    const buffer = await audioCtx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    const channels = [];
+    for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+    return { buffer, channels, sampleRate: buffer.sampleRate, duration: buffer.duration };
   } finally {
     // noinspection JSUnresolvedFunction
     audioCtx.close().catch(() => {});
   }
+}
+
+// 把已解码的 AudioBuffer 降混 + 重采样成 44100Hz 单声道（OfflineAudioContext：多声道自动取平均）
+export async function monoAt44100(decoded) {
+  const len = Math.ceil(decoded.duration * AUDIO_SR);
+  const off = new OfflineAudioContext(1, len, AUDIO_SR);
+  const src = off.createBufferSource();
+  src.buffer = decoded;
+  src.connect(off.destination);
+  src.start();
+  const rendered = await off.startRendering();
+  return rendered.getChannelData(0);
+}
+
+// 解码为 44100Hz 单声道 Float32Array（特征分析用：多声道取平均）
+export async function decodeToMono44100(bytes) {
+  const dec = await decodeChannels(bytes);
+  return monoAt44100(dec.buffer);
 }
 
 // 单 hop 谱通量（onset 检测）：当前帧与上一帧「幅度增长量」之和（Meyda 公式）。
