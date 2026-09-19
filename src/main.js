@@ -1043,6 +1043,40 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
         p.dispose();
         return { ok: true, n: p.n, computeCalls: c };
       },
+      // 直接驱动一个手写脚本层 GPU 预览实例，验证 P2 路径在真后端上跑通
+      gpuProbeScript: () => {
+        const p = createGpuScriptPreview(`
+func setup() {
+  let i = 0
+  while (i < 8) {
+    let q = this.spawn({ position: [i, 0, 0], color: [1, 0.5, 0.2, 1], scale: 2, life: 4000 })
+    q.f = i * 10
+    i = i + 1
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    p.velocity = p.velocity + vec3Like(0, 0.05, 0)
+  }
+}
+func vec3Like(a, b, c) { return vec3(a, b, c) }
+`, { cap: 2000 });
+        if (p.mode !== 'gpu') return { ok: false, reason: p.reason };
+        let c = 0;
+        const orig = renderer.compute.bind(renderer);
+        renderer.compute = (...a) => { c++; return orig(...a); };
+        try {
+          p.setup(renderer);
+          p.advance(renderer, 500);
+        } catch (e) {
+          renderer.compute = orig;
+          return { ok: false, error: String(e && e.message ? e.message : e), computeCalls: c };
+        }
+        renderer.compute = orig;
+        const n = p.n;
+        p.dispose();
+        return { ok: true, n, computeCalls: c };
+      },
       // 逐阶段排查第一个效果第一层的 GPU 预览失败点
       gpuProbeLayer: () => {
         try {

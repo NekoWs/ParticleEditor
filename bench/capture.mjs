@@ -11,21 +11,25 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const DEV_URL = process.argv[2] || 'http://127.0.0.1:5173';
 const OUT = process.argv[3] || 'bench';
+const NO_WEBGPU = process.argv.includes('--no-webgpu');   // WebGL 回退模式：不传 enable-unsafe-webgpu
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const chromePath = existsSync(CHROME) ? CHROME : (existsSync(EDGE) ? EDGE : null);
 if (!chromePath) { console.error('找不到 Chrome/Edge'); process.exit(2); }
 
 const port = 9223;
-const proc = spawn(chromePath, [
+
+const chromeArgs = [
   `--remote-debugging-port=${port}`,
   '--headless=new',
   `--user-data-dir=${join(tmpdir(), 'pe-capture-' + Date.now())}`,
   '--no-first-run', '--no-default-browser-check',
   '--window-size=1600,1000',
-  '--enable-unsafe-webgpu',
   'about:blank',
-], { stdio: 'ignore' });
+];
+if (!NO_WEBGPU) chromeArgs.splice(5, 0, '--enable-unsafe-webgpu');
+else chromeArgs.splice(5, 0, '--disable-features=WebGPU,WebGPUService');   // 强制 WebGL 回退
+const proc = spawn(chromePath, chromeArgs, { stdio: 'ignore' });
 
 let page = null;
 for (let i = 0; i < 40 && !page; i++) {
@@ -185,6 +189,12 @@ const layerProbe = await evalJs(`(() => {
   catch (e) { return 'threw: ' + (e && e.message); }
 })()`);
 console.log('layer probe:', layerProbe);
+
+const scriptProbe = await evalJs(`(() => {
+  try { return JSON.stringify(window.__pe.gpuProbeScript()); }
+  catch (e) { return 'threw: ' + (e && e.message); }
+})()`);
+console.log('script gpu probe:', scriptProbe);
 
 console.log('console errors:', JSON.stringify(errors, null, 1));
 ws.close();
