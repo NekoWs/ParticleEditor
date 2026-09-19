@@ -1,5 +1,6 @@
 // 音频分析（浏览器环境，只在导入音频时才加载）：解码 OGG/WAV → 44100Hz 单声道，逐 512 样本 hop
-// 提取特征（FFT/窗函数自实现，特征公式复用 Meyda；BPM/首拍用 web-audio-beat-detector）。取整与插值在 audio-assets.js，与播放器 ScriptAudio 保持一致。
+// 提取特征（FFT/窗函数/谱通量自实现，rms/质心/滚降复用 Meyda；BPM/首拍用 web-audio-beat-detector）。
+// 取整与插值在 audio-assets.js，与播放器 ScriptAudio 保持一致。
 
 import { AUDIO_SR, AUDIO_FFT, AUDIO_BANDS } from './audio-assets.js';
 
@@ -93,6 +94,18 @@ export async function decodeToMono44100(bytes) {
   }
 }
 
+// 单 hop 谱通量（onset 检测）：当前帧与上一帧「幅度增长量」之和（Meyda 公式）。
+// 自实现不依赖 meyda：依赖 5.6.3 的 spectralFlux 在所有构建里都是坏的
+// （未声明变量抛 ReferenceError + 循环从负下标起读出 NaN），修这里不影响播放端（特征只在编辑器侧算）。
+function spectralFlux(frame, prev) {
+  let sf = 0;
+  for (let i = 0; i < frame.length / 2 - 1; i++) {
+    const d = Math.abs(frame[i]) - Math.abs(prev[i]);
+    sf += (d + Math.abs(d)) / 2;   // 只累计正差值
+  }
+  return sf;
+}
+
 // 逐 hop 特征提取。返回 { rms, peak, centroid, rolloff, onset, bands }（每列为逐 hop 数组）
 export async function analyzeSamples(samples) {
   const meydaModule = await import('meyda');
@@ -117,11 +130,12 @@ export async function analyzeSamples(samples) {
     for (let k = 0; k < AUDIO_FFT; k++) { const x = Math.abs(frame[k]); if (x > peak) peak = x; }
     cols.rms[i] = extract.rms({ signal: frame });
     cols.peak[i] = peak;
-    cols.centroid[i] = extract.spectralCentroid({ ampSpectrum: spec });
-    cols.rolloff[i] = extract.spectralRolloff({ ampSpectrum: spec, sampleRate: AUDIO_SR });
-    cols.onset[i] = prev
-      ? extract.spectralFlux({ signal: frame, previousSignal: prev, bufferSize: AUDIO_FFT })
-      : 0;
+    // 静音帧：meyda 的质心算 0/0 出 NaN、滚降算成中频附近的值，都没有谱能量支撑，统一记 0
+    const silent = peak === 0;
+    const finiteOr0 = (v) => (Number.isFinite(v) ? v : 0);
+    cols.centroid[i] = silent ? 0 : finiteOr0(extract.spectralCentroid({ ampSpectrum: spec }));
+    cols.rolloff[i] = silent ? 0 : finiteOr0(extract.spectralRolloff({ ampSpectrum: spec, sampleRate: AUDIO_SR }));
+    cols.onset[i] = prev ? spectralFlux(frame, prev) : 0;
     const bands = logBands(spec);
     for (let b = 0; b < AUDIO_BANDS; b++) cols.bands[i * AUDIO_BANDS + b] = bands[b];
     prev = frame.slice();

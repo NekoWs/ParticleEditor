@@ -125,7 +125,7 @@ export async function importAudioFile(file) {
     onsetMax: 1,
     rms: null, peak: null, centroid: null, onset: null, rolloff: null, bands: null,
   };
-  const cols = analyzeSamples(samples);
+  const cols = await analyzeSamples(samples);
   quantizeColumns(asset, cols);
   const beat = await detectBeats(samples);
   asset.bpm = beat.bpm;

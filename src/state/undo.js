@@ -149,6 +149,12 @@ export function restore(s) {
 }
 
 export function pushUndo() {
+  // 连续编辑会话内不推栈：整段输入/拖动合并成 beginContinuous 的那一条留底，
+  // 否则每次按键都多一条撤销，Ctrl+Z 要连按数次才回到编辑前。
+  if (continuousDirty) return;
+  pushUndoRaw();
+}
+function pushUndoRaw() {
   undoStack.push(snapshot());
   if (undoStack.length > 100) undoStack.shift();
   redoStack.length = 0;
@@ -157,19 +163,23 @@ export function pushUndo() {
 export function popUndo() { undoStack.pop(); }
 
 // beginContinuous 开新会话时推一次快照并返回标记；标记没变就继续，不重推。
-// endContinuous 只认自己的标记——两个编辑交错结束时，先结束的不会清掉对方会话；会话被放弃后，下一次 beginContinuous 照常接管。
+// endContinuous 只认自己的标记——两个编辑交错结束时，先结束的不会清掉对方会话；
+// 结束即作废标记：同一控件下一次输入重新开会话（旧标记不再与当前会话相等）。
 let _continuousToken = 0;
 export let continuousDirty = false;
 export function beginContinuous(token) {
   if (token != null && token === _continuousToken) return token;
-  pushUndo();
+  pushUndoRaw();   // 会话留底必须真实入栈（含交错会话），不能走 pushUndo 的会话拦截
   continuousDirty = true;
   _continuousToken += 1;
   return _continuousToken;
 }
 export function endContinuous(token) {
   // token 为 null/undefined = 旧式调用（没传标记），直接结束会话
-  if (token == null || token === _continuousToken) continuousDirty = false;
+  if (token == null || token === _continuousToken) {
+    continuousDirty = false;
+    _continuousToken += 1;
+  }
 }
 
 // UI 唯一的撤销/重做入口（Ctrl+Z）：undo 先把「当前状态」压进 redo 栈再还原快照，redo 反过来。

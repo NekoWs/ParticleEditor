@@ -19,11 +19,12 @@ export function t(key) {
   return key;
 }
 
-// 带占位符的翻译：替换 {0} {1}（键在这里不加引号，免得被 i18n 键扫描当成真键）
+// 带占位符的翻译：替换 {0} {1}（键在这里不加引号，免得被 i18n 键扫描当成真键）。
+// split/join 全量替换：同一占位符出现多次要全部换掉，replace 只换第一次。
 export function tf(key) {
   let s = t(key);
   for (let i = 1; i < arguments.length; i++) {
-    s = s.replace('{' + (i - 1) + '}', String(arguments[i]));
+    s = s.split('{' + (i - 1) + '}').join(String(arguments[i]));
   }
   return s;
 }

@@ -1272,18 +1272,25 @@ function commitTreeValue(target) {
 function onTreeInput(ev) {
   const target = ev.target;
   if (!target.classList || !target.classList.contains('tt-val')) return;
-  if (!commitTreeValue(target)) return;
+  const v = parseFloat(target.value);
+  if (!isFinite(v)) return;
+  const p = getParticle(target.dataset.id);
+  if (p && isDerivedParticle(p)) return; // 派生粒子基础属性只读
+  // 先开会话再写入：整段连续输入合并成一步撤销（会话内 pushUndo 不逐键推栈）
   target._contTok = beginContinuous(target._contTok);
+  commitTreeValue(target);
+  target._lastInputVal = v;
   drawTimelineTree();
 }
 
 function onTreeChange(ev) {
   const target = ev.target;
   if (target.classList && target.classList.contains('tt-val')) {
-    if (commitTreeValue(target)) {
-      endContinuous(target._contTok);
-      refreshTimelineTree();
-    }
+    endContinuous(target._contTok);
+    // input 已把当前值写进模型；change 再提交一次会产生重复撤销点，只在没走过 input 时补提交
+    if (target._lastInputVal !== parseFloat(target.value)) commitTreeValue(target);
+    target._lastInputVal = undefined;
+    refreshTimelineTree();
     return;
   }
   if (target.classList && target.classList.contains('tt-var-val')) {
