@@ -15,13 +15,14 @@ import { makeGpuPreviewMaterial } from './gpu-emitter-preview.js';
 import { compileScriptProcessTSL } from '../script/script-tsl.js';
 import { createPreviewRunner } from '../script/preview-runtime.js';
 import { parseProgram } from '../script/parser.js';
-import { PARTICLE_FIELDS, PARTICLE_FIELD_COUNT } from '../script/emit-wgsl.js';
+import { PARTICLE_FIELDS } from '../script/emit-wgsl.js';
 
 const F = PARTICLE_FIELDS;
 
-// VM 粒子记录 → 扁平 27 f32（与发射器布局一致；dir/uv 等脚本层不用的字段给默认）
-function writeParticle(arr, i, w) {
-  const o = i * PARTICLE_FIELD_COUNT;
+// VM 粒子记录 → 扁平 stride f32（标准 27 字段 + 自定义字段槽；dir/uv 等脚本层不用的字段给默认）
+function writeParticle(arr, i, w, stride, custom) {
+  const o = i * stride;
+  const F = PARTICLE_FIELDS;
   arr[o + F.px] = w.pos[0]; arr[o + F.py] = w.pos[1]; arr[o + F.pz] = w.pos[2];
   arr[o + F.vx] = w.vel[0]; arr[o + F.vy] = w.vel[1]; arr[o + F.vz] = w.vel[2];
   arr[o + F.cr] = w.color[0]; arr[o + F.cg] = w.color[1]; arr[o + F.cb] = w.color[2]; arr[o + F.ca] = w.color[3];
@@ -38,6 +39,13 @@ function writeParticle(arr, i, w) {
   arr[o + F.ix] = i;
   arr[o + F.sr] = (i * 0.618033988749895) % 1;
   arr[o + F.bx] = w.pos[0]; arr[o + F.by] = w.pos[1]; arr[o + F.bz] = w.pos[2];
+  // 自定义字段：VM 侧存在 w.cf 里，按编译器注册的槽位写入
+  if (custom && w.cf) {
+    for (const [name, off] of custom) {
+      const v = w.cf[name];
+      arr[o + off] = typeof v === 'number' ? v : 0;
+    }
+  }
 }
 
 /**
@@ -76,25 +84,27 @@ export function createGpuScriptPreview(source, opts = {}) {
     }
   }
   // 初始数据写进缓冲的 CPU 侧数组：首次 GPU 使用时随队上传；空槽位记「已死」（life=0）
+  const stride = compiled.stride;
+  const custom = compiled.custom;
   const arr = /** @type {Float32Array} */ (compiled.attr.array);
   for (let i = 0; i < cap; i++) {
-    if (i < init.length) writeParticle(arr, i, init[i]);
+    if (i < init.length) writeParticle(arr, i, init[i], stride, custom);
     else {
-      const o = i * PARTICLE_FIELD_COUNT;
+      const o = i * stride;
       arr[o + F.life] = 0;
       arr[o + F.scale] = 0;
       arr[o + F.sx] = 0;
     }
   }
-  const particles = storage(/** @type {THREE.BufferAttribute} */ (compiled.attr), 'float', cap * PARTICLE_FIELD_COUNT);
+  const particles = storage(/** @type {THREE.BufferAttribute} */ (compiled.attr), 'float', cap * stride);
   const spawnAttr = new THREE.StorageBufferAttribute(new Float32Array(arr), 1);
-  const spawnBuf = storage(spawnAttr, 'float', cap * PARTICLE_FIELD_COUNT);
-  const E = (buf, idx, off) => buf.element(idx.mul(uint(PARTICLE_FIELD_COUNT)).add(uint(off)));
+  const spawnBuf = storage(spawnAttr, 'float', cap * stride);
+  const E = (buf, idx, off) => buf.element(idx.mul(uint(stride)).add(uint(off)));
   // 复位 compute：倒退重放时把粒子缓冲还原到初始（spawn 快照）
   const resetFn = Fn(() => {
     const idx = instanceIndex;
     If(idx.lessThan(cap), () => {
-      for (let off = 0; off < PARTICLE_FIELD_COUNT; off++) {
+      for (let off = 0; off < stride; off++) {
         E(particles, idx, off).assign(E(spawnBuf, idx, off));
       }
     });
@@ -110,7 +120,7 @@ export function createGpuScriptPreview(source, opts = {}) {
       });
     });
   })().compute(cap);
-  const material = makeGpuPreviewMaterial(particles, opts.blending == null ? THREE.NormalBlending : opts.blending);
+  const material = makeGpuPreviewMaterial(particles, opts.blending == null ? THREE.NormalBlending : opts.blending, stride);
   const geo = makeParticleQuadGeometry();
   const mesh = new THREE.InstancedMesh(geo, material, cap);
   mesh.frustumCulled = false;
@@ -120,6 +130,8 @@ export function createGpuScriptPreview(source, opts = {}) {
     mesh,
     n: init.length,
     cap,
+    /** 每粒子 f32 步长（27 + 自定义字段数；拾取回读与材质都用它） */
+    stride,
     /** 粒子存储缓冲（P3 拾取回读用） */
     attr: compiled.attr,
     /** 首次创建时调用一次：让两个缓冲带着初始数据完成创建（复位一次，幂等） */

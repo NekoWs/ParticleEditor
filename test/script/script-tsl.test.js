@@ -98,10 +98,24 @@ describe('script-tsl：如实回退 CPU', () => {
     expect(String(r.reason)).toContain('delta');
   });
 
-  it('自定义粒子字段（p.foo）→ 回退并点名', () => {
-    const r = P('  for (const p of this.particles) { p.foo = 1 }\n');
+  it('自定义粒子字段（p.foo 写+读）→ 编译成功，分配附加槽', () => {
+    const r = P(`
+      for (const p of this.particles) {
+        p.foo = p.scale * 2
+        p.scale = p.foo + 1
+      }
+    `);
+    expect(r.ok).toBe(true);
+    expect(r.stride).toBe(28);
+    expect(Object.fromEntries(r.custom)).toEqual({ foo: 27 });
+  });
+
+  it('自定义字段超过 8 个 → 回退并点名', () => {
+    const body = [];
+    for (let i = 1; i <= 9; i++) body.push(`        p.f${i} = ${i}`);
+    const r = P(`      for (const p of this.particles) {\n${body.join('\n')}\n      }`);
     expect(r.ok).toBe(false);
-    expect(String(r.reason)).toContain('foo');
+    expect(String(r.reason)).toContain('超过');
   });
 
   it('自定义函数内联（参数/局部变量/return 值）→ 编译成功', () => {

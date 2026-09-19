@@ -86,6 +86,30 @@ func process() {
     expect(PARTICLE_FIELDS.scale).toBe(13);
   });
 
+  it('自定义字段脚本 → gpu 模式，步长 28，初始上传映射 VM 自定义字段', () => {
+    const p = createGpuScriptPreview(`
+func setup() {
+  let i = 0
+  while (i < 4) {
+    let q = this.spawn({ position: [i, 0, 0], color: [1, 1, 1, 1], life: 100 })
+    q.f = i * 10
+    i = i + 1
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    p.position.y = p.f
+  }
+}
+`, { cap: 8 });
+    expect(p.mode).toBe('gpu');
+    expect(p.stride).toBe(28);
+    const arr = /** @type {Float32Array} */ (p.attr.array);
+    expect(arr[27]).toBe(0);        // 0 号粒子自定义字段槽 = VM w.cf.f
+    expect(arr[1 * 28 + 27]).toBe(10);
+    p.dispose();
+  });
+
   it('对象级免同步段（字符串）→ gpu 模式，advance 时 VM 代跑不抛', () => {
     const p = createGpuScriptPreview(`
 func setup() { this.spawn({ position: [0, 0, 0], color: [1, 1, 1, 1], life: 100 }) }

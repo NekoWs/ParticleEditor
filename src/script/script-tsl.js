@@ -22,6 +22,9 @@ import { classifyStmt, touchesParticles } from './gpu-subset.js';
 import { PARTICLE_FIELDS, PARTICLE_FIELD_COUNT } from './emit-wgsl.js';
 
 const F = PARTICLE_FIELDS;
+// 自定义粒子字段（p.foo = v）：标准 27 字段之后追加最多 8 个 f32 槽，按脚本内首次出现顺序分配
+export const CUSTOM_FIELD_BASE = PARTICLE_FIELD_COUNT;
+export const CUSTOM_FIELDS_MAX = 8;
 const FIELD_COMP = { x: F.px, y: F.py, z: F.pz };
 const FIELD_VEC = {
   position: { off: F.px, dim: 3 },
@@ -82,6 +85,8 @@ function readParticleField(name, T) {
       ? vec3(T.R(v.off), T.R(v.off + 1), T.R(v.off + 2))
       : vec4(T.R(v.off), T.R(v.off + 1), T.R(v.off + 2), T.R(v.off + 3));
   }
+  const off = T.custom.get(name);
+  if (off != null) return T.R(off);
   return unsupported('不支持的粒子字段 p.' + name);
 }
 
@@ -93,6 +98,8 @@ function writeParticleField(name, node, T) {
     for (let i = 0; i < v.dim; i++) T.W(v.off + i).assign(node.element(uint(i)));
     return;
   }
+  const off = T.custom.get(name);
+  if (off != null) { T.W(off).assign(node); return; }
   unsupported('不支持的粒子字段 p.' + name);
 }
 
@@ -350,13 +357,17 @@ function validateExpr(e, VC) {
   }
   if (e.type === 'comp') {
     const tgt = e.target;
-    if (tgt.type === 'member') { validateMember(tgt); if (!SWIZZLE[e.comp]) return unsupported('分量 ' + e.comp); return; }
+    if (tgt.type === 'member') { validateMember(tgt, VC.custom); if (!SWIZZLE[e.comp]) return unsupported('分量 ' + e.comp); return; }
     if (tgt.type === 'var' && tgt.name === 'this') return unsupported('this 只读字段里没有 ' + e.comp);
+    if (tgt.type === 'var' && tgt.name === 'p') {
+      if (VC.custom && VC.custom.has(e.comp)) return;   // 裸分量按自定义字段（spec §3）
+      return unsupported('不支持的粒子字段 p.' + e.comp);
+    }
     if (tgt.type !== 'var' || !scope.has(tgt.name)) return unsupported('分量访问目标暂不支持');
     if (!SWIZZLE[e.comp]) return unsupported('分量 ' + e.comp);
     return;
   }
-  if (e.type === 'member') { validateMember(e); return; }
+  if (e.type === 'member') { validateMember(e, VC.custom); return; }
   if (e.type === 'index') { validateExpr(e.target, VC); validateExpr(e.index, VC); return; }
   if (e.type === 'call') {
     const c = e.callee;
@@ -379,32 +390,35 @@ function validateExpr(e, VC) {
   return unsupported('表达式 ' + (e.type || '?') + ' 暂不支持');
 }
 
-function validateMember(m) {
+function validateMember(m, custom) {
   const obj = m.object;
   if (obj.type === 'var' && obj.name === 'this') {
     if (m.field !== 'time') return unsupported('this.' + m.field + ' 暂不支持（this 只读且仅 time 可用）');
     return;
   }
   if (obj.type === 'var' && obj.name === 'p') {
-    if (!(FIELD_VEC[m.field] || FIELD_SCALAR[m.field] != null || FIELD_COMP[m.field] != null)) {
-      return unsupported('不支持的粒子字段 p.' + m.field);
-    }
-    return;
+    if (FIELD_VEC[m.field] || FIELD_SCALAR[m.field] != null || FIELD_COMP[m.field] != null) return;
+    if (custom && custom.has(m.field)) return;
+    return unsupported('不支持的粒子字段 p.' + m.field);
   }
   unsupported('成员访问 ' + m.field + ' 暂不支持');
 }
 
-function validateTarget(t, scope) {
+function validateTarget(t, scope, custom) {
   if (t.type === 'comp') {
     const tgt = t.target;
-    if (tgt.type === 'member') { validateMember(tgt); if (!SWIZZLE[t.comp]) return unsupported('分量 ' + t.comp); return; }
+    if (tgt.type === 'member') { validateMember(tgt, custom); if (!SWIZZLE[t.comp]) return unsupported('分量 ' + t.comp); return; }
     if (tgt.type === 'var' && tgt.name === 'this') return unsupported('this 只读');
+    if (tgt.type === 'var' && tgt.name === 'p') {
+      if (custom && custom.has(t.comp)) return;
+      return unsupported('不支持的粒子字段 p.' + t.comp);
+    }
     if (tgt.type !== 'var' || !scope.has(tgt.name)) return unsupported('写入目标暂不支持');
     if (!SWIZZLE[t.comp]) return unsupported('分量 ' + t.comp);
     return;
   }
   if (t.type === 'member') {
-    if (t.object.type === 'var' && t.object.name === 'p') { validateMember(t); return; }
+    if (t.object.type === 'var' && t.object.name === 'p') { validateMember(t, custom); return; }
     return unsupported('写入目标 ' + t.field + ' 暂不支持（this 只读）');
   }
   if (t.type === 'var') {
@@ -423,7 +437,7 @@ function validateStmt(s, VC) {
     }
     return;
   }
-  if (s.type === 'assign') { validateTarget(s.target, VC.scope); validateExpr(s.value, VC); return; }
+  if (s.type === 'assign') { validateTarget(s.target, VC.scope, VC.custom); validateExpr(s.value, VC); return; }
   if (s.type === 'expr') { validateExpr(s.expr, VC); return; }
   if (s.type === 'if') {
     validateExpr(s.cond, VC);
@@ -467,7 +481,7 @@ function isParticleLoop(s) {
  * 编译手写脚本的 process 为 TSL compute（逐粒子一遍跑完对象级纯计算 + 全部粒子循环）。
  * @param {string} source 脚本源码
  * @param {{cap?:number}} [opts] cap 为粒子缓冲上限（默认 20000）
- * @returns {{ok:boolean, reason?:string, computeFn?:object, attr?:object, time?:object, cap?:number, mixedFree?:boolean}}
+ * @returns {{ok:boolean, reason?:string, computeFn?:object, attr?:object, time?:object, cap?:number, mixedFree?:boolean, stride?:number, custom?:Map<string,number>}}
  */
 export function compileScriptProcessTSL(source, opts = {}) {
   const cap = Math.max(1, (Number(opts.cap) | 0) || 20000);
@@ -500,12 +514,41 @@ export function compileScriptProcessTSL(source, opts = {}) {
       if (!r.gpu) return { ok: false, reason: '循环体内含 CPU 语句（' + (r.reason || s.type) + '），回退 VM' };
     }
   }
-  const attr = new THREE.StorageBufferAttribute(new Float32Array(cap * PARTICLE_FIELD_COUNT), 1);
-  const particles = storage(attr, 'float', cap * PARTICLE_FIELD_COUNT);
+  // 自定义粒子字段注册：p.<名> 按首次出现顺序分配槽（最多 CUSTOM_FIELDS_MAX 个）
+  const custom = new Map();
+  const scanStmts = (list) => {
+    for (const s of list || []) {
+      if (!s || typeof s !== 'object') continue;
+      if (s.type === 'member' && s.object && s.object.type === 'var' && s.object.name === 'p'
+        && !(FIELD_VEC[s.field] || FIELD_SCALAR[s.field] != null || FIELD_COMP[s.field] != null)) {
+        if (!custom.has(s.field)) {
+          if (custom.size >= CUSTOM_FIELDS_MAX) return unsupported('自定义字段超过 ' + CUSTOM_FIELDS_MAX + ' 个（' + s.field + '）');
+          custom.set(s.field, CUSTOM_FIELD_BASE + custom.size);
+        }
+      }
+      if (s.type === 'comp' && s.target && s.target.type === 'var' && s.target.name === 'p'
+        && !(FIELD_COMP[s.comp] != null)) {
+        if (!custom.has(s.comp)) {
+          if (custom.size >= CUSTOM_FIELDS_MAX) return unsupported('自定义字段超过 ' + CUSTOM_FIELDS_MAX + ' 个（' + s.comp + '）');
+          custom.set(s.comp, CUSTOM_FIELD_BASE + custom.size);
+        }
+      }
+      for (const k of Object.keys(s)) {
+        const v = s[k];
+        if (Array.isArray(v)) scanStmts(v);
+        else if (v && typeof v === 'object' && v !== s) scanStmts([v]);
+      }
+    }
+  };
+  try { scanStmts(stmts); }
+  catch (e) { return { ok: false, reason: '编译失败：' + String(e && e.message ? e.message : e) }; }
+  const stride = CUSTOM_FIELD_BASE + custom.size;
+  const attr = new THREE.StorageBufferAttribute(new Float32Array(cap * stride), 1);
+  const particles = storage(attr, 'float', cap * stride);
   const timeN = uniform(0);
   // 校验遍：编译期抓全部「不支持」项（建图是惰性的，错误必须在这里提前拦下）
   try {
-    const VC = { scope: new Set(), prog, visiting: new Set(), loopDepth: 0 };
+    const VC = { scope: new Set(), prog, visiting: new Set(), loopDepth: 0, custom };
     for (const s of lifted) validateStmt(s, VC);
     for (const lp of loops) validateStmt(lp.body, VC);
   } catch (e) {
@@ -514,12 +557,12 @@ export function compileScriptProcessTSL(source, opts = {}) {
   const computeFn = Fn(() => {
     const idx = instanceIndex;
     If(idx.lessThan(cap), () => {
-      const R = (off) => particles.element(idx.mul(uint(PARTICLE_FIELD_COUNT)).add(uint(off)));
-      const W = (off) => particles.element(idx.mul(uint(PARTICLE_FIELD_COUNT)).add(uint(off)));
-      const T = { R, W, timeN, scope: new Map(), prog, stack: new Set(), inFunc: false, term: null };
+      const R = (off) => particles.element(idx.mul(uint(stride)).add(uint(off)));
+      const W = (off) => particles.element(idx.mul(uint(stride)).add(uint(off)));
+      const T = { R, W, timeN, scope: new Map(), prog, stack: new Set(), inFunc: false, term: null, custom, stride };
       for (const s of lifted) compStmt(s, T);
       for (const lp of loops) compStmt(lp.body, T);
     });
   })().compute(cap);
-  return { ok: true, computeFn, attr, time: timeN, cap, mixedFree: freeStmts.length > 0 };
+  return { ok: true, computeFn, attr, time: timeN, cap, mixedFree: freeStmts.length > 0, stride, custom };
 }

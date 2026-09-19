@@ -9,7 +9,7 @@ const F = PARTICLE_FIELDS;
 /**
  * 回读一个 GPU 预览实例的存活粒子位置。
  * @param {object} renderer WebGPURenderer（backend 需有 getArrayBufferAsync）
- * @param {{attr?:object, mesh?:object}} preview GPU 预览实例（含 attr 的）
+ * @param {{attr?:object, stride?:number}} preview GPU 预览实例（含 attr 与每粒子步长）
  * @returns {Promise<{positions:Float32Array, alive:number, cap:number}>}
  */
 export async function readGpuParticles(renderer, preview) {
@@ -19,11 +19,12 @@ export async function readGpuParticles(renderer, preview) {
   }
   const buf = await backend.getArrayBufferAsync(preview.attr);
   const data = new Float32Array(buf);
-  const cap = Math.floor(data.length / PARTICLE_FIELD_COUNT);
+  const stride = Math.max(PARTICLE_FIELD_COUNT, Number(preview.stride) || 0);
+  const cap = Math.floor(data.length / stride);
   const positions = new Float32Array(cap * 3);
   let alive = 0;
   for (let i = 0; i < cap; i++) {
-    const o = i * PARTICLE_FIELD_COUNT;
+    const o = i * stride;
     if (!(data[o + F.scale] > 0.0001)) continue;
     positions[alive * 3] = data[o + F.px];
     positions[alive * 3 + 1] = data[o + F.py];

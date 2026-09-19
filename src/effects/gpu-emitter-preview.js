@@ -39,11 +39,11 @@ const eulerQuatTsl = Fn(([x, y, z]) => {
   );
 });
 
-// 读存储缓冲里的粒子字段（扁平 27 f32/粒子，布局见 emit-wgsl）。
-// 导出：手写脚本层的 GPU 预览复用同一份材质（同一布局）。
-export function makeGpuPreviewMaterial(particlesNode, blending) {
+// 读存储缓冲里的粒子字段（扁平 f32/粒子，标准 27 字段布局见 emit-wgsl；stride 供脚本层自定义字段扩展）。
+// 导出：手写脚本层的 GPU 预览复用同一份材质。
+export function makeGpuPreviewMaterial(particlesNode, blending, stride = PARTICLE_FIELD_COUNT) {
   const F = PARTICLE_FIELDS;
-  const R = (off) => particlesNode.element(instanceIndex.mul(uint(PARTICLE_FIELD_COUNT)).add(uint(off)));
+  const R = (off) => particlesNode.element(instanceIndex.mul(uint(stride)).add(uint(off)));
   const vColor = vec4(R(F.cr), R(F.cg), R(F.cb), R(F.ca)).toVarying('vColor');
   let vCamDist = null;
   const vertexNode = Fn(() => {
