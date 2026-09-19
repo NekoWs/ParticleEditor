@@ -149,18 +149,25 @@ export async function detectBeats(samples) {
     const module = await import('web-audio-beat-detector');
     // noinspection JSUnresolvedVariable
     const detector = module.default || module;
+    // 优先 guess()：一次拿到 { bpm, offset, tempo }；analyze() 只返回裸 tempo 数字
+    // （旧实现把 analyze 的数字当对象读 result.tempo → BPM 恒为 0）
     // noinspection JSUnresolvedVariable
-    const analyze = typeof detector.analyze === 'function'
-      ? detector.analyze
-      : (detector.AnalyzeBeatDetector ? new detector.AnalyzeBeatDetector().analyze.bind(new detector.AnalyzeBeatDetector()) : null);
-    if (!analyze) return { bpm: 0, offsetMs: 0 };
+    const probe = typeof detector.guess === 'function' ? detector.guess
+      : (typeof detector.analyze === 'function' ? detector.analyze : null);
+    if (!probe) return { bpm: 0, offsetMs: 0 };
     const buf = new OfflineAudioContext(1, samples.length, AUDIO_SR).createBuffer(1, samples.length, AUDIO_SR);
     buf.copyToChannel(samples, 0);
-    const result = await analyze(buf);
-    // noinspection JSUnresolvedVariable
-    const bpm = Number.isFinite(result.tempo) && result.tempo > 0 ? result.tempo : 0;
-    // noinspection JSUnresolvedVariable
-    return { bpm, offsetMs: Math.round((Number.isFinite(result.offset) ? result.offset : 0) * 1000) };
+    const result = await probe(buf);
+    if (result && typeof result === 'object') {
+      // noinspection JSUnresolvedVariable
+      const bpm = Number.isFinite(result.bpm) && result.bpm > 0 ? result.bpm
+        // noinspection JSUnresolvedVariable
+        : (Number.isFinite(result.tempo) && result.tempo > 0 ? Math.round(result.tempo) : 0);
+      // noinspection JSUnresolvedVariable
+      return { bpm, offsetMs: Math.round((Number.isFinite(result.offset) ? result.offset : 0) * 1000) };
+    }
+    const bpm = Number.isFinite(result) && result > 0 ? Math.round(result) : 0;
+    return { bpm, offsetMs: 0 };
   } catch (e) {
     return { bpm: 0, offsetMs: 0 };
   }
