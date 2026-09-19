@@ -1016,7 +1016,10 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
       // GPU 预览诊断（dev-only）：条目数 + 手动刷一帧预览 + 直接驱动一个发射器预览实例
       gpuInfo: () => ({
         previewCount: gpuPreviewEntries.size,
-        backend: renderer && renderer.backend && /** @type {any} */ (renderer.backend).isWebGPUBackend ? 'webgpu' : 'other',
+        backend: (() => {
+          const backend = /** @type {any} */ (renderer && renderer.backend);
+          return !!(backend && backend.isWebGPUBackend) ? 'webgpu' : 'other';
+        })(),
       }),
       refreshPreview: () => refreshEffectPreview(),
       gpuProbe: () => {
