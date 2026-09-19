@@ -56,14 +56,15 @@ export function upsertKeyframe(kfArr, ms, value, easing) {
   return nk;
 }
 
-// 显式写某 id 在某分量的关键帧（标量值）。time 必须 > 0（0t 编辑属于基础值）。
-export function setComponentKeyframe(id, prop, comp, time, value, mode) {
-  const tr = ensureTrack(id, prop, comp, mode);
-  if (time > 0) upsertKeyframe(tr.kf, time, value, state.defaultEasing);
-  else {
-    const kf0 = tr.kf.find(k => k[0] === 0);
-    if (kf0) kf0[1] = value;
+// 数值编辑的落点：播放头之前（含同一时刻）的最后一个关键帧；播放头在第一帧之前则落到第一帧。
+// 有关键帧时编辑永远改已有帧，绝不新建关键帧（见 docs/work/data-model.md）。
+export function keyframeForEdit(kf, ms) {
+  if (!Array.isArray(kf) || kf.length === 0) return null;
+  let best = null;
+  for (const k of kf) {
+    if (k[0] <= ms && (!best || k[0] > best[0])) best = k;
   }
+  return best || kf[0];
 }
 
 // 轨道默认模式：组/文字/函数对象 pos 为 op（相对质心/中心的增量），其余 set
@@ -152,17 +153,17 @@ export function editComponentBase(id, prop, comp, value) {
   if (tr && tr.m !== 'op') { const kf0 = tr.kf.find(k => k[0] === 0); if (kf0) kf0[1] = value; }
 }
 
-// 在播放头编辑（内部，不推撤销）：t>0 且该分量轨道在 t 有显式关键帧 → 更新该关键帧；
-// 否则改基础值（0t 永远是基础值，不建帧）。
+// 在播放头编辑（内部，不推撤销）：该分量已有关键帧 → 改播放头之前的最后一个关键帧（0t 帧也算，
+// 它就是过渡起点）；一帧都没有 → 改基础值。绝不自动建帧。
 export function editValueAtPlayheadInner(id, prop, comp, value, t) {
-  if (t > 0) {
-    const tr = findTrackByPr(compPr(prop, comp), id);
-    const kf = tr && tr.kf.find(k => k[0] === t);
-    if (kf) {
-      if (tr.m === 'op') kf[1] = value - baseValueFor(id, prop, comp);
-      else kf[1] = value;
-      return;
-    }
+  const tr = findTrackByPr(compPr(prop, comp), id);
+  const kf = tr && tr.kf.length > 0 ? keyframeForEdit(tr.kf, t) : null;
+  if (kf) {
+    if (tr.m === 'op') kf[1] = value - baseValueFor(id, prop, comp);
+    else kf[1] = value;
+    // 0t 帧同时充当基础值：有基础存储的分量一起写，删掉轨道后数值不会跳回旧值
+    if (kf[0] === 0 && tr.m !== 'op') editComponentBase(id, prop, comp, value);
+    return;
   }
   editComponentBase(id, prop, comp, value);
 }
@@ -174,10 +175,9 @@ export function editComponentValue(id, prop, comp, time, value) {
   rebuildPoints();
 }
 
-// ◇+ 显式建帧：在当前播放头用当前求值创建/更新关键帧。0t 不建帧（返回 false）。
+// ◇+ 显式建帧：在当前播放头用当前求值创建/更新关键帧。0t 同样允许建帧（过渡起点）。
 export function addComponentKeyframe(id, prop, comp) {
-  const t = Math.round(state.time);
-  if (t <= 0) return false;
+  const t = Math.max(0, Math.round(state.time));
   pushUndo();
   const mode = defaultTrackMode(id, prop);
   const tr = ensureTrack(id, prop, comp, mode);
@@ -354,12 +354,12 @@ export function removePropTracks(id, prop) {
   rebuildPoints();
 }
 
-// 某 id 某属性是否有 t>0 显式关键帧（菱形熄灭时判断是否要确认）
+// 某 id 某属性是否有关键帧（0t 帧也算：它现在是可编辑的过渡起点；菱形熄灭时据此判断要不要确认）
 export function propHasKeyframes(id, prop) {
   const prs = prop === 'fov' ? ['fov'] : propCompsFor(id, prop).map(c => compPr(prop, c));
   for (const tr of state.tracks) {
     if (!tr.ids.includes(id) || !prs.includes(tr.pr)) continue;
-    if (tr.kf.some(k => k[0] > 0)) return true;
+    if (tr.kf.length > 0) return true;
   }
   return false;
 }

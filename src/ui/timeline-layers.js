@@ -1,5 +1,5 @@
 // 底部时间轴 lane 画布（与左侧 HTML 标签轨共用 tlTreeFlatRows）。行怎么排完全由 timeline-tree.js 的 tlTreeFlatRows() 决定；
-// 顶层对象行保留 st/life 拖拽条，属性/分量/变量行画关键帧菱形（0t 不画）；与 #timeline 标尺共享 timelineViewStart / TL_PX_PER_MS，垂直滚动跟着 #tl-tree 走。
+// 顶层对象行保留 st/life 拖拽条，属性/分量/变量行画关键帧菱形；与 #timeline 标尺共享 timelineViewStart / TL_PX_PER_MS，垂直滚动跟着 #tl-tree 走。
 
 import { t } from '../i18n/i18n.js';
 import { palette, paletteRgba } from './palette.js';
@@ -165,8 +165,11 @@ export function rowSpan(r) {
   }
   if (r.kind === 'fx') {
     const fx = r.fx;
-    let extent = Math.max(fx.duration || 0, fxVarMaxMs(fx));
-    return [fx.st || 0, (fx.st || 0) + extent];
+    const st = fx.st || 0;
+    // duration<=0 = 无时长上限（不是"零长度"）：画成无限条，而不是宽度 0 的一小段
+    const dur = Number(fx.duration) || 0;
+    if (!(dur > 0)) return [st, Infinity];
+    return [st, st + Math.max(dur, fxVarMaxMs(fx))];
   }
   if (r.kind === 'text') {
     const txt = r.txt;
@@ -191,14 +194,8 @@ function barRowFor(row) {
   return { kind: 'fx', fx: row.fx };
 }
 
-// 0t 关键帧一律不画：0t 编辑属于基础值修改，不是关键帧
-function isDefaultKf(kf) {
-  return kf[0] === 0;
-}
-
 function drawKfsForTrack(ctx, tr, id, prop, comp, w, cy, color, X) {
   for (const kf of tr.kf) {
-    if (isDefaultKf(kf)) continue;
     const x = X(kf[0]);
     if (x < -6 || x > w + 6) continue;
     const pr = compPr(prop, comp);
@@ -779,7 +776,8 @@ export function tlInitLayerEvents() {
     }
     const ptrMs = timelineXToMsL(ev.clientX);
     if (d.kind === 'start') {
-      setRowStart(d.r, Math.max(0, Math.round(ptrMs - d.grabOff)));
+      // 对象入场点吸附到当前缩放的网格（与拖动播放头同一套步长）
+      setRowStart(d.r, Math.max(0, snapTimelineMs(ptrMs - d.grabOff)));
     } else if (d.kind === 'life') {
       setParticleLife(d.p, Math.max(1, Math.round(ptrMs - d.grabOff)));
     } else if (d.kind === 'textshift') {

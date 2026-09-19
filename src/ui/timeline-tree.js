@@ -12,7 +12,7 @@ import { renameTextObjectDirect, deleteTextObjectUI } from './text-tool.js';
 import { renameAudioAssetDirect, deleteAudioAssetUI } from './audio-tool.js';
 import {
   editComponentValue, addComponentKeyframe, renameGroup, renameParticle,
-  removeGroupAndTracks, removePropTracks, propHasKeyframes,
+  removeGroupAndTracks, removePropTracks, propHasKeyframes, keyframeForEdit,
 } from '../objects/edit.js';
 import { targetComponentValue, startRename, showContextMenu, deleteGroup } from './object-tree.js';
 import { deleteFunctionObject } from '../objects/generators.js';
@@ -640,9 +640,6 @@ export function syncVarInputs() {
 export function drawTimelineTree() {
   const root = document.getElementById('tl-tree');
   if (!root) return;
-  // ◇+ 在 0t 禁用（0t 编辑属基础值，不创建关键帧）
-  const atZero = Math.round(state.time) <= 0;
-  root.querySelectorAll('.tt-add-kf').forEach(b => { b.disabled = atZero; });
   root.querySelectorAll('input.tt-val').forEach(inp => {
     if (document.activeElement === inp) return; // 编辑中不覆盖
     const id = inp.dataset.id;
@@ -764,8 +761,7 @@ function onTreeClick(ev) {
     const id = addKf.dataset.id;
     const prop = addKf.dataset.prop;
     const comp = addKf.dataset.comp;
-    if (Math.round(state.time) <= 0) return; // 0t 不建帧（按钮禁用，保底）
-    addComponentKeyframe(id, prop, comp);
+    addComponentKeyframe(id, prop, comp);   // 0t 同样可以建帧（过渡起点）
     refreshTimelineTree();
     return;
   }
@@ -1302,12 +1298,10 @@ function onTreeChange(ev) {
     const nv = parseFloat(target.value);
     if (!isFinite(nv)) return;
     pushUndo();
-    // 与其他关键帧一致：直接输入值即在当前时间创建/更新关键帧
-    const ms = Math.max(0, Math.round(state.time));
-    const kf = v.kf || (v.kf = []);
-    const existing = kf.find(k => k[0] === ms);
-    if (existing) existing[1] = nv;
-    else { kf.push([ms, nv, state.defaultEasing]); kf.sort((a, b) => a[0] - b[0]); }
+    // 与分量关键帧同一条规则：有关键帧改播放头之前的最后一帧，没有关键帧改基础值，绝不自动建帧
+    const kf = v.kf || [];
+    if (kf.length > 0) keyframeForEdit(kf, Math.max(0, Math.round(state.time)))[1] = nv;
+    else v.base = nv;
     commitFunctionRebuild(fx);
     refreshTimelineTree();
   }

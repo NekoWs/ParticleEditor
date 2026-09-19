@@ -1,5 +1,5 @@
 // 动态属性面板：按当前选中对象渲染可调属性。行首菱形 = 属性轨道开关（点亮进入时间轴，熄灭移除，有帧时弹确认）。
-// 约定：播放头恰在关键帧刻度时编辑该帧，否则改基础值（0t 不建帧）；结构变化时重建面板，其余仅轻量回显。
+// 约定：有关键帧时改播放头之前的那一帧，没有关键帧则改基础值（改值永不建帧）；结构变化时重建面板，其余仅轻量回显。
 
 import { t, tf, LANG } from '../i18n/i18n.js';
 import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../state/constants.js';

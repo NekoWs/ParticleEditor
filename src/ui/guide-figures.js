@@ -123,8 +123,9 @@ function figPlaybar() {
     line(s, x, y, x, y + 6, { stroke: palette('muted') });
     text(s, x, y + 18, i + 's', { fs: 9, anchor: i === 0 ? 'start' : 'middle' });
   }
-  // 0t 处不画菱形（0t 属基础值存储）
-  text(s, x0 + 2, y - 4, '0t 不画菱形', { fs: 9, fill: palette('muted') });
+  // 0t 上也画菱形：0t 关键帧是过渡起点
+  diamond(s, x0, y + 10, 5, true);
+  text(s, x0 + 2, y - 4, '0t 也可建帧', { fs: 9, fill: palette('accent') });
   // 1s 处的关键帧
   diamond(s, x0 + (x1 - x0) / 3, y + 10, 5, true);
   text(s, x0 + (x1 - x0) / 3, y - 4, '关键帧', { fs: 9, fill: palette('accent'), anchor: 'middle' });
@@ -135,7 +136,7 @@ function figPlaybar() {
   return s;
 }
 
-// 改值 = 改基值（播放头不在帧上）vs 在帧上改该帧
+// 改值 = 一条帧都没有时改基础值 vs 已有关键帧时改播放头之前的那一帧
 function figBaseVsKf() {
   const w = 360, h = 116;
   const s = svg(w, h);
@@ -144,16 +145,17 @@ function figBaseVsKf() {
     text(s, 12, y + 4, '0', { fs: 9 });
     text(s, 300, y + 4, '2s', { fs: 9 });
   };
-  text(s, 8, 16, '播放头不在帧上（例如 1.37s）：改的是整段动画的基准值', { fill: palette('text') });
+  text(s, 8, 16, '这条轨道一条关键帧都没有：改的是整段动画的基础值', { fill: palette('text') });
   axis(38);
   line(s, 180, 26, 180, 46, { stroke: palette('playhead'), sw: 2 });
   text(s, 184, 34, '播放头', { fs: 9, fill: palette('playhead') });
   line(s, 30, 38, 330, 38, { stroke: palette('danger'), sw: 2, dash: '4 3' });
-  text(s, 8, 74, '播放头正好落在 1s 的帧上：改的是这一个关键帧', { fill: palette('text') });
+  text(s, 8, 74, '已有关键帧：改的是播放头之前的那一帧（1s 这一帧）', { fill: palette('text') });
   axis(96);
+  diamond(s, 90, 96, 5, true);
   diamond(s, 180, 96, 5, true);
-  line(s, 180, 84, 180, 104, { stroke: palette('playhead'), sw: 2 });
-  text(s, 8, 112, '0t 永远只改基础值，不会建帧', { fs: 9, fill: palette('muted') });
+  line(s, 240, 84, 240, 104, { stroke: palette('playhead'), sw: 2 });
+  text(s, 8, 112, '改值永远不新建关键帧：要打帧只能按 ◇+', { fs: 9, fill: palette('muted') });
   return s;
 }
 
