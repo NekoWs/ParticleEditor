@@ -1,15 +1,7 @@
 // Three.js 场景：建渲染器、相机、轨道控制、粒子材质、gizmo 与摄像机可视化这些共用对象。
-// three/tsl 的节点是 Proxy 构造的：mul/toVarying/addAssign/分量访问对 WebStorm 类型不可见，
-// 会整片报 unresolved（三.js 官方源码同样用 noinspection 压这类误报），这里文件级压掉这三类。
-//noinspection JSUnresolvedFunction, JSUnresolvedVariable, JSCheckFunctionSignatures
 
 
-import * as THREE from 'three/webgpu';
-import {
-  attribute, uniform, texture, textureLoad, Fn, If, select, mix, clamp, floor, mod, min, max, smoothstep,
-  vec2, vec3, vec4, cross, dot, positionGeometry, modelViewMatrix, modelViewProjection,
-  instanceIndex, ivec2, int, float,
-} from 'three/tsl';
+import * as THREE from 'three';
 import { OrbitControls, state } from '../state/constants.js';
 import { paletteNum, onPaletteChange } from '../ui/palette.js';
 import {
@@ -23,17 +15,7 @@ const AXIS_COLOR_KEY = { X: 'axisX', Y: 'axisY', Z: 'axisZ' };
 function axisColorNum(axis) { return paletteNum(AXIS_COLOR_KEY[axis]); }
 
 export const viewport = document.getElementById('viewport');
-// WebGPURenderer：WebGPU 不可用时自动退回 WebGL2 后端（three 内置 webgl-fallback），
-// 两条路径共用同一份 TSL 材质，不需要两套渲染器代码。
-export const renderer = new THREE.WebGPURenderer({ antialias: false, alpha: true });
-// WebGPURenderer 首次 render 前必须 init()（后端异步建设备/上下文）；main.js 启动时 await。
-let rendererInitPromise = null;
-export function initRenderer() {
-  if (!rendererInitPromise) {
-    rendererInitPromise = renderer.init().catch((e) => { rendererInitPromise = null; throw e; });
-  }
-  return rendererInitPromise;
-}
+export const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
 renderer.setClearColor(paletteNum('stageClear'), 1);
 viewport.appendChild(renderer.domElement);
 // 触屏上必须禁止浏览器原生手势，否则 OrbitControls 与编辑器手势会同时被滚动/缩放打断。
@@ -280,148 +262,123 @@ export function focalLengthPx() {
   return h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
 }
 
-// 所有粒子共用的小四边形（4 顶点，uv 0..1）：定义移进 particle-quad.js（GPU 预览等模块复用，
-// 它们不能拉 scene.js 这条 DOM 依赖链）。
-export { makeParticleQuadGeometry } from './particle-quad.js';
-// 再导出不会给本模块建绑定：scene.js 自己建四个 InstancedMesh 还要用它，必须另行 import
-import { makeParticleQuadGeometry } from './particle-quad.js';
-
-// —— 粒子着色公共节点（TSL）：主/选中/预览四份材质共用同一套定义 ——
-// 图集纹理与全局时间是可替换的共享节点：rebuildAtlas 换 value，main.js 每帧 setShaderTime。
-const atlasTexNode = texture(makeSquareTexture());
-const shaderTimeNode = uniform(0);
-export function setShaderTime(t) { shaderTimeNode.value = t; }
-
-// 预览近景淡出范围（vec2 uniform，两份预览材质共用；主材质用常量 [0,0] 关闭该分支）
-const previewCamFadeNode = uniform(new THREE.Vector2(0, 0));
-export function setPreviewCamFade(range) {
-  previewCamFadeNode.value = new THREE.Vector2(Number(range && range[0]) || 0, Number(range && range[1]) || 0);
+// 所有粒子共用的小四边形（4 顶点，uv 0..1）。渲染时在顶点着色器里按相机右/上轴把四角
+// 展开成朝向相机的 billboard，绕开 GL_POINTS 的硬件最大点尺寸限制（手机 GPU 常见 64~256px，超过会被卡住/闪烁）。
+export function makeParticleQuadGeometry() {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+    -0.5, -0.5, 0,   0.5, -0.5, 0,   0.5, 0.5, 0,   -0.5, 0.5, 0,
+  ]), 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([
+    0, 0,   1, 0,   1, 1,   0, 1,
+  ]), 2));
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  return geo;
 }
 
-// 实例属性按名字取（几何体上的 InstancedBufferAttribute）。UV 数据不走 attribute——
-// 每个 attribute 占一个顶点缓冲槽位（WebGPU 上限 8），UV 打成数据纹理由片元 textureLoad 采样，
-// 主材质顶点缓冲只有 5 个（position/aPosition/aColor/aSize/aQuat）。
-const aPosition = attribute('aPosition');
-const aColor = attribute('aColor');
-const aSize = attribute('aSize');
-const aQuat = attribute('aQuat');
-
-// UV 数据纹理节点：render.js 每次重建缓冲时换 value（主粒子 / 选中粒子各一份）
-const uvDummy = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
-uvDummy.needsUpdate = true;
-export const pointsUVTexNode = texture(uvDummy);
-export const selectedUVTexNode = texture(uvDummy);
-
-// 逐粒子四元数旋转（q·v·q⁻¹ 的化简形式；广告牌平面与自转轴共用）
-const quatRotate = Fn(([q, v]) => {
-  const t = cross(q.xyz, v).mul(2.0);
-  return v.add(q.w.mul(t)).add(cross(q.xyz, t));
-});
-
-// 顶点阶段产出的 varying：同一个节点对象在片元阶段自动变成读取
-const vColor = aColor.toVarying('vColor');
-// UV 相关 varying 按材质在 makeParticleShaders 里按需创建：预览材质不读 UV 属性，
-// 不创建就没有对应顶点缓冲槽位（WebGPU 顶点缓冲上限 8，全属性绑定会超限）。
-
-/**
- * 一套粒子着色器（顶点 + 片元）。
- * @param {{quatBillboard:boolean, sizeMul:number, camFadeNode:(object|null), withUV:boolean, uvTexNode:(object|null)}} opts
- */
-function makeParticleShaders({ quatBillboard, sizeMul = 1, camFadeNode = null, withUV = false, uvTexNode = null }) {
-  let vCamDist = null;
-  // UV 打包纹理：每粒子 4 个纹素（[uv, uvScale, uvAnim, uvTex.xy+uvMode+pad]），宽 1024（见 render.js）
-  const uvPack = (row) => {
-    const t = instanceIndex.mul(4).add(row);
-    const x = int(float(t).mod(1024.0));
-    const y = int(floor(float(t).div(1024.0)));
-    return textureLoad(uvTexNode, ivec2(x, y));
-  };
-  const uvNodes = withUV
-    ? { vUv: null, uv: () => uvPack(0), scale: () => uvPack(1), anim: () => uvPack(2), tex: () => uvPack(3) }
-    : null;
-  const vertexNode = Fn(() => {
-    if (uvNodes) {
-      // 四边形 uv == 位置 + 0.5：省掉 geometry uv attribute 这个顶点缓冲槽位
-      uvNodes.vUv = positionGeometry.xy.add(0.5).toVarying('vUv');
+export const pointsMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    uMap: { value: makeSquareTexture() }, uOpacity: { value: 1.0 }, uTime: { value: 0.0 },
+    // 近景淡出（近似）：粒子接近相机时 alpha 变低（按相机距离算，不是深度缓冲；不算软粒子）。
+    // 默认 [0,0] = 关闭；x < y 才生效。不能用 [0,1e9] 之类的「大范围」关闭值：smoothstep(0, 1e9, 距离) 在浮点下 ≈ 0，所有粒子 alpha 都会被压成 0 然后被 discard。
+    uCamFade: { value: [0.0, 0.0] },
+  },
+  vertexShader: `
+    attribute vec4 aColor;
+    attribute vec3 aSize;
+    attribute vec3 aPosition;
+    attribute vec4 aUV;
+    attribute vec4 aUVScale;
+    attribute vec4 aUVAnim;
+    attribute vec2 aUVTex;
+    attribute float aUVMode;
+    attribute vec4 aQuat;
+    varying vec4 vColor;
+    varying vec2 vUv;
+    varying vec4 vUV;
+    varying vec4 vUVScale;
+    varying vec4 vUVAnim;
+    varying vec2 vUVTex;
+    varying float vUVMode;
+    varying float vCamDist;
+    vec3 quatRotate(vec4 q, vec3 v) {
+      vec3 t = 2.0 * cross(q.xyz, v);
+      return v + q.w * t + cross(q.xyz, t);
     }
-    // 相机右/上方向（模型恒为单位阵，modelViewMatrix 即 view 矩阵）
-    const camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
-    const camUp = vec3(modelViewMatrix[0][1], modelViewMatrix[1][1], modelViewMatrix[2][1]);
-    const billRight = quatBillboard ? quatRotate(aQuat, camRight) : camRight;
-    const billUp = quatBillboard ? quatRotate(aQuat, camUp) : camUp;
-    const localRight = quatRotate(aQuat, vec3(1.0, 0.0, 0.0));
-    const localUp = quatRotate(aQuat, vec3(0.0, 1.0, 0.0));
-    const offset = select(
-      aSize.z.greaterThan(0.5),
-      billRight.mul(positionGeometry.x.mul(aSize.x).mul(sizeMul)).add(billUp.mul(positionGeometry.y.mul(aSize.y).mul(sizeMul))),
-      localRight.mul(positionGeometry.x.mul(aSize.x).mul(sizeMul)).add(localUp.mul(positionGeometry.y.mul(aSize.y).mul(sizeMul))),
-    );
-    const worldPos = vec4(aPosition.add(offset), 1.0);
-    // 近景淡出用的相机距离（view 空间 z 的负值 = 相机正前方多远）
-    vCamDist = modelViewMatrix.mul(worldPos).z.negate().toVarying('vCamDist');
-    return modelViewProjection.mul(worldPos);
-  })();
-  const fadeNode = camFadeNode || vec2(0.0, 0.0);
-  const makeFragment = (uvn) => Fn(() => {
-    // 四边形 uv 就是粒子内坐标（0..1），无需再裁剪非正方形点精灵
-    const baseColor = vec4(vColor.rgb, vColor.a);
-    let colored = baseColor;
-    if (uvn) {
-      const start = vec2(uvn.scale().x, uvn.scale().y).toVar();
-      If(uvn.tex().z.greaterThan(2.5), () => {
-        const maxF = max(1.0, uvn.anim().w);
-        const rawFrame = floor(shaderTimeNode.mul(uvn.anim().z));
-        const frame = select(uvn.tex().z.greaterThan(3.5), min(rawFrame, maxF.sub(1.0)), mod(rawFrame, maxF));
-        const cols = select(
-          uvn.anim().x.greaterThan(0.0).and(uvn.scale().x.lessThan(uvn.tex().x)),
-          floor(uvn.tex().x.sub(1.0).sub(uvn.scale().x).div(uvn.anim().x)).add(1.0),
-          1.0,
-        );
-        start.x.addAssign(uvn.anim().x.mul(mod(frame, cols)));
-        start.y.addAssign(uvn.anim().y.mul(floor(frame.div(cols))));
-      });
-      const sp = start.div(uvn.tex().xy);
-      const ep = sp.add(uvn.scale().zw.div(uvn.tex().xy));
-      const coef = clamp(mix(sp, ep, uvn.vUv), 0.0, 1.0);
-      const atlasCoord = mix(uvn.uv().xy, uvn.uv().zw, coef);
-      const tex = texture(atlasTexNode, atlasCoord);
-      colored = select(uvn.tex().z.lessThan(0.5), baseColor, baseColor.mul(tex));
+    void main() {
+      vColor = aColor;
+      vUv = uv;
+      vUV = aUV; vUVScale = aUVScale; vUVAnim = aUVAnim; vUVTex = aUVTex; vUVMode = aUVMode;
+      vec3 offset;
+      if (aSize.z > 0.5) {
+        // 相机右/上方向（世界系）：modelViewMatrix 为 view * model，model 一直是单位阵。
+        vec3 camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
+        vec3 camUp    = vec3(modelViewMatrix[0][1], modelViewMatrix[1][1], modelViewMatrix[2][1]);
+        // 自转在广告牌上 = 把相机平面按粒子四元数旋转
+        vec3 right = quatRotate(aQuat, camRight);
+        vec3 up    = quatRotate(aQuat, camUp);
+        offset = right * (position.x * aSize.x) + up * (position.y * aSize.y);
+      } else {
+        // 非广告牌：用自转四元数旋转粒子自己坐标系的 X/Y 轴
+        vec3 right = quatRotate(aQuat, vec3(1.0, 0.0, 0.0));
+        vec3 up    = quatRotate(aQuat, vec3(0.0, 1.0, 0.0));
+        offset = right * (position.x * aSize.x) + up * (position.y * aSize.y);
+      }
+      vec4 worldPos = vec4(aPosition + offset, 1.0);
+      // 近景淡出用的相机距离：模型一直是单位阵，view 空间 z 的负值就是「相机正前方多远」
+      vCamDist = -(modelViewMatrix * worldPos).z;
+      gl_Position = projectionMatrix * modelViewMatrix * worldPos;
     }
-    // 近景淡出（近似）：x < y 才生效；[0,0] 关闭。不能用 [0,1e9]：smoothstep 数值上 ≈0，所有粒子 alpha 会被压没。
-    // hi 钳到 low+ε：fade 尚未设置（[0,0]）时 smoothstep 参数不能相等，否则 WGSL 编译直接失败。
-    const hi = max(fadeNode.y, fadeNode.x.add(0.0001));
-    const faded = select(
-      fadeNode.y.greaterThan(fadeNode.x),
-      colored.a.mul(smoothstep(fadeNode.x, hi, vCamDist)),
-      colored.a,
-    );
-    // 全透明像素 discard：不写深度，否则 transparent+depthWrite 会让贴图透明区遮挡后面的粒子
-    faded.lessThan(0.003).discard();
-    return vec4(colored.rgb, faded);
-  })();
-  const fragmentNode = makeFragment(uvNodes);
-  return { vertexNode, fragmentNode, uvNodes };
-}
-
-/**
- * 建一份粒子 NodeMaterial。
- * @param {{quatBillboard:boolean, sizeMul:number, camFadeNode:(object|null), withUV:boolean, depthWrite:boolean, blending:number}} opts
- */
-function makeParticleMaterial({ quatBillboard, sizeMul = 1, camFadeNode = null, withUV = false, uvTexNode = null, depthWrite, blending }) {
-  const m = new THREE.NodeMaterial();
-  m.transparent = true;
-  m.depthWrite = depthWrite;
-  m.blending = blending;
-  const s = makeParticleShaders({ quatBillboard, sizeMul, camFadeNode, withUV, uvTexNode });
-  m.vertexNode = s.vertexNode;
-  m.fragmentNode = s.fragmentNode;
-  return m;
-}
-
-export const pointsMaterial = makeParticleMaterial({
-  quatBillboard: true,
-  withUV: true,
-  uvTexNode: pointsUVTexNode,
+  `,
+  fragmentShader: `
+    uniform sampler2D uMap;
+    uniform float uOpacity;
+    uniform float uTime;
+    uniform vec2 uCamFade;
+    varying vec4 vColor;
+    varying vec2 vUv;
+    varying vec4 vUV;
+    varying vec4 vUVScale;
+    varying vec4 vUVAnim;
+    varying vec2 vUVTex;
+    varying float vUVMode;
+    varying float vCamDist;
+    void main() {
+      // 四边形 uv 就是粒子内坐标（0..1），无需再按 vAspect 裁剪非正方形点精灵。
+      vec2 uvLocal = vUv;
+      if (vUVMode < 0.5) {
+        gl_FragColor = vec4(vColor.rgb, vColor.a) * uOpacity;
+      } else {
+        vec2 start = vUVScale.xy;              // 贴图像素坐标（自顶向下）
+        if (vUVMode > 2.5) {
+          float maxF = max(1.0, vUVAnim.w);
+          float frame = floor(uTime * vUVAnim.z);
+          frame = (vUVMode > 3.5) ? min(frame, maxF - 1.0) : mod(frame, maxF);
+          // 按行排的 flipbook（与游戏 currentUvStart 一致）：先横向填满一行再换行
+          float cols = (vUVAnim.x > 0.0 && vUVScale.x < vUVTex.x)
+            ? floor((vUVTex.x - 1.0 - vUVScale.x) / vUVAnim.x) + 1.0
+            : 1.0;
+          start.x += vUVAnim.x * mod(frame, cols);
+          start.y += vUVAnim.y * floor(frame / cols);
+        }
+        vec2 sp = start / vUVTex;              // 缩到贴图的 0..1（自顶向下）
+        vec2 ep = sp + vUVScale.zw / vUVTex;
+        // 卡在 [0,1]，避免越界采到 atlas 相邻区/空白
+        vec2 coef = clamp(mix(sp, ep, uvLocal), 0.0, 1.0);
+        // vUV.xy=(u0,v0顶)、vUV.zw=(u1,v1底)：直接 mix，v 自顶向下，与 atlas 的 v=0=顶 一致
+        vec2 atlasCoord = mix(vUV.xy, vUV.zw, coef);
+        vec4 tex = texture2D(uMap, atlasCoord);
+        gl_FragColor = vec4(vColor.rgb, vColor.a) * tex * uOpacity;
+      }
+      // 近景淡出（近似）：粒子接近相机时按距离降低 alpha，x < y 才生效；关闭态 [0,0] 直接跳过——写成 [0,1e9] 时 smoothstep 数值上 ≈0，会把所有粒子 discard 掉。
+      if (uCamFade.y > uCamFade.x) {
+        gl_FragColor.a *= smoothstep(uCamFade.x, uCamFade.y, vCamDist);
+      }
+      // 全透明像素直接丢弃：discard 的片元不写深度，否则 transparent+depthWrite 会让贴图的透明区域遮挡其后的粒子（透明部分看起来不透明）
+      if (gl_FragColor.a < 0.003) discard;
+    }
+  `,
+  transparent: true,
   depthWrite: true,
   blending: THREE.NormalBlending,
 });
@@ -486,57 +443,111 @@ export function rebuildAtlas() {
   // noinspection JSValidateTypes
   texAtlasTexture.wrapT = THREE.ClampToEdgeWrapping;
   texAtlasTexture.needsUpdate = true;
-  // 共享图集节点换 value：主/选中/预览四份材质自动指向新图集（不再逐份同步 uniforms）
-  atlasTexNode.value = texAtlasTexture;
+  pointsMaterial.uniforms.uMap.value = texAtlasTexture;
+  selectedMaterial.uniforms.uAtlas.value = texAtlasTexture;
+  // 预览材质有自己的 uniforms：图集重建后要同步给它俩（否则预览贴图还停在旧图集上）
+  previewNormalMaterial.uniforms.uMap.value = texAtlasTexture;
+  previewAdditiveMaterial.uniforms.uMap.value = texAtlasTexture;
 }
 
 // 选中描边（方形边框，中心透明露出粒子本色）。描边色按粒子实际显示颜色（实例色 × 贴图）的 Rec.709 亮度反过来：亮粒子配黑边、暗粒子配白边，保证描边与粒子边缘始终有足够对比度。
-const ringTexNode = texture(makeRingTexture());
-// UV 打包缓冲按需创建（首帧着色器构建可能在 render.js 写缓冲之前）
-const selectedShaders = makeParticleShaders({
-  quatBillboard: false,
-  sizeMul: 1.1,
-  withUV: true,
-  uvTexNode: selectedUVTexNode,
+export const selectedMaterial = new THREE.ShaderMaterial({
+  uniforms: { uMap: { value: makeRingTexture() }, uAtlas: { value: makeSquareTexture() }, uOpacity: { value: 1.0 }, uTime: { value: 0.0 } },
+  vertexShader: `
+    attribute vec3 aSize;
+    attribute vec3 aPosition;
+    attribute vec4 aQuat;
+    attribute vec4 aColor;
+    attribute vec4 aUV;
+    attribute vec4 aUVScale;
+    attribute vec4 aUVAnim;
+    attribute vec2 aUVTex;
+    attribute float aUVMode;
+    varying vec2 vUv;
+    varying vec4 vColor;
+    varying vec4 vUV;
+    varying vec4 vUVScale;
+    varying vec4 vUVAnim;
+    varying vec2 vUVTex;
+    varying float vUVMode;
+    vec3 quatRotate(vec4 q, vec3 v) {
+      vec3 t = 2.0 * cross(q.xyz, v);
+      return v + q.w * t + cross(q.xyz, t);
+    }
+    void main() {
+      vUv = uv;
+      vColor = aColor;
+      vUV = aUV; vUVScale = aUVScale; vUVAnim = aUVAnim; vUVTex = aUVTex; vUVMode = aUVMode;
+      vec3 offset;
+      if (aSize.z > 0.5) {
+        vec3 camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
+        vec3 camUp    = vec3(modelViewMatrix[0][1], modelViewMatrix[1][1], modelViewMatrix[2][1]);
+        offset = camRight * (position.x * aSize.x * 1.1) + camUp * (position.y * aSize.y * 1.1);
+      } else {
+        vec3 right = quatRotate(aQuat, vec3(1.0, 0.0, 0.0));
+        vec3 up    = quatRotate(aQuat, vec3(0.0, 1.0, 0.0));
+        offset = right * (position.x * aSize.x * 1.1) + up * (position.y * aSize.y * 1.1);
+      }
+      vec4 worldPos = vec4(aPosition + offset, 1.0);
+      gl_Position = projectionMatrix * modelViewMatrix * worldPos;
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D uMap;
+    uniform sampler2D uAtlas;
+    uniform float uOpacity;
+    varying vec2 vUv;
+    varying vec4 vColor;
+    varying vec4 vUV;
+    varying vec4 vUVScale;
+    varying vec4 vUVAnim;
+    varying vec2 vUVTex;
+    varying float vUVMode;
+    void main() {
+      vec4 tex = texture2D(uMap, vUv);
+      // 与主渲染一样的贴图采样：得到粒子在该像素实际显示的颜色
+      vec3 shown = vColor.rgb;
+      if (vUVMode >= 0.5) {
+        vec2 sp = vUVScale.xy / vUVTex;
+        vec2 ep = sp + vUVScale.zw / vUVTex;
+        vec2 coef = clamp(mix(sp, ep, vUv), 0.0, 1.0);
+        vec2 atlasCoord = mix(vUV.xy, vUV.zw, coef);
+        shown = shown * texture2D(uAtlas, atlasCoord).rgb;
+      }
+      float lum = dot(shown, vec3(0.299, 0.587, 0.114));
+      vec3 edge = lum > 0.5 ? vec3(0.0) : vec3(1.0);
+      gl_FragColor = vec4(edge, 1.0) * tex.a * uOpacity;
+    }
+  `,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.NormalBlending,
 });
-const selUV = selectedShaders.uvNodes;
-const selectedFragmentNode = Fn(() => {
-  const tex = texture(ringTexNode, selUV.vUv).toVar();
-  // 与主渲染一样的贴图采样：得到粒子在该像素实际显示的颜色
-  const shown = vec3(0.0).toVar();
-  shown.assign(vColor.rgb);
-  If(selUV.tex().z.greaterThanEqual(0.5), () => {
-    const sp = selUV.scale().xy.div(selUV.tex().xy);
-    const ep = sp.add(selUV.scale().zw.div(selUV.tex().xy));
-    const coef = clamp(mix(sp, ep, selUV.vUv), 0.0, 1.0);
-    shown.assign(vColor.rgb.mul(texture(atlasTexNode, mix(selUV.uv().xy, selUV.uv().zw, coef)).rgb));
-  });
-  const lum = dot(shown, vec3(0.299, 0.587, 0.114));
-  const edge = select(lum.greaterThan(0.5), vec3(0.0), vec3(1.0));
-  tex.a.lessThan(0.003).discard();
-  return vec4(edge, tex.a);
-})();
-
-export const selectedMaterial = new THREE.NodeMaterial();
-selectedMaterial.transparent = true;
-selectedMaterial.depthWrite = false;
-selectedMaterial.blending = THREE.NormalBlending;
-selectedMaterial.vertexNode = selectedShaders.vertexNode;
-selectedMaterial.fragmentNode = selectedFragmentNode;
 
 export let points = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
 export let selectedPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), selectedMaterial, 1);
+export let previewPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
+export let previewAdditivePoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
 
-// 预览专用材质（普通 / 加法）：共享 uCamFade 节点（近景淡出近似只在预览上开，不影响旧粒子），
-// 图集与时间已是全局共享节点，不再逐份同步。必须在预览网格之前定义（网格初始就用它）。
+// 预览专用材质（普通 / 加法）：用自己的 uniforms——uCamFade（近景淡出近似）只在预览上开，不影响旧粒子。
+// 代价是 uMap/uTime 要在更新处手动同步到这两份材质（rebuildAtlas 与 main.js 的 uTime 循环），更新点只有两处，手动同步比共享 uniforms 更好控制。
 function makePreviewMaterial(blending) {
-  return makeParticleMaterial({ quatBillboard: true, camFadeNode: previewCamFadeNode, withUV: false, depthWrite: false, blending });
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: pointsMaterial.uniforms.uMap.value },
+      uOpacity: { value: 1.0 },
+      uTime: { value: 0.0 },
+      uCamFade: { value: [0.0, 0.0] },
+    },
+    vertexShader: pointsMaterial.vertexShader,
+    fragmentShader: pointsMaterial.fragmentShader,
+    transparent: true,
+    depthWrite: false,
+    blending,
+  });
 }
 export const previewNormalMaterial = makePreviewMaterial(THREE.NormalBlending);
 export const previewAdditiveMaterial = makePreviewMaterial(THREE.AdditiveBlending);
-// 预览网格初始就用预览材质（无 UV 属性绑定，不占顶点缓冲槽位）
-export let previewPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), previewNormalMaterial, 1);
-export let previewAdditivePoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), previewAdditiveMaterial, 1);
 points.frustumCulled = false;       // 每个粒子的位置在自定义 attribute 里，包围球无法反映粒子分布
 selectedPoints.frustumCulled = false;
 previewPoints.frustumCulled = false;
@@ -624,31 +635,26 @@ export const GIZMO_FACE_DEFS = {
   YZ: { pos: [0, FACE_AT, FACE_AT], normal: [1, 0, 0], get color() { return axisColorNum('X'); } },    // 正对 X → 红，位于 YZ 面（x=0）
 };
 export const gizmoFaces = {};
-// gizmo 面手柄（移动面/缩放面共用）：半透明填充 + 白色描边，固定朝向该面法线（不做 billboard）。
-function buildGizmoFacePlane({ name, def, size, opacity, renderOrder, extra = null }) {
-  const zAxis = new THREE.Vector3(0, 0, 1);
-  const mat = new THREE.MeshBasicMaterial({ color: def.color, transparent: true, opacity, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
-  const geo = new THREE.PlaneGeometry(size, size);
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(def.pos[0], def.pos[1], def.pos[2]);
-  mesh.quaternion.setFromUnitVectors(zAxis, new THREE.Vector3().fromArray(def.normal));
-  mesh.userData.face = name;
-  if (extra) extra(mesh);
-  mesh.renderOrder = renderOrder;
-  // 描边（跟随 mesh 一起动）
-  const edge = new THREE.LineSegments(
-    new THREE.EdgesGeometry(geo),
-    new THREE.LineBasicMaterial({ color: paletteNum('onAccent'), transparent: true, opacity: 0.9, depthWrite: false, depthTest: false })
-  );
-  edge.renderOrder = renderOrder + 1;
-  mesh.add(edge);
-  mesh.userData.edgeMat = edge.material; // 供 applySceneTheme 在切主题时重设描边色
-  return mesh;
-}
 (function buildFacePlanes() {
+  const zAxis = new THREE.Vector3(0, 0, 1);
   for (const [name, def] of Object.entries(GIZMO_FACE_DEFS)) {
     // 半透明填充 + 白色描边；提高不透明度、缩小尺寸
-    const mesh = buildGizmoFacePlane({ name, def, size: FACE_SIZE, opacity: 0.8, renderOrder: GIZMO_FACE_RENDER_ORDER });
+    const mat = new THREE.MeshBasicMaterial({ color: def.color, transparent: true, opacity: 0.8, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+    const geo = new THREE.PlaneGeometry(FACE_SIZE, FACE_SIZE);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(def.pos[0], def.pos[1], def.pos[2]);
+    // 固定朝向：法线从 +Z 转到该面正对的轴方向（面始终平行于该面，不做 billboard）
+    mesh.quaternion.setFromUnitVectors(zAxis, new THREE.Vector3().fromArray(def.normal));
+    mesh.userData.face = name;
+    mesh.renderOrder = GIZMO_FACE_RENDER_ORDER;
+    // 描边（跟随 mesh 一起动）
+    const edge = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo),
+      new THREE.LineBasicMaterial({ color: paletteNum('onAccent'), transparent: true, opacity: 0.9, depthWrite: false, depthTest: false })
+    );
+    edge.renderOrder = GIZMO_FACE_RENDER_ORDER + 1;
+    mesh.add(edge);
+    mesh.userData.edgeMat = edge.material; // 供 applySceneTheme 在切主题时重设描边色
     gizmoFaces[name] = mesh;
     gizmoGroup.add(mesh);
   }
@@ -658,7 +664,7 @@ export const gizmoArrows = {};
 (function buildMoveArrows() {
   const defs = { X: [1, 0, 0, axisColorNum('X')], Y: [0, 1, 0, axisColorNum('Y')], Z: [0, 0, 1, axisColorNum('Z')] };
   const up = new THREE.Vector3(0, 1, 0);
-  const shaftLen = ARROW_SHAFT_LEN, shaftR = ARROW_SHAFT_R;
+  const shaftLen = ARROW_SHAFT_LEN, shaftR = ARROW_SHAFT_R, headH = ARROW_HEAD_H, headR = ARROW_HEAD_R;
   for (const [axis, [x, y, z, color]] of Object.entries(defs)) {
     const dir = new THREE.Vector3(x, y, z);
     const group = new THREE.Group();
@@ -666,7 +672,7 @@ export const gizmoArrows = {};
     // 柱身 + 实心锥头；锥头位置每帧按工具重设（见 updateGizmoFrame）
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(shaftR, shaftR, shaftLen, 10), new THREE.MeshBasicMaterial({ color, depthWrite: false, depthTest: false, transparent: true }));
     shaft.position.y = shaftLen / 2;
-    const head = new THREE.Mesh(new THREE.ConeGeometry(ARROW_HEAD_R, ARROW_HEAD_H, 14), new THREE.MeshBasicMaterial({ color, depthWrite: false, depthTest: false, transparent: true }));
+    const head = new THREE.Mesh(new THREE.ConeGeometry(headR, headH, 14), new THREE.MeshBasicMaterial({ color, depthWrite: false, depthTest: false, transparent: true }));
     head.position.y = ARROW_HEAD_AT_MOVE;
     group.add(shaft); group.add(head);
     group.quaternion.setFromUnitVectors(up, dir);
@@ -708,11 +714,23 @@ export const gizmoScalePlanes = {};    // { XY: mesh, ... }
     gizmoScaleHandles[axis] = { group, cube };
     gizmoGroup.add(group);
   }
+  const zAxis = new THREE.Vector3(0, 0, 1);
   for (const [name, def] of Object.entries(GIZMO_SCALE_PLANE_DEFS)) {
-    const mesh = buildGizmoFacePlane({
-      name, def, size: GIZMO_SCALE_PLANE_SIZE, opacity: 0.85, renderOrder: GIZMO_FACE_RENDER_ORDER + 2,
-      extra: (m) => { m.userData.scalePlane = true; },   // 点击判定要区分「移动的面移动器」与「缩放的面手柄」
-    });
+    const mat = new THREE.MeshBasicMaterial({ color: def.color, transparent: true, opacity: 0.85, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+    const geo = new THREE.PlaneGeometry(GIZMO_SCALE_PLANE_SIZE, GIZMO_SCALE_PLANE_SIZE);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(def.pos[0], def.pos[1], def.pos[2]);
+    mesh.quaternion.setFromUnitVectors(zAxis, new THREE.Vector3().fromArray(def.normal));
+    mesh.userData.face = name;
+    mesh.userData.scalePlane = true;   // 点击判定要区分「移动的面移动器」与「缩放的面手柄」
+    mesh.renderOrder = GIZMO_FACE_RENDER_ORDER + 2;
+    const edge = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo),
+      new THREE.LineBasicMaterial({ color: paletteNum('onAccent'), transparent: true, opacity: 0.9, depthWrite: false, depthTest: false })
+    );
+    edge.renderOrder = GIZMO_FACE_RENDER_ORDER + 3;
+    mesh.add(edge);
+    mesh.userData.edgeMat = edge.material;
     gizmoScalePlanes[name] = mesh;
     gizmoGroup.add(mesh);
   }

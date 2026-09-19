@@ -2,13 +2,12 @@
 // 并在 rebuildPoints 里统一安排索引重建、UV 计算、gizmo/面板/树刷新。
 
 import { PARTICLE_SIZE_FACTOR, DEG2RAD, state, functionIndexCache, getFunction } from '../state/constants.js';
-import { points, selectedPoints, previewPoints, previewAdditivePoints, previewAdditiveMaterial, previewNormalMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget, setPreviewCamFade } from './scene.js';
+import { points, selectedPoints, previewPoints, previewAdditivePoints, previewAdditiveMaterial, previewNormalMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
 import { cameraPoseAt } from '../objects/cameras.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from './gizmo.js';
 import { drawTimeline, updatePropPanel, refreshFxTerminal } from '../ui/fx-panel.js';
 import { evalUVInto, hasUvExpressions, evaledAutoFrames, evaledEffMaxFrame } from '../objects/uv-eval.js';
-import { pointsUVTexNode, selectedUVTexNode } from './scene.js';
 
 import { buildParticleIndex, buildTrackIndex, buildGroupIndex, buildOpDeltaCache, buildGroupXforms, buildFxSclTrackCache, currentVisual, velOffsetAt, trackValueAt, trackIntegral, trVersion, groupMemberIndexCache, groupXformCache, invalidateMaxMsCache, maxMs, fxParticleVisible, particleValueAt, particleOrientAt } from '../objects/animation-eval.js';
 import { evaluateFxFrame } from '../objects/generators.js';
@@ -189,8 +188,9 @@ export let hasAnimatedTex = false;
 export function updateAnimatedUV() {
   if (!hasAnimatedTex) return;
   if (typeof resolveUV !== 'function') return;
-  if (!pointsUVPack || !pointsUVTexRef) return;
-  const arr = pointsUVPack;
+  const attr = points.geometry.getAttribute('aUVScale');
+  if (!attr) return;
+  const arr = attr.array;
   const n = state.particles.length;
   if (!rpAnimStart || rpAnimStart.length !== n * 2) return;
   let changed = false;
@@ -209,64 +209,31 @@ export function updateAnimatedUV() {
       tex.w,
       tex.h,
     );
-    // UV 打包布局：每粒子 16 f32，uvScale 在 [4..5]
-    arr[i * 16 + 4] = off[0];
-    arr[i * 16 + 5] = off[1];
+    arr[i * 4] = off[0];
+    arr[i * 4 + 1] = off[1];
     changed = true;
   }
-  if (changed) pointsUVTexRef.needsUpdate = true;
+  if (changed) attr.needsUpdate = true;
 }
 
-// UV 数据纹理布局：每粒子 16 f32 = [uv(4), uvScale(4), uvAnim(4), uvTex.xy+uvMode+pad(4)]，
-// 摊成 n×4 个 RGBA 纹素、宽 1024。片元按 instanceIndex textureLoad 采样——不再占顶点缓冲槽位
-// （WebGPU 顶点缓冲上限 8，五个独立 UV attribute 加四个核心属性必超，实测建管线失败）。
-const UV_TEX_W = 1024;
-
-function buildUVPackTexture(uvs) {
-  const n = Math.floor((uvs.uv ? uvs.uv.length : 0) / 4);
-  const pack = new Float32Array(n * 16);
-  for (let i = 0; i < n; i++) {
-    pack[i * 16] = uvs.uv[i * 4];
-    pack[i * 16 + 1] = uvs.uv[i * 4 + 1];
-    pack[i * 16 + 2] = uvs.uv[i * 4 + 2];
-    pack[i * 16 + 3] = uvs.uv[i * 4 + 3];
-    pack[i * 16 + 4] = uvs.uvScale[i * 4];
-    pack[i * 16 + 5] = uvs.uvScale[i * 4 + 1];
-    pack[i * 16 + 6] = uvs.uvScale[i * 4 + 2];
-    pack[i * 16 + 7] = uvs.uvScale[i * 4 + 3];
-    pack[i * 16 + 8] = uvs.uvAnim[i * 4];
-    pack[i * 16 + 9] = uvs.uvAnim[i * 4 + 1];
-    pack[i * 16 + 10] = uvs.uvAnim[i * 4 + 2];
-    pack[i * 16 + 11] = uvs.uvAnim[i * 4 + 3];
-    pack[i * 16 + 12] = uvs.uvTex[i * 2];
-    pack[i * 16 + 13] = uvs.uvTex[i * 2 + 1];
-    pack[i * 16 + 14] = uvs.uvMode[i];
+// 设置 UV 相关 instance attribute（在几何体重建后调用）
+export function setPointUVAttributes(geo, uvs) {
+  const defs = [
+    ['aUV', uvs.uv, 4],
+    ['aUVScale', uvs.uvScale, 4],
+    ['aUVAnim', uvs.uvAnim, 4],
+    ['aUVTex', uvs.uvTex, 2],
+    ['aUVMode', uvs.uvMode, 1],
+  ];
+  for (const [name, arr, itemSize] of defs) {
+    let attr = geo.getAttribute(name);
+    if (!attr || attr.array.length !== arr.length) {
+      attr = new THREE.InstancedBufferAttribute(new Float32Array(arr.length), itemSize);
+      geo.setAttribute(name, attr);
+    }
+    attr.array.set(arr);
+    attr.needsUpdate = true;
   }
-  const texels = Math.max(1, n * 4);
-  const height = Math.ceil(texels / UV_TEX_W);
-  const data = new Float32Array(UV_TEX_W * height * 4);
-  data.set(pack);
-  const tex = new THREE.DataTexture(data, UV_TEX_W, height, THREE.RGBAFormat, THREE.HalfFloatType);
-  // noinspection JSValidateTypes
-  tex.minFilter = THREE.NearestFilter;
-  // noinspection JSValidateTypes
-  tex.magFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  return { tex, pack, n };
-}
-
-// 设置 UV 数据纹理（在几何体重建后调用；旧 UV attribute 路径已废弃，见注释）
-let pointsUVPack = null;
-let pointsUVTexRef = null;
-export function setPointUVAttributes(geo, uvs, texNode) {
-  const built = buildUVPackTexture(uvs);
-  if (texNode) texNode.value = built.tex;
-  if (texNode === pointsUVTexNode) {
-    pointsUVPack = built.pack;
-    pointsUVTexRef = built.tex;
-  }
-  return built;
 }
 
 function rebuildIndexes() {
@@ -509,7 +476,7 @@ function writePointBuffers(full) {
   if (pointsPick.geometry) pointsPick.geometry.boundingSphere = null;
   const uvAttr = points.geometry.getAttribute('aUV');
   if (hasAnyTexture || !uvAttr || uvAttr.array.length !== n * 4) {
-    setPointUVAttributes(points.geometry, { uv: rpUV, uvScale: rpUVScale, uvAnim: rpUVAnim, uvTex: rpUVTex, uvMode: rpUVMode }, pointsUVTexNode);
+    setPointUVAttributes(points.geometry, { uv: rpUV, uvScale: rpUVScale, uvAnim: rpUVAnim, uvTex: rpUVTex, uvMode: rpUVMode });
   }
 
   const sel = selEntries;
@@ -573,7 +540,7 @@ function writePointBuffers(full) {
   }
   setPointsGeometry(selectedPoints, spos, rpSelCol, ssiz, rpSelQuat);
   // UV attribute 每次都写（没贴图时全 0、mode=0），避免 shader 读到缺失 attribute 的垃圾值
-  setPointUVAttributes(selectedPoints.geometry, { uv: rpSelUV, uvScale: rpSelUVScale, uvAnim: rpSelUVAnim, uvTex: rpSelUVTex, uvMode: rpSelUVMode }, selectedUVTexNode);
+  setPointUVAttributes(selectedPoints.geometry, { uv: rpSelUV, uvScale: rpSelUVScale, uvAnim: rpSelUVAnim, uvTex: rpSelUVTex, uvMode: rpSelUVMode });
 
   updateGizmo();
   drawTimeline();
@@ -603,7 +570,12 @@ export function setPreview(positions) {
     siz[i * 3] = PARTICLE_SIZE_FACTOR; siz[i * 3 + 1] = PARTICLE_SIZE_FACTOR; siz[i * 3 + 2] = 1;
   }
   setPointsGeometry(previewPoints, pos, col, siz);
-  // 预览材质不读 UV（uvMode 恒 0）：不用补 UV 数据，也不占顶点缓冲槽位
+  // 预览点复用 pointsMaterial（shader 声明了 UV attributes）：补齐全 0 的 UV 数据，
+  // 避免 attribute 缺失时被 shader 读到垃圾值而随机采样贴图（表现为透明/花屏）
+  setPointUVAttributes(previewPoints.geometry, {
+    uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
+    uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),
+  });
 }
 
 // 近景淡出（近似）：粒子靠近相机时按距离降低透明度。**不是软粒子**——没有深度缓冲，
@@ -617,7 +589,8 @@ export function clearPreview() {
   // 写成 [0,1e9] 会让 smoothstep 数值上 ≈0，把所有粒子 alpha 压没）
   previewPoints.material = previewNormalMaterial;
   previewAdditivePoints.material = previewAdditiveMaterial;
-  setPreviewCamFade([0.0, 0.0]);
+  previewNormalMaterial.uniforms.uCamFade.value = [0.0, 0.0];
+  previewAdditiveMaterial.uniforms.uCamFade.value = [0.0, 0.0];
 }
 
 // 效果预览：直接收 Float32Array 缓冲区（positions 3/点、colors 4/点、sizes 3/点、quats 4/点），
@@ -630,13 +603,17 @@ export function setPreviewBuffers(positions, colors, sizes, blend, quats) {
   if (n <= 0) { clearPreview(); return; }
   // 混合模式跟随效果层（additive 用加法材质）：预览不能比游戏「更朴素」或「更亮」，那是骗人
   previewPoints.material = blend === 'additive' ? previewAdditiveMaterial : previewNormalMaterial;
-  // 近景淡出只在预览上开（共享 uniform，两份预览材质一起设）
-  setPreviewCamFade(NEAR_FADE_RANGE);
+  // 近景淡出只在预览上开（材质有自己的 uniforms，不会影响旧粒子）
+  previewPoints.material.uniforms.uCamFade.value = NEAR_FADE_RANGE.slice();
   const pos = positions instanceof Float32Array && positions.length === n * 3 ? positions : new Float32Array(positions || []);
   const col = (colors && colors.length >= n * 4) ? colors : new Float32Array(n * 4).fill(1);
   const siz = (sizes && sizes.length >= n * 3) ? sizes : new Float32Array(n * 3).fill(1);
   const q = (quats && quats.length >= n * 4) ? quats : null;
   setPointsGeometry(previewPoints, pos, col, siz, q);
+  setPointUVAttributes(previewPoints.geometry, {
+    uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
+    uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),
+  });
 }
 
 // 多效果共存预览：普通/加法两组缓冲各画一个 InstancedMesh（加法混合与顺序无关，
@@ -646,12 +623,16 @@ export function setPreviewGrouped(groups) {
     const n = Math.floor((g && g.positions ? g.positions.length : 0) / 3);
     if (n <= 0) {
       setPointsGeometry(mesh, new Float32Array(0), new Float32Array(0), new Float32Array(0));
-      setPreviewCamFade([0.0, 0.0]);
+      material.uniforms.uCamFade.value = [0.0, 0.0];
       return;
     }
     mesh.material = material;
-    setPreviewCamFade(NEAR_FADE_RANGE);
+    material.uniforms.uCamFade.value = NEAR_FADE_RANGE.slice();
     setPointsGeometry(mesh, g.positions, g.colors, g.sizes, g.quats);
+    setPointUVAttributes(mesh.geometry, {
+      uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
+      uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),
+    });
   };
   write(previewPoints, previewNormalMaterial, groups.normal);
   write(previewAdditivePoints, previewAdditiveMaterial, groups.additive);

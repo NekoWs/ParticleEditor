@@ -1,7 +1,6 @@
 // UI 初始化与主循环：绑定菜单/工具栏/面板/时间轴事件，跑渲染主循环，处理工作区缩放、
 // 文件拖放打开与关页未保存提示。本文件最后加载，可直接调用前面脚本定义的全局函数。
 
-import * as THREE from 'three/webgpu';
 import { t, tf, applyI18nDom, setLanguage } from './i18n/i18n.js';
 import { setTheme, getTheme, applyThemeDom } from './ui/theme.js';
 import { hasCoarsePointer } from './app/device.js';
@@ -11,7 +10,7 @@ import { showAboutModal, modalAlert } from './ui/ui.js';
 import { easeInOut } from './script/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
 import { customSelect, refreshCustomSelect } from './ui/select.js';
-import { viewport, renderer, camera, controls, scene, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries, setShaderTime, initRenderer } from './viewport/scene.js';
+import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries } from './viewport/scene.js';
 import { rebuildPoints, rebuildPointsTime, maxMs, invalidateMaxMsCache, updateAnimatedUV, updateCameraWidgets } from './objects/animation.js';
 import { pushUndo, undo, redo } from './state/undo.js';
 import { deleteSelected, selectAll } from './viewport/interaction.js';
@@ -36,13 +35,8 @@ import { refreshAssetPanel } from './ui/asset-panel.js';
 import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
 import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './effects/effect-pack.js';
 import { updateAngleDialFrame } from './viewport/angle-dial.js';
-import { setPreviewGrouped, clearPreview, NEAR_FADE_RANGE } from './viewport/render.js';
-import { previewEffectGroupedCached, PREVIEW_LAYER_CAP } from './effects/effect-preview.js';
-import { createGpuEmitterPreview, setGpuPreviewCamFade } from './effects/gpu-emitter-preview.js';
-import { createGpuScriptPreview } from './effects/gpu-script-preview.js';
-import { readGpuPickData } from './effects/gpu-pick.js';
-import { flatEmitterOf } from './effects/effect-export.js';
-import { compileEmitter } from './script/emit-compile.js';
+import { setPreviewGrouped, clearPreview } from './viewport/render.js';
+import { previewEffectGroupedCached } from './effects/effect-preview.js';
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './effects/effect-actions.js';
 import { effectLaneRect, hitEffectLane } from './effects/timeline-effects.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectPackFile, importEffectPackFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './project/io.js';
@@ -70,166 +64,6 @@ export function updateAnimationDuration() {
 
 // 效果预览：与导出用同一套代码，按混合模式分普通/加法两组缓冲各画一个 InstancedMesh；无效果时清空，不留残影。
 // 全部效果一起预览（游戏里本就共存）；缓存按「层数据+取整时刻+效果」命中，每帧调用不重跑解析。
-// WebGPU 后端上发射器层走 GPU compute 预览（零回读）；手写脚本层与 WebGL 回退走 VM。
-const gpuPreviewEntries = new Map();   // 'fxId:layerIndex' → { layerKey, preview, fxId }
-const gpuPreviewGroup = new THREE.Group();
-gpuPreviewGroup.name = 'gpuEffectPreviews';
-scene.add(gpuPreviewGroup);
-const gpuScriptNoticeShown = new Set();   // 每层每原因只报一次「回退 CPU 预览」
-
-// GPU 预览粒子的点选数据（P3 拾取）：预览刷新后节流回读一次，与 CPU 拾取点合并。
-// 回读是异步的，代次校验丢弃过期结果；回读失败保留 CPU 基线数据，不阻塞点选。
-let gpuPickTimer = null;
-let gpuPickGen = 0;
-const gpuPickCpu = { pos: null, ids: null, count: 0 };
-function scheduleGpuPickRefresh() {
-  if (gpuPickTimer) clearTimeout(gpuPickTimer);
-  gpuPickTimer = setTimeout(() => {
-    gpuPickTimer = null;
-    void refreshGpuPickData();
-  }, 250);
-}
-async function refreshGpuPickData() {
-  const gen = ++gpuPickGen;
-  const entries = [];
-  for (const ent of gpuPreviewEntries.values()) {
-    if (ent && ent.preview && ent.preview.mesh && ent.preview.mesh.visible) {
-      entries.push({ preview: ent.preview, fxId: ent.fxId });
-    }
-  }
-  let gpu;
-  try {
-    gpu = await readGpuPickData(renderer, entries);
-  } catch (e) {
-    console.warn('GPU 拾取回读失败', e);
-    return;
-  }
-  if (gen !== gpuPickGen) return;   // 期间预览又刷新过，丢掉过期结果
-  const cpu = gpuPickCpu;
-  const count = cpu.count + gpu.count;
-  const pos = new Float32Array(count * 3);
-  const ids = new Array(count).fill(null);
-  if (cpu.count > 0 && cpu.pos) {
-    pos.set(cpu.pos.subarray(0, cpu.count * 3), 0);
-    for (let i = 0; i < cpu.count; i++) ids[i] = cpu.ids[i];
-  }
-  pos.set(gpu.positions, cpu.count * 3);
-  for (let i = 0; i < gpu.count; i++) ids[cpu.count + i] = gpu.ids[i];
-  setEffectPickPoints(pos, ids);
-}
-
-function gpuLayerKey(fx, layer) {
-  return JSON.stringify([fx.id, fx.start, fx.duration, fx.center, fx.tracks, layer]);
-}
-function gpuEmitterRaw(fx, layer) {
-  const flat = flatEmitterOf(layer, fx);
-  return { ...flat, duration: Number(fx.duration) > 0 ? Number(fx.duration) : 0 };
-}
-function gpuEmitterBehaviors(layer) {
-  return (layer.behaviors || []).filter(b => b && b.on !== false);
-}
-function gpuEmitterOpts(fx, layer) {
-  return {
-    tracks: layer.tracks || {},
-    colorPoints: layer.colorPoints || [],
-    rot: layer.rot || [0, 0, 0],
-    offset: layer.offset || [0, 0, 0],
-    centerTracks: (fx && fx.tracks) || {},
-    centerBase: (fx && fx.center) || [0, 0, 0],
-  };
-}
-// 建/复用 GPU 预览条目；层数据（layerKey）变了先销毁重建。
-// 返回 null 表示 setup（首次 GPU 建图）失败：实例已销毁，调用方回退 VM 并明示一次。
-function ensureGpuEntry(key, layerKey, preview, noticeKey) {
-  let ent = gpuPreviewEntries.get(key);
-  if (ent && ent.layerKey !== layerKey) {
-    ent.preview.dispose();
-    gpuPreviewEntries.delete(key);
-    ent = null;
-  }
-  if (!ent) {
-    try {
-      preview.setup(renderer);
-    } catch (e) {
-      preview.dispose();
-      if (!gpuScriptNoticeShown.has(noticeKey)) {
-        gpuScriptNoticeShown.add(noticeKey);
-        console.warn('GPU 预览建图失败，回退 CPU：', e);
-      }
-      return null;
-    }
-    preview.mesh.visible = true;
-    gpuPreviewGroup.add(/** @type {THREE.Object3D} */ (preview.mesh));
-    ent = { layerKey, preview, fxId: key.split(':')[0] };
-    gpuPreviewEntries.set(key, ent);
-  }
-  return ent;
-}
-
-// 取/建一个发射器层的 GPU 预览；编译失败/GPU 建图失败如实返回错误，调用方回退 VM 并明示
-function gpuLayerResult(fx, li, layer, local) {
-  const key = fx.id + ':' + li;
-  const layerKey = gpuLayerKey(fx, layer);
-  if (!gpuPreviewEntries.has(key)) {
-    const raw = gpuEmitterRaw(fx, layer);
-    const behaviors = gpuEmitterBehaviors(layer);
-    const opts = gpuEmitterOpts(fx, layer);
-    const built = compileEmitter(raw, behaviors, opts);
-    if (!built || !built.ok || !built.source) {
-      return { error: (layer.name || '层') + '：' + ((built && built.reason) || '发射器编译失败') };
-    }
-    const preview = createGpuEmitterPreview(
-      raw, behaviors, opts,
-      layer.blend === 'additive' ? THREE.AdditiveBlending : THREE.NormalBlending,
-    );
-    if (!ensureGpuEntry(key, layerKey, preview, 'e:' + key)) return { cpu: true };
-  }
-  const ent = gpuPreviewEntries.get(key);
-  ent.preview.mesh.visible = true;
-  try {
-    ent.preview.advance(renderer, local);
-  } catch (e) {
-    ent.preview.dispose();
-    gpuPreviewEntries.delete(key);
-    console.warn('GPU 预览推进失败，回退 CPU：', e);
-    return { cpu: true };
-  }
-  return { n: ent.preview.n };
-}
-
-// 脚本层：全 GPU 可编译则走 GPU 预览，否则回退 VM（每层每原因只报一次）
-function gpuScriptResult(fx, li, layer, local) {
-  const key = fx.id + ':' + li;
-  const layerKey = gpuLayerKey(fx, layer);
-  if (!gpuPreviewEntries.has(key)) {
-    const preview = createGpuScriptPreview(String(layer.source || ''), {
-      cap: PREVIEW_LAYER_CAP,
-      blending: layer.blend === 'additive' ? THREE.AdditiveBlending : THREE.NormalBlending,
-    });
-    if (preview.mode !== 'gpu') {
-      const reason = preview.reason || '';
-      const noticeKey = key + '|' + reason;
-      if (!gpuScriptNoticeShown.has(noticeKey)) {
-        gpuScriptNoticeShown.add(noticeKey);
-        return { error: (layer.name || '层') + '：GPU 路径不可用（' + reason + '），已回退 CPU 预览' };
-      }
-      return { cpu: true };
-    }
-    if (!ensureGpuEntry(key, layerKey, preview, 's:' + key)) return { cpu: true };
-  }
-  const ent = gpuPreviewEntries.get(key);
-  ent.preview.mesh.visible = true;
-  try {
-    ent.preview.advance(renderer, local);
-  } catch (e) {
-    ent.preview.dispose();
-    gpuPreviewEntries.delete(key);
-    console.warn('GPU 脚本预览推进失败，回退 CPU：', e);
-    return { cpu: true };
-  }
-  return { n: ent.preview.n };
-}
-
 export function refreshEffectPreview() {
   const groups = {
     normal: { positions: null, colors: null, sizes: null, quats: null, count: 0 },
@@ -241,16 +75,10 @@ export function refreshEffectPreview() {
   const pickChunks = { normal: [], additive: [] };   // 视口点选用：每个效果的点段与所属效果 id
   let total = 0;
   let layers = 0;
-  let gpuRendered = false;
-  const gpuBackend = (() => {
-    const backend = /** @type {any} */ (renderer && renderer.backend);
-    const r = /** @type {any} */ (renderer);
-    // 未初始化的渲染器走 VM：compute 在 init 前只会排队，预览路径不能依赖它
-    // （注意是 `initialized` 不是 `isInitialized`——写错会静默关掉整个 GPU 路径）
-    return !!(backend && backend.isWebGPUBackend && r && r.initialized);
-  })();
-  const consumeCpu = (r, fx, countLayers) => {
-    if (!r || r.gated) return;
+  for (const fx of state.effects || []) {
+    if (!fx || !Array.isArray(fx.layers)) continue;
+    const r = previewEffectGroupedCached(fx, state.time);
+    if (!r || r.gated) continue;
     for (const bucket of ['normal', 'additive']) {
       const src = r[bucket];
       if (!src || src.count <= 0) continue;
@@ -259,95 +87,29 @@ export function refreshEffectPreview() {
       pickChunks[bucket].push({ id: fx.id, start, count: src.count });
     }
     errors.push(...(r.errors || []));
-    if (countLayers) layers += r.layers || 0;
+    layers += r.layers || 0;
     total += r.count || 0;
-  };
-  const seenFx = new Set();
-  for (const fx of state.effects || []) {
-    if (!fx || !Array.isArray(fx.layers)) continue;
-    seenFx.add(fx.id);
-    const local = state.time - (Number(fx.start) || 0);
-    const gated = local < 0 || (Number(fx.duration) > 0 && local > Number(fx.duration));
-
     // 场景上色点标记：跟随效果层数据（点是效果局部坐标 → 提前平移到各自效果中心）
     const center = Array.isArray(fx.center) ? fx.center : [0, 0, 0];
-    for (let li = 0; li < fx.layers.length; li++) {
-      const layer = fx.layers[li];
+    for (const layer of fx.layers) {
       if (!layer || layer.enabled === false || !Array.isArray(layer.colorPoints)) continue;
+      const li = (fx.layers || []).indexOf(layer);
       for (let ci = 0; ci < layer.colorPoints.length; ci++) {
         const cp = layer.colorPoints[ci];
         const world = [cp.pos[0] + center[0], cp.pos[1] + center[1], cp.pos[2] + center[2]];
         cps.push({ ...cp, pos: world });
+        // 视口拖拽用条目：带归属信息（layerIndex 对应 fx.layers 原始下标）
         cpsPick.push({ effectId: fx.id, layerIndex: li, cpIndex: ci, world, pos: cp.pos });
       }
     }
-
-    if (gpuBackend) {
-      // 发射器层（除 mesh）走 GPU；全 GPU 可编译的脚本层走 GPU；其余（mesh 报错/不可编译脚本）留 CPU
-      const cpuLayers = [];
-      for (let li = 0; li < fx.layers.length; li++) {
-        const layer = fx.layers[li];
-        if (!layer || layer.enabled === false) continue;
-        layers++;
-        const isMesh = !!(layer.placement && layer.placement.type === 'mesh');
-        if (layer.kind === 'emitter' && !isMesh) {
-          if (gated) {
-            const ent = gpuPreviewEntries.get(fx.id + ':' + li);
-            if (ent) ent.preview.mesh.visible = false;
-            continue;
-          }
-          const r = gpuLayerResult(fx, li, layer, local);
-          if (r.error) errors.push(r.error);
-          else if (r.cpu) cpuLayers.push(layer);
-          else { total += r.n; gpuRendered = true; }
-        } else if (layer.kind === 'script' && !gated) {
-          const r = gpuScriptResult(fx, li, layer, local);
-          if (r.error) errors.push(r.error);
-          else if (r.cpu) cpuLayers.push(layer);
-          else { total += r.n; gpuRendered = true; }
-        } else {
-          if (layer.kind === 'script') {
-            const ent = gpuPreviewEntries.get(fx.id + ':' + li);
-            if (ent) ent.preview.mesh.visible = false;
-          }
-          cpuLayers.push(layer);
-        }
-      }
-      if (cpuLayers.length > 0) {
-        consumeCpu(previewEffectGroupedCached({ ...fx, layers: cpuLayers }, state.time), fx, false);
-      }
-    } else {
-      // WebGL 回退：整效果走 VM（GPU 预览实例全部退场）
-      for (const key of [...gpuPreviewEntries.keys()]) {
-        if (gpuPreviewEntries.get(key).fxId === fx.id) {
-          gpuPreviewEntries.get(key).preview.dispose();
-          gpuPreviewEntries.delete(key);
-        }
-      }
-      consumeCpu(previewEffectGroupedCached(fx, state.time), fx, true);
-    }
   }
-  // 效果被删后清掉残留的 GPU 预览实例
-  for (const key of [...gpuPreviewEntries.keys()]) {
-    const ent = gpuPreviewEntries.get(key);
-    if (!seenFx.has(ent.fxId)) {
-      ent.preview.dispose();
-      gpuPreviewEntries.delete(key);
-    }
-  }
-  setGpuPreviewCamFade(gpuRendered ? NEAR_FADE_RANGE : [0, 0]);
   if (total === 0) clearPreview();
   else setPreviewGrouped(groups);
   setColorPointMarkers(cps, [0, 0, 0]);
-  // 点选数据：普通组在前、加法组在后（与两个 mesh 的绘制顺序一致），逐点记录所属效果。
-  // CPU 点先落位（基线）；GPU 预览粒子的点由节流回读合并（见 refreshGpuPickData）。
+  // 点选数据：普通组在前、加法组在后（与两个 mesh 的绘制顺序一致），逐点记录所属效果
   {
-    let cpuCount = 0;
-    for (const bucket of ['normal', 'additive']) {
-      for (const ch of pickChunks[bucket]) cpuCount += ch.count;
-    }
-    const pos = new Float32Array(cpuCount * 3);
-    const ids = new Array(cpuCount).fill(null);
+    const pos = new Float32Array(total * 3);
+    const ids = new Array(total).fill(null);
     let off = 0;
     for (const bucket of ['normal', 'additive']) {
       for (const ch of pickChunks[bucket]) {
@@ -357,12 +119,8 @@ export function refreshEffectPreview() {
         off += ch.count;
       }
     }
-    gpuPickCpu.pos = pos;
-    gpuPickCpu.ids = ids;
-    gpuPickCpu.count = cpuCount;
     setEffectPickPoints(pos, ids);
     setColorPointPickEntries(cpsPick);
-    if (gpuBackend && gpuPreviewEntries.size > 0) scheduleGpuPickRefresh();
   }
   return { count: total, errors, layers, normal: groups.normal, additive: groups.additive };
 }
@@ -948,8 +706,11 @@ export function animate(now) {
   if (state.activeCamera && state.activeCamera !== DEFAULT_CAMERA_ID) {
     applyCameraPose(state.activeCamera, state.time);
   }
-  // 全局着色器时间（flipbook 帧推进）：共享 uniform，主/选中/预览材质一份节点一起更新
-  setShaderTime(performance.now() / 1000);
+  pointsMaterial.uniforms.uTime.value = performance.now() / 1000;
+  selectedMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
+  // 预览材质有自己的 uniforms：时间（flipbook 帧推进用）要同步过去
+  previewNormalMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
+  previewAdditiveMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
   // 摄像机可视化：每帧按当前 time 求姿态并更新线框（位置/朝向/视锥张角/高亮）
   updateCameraWidgets(state.time);
   renderer.render(scene, camera);
@@ -977,12 +738,7 @@ updateTopbarTitle();
 if (!state.hasProject) showWelcome();
 // 首次使用的分步引导（当前已停用，见 state/features.js，调用保留以便恢复）
 maybeAutoStartTour();
-// WebGPURenderer 首次渲染前必须 init()（后端异步建设备/上下文）；失败（无 GPU 等）时仍进循环，
-// renderer 每次 render 会再尝试/报错，由 fps 计数器可见，不阻塞编辑 UI。
-void (async () => {
-  try { await initRenderer(); } catch (e) { console.error('渲染器初始化失败', e); }
-  requestAnimationFrame(animate);
-})();
+requestAnimationFrame(animate);
 
 window.addEventListener('beforeunload', (ev) => {
   if (state.dirty) {
@@ -997,7 +753,6 @@ import('./app/tauri-bridge.js').then(m => m.installCloseGuard()).catch(() => {})
 // 开发期调试桥（仅 dev 构建）：走查脚本需要读到应用自己的模块实例；Vite 改动文件后会改模块 URL，脚本自己 import 会拿到第二份实例（两份状态、两份监听）。
 // 由此动态 import，URL 由 Vite 自己重写，拿到的必是应用那份；生产构建此段被剔除，不暴露内部模块。
 if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
-  //noinspection JSCheckFunctionSignatures
   void Promise.all([
     import('./state/constants.js'),
     import('./viewport/scene.js'),
@@ -1005,103 +760,9 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
     import('./viewport/gizmo.js'),
     import('./ui/prop-panel.js'),
     import('./state/undo.js'),
-    import('./effects/gpu-bench.js'),
-  ]).then(([constants, sceneMod, inter, gizmo, pp, undoMod, benchMod]) => {
-    // 20w 帧耗时基准（P1 验收）：控制台 __benchGpu20w()；结果含 play/scrub 两种口径的 P95 与 6.25ms 判定
-    //noinspection JSUnresolvedFunction
-    window.__benchGpu20w = (opts) => benchMod.runGpuEmitterBench({
-      renderer, scene, camera, refresh: refreshEffectPreview, ...(opts || {}),
-    });
-    // compute 计数包装（GPU 探针共用）
-    const countComputes = (fn) => {
-      let c = 0;
-      const orig = renderer.compute.bind(renderer);
-      renderer.compute = (...a) => { c++; return orig(...a); };
-      try { fn(); } finally { renderer.compute = orig; }
-      return c;
-    };
-    const runPreviewProbe = (p) => {
-      try {
-        const c = countComputes(() => {
-          p.setup(renderer);
-          p.advance(renderer, 500);
-        });
-        const n = p.n;
-        p.dispose();
-        return { ok: true, n, computeCalls: c };
-      } catch (e) {
-        return { ok: false, error: String(e && e.message ? e.message : e) };
-      }
-    };
+  ]).then(([constants, sceneMod, inter, gizmo, pp, undoMod]) => {
     window.__pe = {
       state: constants.state, scene: sceneMod, inter, gizmo, pp, undo: undoMod,
-      // GPU 预览诊断（dev-only）：条目数 + 手动刷一帧预览 + 直接驱动一个发射器预览实例
-      gpuInfo: () => ({
-        previewCount: gpuPreviewEntries.size,
-        backend: (() => {
-          const backend = /** @type {any} */ (renderer && renderer.backend);
-          return !!(backend && backend.isWebGPUBackend) ? 'webgpu' : 'other';
-        })(),
-      }),
-      refreshPreview: () => refreshEffectPreview(),
-      gpuProbe: () => {
-        const p = createGpuEmitterPreview(
-          { placement: 'ring', count: 1000, radius: 3, seed: 5 },
-          [{ type: 'gravity', params: { g: 9.8 } }],
-          {},
-        );
-        return runPreviewProbe(p);
-      },
-      // 直接驱动一个手写脚本层 GPU 预览实例，验证 P2 路径在真后端上跑通
-      gpuProbeScript: () => {
-        const p = createGpuScriptPreview(`
-func setup() {
-  let i = 0
-  while (i < 8) {
-    let q = this.spawn({ position: [i, 0, 0], color: [1, 0.5, 0.2, 1], scale: 2, life: 4000 })
-    q.f = i * 10
-    i = i + 1
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    p.velocity = p.velocity + vec3Like(0, 0.05, 0)
-  }
-}
-func vec3Like(a, b, c) { return vec3(a, b, c) }
-`, { cap: 2000 });
-        if (p.mode !== 'gpu') return { ok: false, reason: p.reason };
-        return runPreviewProbe(p);
-      },
-      // 逐阶段排查第一个效果第一层的 GPU 预览失败点
-      gpuProbeLayer: () => {
-        try {
-          const fx = (state.effects || [])[0];
-          const layer = fx && (fx.layers || [])[0];
-          if (!fx || !layer) return { stage: 'no-effect' };
-          const flat = flatEmitterOf(layer, fx);
-          const raw = { ...flat, duration: Number(fx.duration) > 0 ? Number(fx.duration) : 0 };
-          const behaviors = (layer.behaviors || []).filter(b => b && b.on !== false);
-          const opts = {
-            tracks: layer.tracks || {},
-            colorPoints: layer.colorPoints || [],
-            rot: layer.rot || [0, 0, 0],
-            offset: layer.offset || [0, 0, 0],
-            centerTracks: (fx && fx.tracks) || {},
-            centerBase: (fx && fx.center) || [0, 0, 0],
-          };
-          const built = compileEmitter(raw, behaviors, opts);
-          if (!built || !built.ok) return { stage: 'compile', reason: built && built.reason };
-          const preview = createGpuEmitterPreview(raw, behaviors, opts, THREE.AdditiveBlending);
-          preview.setup(renderer);
-          preview.advance(renderer, 500);
-          const n = preview.n;
-          preview.dispose();
-          return { stage: 'ok', n };
-        } catch (e) {
-          return { stage: 'throw', error: String(e && e.message ? e.message : e), stack: String((e && e.stack) || '').slice(0, 300) };
-        }
-      },
       // 走查与调试用同一套入口：插入模板后立刻能看到预览点
       effects: {
         insertTemplate: (id, opts) => {

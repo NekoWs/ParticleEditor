@@ -1,7 +1,7 @@
 // 欢迎面板：未打开项目时全屏覆盖。左选项卡（项目/模板）+ 右内容区，模板页实时预览各预设。
 // 预览按预设真实算出第一帧后离屏渲染成 PNG（内存缓存，不写磁盘、不写本地存储）。
 
-import * as THREE from 'three/webgpu';
+import * as THREE from 'three';
 import { t } from '../i18n/i18n.js';
 import { state, FUNCTION_PRESETS, PRESET_PREVIEW_OVERRIDES, PARTICLE_SIZE_FACTOR } from '../state/constants.js';
 import { LANGS } from '../i18n/langs.js';
@@ -45,41 +45,33 @@ function makePreviewGrid() {
   return group;
 }
 
-let offReady = null, offRenderer = null, offScene = null, offCamera = null, offMaterial = null;
-// 离屏缩略图渲染器：固定走 WebGL2 后端（forceWebGL），toDataURL 需要 preserveDrawingBuffer，
-// WebGPU 后端 present 是异步的，取帧会黑屏。预建上下文传入，保证 preserveDrawingBuffer 生效。
+let offRenderer = null, offScene = null, offCamera = null, offMaterial = null;
 function ensureOffscreen() {
-  if (!offReady) {
-    offReady = (async () => {
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('webgl2', { preserveDrawingBuffer: true, antialias: true });
-      if (!ctx) throw new Error('webgl2 not available');
-      offRenderer = new THREE.WebGPURenderer({ canvas, forceWebGL: true, context: ctx });
-      offRenderer.setClearColor(paletteNum('stageClear'), 1);
-      await offRenderer.init();
-      offScene = new THREE.Scene();
-      offScene.add(makePreviewGrid());
-      offCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
-      offMaterial = pointsMaterial.clone(); // 预设无贴图；复用材质避免每张图 clone/dispose
-    })();
-  }
-  return offReady;
-}
-
-// 释放离屏场景里的几何与材质（主题切换时整个离屏场景重建）
-//noinspection JSUnresolvedVariable
-function disposeOffObject(o) {
-  if (o.geometry) o.geometry.dispose();
-  if (o.material) o.material.dispose();
+  if (offRenderer) return;
+  offRenderer = new THREE.WebGLRenderer({
+    canvas: document.createElement('canvas'),
+    preserveDrawingBuffer: true,
+    antialias: true,
+  });
+  offRenderer.setClearColor(paletteNum('stageClear'), 1);
+  offScene = new THREE.Scene();
+  offScene.add(makePreviewGrid());
+  offCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
+  offMaterial = pointsMaterial.clone(); // 预设无贴图；复用材质避免每张图 clone/dispose
 }
 
 // 主题切换：缓存的预览与离屏场景带着旧配色，整体丢弃，下次预览按新配色重建。
 onPaletteChange(() => {
   previewCache.clear();
-  if (offScene) offScene.traverse(disposeOffObject);
+  if (offScene) {
+    offScene.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+  }
   if (offMaterial) offMaterial.dispose();
   if (offRenderer) offRenderer.dispose();
-  offReady = null; offRenderer = null; offScene = null; offCamera = null; offMaterial = null;
+  offRenderer = null; offScene = null; offCamera = null; offMaterial = null;
 });
 
 function setZeroUV(geo, n) {
@@ -92,8 +84,8 @@ function setZeroUV(geo, n) {
 }
 
 // 把粒子缓冲画成 256×256 离屏 PNG（fx.center 仅作平移）。
-async function renderParticlesToImage(parts, fx, pos, fov) {
-  await ensureOffscreen();
+function renderParticlesToImage(parts, fx, pos, fov) {
+  ensureOffscreen();
   const n = parts.length;
   const positions = new Float32Array(n * 3);
   const colors = new Float32Array(n * 4);
@@ -132,9 +124,9 @@ function renderBlankPreview() {
   const c = document.createElement('canvas');
   c.width = c.height = PREVIEW_SIZE;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = /** @type {string} */ (palette('stageClear'));
+  ctx.fillStyle = palette('stageClear');
   ctx.fillRect(0, 0, PREVIEW_SIZE, PREVIEW_SIZE);
-  ctx.fillStyle = /** @type {string} */ (palette('muted'));
+  ctx.fillStyle = palette('muted');
   ctx.font = '600 20px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -144,8 +136,8 @@ function renderBlankPreview() {
 
 // 渲染单个预设的第一帧预览；空白预设返回纯背景占位图。
 // 计算期间临时隔离 state.particles/functions，结束后还原，不污染主工程。
-async function renderPresetPreview(presetId) {
-  if (presetId === 'blank') return Promise.resolve(renderBlankPreview());
+function renderPresetPreview(presetId) {
+  if (presetId === 'blank') return renderBlankPreview();
   const ov = PRESET_PREVIEW_OVERRIDES[presetId] || {};
   const pos = Array.isArray(ov.pos) && ov.pos.length === 3 ? ov.pos : [10, 10, 10];
   const fov = Number.isFinite(ov.fov) ? ov.fov : 50;
@@ -175,7 +167,7 @@ async function renderPresetPreview(presetId) {
     state.functions.push(fx);
     applyPreset(fx, presetId);
     try { evaluateFxFrame(fx, frame); } catch (e) { /* 脚本错误：只渲染空场景 */ }
-    url = await renderParticlesToImage(state.particles, fx, pos, fov);
+    url = renderParticlesToImage(state.particles, fx, pos, fov);
   } catch (e) {
     url = null;
   } finally {
@@ -243,7 +235,7 @@ async function startPreviewCompute(cards) {
     if (!welcomeEl) return;
     let url = previewCache.get(id);
     if (!url) {
-      url = await renderPresetPreview(id);
+      url = renderPresetPreview(id);
       previewCache.set(id, url);
     }
     if (cards[id] && cards[id].isConnected) cards[id].style.backgroundImage = 'url(' + url + ')';
