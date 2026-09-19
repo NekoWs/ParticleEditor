@@ -7,7 +7,7 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  storage, instanceIndex, uniform, vec3, vec4, Fn, select, cross, sin, cos, smoothstep,
+  storage, instanceIndex, uniform, vec3, vec4, Fn, If, select, cross, sin, cos, smoothstep,
   positionGeometry, modelViewMatrix, modelViewProjection, uint, struct, max,
 } from 'three/tsl';
 import { makeParticleQuadGeometry } from '../viewport/particle-quad.js';

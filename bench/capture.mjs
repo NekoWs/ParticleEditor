@@ -109,6 +109,46 @@ const fps = await evalJs(`(() => {
 })()`);
 console.log('fps info:', fps);
 
+const renderInfo = await evalJs(`(() => {
+  try {
+    const r = window.__pe && window.__pe.scene && window.__pe.scene.renderer;
+    if (!r || !r.info) return 'no renderer info';
+    const i = r.info;
+    return JSON.stringify({
+      render: { calls: i.render.calls, triangles: i.render.triangles, points: i.render.points, lines: i.render.lines },
+      compute: i.compute ? i.compute.calls : 0,
+      memoryTextures: i.memory.textures,
+      memoryGeometries: i.memory.geometries,
+    });
+  } catch (e) { return 'threw: ' + (e && e.message); }
+})()`);
+console.log('render info:', renderInfo);
+
+// 探测 GPU compute 是否真的在跑（帧末 info 被重置，需要在帧间计数）
+const computeProbe = await evalJs(`(() => new Promise((res) => {
+  try {
+    const info0 = window.__pe.gpuInfo();
+    const r = window.__pe.scene.renderer;
+    let c = 0;
+    const orig = r.compute.bind(r);
+    r.compute = (...a) => { c++; return orig(...a); };
+    window.__pe.state.time = 500;
+    const out = window.__pe.refreshPreview();
+    setTimeout(() => {
+      r.compute = orig;
+      res(JSON.stringify({ gpuInfo0: info0, gpuInfo1: window.__pe.gpuInfo(), computeCalls: c, refreshCount: out && out.count, errors: (out && out.errors) || [] }));
+    }, 50);
+  } catch (e) { res('threw: ' + (e && e.message)); }
+}))()`);
+console.log('compute probe:', computeProbe);
+
+// 直接驱动一个 GPU 发射器预览实例（不走模板），验证 setup/process/prune compute 在真后端上跑通
+const directProbe = await evalJs(`(() => {
+  try { return JSON.stringify(window.__pe.gpuProbe()); }
+  catch (e) { return 'threw: ' + (e && e.message); }
+})()`);
+console.log('direct gpu preview probe:', directProbe);
+
 console.log('console errors:', JSON.stringify(errors, null, 1));
 ws.close();
 proc.kill();

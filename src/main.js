@@ -1013,6 +1013,32 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
     });
     window.__pe = {
       state: constants.state, scene: sceneMod, inter, gizmo, pp, undo: undoMod,
+      // GPU 预览诊断（dev-only）：条目数 + 手动刷一帧预览 + 直接驱动一个发射器预览实例
+      gpuInfo: () => ({
+        previewCount: gpuPreviewEntries.size,
+        backend: renderer && renderer.backend && /** @type {any} */ (renderer.backend).isWebGPUBackend ? 'webgpu' : 'other',
+      }),
+      refreshPreview: () => refreshEffectPreview(),
+      gpuProbe: () => {
+        const p = createGpuEmitterPreview(
+          { placement: 'ring', count: 1000, radius: 3, seed: 5 },
+          [{ type: 'gravity', params: { g: 9.8 } }],
+          {},
+        );
+        let c = 0;
+        const orig = renderer.compute.bind(renderer);
+        renderer.compute = (...a) => { c++; return orig(...a); };
+        try {
+          p.setup(renderer);
+          p.advance(renderer, 500);
+        } catch (e) {
+          renderer.compute = orig;
+          return { ok: false, error: String(e && e.message ? e.message : e), computeCalls: c };
+        }
+        renderer.compute = orig;
+        p.dispose();
+        return { ok: true, n: p.n, computeCalls: c };
+      },
       // 走查与调试用同一套入口：插入模板后立刻能看到预览点
       effects: {
         insertTemplate: (id, opts) => {
