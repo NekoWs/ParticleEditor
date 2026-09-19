@@ -110,6 +110,24 @@ describe('script-tsl：如实回退 CPU', () => {
     expect(Object.fromEntries(r.custom)).toEqual({ foo: 27 });
   });
 
+  it('标准字段 rotation/billboard 读写、p.index 只读 → 编译成功', () => {
+    const r = P(`
+      for (const p of this.particles) {
+        p.rotation = p.rotation + vec3(0, 1, 0)
+        p.billboard = 0
+        p.scale = p.index
+      }
+    `);
+    expect(r.ok).toBe(true);
+    expect(r.stride).toBe(27);
+  });
+
+  it('写只读字段 p.index → 回退并点名', () => {
+    const r = P('  for (const p of this.particles) { p.index = 3 }\n');
+    expect(r.ok).toBe(false);
+    expect(String(r.reason)).toContain('只读');
+  });
+
   it('自定义字段超过 8 个 → 回退并点名', () => {
     const body = [];
     for (let i = 1; i <= 9; i++) body.push(`        p.f${i} = ${i}`);

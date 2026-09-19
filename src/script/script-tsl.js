@@ -30,8 +30,11 @@ const FIELD_VEC = {
   position: { off: F.px, dim: 3 },
   velocity: { off: F.vx, dim: 3 },
   color: { off: F.cr, dim: 4 },
+  rotation: { off: F.rx, dim: 3 },
 };
-const FIELD_SCALAR = { scale: F.scale, life: F.life, glow: F.glow, light: F.light };
+const FIELD_SCALAR = { scale: F.scale, life: F.life, glow: F.glow, light: F.light, billboard: F.billboard };
+// 只读标准字段（VM 写它抛错，这里同样拒绝）
+const FIELD_RO = { index: F.ix };
 const SWIZZLE = { x: 'x', y: 'y', z: 'z', r: 'x', g: 'y', b: 'z', a: 'w' };
 
 const BUILTINS = {
@@ -79,6 +82,7 @@ const unsupported = (msg) => { throw new Error(msg); };
 function readParticleField(name, T) {
   if (FIELD_SCALAR[name] != null) return T.R(FIELD_SCALAR[name]);
   if (FIELD_COMP[name] != null) return T.R(FIELD_COMP[name]);
+  if (FIELD_RO[name] != null) return T.R(FIELD_RO[name]);
   const v = FIELD_VEC[name];
   if (v) {
     return v.dim === 3
@@ -91,6 +95,7 @@ function readParticleField(name, T) {
 }
 
 function writeParticleField(name, node, T) {
+  if (FIELD_RO[name] != null) return unsupported('p.' + name + ' 是只读字段');
   if (FIELD_SCALAR[name] != null) { T.W(FIELD_SCALAR[name]).assign(node); return; }
   if (FIELD_COMP[name] != null) { T.W(FIELD_COMP[name]).assign(node); return; }
   const v = FIELD_VEC[name];
@@ -397,7 +402,7 @@ function validateMember(m, custom) {
     return;
   }
   if (obj.type === 'var' && obj.name === 'p') {
-    if (FIELD_VEC[m.field] || FIELD_SCALAR[m.field] != null || FIELD_COMP[m.field] != null) return;
+    if (FIELD_VEC[m.field] || FIELD_SCALAR[m.field] != null || FIELD_COMP[m.field] != null || FIELD_RO[m.field] != null) return;
     if (custom && custom.has(m.field)) return;
     return unsupported('不支持的粒子字段 p.' + m.field);
   }
@@ -418,7 +423,11 @@ function validateTarget(t, scope, custom) {
     return;
   }
   if (t.type === 'member') {
-    if (t.object.type === 'var' && t.object.name === 'p') { validateMember(t, custom); return; }
+    if (t.object.type === 'var' && t.object.name === 'p') {
+      if (FIELD_RO[t.field] != null) return unsupported('p.' + t.field + ' 是只读字段');
+      validateMember(t, custom);
+      return;
+    }
     return unsupported('写入目标 ' + t.field + ' 暂不支持（this 只读）');
   }
   if (t.type === 'var') {
@@ -520,7 +529,7 @@ export function compileScriptProcessTSL(source, opts = {}) {
     for (const s of list || []) {
       if (!s || typeof s !== 'object') continue;
       if (s.type === 'member' && s.object && s.object.type === 'var' && s.object.name === 'p'
-        && !(FIELD_VEC[s.field] || FIELD_SCALAR[s.field] != null || FIELD_COMP[s.field] != null)) {
+        && !(FIELD_VEC[s.field] || FIELD_SCALAR[s.field] != null || FIELD_COMP[s.field] != null || FIELD_RO[s.field] != null)) {
         if (!custom.has(s.field)) {
           if (custom.size >= CUSTOM_FIELDS_MAX) return unsupported('自定义字段超过 ' + CUSTOM_FIELDS_MAX + ' 个（' + s.field + '）');
           custom.set(s.field, CUSTOM_FIELD_BASE + custom.size);
