@@ -38,7 +38,7 @@ import { buildParticleIndex, buildTrackIndex, buildGroupIndex, findTrackByPr } f
 import { pushUndo } from '../../src/state/undo.js';
 import {
   applyBaseValue, upsertKeyframe, defaultTrackMode, ensureTrack,
-  setComponentKeyframe, addComponentKeyframe, editComponentBase, editValueAtPlayheadInner,
+  addComponentKeyframe, editComponentBase, editValueAtPlayheadInner, keyframeForEdit,
   removeKeyframe, removePropTracks, propHasKeyframes,
   addParticle, autoGroup, removeGroupAndTracks,
   renameParticle, renameGroup, moveParticlesToGroup, removeParticlesFromGroups,
@@ -145,29 +145,33 @@ describe('ensureTrack', () => {
   });
 });
 
-describe('setComponentKeyframe', () => {
-  it('time>0 打显式帧（排序），time=0 写 kf0', () => {
-    const p = addParticle({ pos: [1, 2, 3] });
-    setComponentKeyframe(p.id, 'pos', 'x', 500, 9, 'set');
-    reindex();
-    setComponentKeyframe(p.id, 'pos', 'x', 300, 6, 'set');
-    reindex();
-    const tr = findTrackByPr('pos.x', p.id);
-    expect(tr.kf.map(k => k[0])).toEqual([0, 300, 500]);
-    expect(tr.kf[1]).toEqual([300, 6, 3]);
-    expect(tr.kf[2]).toEqual([500, 9, 3]);
+describe('keyframeForEdit', () => {
+  const kf = [[0, 1, 3], [500, 2, 3], [900, 3, 3]];
 
-    setComponentKeyframe(p.id, 'pos', 'x', 0, 7, 'set');
-    expect(tr.kf[0][1]).toBe(7);
+  it('取播放头之前（含同时刻）的最后一帧', () => {
+    expect(keyframeForEdit(kf, 0)).toBe(kf[0]);
+    expect(keyframeForEdit(kf, 300)).toBe(kf[0]);
+    expect(keyframeForEdit(kf, 500)).toBe(kf[1]);
+    expect(keyframeForEdit(kf, 899)).toBe(kf[1]);
+    expect(keyframeForEdit(kf, 5000)).toBe(kf[2]);
+  });
+
+  it('播放头在第一帧之前 → 改第一帧；空数组返回 null', () => {
+    expect(keyframeForEdit([[200, 5, 3], [400, 6, 3]], 50)[0]).toBe(200);
+    expect(keyframeForEdit([], 100)).toBeNull();
+    expect(keyframeForEdit(null, 100)).toBeNull();
   });
 });
 
 describe('addComponentKeyframe', () => {
-  it('0t 不建帧返回 false', () => {
+  it('0t 也能建帧（过渡起点）', () => {
     const p = addParticle({ pos: [1, 2, 3] });
     state.time = 0;
-    expect(addComponentKeyframe(p.id, 'pos', 'x')).toBe(false);
-    expect(state.tracks.length).toBe(0);
+    expect(addComponentKeyframe(p.id, 'pos', 'x')).toBe(true);
+    reindex();
+    const tr = findTrackByPr('pos.x', p.id);
+    expect(tr.kf).toEqual([[0, 1, 3]]);
+    expect(pushUndo).toHaveBeenCalledTimes(1);
   });
 
   it('t>0 建帧：set 模式存当前求值', () => {
@@ -287,31 +291,47 @@ describe('editComponentBase', () => {
 });
 
 describe('editValueAtPlayheadInner', () => {
-  it('t>0 有显式帧：set 轨更新该帧、op 轨存差值', () => {
+  it('有关键帧：set 轨改播放头之前那一帧的值，op 轨存差值', () => {
     const p = addParticle({ id: 'p0', pos: [1, 2, 3] });
-    state.tracks.push({ pr: 'pos.x', m: 'set', ids: ['p0'], kf: [[0, 1, 3], [500, 2, 3]] });
+    state.tracks.push({ pr: 'pos.x', m: 'set', ids: ['p0'], kf: [[0, 1, 3], [500, 2, 3], [900, 3, 3]] });
     reindex();
-    editValueAtPlayheadInner('p0', 'pos', 'x', 9, 500);
+    editValueAtPlayheadInner('p0', 'pos', 'x', 9, 700);   // 700 → 上一帧是 500
     expect(findTrackByPr('pos.x', 'p0').kf[1][1]).toBe(9);
-    expect(p.pos[0]).toBe(1); // 基础值不动
+    expect(findTrackByPr('pos.x', 'p0').kf[2][1]).toBe(3);
+    expect(p.pos[0]).toBe(1);                              // 非 0t 帧不动基础值
 
     state.groups.g1 = [];
     tree.centroid = [2, 0, 0];
     state.tracks.push({ pr: 'pos.x', m: 'op', ids: ['g:g1'], kf: [[0, 0, 3], [500, 4, 3]] });
     reindex();
-    editValueAtPlayheadInner('g:g1', 'pos', 'x', 10, 500);
+    editValueAtPlayheadInner('g:g1', 'pos', 'x', 10, 800);
     expect(findTrackByPr('pos.x', 'g:g1').kf[1][1]).toBe(8); // 10 − 2
   });
 
-  it('t>0 无显式帧：改基础值', () => {
+  it('绝不自动建帧：没有关键帧改基础值，有关键帧也不新增帧', () => {
     const p = addParticle({ id: 'p0', pos: [1, 2, 3] });
     state.tracks.push({ pr: 'pos.x', m: 'set', ids: ['p0'], kf: [[0, 1, 3], [500, 2, 3]] });
     reindex();
-    editValueAtPlayheadInner('p0', 'pos', 'y', 7, 500); // pos.y 无帧
+    editValueAtPlayheadInner('p0', 'pos', 'y', 7, 500);    // pos.y 无帧 → 基础值
     expect(p.pos).toEqual([1, 7, 3]);
+    editValueAtPlayheadInner('p0', 'pos', 'x', 8, 300);    // 有关键帧 → 改 0t 那一帧
+    expect(findTrackByPr('pos.x', 'p0').kf.length).toBe(2);
+    expect(findTrackByPr('pos.x', 'p0').kf[0][1]).toBe(8);
+    expect(findTrackByPr('pos.y', 'p0')).toBeNull();       // 不因编辑新建轨道
   });
 
-  it('t=0 永远是基础值，并同步 set 轨 kf0', () => {
+  it('播放头在第一帧之前 → 改第一帧', () => {
+    const p = addParticle({ id: 'p0', pos: [1, 2, 3] });
+    state.tracks.push({ pr: 'pos.x', m: 'set', ids: ['p0'], kf: [[400, 2, 3], [900, 3, 3]] });
+    reindex();
+    editValueAtPlayheadInner('p0', 'pos', 'x', 9, 100);
+    const tr = findTrackByPr('pos.x', 'p0');
+    expect(tr.kf.map(k => k[0])).toEqual([400, 900]);
+    expect(tr.kf[0][1]).toBe(9);
+    expect(p.pos[0]).toBe(1);
+  });
+
+  it('0t 帧被编辑时同时写基础值（删轨道后不跳回旧值）', () => {
     const p = addParticle({ id: 'p0', pos: [1, 2, 3] });
     state.tracks.push({ pr: 'pos.x', m: 'set', ids: ['p0'], kf: [[0, 1, 3], [500, 2, 3]] });
     reindex();
@@ -356,13 +376,13 @@ describe('removePropTracks / propHasKeyframes', () => {
     expect(state.tracks.length).toBe(0);
   });
 
-  it('propHasKeyframes：只有 t>0 帧才算有', () => {
+  it('propHasKeyframes：0t 帧也算（它现在是可编辑的过渡起点）', () => {
     addParticle({ id: 'p0' });
     expect(propHasKeyframes('p0', 'pos')).toBe(false);
     state.tracks.push({ pr: 'pos.x', m: 'set', ids: ['p0'], kf: [[0, 0, 3]] });
     reindex();
-    expect(propHasKeyframes('p0', 'pos')).toBe(false);
-    state.tracks.push({ pr: 'pos.y', m: 'set', ids: ['p0'], kf: [[0, 0, 3], [500, 1, 3]] });
+    expect(propHasKeyframes('p0', 'pos')).toBe(true);
+    state.tracks.push({ pr: 'pos.y', m: 'set', ids: ['p0'], kf: [[500, 1, 3]] });
     reindex();
     expect(propHasKeyframes('p0', 'pos')).toBe(true);
   });
