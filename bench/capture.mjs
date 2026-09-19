@@ -156,6 +156,8 @@ const bufferProbe = await evalJs(`(() => {
     const rr = window.__pe.scene.renderer;
     const cpuPreview = (s.previewPoints && s.previewPoints.geometry.getAttribute('aPosition'))
       ? s.previewPoints.geometry.getAttribute('aPosition').count : -1;
+    const cpuAdditive = (s.previewAdditivePoints && s.previewAdditivePoints.geometry.getAttribute('aPosition'))
+      ? s.previewAdditivePoints.geometry.getAttribute('aPosition').count : -1;
     return JSON.stringify({
       gpuInfo: info,
       rendererInitialized: !!rr.initialized,
@@ -163,6 +165,7 @@ const bufferProbe = await evalJs(`(() => {
       gpuMeshCount: meshes.length,
       gpuMeshCounts: meshes.map(m => m.count),
       cpuPreviewPoints: cpuPreview,
+      cpuAdditivePoints: cpuAdditive,
     });
   } catch (e) { return 'threw: ' + (e && e.message); }
 })()`);
