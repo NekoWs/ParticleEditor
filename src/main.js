@@ -1012,6 +1012,14 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
     window.__benchGpu20w = (opts) => benchMod.runGpuEmitterBench({
       renderer, scene, camera, refresh: refreshEffectPreview, ...(opts || {}),
     });
+    // compute 计数包装（GPU 探针共用）
+    const countComputes = (fn) => {
+      let c = 0;
+      const orig = renderer.compute.bind(renderer);
+      renderer.compute = (...a) => { c++; return orig(...a); };
+      try { fn(); } finally { renderer.compute = orig; }
+      return c;
+    };
     window.__pe = {
       state: constants.state, scene: sceneMod, inter, gizmo, pp, undo: undoMod,
       // GPU 预览诊断（dev-only）：条目数 + 手动刷一帧预览 + 直接驱动一个发射器预览实例
@@ -1029,19 +1037,17 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
           [{ type: 'gravity', params: { g: 9.8 } }],
           {},
         );
-        let c = 0;
-        const orig = renderer.compute.bind(renderer);
-        renderer.compute = (...a) => { c++; return orig(...a); };
         try {
-          p.setup(renderer);
-          p.advance(renderer, 500);
+          const c = countComputes(() => {
+            p.setup(renderer);
+            p.advance(renderer, 500);
+          });
+          const n = p.n;
+          p.dispose();
+          return { ok: true, n, computeCalls: c };
         } catch (e) {
-          renderer.compute = orig;
-          return { ok: false, error: String(e && e.message ? e.message : e), computeCalls: c };
+          return { ok: false, error: String(e && e.message ? e.message : e) };
         }
-        renderer.compute = orig;
-        p.dispose();
-        return { ok: true, n: p.n, computeCalls: c };
       },
       // 直接驱动一个手写脚本层 GPU 预览实例，验证 P2 路径在真后端上跑通
       gpuProbeScript: () => {
@@ -1062,20 +1068,17 @@ func process() {
 func vec3Like(a, b, c) { return vec3(a, b, c) }
 `, { cap: 2000 });
         if (p.mode !== 'gpu') return { ok: false, reason: p.reason };
-        let c = 0;
-        const orig = renderer.compute.bind(renderer);
-        renderer.compute = (...a) => { c++; return orig(...a); };
         try {
-          p.setup(renderer);
-          p.advance(renderer, 500);
+          const c = countComputes(() => {
+            p.setup(renderer);
+            p.advance(renderer, 500);
+          });
+          const n = p.n;
+          p.dispose();
+          return { ok: true, n, computeCalls: c };
         } catch (e) {
-          renderer.compute = orig;
-          return { ok: false, error: String(e && e.message ? e.message : e), computeCalls: c };
+          return { ok: false, error: String(e && e.message ? e.message : e) };
         }
-        renderer.compute = orig;
-        const n = p.n;
-        p.dispose();
-        return { ok: true, n, computeCalls: c };
       },
       // 逐阶段排查第一个效果第一层的 GPU 预览失败点
       gpuProbeLayer: () => {
