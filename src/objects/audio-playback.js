@@ -1,20 +1,22 @@
-// 音频播放（编辑器预览）：Web Audio 解码缓存 + 播放头驱动的播放/暂停/变速 scrub。
-// 播放头落在音频区间内即出声；scrub 速率按指针速度指数平滑（拖快播快、负速率倒放），
-// 带发声迟滞；方向反转或落后超 0.25s 才停源重开对位。
+// 音频播放（编辑器预览）：Web Audio 解码缓存 + 播放头驱动的播放。
+//
+// 行为（仿 FL Studio）：
+// - **只有播放状态出声**：拖动播放头（scrub）本身不发声，也不会变速刮擦——停止时拖动是安静的。
+// - 播放中拖动播放头 → 位置按时间轴缩放吸附跳格（吸附在 main/timeline-layers 的拖动处做），
+//   音源发现「实际位置 vs 播放头」差超过阈值就停源、从新位置重开，于是听到的是一格一格的跳播。
+// - 换源时做 4ms 淡入 / 淡出：跳格与循环回卷不会「咔」一声。
 
 import { state } from '../state/constants.js';
 import { audioWindowAt } from './audio-assets.js';
 import { setAssetPcm, clearAllAssetPcm } from './audio-pcm.js';
 
+const FADE_S = 0.004;             // 换源淡入淡出时长（秒）
+const DRIFT_TOL_S = 0.06;         // 实际播放位置与播放头差超过它就重开
 const decodedCache = new Map();   // assetId -> AudioBuffer（解码中暂存 Promise，并发调用共用同一份）
 let audioCtx = null;
-let current = null;               // { id, src, rate, startCtxTime, startOffset }
-let lastSample = null;            // { time, now }：scrub 速率采样
+let current = null;               // { id, src, gain, rate, startCtxTime, startOffset }
 let cacheGen = 0;                 // clearAudioCache 的代数：清空后，还在飞行的解码不再回填
 let updating = false;             // updateAudioPlayback 重入闸：解码期间每帧调用不能各开一路
-let scrubRate = 0;                // scrub 速率的指数平滑值（逐帧抖动不能直接灌进 playbackRate）
-let scrubOn = false;              // scrub 发声迟滞：慢拖在启停阈值附近不反复打点
-let wasScrubbing = false;
 
 function ctx() {
   if (!audioCtx) {
@@ -63,48 +65,37 @@ export function clearAudioCache() {
   stopAudio();
 }
 
+// 停源：先按 4ms 淡出再 stop，避免跳格/回卷时的爆音。
 function stopCurrent() {
-  if (current) {
-    try { current.src.stop(); } catch (e) { /* 已停止 */ }
-    current = null;
-  }
+  if (!current) return;
+  const c = current;
+  current = null;
+  try {
+    const t = ctx().currentTime;
+    if (c.gain) {
+      c.gain.gain.cancelScheduledValues(t);
+      c.gain.gain.setValueAtTime(c.gain.gain.value, t);
+      c.gain.gain.linearRampToValueAtTime(0, t + FADE_S);
+      c.src.stop(t + FADE_S * 1.5);
+    } else {
+      c.src.stop();
+    }
+  } catch (e) { /* 已停止 */ }
 }
 export function stopAudio() { stopCurrent(); }
 
-// 主循环每帧调用：按 state.time/playing/scrubbing 同步 Web Audio 源。
+// 主循环每帧调用：只有 state.playing 才出声（scrub 本身不发声）；
+// 播放头跳格（拖动吸附 / 循环回卷）时按漂移阈值停源重开，听到的是一格一格跳播。
 export async function updateAudioPlayback() {
   if (typeof window === 'undefined') return;
   if (updating) return;   // 上一次还在解码：等它跑完，避免每帧各开一路并发解码
   updating = true;
   try {
+    if (!state.playing) { stopCurrent(); return; }   // 只有播放时会播放
     const a = state.audios.find(x => audioWindowAt(x, state.time) && (x.hopCount || 0) > 0);
     if (!a) { stopCurrent(); return; }
-    const active = state.playing || state.scrubbing;
-    if (!active) { stopCurrent(); return; }
 
-    // 时间轴时间速度 → 播放速率。播放中跟随 playSpeed；scrub 按指针速度映射，负速率倒放。
-    const now = performance.now();
-    let rate = state.playing ? (state.playSpeed || 1) : 1;
-    if (state.scrubbing) {
-      // 新一段拖动：从零重新估计，别沿用上一段拖动的旧速率/旧采样
-      if (!wasScrubbing) { scrubRate = 0; scrubOn = false; lastSample = null; }
-      wasScrubbing = true;
-      const raw = (lastSample && now > lastSample.now)
-        ? (state.time - lastSample.time) / (now - lastSample.now)
-        : 0;
-      lastSample = { time: state.time, now };
-      // 指数平滑：指针事件的速度采样每帧都抖，直接写 playbackRate 就是刺耳的变调噪声
-      scrubRate += (Math.max(-4, Math.min(4, raw)) - scrubRate) * 0.35;
-      rate = scrubRate;
-      // 发声迟滞：|rate| 跌到 0.01 才停，重新过 0.05 才再开声——慢拖不会在阈值上来回打点
-      if (scrubOn && Math.abs(rate) < 0.01) scrubOn = false;
-      else if (!scrubOn && Math.abs(rate) >= 0.05) scrubOn = true;
-      if (!scrubOn) { stopCurrent(); return; }
-    } else {
-      wasScrubbing = false;
-    }
-    lastSample = { time: state.time, now };
-
+    const rate = state.playSpeed || 1;
     const buf = await decodeAsset(a);
     if (!buf) { stopCurrent(); return; }
     const localMs = Math.min(Math.max(state.time - (a.st || 0), 0), a.durMs || 0);
@@ -112,12 +103,8 @@ export async function updateAudioPlayback() {
 
     if (current && current.id === a.id) {
       const actual = current.startOffset + (ctx().currentTime - current.startCtxTime) * current.rate;
-      // scrub 的漂移阈值放得很宽：音源速度跟不上指针时 drift 会一直涨，小阈值会让
-      // 快速拖动每帧停源重开（60Hz 打点 = 噪声）；只在方向反转或落后太多时重开对位。
-      const tol = state.scrubbing ? 0.25 : 0.06;
-      const dirFlip = state.scrubbing && rate !== 0 && current.rate !== 0 && Math.sign(rate) !== Math.sign(current.rate);
-      if (dirFlip || Math.abs(actual - clamped) > tol) {
-        stopCurrent(); // 方向反转 / 漂移超阈值：停源重开（scrub 跳变 / 循环回卷）
+      if (Math.abs(actual - clamped) > DRIFT_TOL_S) {
+        stopCurrent(); // 播放头跳格（拖动吸附 / 循环回卷）：停源，下面从新位置重开
       } else {
         if (Math.abs(current.rate - rate) > 1e-3) {
           current.rate = rate;
@@ -131,12 +118,18 @@ export async function updateAudioPlayback() {
       stopCurrent();
     }
 
-    const src = ctx().createBufferSource();
+    const c = ctx();
+    const src = c.createBufferSource();
+    const gain = c.createGain();
     src.buffer = buf;
     src.playbackRate.value = rate;
-    src.connect(ctx().destination);
+    src.connect(gain);
+    gain.connect(c.destination);
+    // 淡入 4ms：从静止起播或跳格重开都不会「咔」一声
+    gain.gain.setValueAtTime(0, c.currentTime);
+    gain.gain.linearRampToValueAtTime(1, c.currentTime + FADE_S);
     try { src.start(0, clamped); } catch (e) { return; }
-    current = { id: a.id, src, rate, startCtxTime: ctx().currentTime, startOffset: clamped };
+    current = { id: a.id, src, gain, rate, startCtxTime: c.currentTime, startOffset: clamped };
   } finally {
     updating = false;
   }

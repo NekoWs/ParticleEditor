@@ -16,7 +16,7 @@ import { pushUndo, undo, redo } from './state/undo.js';
 import { deleteSelected, selectAll } from './viewport/interaction.js';
 import { createGroup } from './ui/object-tree.js';
 import { createFunctionObject } from './objects/generators.js';
-import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, refreshFunctionPanel, refreshPropPanel } from './ui/fx-panel.js';
+import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, snapTimelineMs, refreshFunctionPanel, refreshPropPanel } from './ui/fx-panel.js';
 import { drawTimelineLayers, tlInitLayerEvents, setEffectDragHandler } from './ui/timeline-layers.js';
 import { initTimelineTree, refreshTimelineTree, syncVarInputs, tlTreeState, TL_TREE_ROW_H } from './ui/timeline-tree.js';
 import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshTexturePanel, refreshTexList } from './ui/texture-editor.js';
@@ -563,8 +563,9 @@ export function initUI() {
     } else {
       tlDrag = { mode: 'scrub', lastX: ev.clientX };
       state.scrubbing = true;
-      if (state.playing) { state.playing = false; syncPlayButton(); }
-      state.time = Math.max(0, timelineXToMs(ev.clientX));
+      // 播放中拖动**不打断播放**：位置按缩放吸附跳格，音源跟着跳（仿 FL Studio 拖动跳播）；
+      // 停止时拖动只挪播放头，不出声（见 objects/audio-playback.js）。
+      state.time = Math.max(0, snapTimelineMs(timelineXToMs(ev.clientX)));
       applyTimeChange();
     }
   });
@@ -576,7 +577,8 @@ export function initUI() {
       // scrub：AE 式滞后自动平移（越界时视图单向跟着移、游标贴边缘；往回时若指针仍在视野外，视图不回缩）
       const r = scrubAutoPan(tlDrag, ev.clientX, tlCanvas.getBoundingClientRect(), timelineViewStart, state.time, TL_PX_PER_MS, 0);
       setTimelineViewStart(r.viewStart);
-      state.time = r.time;
+      // 吸附到当前缩放下的可见刻度：播放中拖动时音频按这个步长一格一格跳播（仿 FL Studio）
+      state.time = Math.max(0, snapTimelineMs(r.time));
       updateTimeUI();
     }
     tlDrag.lastX = ev.clientX;
@@ -677,7 +679,8 @@ export function animate(now) {
     }
   }
 
-  if (state.playing) {
+  if (state.playing && !state.scrubbing) {
+    // 拖动播放头期间由指针决定位置（播放器不抢着往前推），松手后从这里继续播
     state.time += dt * 1000 * state.playSpeed;
     const mx = maxMs();
     if (state.time >= mx && mx > 0) {

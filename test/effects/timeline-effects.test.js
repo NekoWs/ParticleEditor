@@ -1,9 +1,11 @@
 // 时间轴效果块几何单测：lane 行带内的点击判定、取整与钳制——这些是「只在鼠标手感里出 bug」的地方。
+// 另含标尺刻度与「拖动播放头吸附步长」的纯计算（步长随缩放变化，是 FL 式跳播的基础）。
 import { describe, it, expect } from 'vitest';
 import {
   FX_MIN_DURATION, FX_EDGE_PX,
   clampEffectStart, clampEffectDuration,
   effectLaneRect, hitEffectLane,
+  tlNiceStep, tlSnapStepMs, snapMsToStep,
 } from '../../src/effects/timeline-effects.js';
 
 describe('时间轴块：钳制与取整', () => {
@@ -62,5 +64,37 @@ describe('时间轴块：lane 矩形与点击判定', () => {
   it('坏条目不抛', () => {
     expect(hitEffectLane(null, 150, 40, 0, 0.1, rowY, rowH)).toBeNull();
     expect(hitEffectLane({ noId: true }, 150, 40, 0, 0.1, rowY, rowH)).toBeNull();
+  });
+});
+
+describe('标尺刻度与拖动吸附步长（纯缩放计算）', () => {
+  it('刻度间隔来自固定档位，且随缩放单调变粗', () => {
+    expect(tlNiceStep(1, 40)).toBe(50);          // 放大到 1px/ms：主刻度 50ms
+    const zoomedIn = tlNiceStep(0.1, 40);
+    const zoomedOut = tlNiceStep(0.01, 40);
+    expect(zoomedOut).toBeGreaterThan(zoomedIn);
+    expect(zoomedIn).toBeGreaterThanOrEqual(50);
+    // 目标像素间距越大，选出的刻度越粗
+    expect(tlNiceStep(0.1, 200)).toBeGreaterThanOrEqual(tlNiceStep(0.1, 40));
+    expect(tlNiceStep(0, 40)).toBeGreaterThan(0);   // 非法缩放不炸
+  });
+
+  it('吸附步长 = 主刻度的 1/5，并随缩放变化（放大跳得细、缩小跳得粗）', () => {
+    expect(tlSnapStepMs(0.1)).toBe(Math.round(tlNiceStep(0.1, 40) / 5));
+    const fine = tlSnapStepMs(2);        // 放得很大
+    const coarse = tlSnapStepMs(0.002);  // 缩得很小
+    expect(fine).toBeGreaterThanOrEqual(1);
+    expect(coarse).toBeGreaterThan(fine);
+    expect(tlSnapStepMs(0)).toBeGreaterThanOrEqual(1);
+  });
+
+  it('snapMsToStep：四舍五入到步长整数倍（0/负数/NaN 都不炸）', () => {
+    expect(snapMsToStep(1234, 100)).toBe(1200);
+    expect(snapMsToStep(1250, 100)).toBe(1300);
+    expect(snapMsToStep(1049, 50)).toBe(1050);
+    expect(snapMsToStep(-30, 100)).toBe(-0);      // 负数也照样吸附（钳到 0 由调用方做）
+    expect(snapMsToStep(NaN, 100)).toBe(0);
+    expect(snapMsToStep(500, 0)).toBe(500);       // 步长非法 → 当 1ms
+    expect(snapMsToStep(500, NaN)).toBe(500);
   });
 });

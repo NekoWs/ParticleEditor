@@ -5,11 +5,11 @@ import { t } from '../i18n/i18n.js';
 import { palette, paletteRgba } from './palette.js';
 import { addLongPress, hasTouch } from '../app/device.js';
 import { state, propComps, compPr, getParticle } from '../state/constants.js';
-import { TL_PX_PER_MS, timelineViewStart, setTimelineViewStart, setTLPxPerMs, drawTimeline, scrubAutoPan, tlNiceStep, commitFunctionRebuild } from './fx-panel.js';
+import { TL_PX_PER_MS, timelineViewStart, setTimelineViewStart, setTLPxPerMs, drawTimeline, scrubAutoPan, snapTimelineMs, tlNiceStep, commitFunctionRebuild } from './fx-panel.js';
 import { rebuildPoints, maxMs, invalidateMaxMsCache } from '../objects/animation.js';
 import { findTrackByPr } from '../objects/animation-eval.js';
 import { removeKeyframe } from '../objects/edit.js';
-import { applyTimeChange, syncPlayButton } from '../main.js';
+import { applyTimeChange } from '../main.js';
 import { pushUndo } from '../state/undo.js';
 import { refreshTimelineTree, tlTreeFlatRows, TL_TREE_ROW_H, showEffectRowMenu } from './timeline-tree.js';
 import { openKeyframeEditor, openVarKeyframeEditor, openEffKeyframeEditor, removeVarKeyframe, showContextMenu, drawDiamond } from './object-tree.js';
@@ -636,10 +636,10 @@ export function tlInitLayerEvents() {
         return;
       }
       // 空白区域鼠标拖动：scrub 播放头（无关键帧/对象时也能拖动标尺）
+      // 播放中拖动**不打断播放**：位置按缩放吸附跳格，音源跟着跳（仿 FL Studio 拖动跳播）。
       canvas.setPointerCapture(ev.pointerId);
       state.scrubbing = true;
-      if (state.playing) { state.playing = false; syncPlayButton(); }
-      state.time = Math.max(0, timelineXToMsL(ev.clientX));
+      state.time = Math.max(0, snapTimelineMs(timelineXToMsL(ev.clientX)));
       applyTimeChange();
       tlLayerState.drag = { kind: 'scrub' };
       drawTimeline();
@@ -769,7 +769,7 @@ export function tlInitLayerEvents() {
       const rect = canvas.getBoundingClientRect();
       const r = scrubAutoPan(d, ev.clientX, rect, timelineViewStart, state.time, TL_PX_PER_MS, 0, 0);
       setTimelineViewStart(r.viewStart);
-      state.time = r.time;
+      state.time = Math.max(0, snapTimelineMs(r.time));   // 按缩放吸附跳格
       applyTimeChange();
       drawTimeline();
       drawTimelineLayers();

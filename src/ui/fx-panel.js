@@ -10,6 +10,9 @@ import { pushUndo } from '../state/undo.js';
 import { rebuildFunctionObject } from '../objects/generators.js';
 import { createScriptEditor } from './script-editor.js';
 import { fitCanvasDpr } from './canvas-fit.js';
+import { tlNiceStep, tlSnapStepMs, snapMsToStep } from '../effects/timeline-effects.js';
+// 标尺刻度档位原地维护在 effects/timeline-effects.js（纯函数、可单测），这里只转出去给 lane 用。
+export { tlNiceStep };
 // 动态属性面板（菱形启用轨道 / 按选中对象渲染）由 prop-panel.js 提供。
 export { updatePropPanel, refreshPropPanel } from './prop-panel.js';
 export { rgbToHex, hexToRgb };
@@ -76,14 +79,6 @@ export function drawTimeline() {
   ctx.closePath(); ctx.fill();
 }
 
-/** 根据缩放选出「好看」的主刻度间隔（毫秒）。targetPx 为主刻度目标像素间距。 */
-export function tlNiceStep(pxPerMs, targetPx = 64) {
-  const rough = Math.max(0.001, targetPx / pxPerMs);
-  const steps = [50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000];
-  for (const s of steps) if (s >= rough - 1e-9) return s;
-  return 1200000;
-}
-
 export function tlFormatMs(v, unit) {
   const ms = Math.round(v);
   if (unit === 's') {
@@ -91,6 +86,17 @@ export function tlFormatMs(v, unit) {
     return (Number.isInteger(s) ? s : Math.round(s * 100) / 100) + 's';
   }
   return ms + 'ms';
+}
+
+// 拖动播放头时的吸附步长与吸附：纯计算在 effects/timeline-effects.js（可单测），
+// 这里只把当前缩放的 TL_PX_PER_MS 接进去。
+export function timelineSnapMs() {
+  return tlSnapStepMs(TL_PX_PER_MS);
+}
+
+/** 把时间吸附到缩放决定的步长上（拖动播放头用；输入框里手打的数值不吸附）。 */
+export function snapTimelineMs(ms) {
+  return snapMsToStep(ms, timelineSnapMs());
 }
 
 export function timelineXToMs(clientX) {
