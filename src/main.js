@@ -1020,6 +1020,19 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
       try { fn(); } finally { renderer.compute = orig; }
       return c;
     };
+    const runPreviewProbe = (p) => {
+      try {
+        const c = countComputes(() => {
+          p.setup(renderer);
+          p.advance(renderer, 500);
+        });
+        const n = p.n;
+        p.dispose();
+        return { ok: true, n, computeCalls: c };
+      } catch (e) {
+        return { ok: false, error: String(e && e.message ? e.message : e) };
+      }
+    };
     window.__pe = {
       state: constants.state, scene: sceneMod, inter, gizmo, pp, undo: undoMod,
       // GPU 预览诊断（dev-only）：条目数 + 手动刷一帧预览 + 直接驱动一个发射器预览实例
@@ -1037,17 +1050,7 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
           [{ type: 'gravity', params: { g: 9.8 } }],
           {},
         );
-        try {
-          const c = countComputes(() => {
-            p.setup(renderer);
-            p.advance(renderer, 500);
-          });
-          const n = p.n;
-          p.dispose();
-          return { ok: true, n, computeCalls: c };
-        } catch (e) {
-          return { ok: false, error: String(e && e.message ? e.message : e) };
-        }
+        return runPreviewProbe(p);
       },
       // 直接驱动一个手写脚本层 GPU 预览实例，验证 P2 路径在真后端上跑通
       gpuProbeScript: () => {
@@ -1068,17 +1071,7 @@ func process() {
 func vec3Like(a, b, c) { return vec3(a, b, c) }
 `, { cap: 2000 });
         if (p.mode !== 'gpu') return { ok: false, reason: p.reason };
-        try {
-          const c = countComputes(() => {
-            p.setup(renderer);
-            p.advance(renderer, 500);
-          });
-          const n = p.n;
-          p.dispose();
-          return { ok: true, n, computeCalls: c };
-        } catch (e) {
-          return { ok: false, error: String(e && e.message ? e.message : e) };
-        }
+        return runPreviewProbe(p);
       },
       // 逐阶段排查第一个效果第一层的 GPU 预览失败点
       gpuProbeLayer: () => {
