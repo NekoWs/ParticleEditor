@@ -4,6 +4,7 @@
 
 import { state } from '../state/constants.js';
 import { audioWindowAt } from './audio-assets.js';
+import { setAssetPcm, clearAllAssetPcm } from './audio-pcm.js';
 
 const decodedCache = new Map();   // assetId -> AudioBuffer（解码中暂存 Promise，并发调用共用同一份）
 let audioCtx = null;
@@ -35,6 +36,7 @@ export async function decodeAsset(a) {
     a.data.buffer.slice(a.data.byteOffset, a.data.byteOffset + a.data.byteLength),
   ).then((buf) => {
     if (gen === cacheGen) decodedCache.set(a.id, buf);   // 成功：缓存换成真缓冲
+    registerPcm(a.id, buf);                              // 顺带把采样给脚本用（a.sampleAt/a.peakAt）
     return buf;
   }).catch(() => {
     if (gen === cacheGen) decodedCache.delete(a.id);     // 失败：清掉，下次再试
@@ -44,9 +46,28 @@ export async function decodeAsset(a) {
   return p;
 }
 
+// 解码出来的多声道缓冲 → 单声道 PCM 注册给脚本（stereo 取平均；单声道直接复用原视图）。
+function registerPcm(id, buf) {
+  try {
+    const n = buf.length;
+    const ch = buf.numberOfChannels;
+    const mono = ch <= 1 ? buf.getChannelData(0) : (() => {
+      const out = new Float32Array(n);
+      for (let c = 0; c < ch; c++) {
+        const src = buf.getChannelData(c);
+        for (let i = 0; i < n; i++) out[i] += src[i];
+      }
+      for (let i = 0; i < n; i++) out[i] /= ch;
+      return out;
+    })();
+    setAssetPcm(id, mono, buf.sampleRate);
+  } catch (e) { /* 拿不到通道数据就算了：脚本那两个方法会回 0 */ }
+}
+
 export function clearAudioCache() {
   cacheGen++;
   decodedCache.clear();
+  clearAllAssetPcm();
   stopAudio();
 }
 

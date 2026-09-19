@@ -166,12 +166,23 @@ for (const c of t.chars) {
 | `a.bpm` | num | 整曲 BPM（检测失败为 0） |
 | `a.beats` | array | 逐拍毫秒事件表（BPM 网格 + 首拍偏移） |
 | `a.band(i)` | 方法 | 第 i 个对数频带（0..15，带内平均幅度 0..1） |
+| `a.sampleRate` | num | 采样级 PCM 的采样率（未就绪为 0） |
+| `a.waveReady` | bool | 采样级 PCM 是否已就绪（导入分析或播放解码之后为 true） |
+| `a.sampleAt(ms)` | 方法 | 该时刻的**真实采样值**（-1..1，线性插值；越界或未就绪回 0） |
+| `a.peakAt(ms, windowMs)` | 方法 | 窗口 `[ms, ms+windowMs)` 内 `\|sample\|` 最大值（画真实波形的包络用） |
+
+`a.sampleAt` / `a.peakAt` 读的是运行期解码出来的 PCM：**采样数据不进工程文件**（工程里只有原始
+音频字节，导入时与首次播放解码时各注册一份单声道 PCM），所以这两个方法是「跑的时候真正读采样」，
+逐采样精确；`ms` 用资产本地毫秒（与 `a.progress` 同坐标）。未就绪时回 0（等同静音），不会报错——
+脚本可以先用 `a.waveReady` 判断。播放端（Kotlin）必须实现同样四个成员（它本来就解码嵌入的音频
+字节用于播放，PCM 取同一份即可）。
 
 ```js
 let a = this.get("bgm")
 for (const p of this.particles) {
   p.scale = 1 + a.loud * 2              // 随响度跳动
   p.color.a = clamp(a.band(0) * 4, 0, 1) // 低频带驱动透明度
+  p.position.y = a.sampleAt(a.progress + p.i * 0.1)   // 逐采样读真实波形
 }
 ```
 

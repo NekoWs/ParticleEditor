@@ -3,6 +3,7 @@
 
 import { t } from '../i18n/i18n.js';
 import { state } from '../state/constants.js';
+import { setAssetPcm, clearAssetPcm } from './audio-pcm.js';
 
 // 与播放器 ScriptAudio 保持一致的分析常量
 export const AUDIO_SR = 44100;
@@ -127,6 +128,9 @@ export async function importAudioFile(file) {
   };
   const cols = await analyzeSamples(samples);
   quantizeColumns(asset, cols);
+  // 采样级缓存：脚本 a.sampleAt()/a.peakAt() 直接读这份单声道 PCM（不进工程文件，
+  // 工程里只有原始字节；不导入的话会在首次播放解码时补注册）。
+  setAssetPcm(asset.id, samples, AUDIO_SR);
   const beat = await detectBeats(samples);
   asset.bpm = beat.bpm;
   asset.beatOffsetMs = beat.offsetMs;
@@ -147,4 +151,5 @@ export function deleteAudioAsset(a) {
   const idx = state.audios.indexOf(a);
   if (idx >= 0) state.audios.splice(idx, 1);
   if (state.selectedAudio === a.id) state.selectedAudio = null;
+  clearAssetPcm(a.id);   // 采样级缓存跟着资产走，别留下几十 MB 的孤儿 PCM
 }

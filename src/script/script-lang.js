@@ -14,6 +14,7 @@ import {
   COLOR_METHODS,
 } from './color.js';
 import { audioValueAt, AUDIO_BANDS } from '../objects/audio-assets.js';
+import { getAssetPcm, pcmSampleAt, pcmPeakAt } from '../objects/audio-pcm.js';
 export { parseProgram, parseExpression };
 
 // this 字段 → 字节码编号（只读 + 输出共用）。新字段追加在尾部，旧编号保持不变。
@@ -1019,6 +1020,14 @@ class Runtime {
         if (args.length !== 1) throw runtimeError("'band' expects exactly 1 argument", node);
         return audioBand(obj, args[0], node);
       }
+      if (method === 'sampleAt') {
+        if (args.length !== 1) throw runtimeError("'sampleAt' expects exactly 1 argument", node);
+        return audioSampleAt(obj, args[0], node);
+      }
+      if (method === 'peakAt') {
+        if (args.length !== 2) throw runtimeError("'peakAt' expects exactly 2 arguments", node);
+        return audioPeakAt(obj, args[0], args[1], node);
+      }
       throw runtimeError(`audio has no method '.${method}()'`, node);
     }
     if (isObj(obj)) {
@@ -1436,7 +1445,9 @@ function textCharGetField(v, field, node) {
 }
 
 // 音频句柄（只读）。随时间变化的字段按帧时查表 + 线性插值（audioValueAt）。
-// band(i) 是方法（0..15 对数频带）。
+// 方法：band(i)（0..15 对数频带）、sampleAt(ms)（逐采样点）、peakAt(ms, win)（窗口峰值）。
+// sampleAt/peakAt 读的是运行期解码出来的 PCM（见 objects/audio-pcm.js）：采样不进工程文件，
+// 工程里只有原始音频字节；导入分析或首次播放解码时注册，未就绪时这两个方法返回 0。
 function audioLocalMs(v) {
   const st = v.w.st || 0;
   return Math.min(Math.max(v.at - st, 0), v.w.durMs || 0);
@@ -1457,8 +1468,27 @@ function audioGetField(v, field, node) {
     case 'onset': return audioValueAt(w, audioLocalMs(v)).onset;
     case 'centroid': return audioValueAt(w, audioLocalMs(v)).centroid;
     case 'rolloff': return audioValueAt(w, audioLocalMs(v)).rolloff;
+    case 'sampleRate': return waveAt(v) ? waveAt(v).rate : 0;
+    case 'waveReady': return !!waveAt(v);
     default: throw runtimeError(`audio has no field '.${field}'`, node);
   }
+}
+
+// 取该资产运行期注册的 PCM 条目（没解码好就是 null）
+function waveAt(v) { return getAssetPcm(v.w.id); }
+
+// 逐采样点：a.sampleAt(ms)，ms 为资产本地毫秒（与 a.progress 同坐标），线性插值。
+function audioSampleAt(v, ms, node) {
+  if (!isNum(ms)) throw runtimeError(`sampleAt requires a num, got ${typeName(ms)}`, node);
+  return pcmSampleAt(waveAt(v), ms);
+}
+
+// 窗口峰值：a.peakAt(ms, windowMs)，一列粒子代表一段时间时用它才不走样。
+function audioPeakAt(v, ms, win, node) {
+  if (!isNum(ms)) throw runtimeError(`peakAt requires a num for ms, got ${typeName(ms)}`, node);
+  if (!isNum(win)) throw runtimeError(`peakAt requires a num for windowMs, got ${typeName(win)}`, node);
+  if (!(win > 0)) throw runtimeError('peakAt requires windowMs > 0', node);
+  return pcmPeakAt(waveAt(v), ms, win);
 }
 
 function audioBand(v, idx, node) {
@@ -3328,6 +3358,12 @@ class Vm {
             if (method === 'band') {
               if (args.length !== 1) throw runtimeError("'band' expects exactly 1 argument", node);
               stack.push(audioBand(obj, args[0], node));
+            } else if (method === 'sampleAt') {
+              if (args.length !== 1) throw runtimeError("'sampleAt' expects exactly 1 argument", node);
+              stack.push(audioSampleAt(obj, args[0], node));
+            } else if (method === 'peakAt') {
+              if (args.length !== 2) throw runtimeError("'peakAt' expects exactly 2 arguments", node);
+              stack.push(audioPeakAt(obj, args[0], args[1], node));
             } else {
               throw runtimeError(`audio has no method '.${method}()'`, node);
             }

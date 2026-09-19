@@ -498,6 +498,13 @@ export async function importProject(obj) {
       if (typeof b64 === 'string') a.data = base64ToBytes(b64);
     }
   }
+  // 采样级 PCM 不在工程文件里：载入后先在后台解码一遍，脚本 a.sampleAt()/a.peakAt() 才有数据
+  // （不预解码也行——首次播放/拖动播放头时按需解码，只是那之前波形是平的）。
+  if (state.audios.length > 0) {
+    import('../objects/audio-playback.js')
+      .then(m => { for (const a of state.audios) if (a.data) m.decodeAsset(a).catch(() => {}); })
+      .catch(() => {});
+  }
   const tlLoop = document.getElementById('tl-loop');
   if (tlLoop) tlLoop.checked = state.loop;
   updateLoopIndicator();
