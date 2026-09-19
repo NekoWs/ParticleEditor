@@ -192,6 +192,14 @@ export function createPreviewRunner(source, opts = {}) {
         env.t = lastTick; env.delta = stepMs;
         if (program.tick) runTick(program, objState, env);
       }
+      // process 也按 stepMs 网格逐段跑（向前大跳 / 倒退重建后同样逐段，不能一步跨到位）：
+      // spray/drag 这类按 dt 积分的行为对大步长敏感，一次性 dt=T 的位移与逐帧积分差
+      // (b−a)·T²/(2·dur)，倒退拖动时会看到粒子先向外跳一段再回收。
+      while (lastProcessT + stepMs <= T) {
+        lastProcessT += stepMs;
+        env.t = lastProcessT; env.delta = stepMs;
+        if (program.process) runProcessFrame(program, objState, env);
+      }
       // process 在**精确时刻**补一帧（剩余步长），关键帧插值不落在 50ms 桶下界
       if (T !== lastProcessT) {
         env.t = T; env.delta = T - lastProcessT;

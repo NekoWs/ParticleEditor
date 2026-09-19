@@ -317,4 +317,22 @@ describe('效果预览：点数上限与缓存', () => {
     expect(Array.from(back.normal.positions)).toEqual(Array.from(fresh.normal.positions));
     expect(Array.from(back.additive.positions)).toEqual(Array.from(fresh.additive.positions));
   });
+
+  it('倒退拖动不跳位：倒退 seek 的位置与「一路小步推进到同一时刻」逐点一致（实测：魔法阵倒退时粒子先向外跳再回收）', () => {
+    clearEffectPreviewCache();
+    const fx = circle();
+    // 基准：50ms 网格小步推进到 1964（spray 按 dt 积分，逐帧推进是正确结果）
+    for (let t = 0; t <= 1900; t += 50) previewEffectGroupedCached(fx, t);
+    const base = previewEffectGroupedCached(fx, 1964);
+    // 继续向前到 2000（粒子已展开），再往回拖到 1964
+    previewEffectGroupedCached(fx, 2000);
+    const back = previewEffectGroupedCached(fx, 1964);
+    expect(back.count).toBe(base.count);
+    expect(Array.from(back.normal.positions)).toEqual(Array.from(base.normal.positions));
+    expect(Array.from(back.additive.positions)).toEqual(Array.from(base.additive.positions));
+    // 一次性大跳（向前点按进度条）同样与逐帧推进一致，不整段按单个 dt 积分
+    clearEffectPreviewCache();
+    const jump = previewEffectGroupedCached(circle(), 1964);
+    expect(Array.from(jump.additive.positions)).toEqual(Array.from(base.additive.positions));
+  });
 });
