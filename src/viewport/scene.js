@@ -282,6 +282,8 @@ export function focalLengthPx() {
 // 所有粒子共用的小四边形（4 顶点，uv 0..1）：定义移进 particle-quad.js（GPU 预览等模块复用，
 // 它们不能拉 scene.js 这条 DOM 依赖链）。
 export { makeParticleQuadGeometry } from './particle-quad.js';
+// 再导出不会给本模块建绑定：scene.js 自己建四个 InstancedMesh 还要用它，必须另行 import
+import { makeParticleQuadGeometry } from './particle-quad.js';
 
 // —— 粒子着色公共节点（TSL）：主/选中/预览四份材质共用同一套定义 ——
 // 图集纹理与全局时间是可替换的共享节点：rebuildAtlas 换 value，main.js 每帧 setShaderTime。
