@@ -45,6 +45,7 @@ import { updateGizmo, updateGizmoFrame, restoreAxisColors, setAxisGlow } from '.
 import { getCamera, DEFAULT_CAMERA_ID } from './state/constants.js';
 import { lockCamera, unlockCamera, applyCameraPose } from './objects/cameras.js';
 import { updateAudioPlayback, stopAudio } from './objects/audio-playback.js';
+import { sceneBudgetMs, overSceneBudget } from './viewport/frame-budget.js';
 
 // 时间轴数值变化后的统一刷新（拖动播放头等好几处都走这里，避免漏刷）。
 export function applyTimeChange() {
@@ -566,7 +567,9 @@ export function initUI() {
       // 播放中拖动**不打断播放**：位置按缩放吸附跳格，音源跟着跳（仿 FL Studio 拖动跳播）；
       // 停止时拖动只挪播放头，不出声（见 objects/audio-playback.js）。
       state.time = Math.max(0, snapTimelineMs(timelineXToMs(ev.clientX)));
-      applyTimeChange();
+      updateTimeUI();
+      markScrubTimeDirty();   // 重活交给主循环按帧做，指针事件只标脏
+      drawTimeline();
     }
   });
   tlCanvas.addEventListener('pointermove', (ev) => {
@@ -580,11 +583,11 @@ export function initUI() {
       // 吸附到当前缩放下的可见刻度：播放中拖动时音频按这个步长一格一格跳播（仿 FL Studio）
       state.time = Math.max(0, snapTimelineMs(r.time));
       updateTimeUI();
+      markScrubTimeDirty();
     }
     tlDrag.lastX = ev.clientX;
     drawTimeline();
-    // scrub 时变量输入框回显当前播放头插值
-    if (tlDrag.mode === 'scrub') { rebuildPoints(false); syncVarInputs(); }
+    // 变量输入框的回显与粒子重建都交给主循环（一帧一次），拖动时不再每次指针事件各做一遍
   });
   tlCanvas.addEventListener('pointerup', () => { tlDrag = null; state.scrubbing = false; });
   tlCanvas.addEventListener('pointerleave', () => { tlDrag = null; state.scrubbing = false; });
@@ -632,6 +635,13 @@ window.addEventListener('resize', resize);
 resize();
 
 export let last = performance.now();
+
+// 拖动播放头时的预算渲染状态：指针事件只标脏（markScrubTimeDirty），
+// 重活（场景更新 + renderer.render）由主循环每帧至多做一次，超预算则跳下一帧（见 viewport/frame-budget.js）。
+let scrubTimeDirty = false;
+let scrubSkipNext = false;
+/** 拖动播放头时调用：只标记「时间变了」，具体重建交给主循环按帧做，避免一次拖动做 N 遍。 */
+export function markScrubTimeDirty() { scrubTimeDirty = true; }
 const fpsFrameSamples = []; // 最近帧间隔采样
 const COMMON_REFRESH_RATES = [60, 75, 90, 120, 144, 160, 165, 180, 240, 360];
 
@@ -679,51 +689,71 @@ export function animate(now) {
     }
   }
 
-  if (state.playing && !state.scrubbing) {
-    // 拖动播放头期间由指针决定位置（播放器不抢着往前推），松手后从这里继续播
-    state.time += dt * 1000 * state.playSpeed;
-    const mx = maxMs();
-    if (state.time >= mx && mx > 0) {
-      if (state.loop) { state.time = 0; }
-      else { state.time = mx; state.playing = false; syncPlayButton(); }
+  // —— 拖动播放头时的预算渲染 ——
+  // 指针事件只写 state.time 并标脏（markScrubTimeDirty）：场景更新与 renderer.render 在这里
+  // 每帧至多一次；上一次场景耗时超预算就跳过一次，把主线程让给指针/标尺，下一帧再画最新时刻。
+  const scrubbing = state.scrubbing;
+  const skipScene = scrubbing && scrubSkipNext;
+  scrubSkipNext = false;
+  const sceneT0 = performance.now();
+
+  if (!skipScene) {
+    if (state.playing && !state.scrubbing) {
+      // 拖动播放头期间由指针决定位置（播放器不抢着往前推），松手后从这里继续播
+      state.time += dt * 1000 * state.playSpeed;
+      const mx = maxMs();
+      if (state.time >= mx && mx > 0) {
+        if (state.loop) { state.time = 0; }
+        else { state.time = mx; state.playing = false; syncPlayButton(); }
+      }
+      updateTimeUI();
+      rebuildPointsTime(false);
+      syncVarInputs();
+    } else if (scrubbing && scrubTimeDirty) {
+      // 拖动中：一帧只重建一次（一个渲染帧里指针可能来好几个事件），走时间轴轻量路径不重建索引
+      scrubTimeDirty = false;
+      rebuildPointsTime(false);
+      syncVarInputs();
     }
-    updateTimeUI();
-    rebuildPointsTime(false);
-    syncVarInputs();
+    // 只有动画贴图粒子需要每帧按真实时间推进 UV 帧：轻量更新（只改 sx/sy），
+    // 避免对数十万粒子每帧完整 rebuildPoints 造成卡顿。
+    updateAnimatedUV();
+    // 效果预览每帧刷新：内部按「层数据 + 取整时刻」命中缓存，播放头没跨过 50ms 就不会重新解析
+    refreshEffectPreview();
+    controls.update();
+    updateGizmoFrame();
+    // 模态角度盘每帧按相机距离缩放（屏幕尺寸恒定），必须在相机更新之后
+    updateAngleDialFrame();
+    // 切到某摄像机时：视口相机跟随该摄像机在当前 time 的关键帧姿态（运镜预览）
+    if (state.activeCamera && state.activeCamera !== DEFAULT_CAMERA_ID) {
+      applyCameraPose(state.activeCamera, state.time);
+    }
+    pointsMaterial.uniforms.uTime.value = performance.now() / 1000;
+    selectedMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
+    // 预览材质有自己的 uniforms：时间（flipbook 帧推进用）要同步过去
+    previewNormalMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
+    previewAdditiveMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
+    // 摄像机可视化：每帧按当前 time 求姿态并更新线框（位置/朝向/视锥张角/高亮）
+    updateCameraWidgets(state.time);
+    renderer.render(scene, camera);
+    drawAxisGizmo();
+    // 选中粒子/函数对象/组变化时，贴图编辑器自动切换到其贴图（内部按目标去重）
+    syncTextureSelection();
+    // UV 动画预览：贴图 tab 激活且当前为动画模式时，逐帧刷新 overlay 让 UV 预览框跟随动画帧移动
+    if (texAnimOverlayActive()) {
+      updateTexOverlay();
+    }
+    // 拖动时量一下这次场景的开销：超预算就置位，下次跳一帧（见 viewport/frame-budget.js）
+    if (scrubbing && overSceneBudget(performance.now() - sceneT0, sceneBudgetMs(refresh))) {
+      scrubSkipNext = true;
+    }
   }
-  // 只有动画贴图粒子需要每帧按真实时间推进 UV 帧：轻量更新（只改 sx/sy），
-  // 避免对数十万粒子每帧完整 rebuildPoints 造成卡顿。
-  updateAnimatedUV();
-  // 效果预览每帧刷新：内部按「层数据 + 取整时刻」命中缓存，播放头没跨过 50ms 就不会重新解析
-  refreshEffectPreview();
-  // 标尺与图层区每帧重绘（播放头推进、粒子增删/拖拽都依赖；canvas 开销可忽略）
+
+  // 标尺、图层区与音频每帧照走（都很便宜）：画面可以少更新一两帧，播放头与声音必须跟手
+  if (scrubbing) updateTimeUI();
   drawTimeline();
   drawTimelineLayers();
-  // 音频资产：播放头驱动的播放/暂停与变速 scrub（内部按状态去重，开销可忽略）
   void updateAudioPlayback();
-  controls.update();
-  updateGizmoFrame();
-  // 模态角度盘每帧按相机距离缩放（屏幕尺寸恒定），必须在相机更新之后
-  updateAngleDialFrame();
-  // 切到某摄像机时：视口相机跟随该摄像机在当前 time 的关键帧姿态（运镜预览）
-  if (state.activeCamera && state.activeCamera !== DEFAULT_CAMERA_ID) {
-    applyCameraPose(state.activeCamera, state.time);
-  }
-  pointsMaterial.uniforms.uTime.value = performance.now() / 1000;
-  selectedMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
-  // 预览材质有自己的 uniforms：时间（flipbook 帧推进用）要同步过去
-  previewNormalMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
-  previewAdditiveMaterial.uniforms.uTime.value = pointsMaterial.uniforms.uTime.value;
-  // 摄像机可视化：每帧按当前 time 求姿态并更新线框（位置/朝向/视锥张角/高亮）
-  updateCameraWidgets(state.time);
-  renderer.render(scene, camera);
-  drawAxisGizmo();
-  // 选中粒子/函数对象/组变化时，贴图编辑器自动切换到其贴图（内部按目标去重）
-  syncTextureSelection();
-  // UV 动画预览：贴图 tab 激活且当前为动画模式时，逐帧刷新 overlay 让 UV 预览框跟随动画帧移动
-  if (texAnimOverlayActive()) {
-    updateTexOverlay();
-  }
 
   // 调度下一帧：渲染器卡顿（帧耗时超上限）时改用 setTimeout(0) 让出主线程给 DOM 事件，
   // 避免持续满载导致浏览器弹出「网页未响应」、输入/点击等交互被拖垮。

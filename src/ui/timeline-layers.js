@@ -9,7 +9,7 @@ import { TL_PX_PER_MS, timelineViewStart, setTimelineViewStart, setTLPxPerMs, dr
 import { rebuildPoints, maxMs, invalidateMaxMsCache } from '../objects/animation.js';
 import { findTrackByPr } from '../objects/animation-eval.js';
 import { removeKeyframe } from '../objects/edit.js';
-import { applyTimeChange } from '../main.js';
+import { markScrubTimeDirty, updateTimeUI } from '../main.js';
 import { pushUndo } from '../state/undo.js';
 import { refreshTimelineTree, tlTreeFlatRows, TL_TREE_ROW_H, showEffectRowMenu } from './timeline-tree.js';
 import { openKeyframeEditor, openVarKeyframeEditor, openEffKeyframeEditor, removeVarKeyframe, showContextMenu, drawDiamond } from './object-tree.js';
@@ -640,7 +640,8 @@ export function tlInitLayerEvents() {
       canvas.setPointerCapture(ev.pointerId);
       state.scrubbing = true;
       state.time = Math.max(0, snapTimelineMs(timelineXToMsL(ev.clientX)));
-      applyTimeChange();
+      updateTimeUI();
+      markScrubTimeDirty();   // 重活交给主循环按帧做（预算渲染），拖动时不再每事件重建一遍场景
       tlLayerState.drag = { kind: 'scrub' };
       drawTimeline();
       drawTimelineLayers();
@@ -770,7 +771,8 @@ export function tlInitLayerEvents() {
       const r = scrubAutoPan(d, ev.clientX, rect, timelineViewStart, state.time, TL_PX_PER_MS, 0, 0);
       setTimelineViewStart(r.viewStart);
       state.time = Math.max(0, snapTimelineMs(r.time));   // 按缩放吸附跳格
-      applyTimeChange();
+      updateTimeUI();
+      markScrubTimeDirty();   // 场景重建与渲染由主循环按帧做（预算渲染）
       drawTimeline();
       drawTimelineLayers();
       return;
