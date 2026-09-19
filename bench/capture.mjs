@@ -1,0 +1,114 @@
+// 可视化验收截图：无头 Chrome 走 CDP（Node 22 自带 WebSocket，零依赖）打开 dev 应用，
+// 依次截「初始界面 / 魔法阵模板 / 时间推进后」，并收集页面 console 错误。
+// 用法：先 `npm run dev`，再 `node bench/capture.mjs [devUrl] [outDir]`（默认 5173 / bench）。
+// 无 GPU 环境自动走 WebGL2 软件渲染回退；`--enable-unsafe-webgpu` 用于尝试 WebGPU 路径。
+
+import { spawn } from 'node:child_process';
+import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const DEV_URL = process.argv[2] || 'http://127.0.0.1:5173';
+const OUT = process.argv[3] || 'bench';
+const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const chromePath = existsSync(CHROME) ? CHROME : (existsSync(EDGE) ? EDGE : null);
+if (!chromePath) { console.error('找不到 Chrome/Edge'); process.exit(2); }
+
+const port = 9223;
+const proc = spawn(chromePath, [
+  `--remote-debugging-port=${port}`,
+  '--headless=new',
+  `--user-data-dir=${join(tmpdir(), 'pe-capture-' + Date.now())}`,
+  '--no-first-run', '--no-default-browser-check',
+  '--window-size=1600,1000',
+  '--enable-unsafe-webgpu',
+  'about:blank',
+], { stdio: 'ignore' });
+
+let page = null;
+for (let i = 0; i < 40 && !page; i++) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/json/list`);
+    const targets = await r.json();
+    page = targets.find((t) => t.type === 'page') || null;
+  } catch { /* chrome 还没就绪 */ }
+  if (!page) await sleep(500);
+}
+if (!page) { console.error('CDP 连不上'); proc.kill(); process.exit(2); }
+
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+const pending = new Map();
+let idc = 0;
+const errors = [];
+ws.onmessage = (ev) => {
+  const m = JSON.parse(ev.data);
+  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
+  if (m.method === 'Runtime.exceptionThrown') {
+    const d = m.params.exceptionDetails;
+    errors.push('exception: ' + (d.exception && d.exception.description ? d.exception.description : d.text));
+  } else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
+    errors.push('console.error: ' + m.params.args.map((a) => (a.value != null ? a.value : (a.description || ''))).join(' '));
+  } else if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') {
+    errors.push('log.error: ' + m.params.entry.text);
+  }
+};
+const send = (method, params = {}) => new Promise((res) => {
+  const id = ++idc;
+  pending.set(id, res);
+  ws.send(JSON.stringify({ id, method, params }));
+});
+await new Promise((res) => { ws.onopen = res; });
+await send('Runtime.enable');
+await send('Log.enable');
+await send('Page.enable');
+await send('Page.navigate', { url: DEV_URL });
+
+async function shot(name) {
+  const r = await send('Page.captureScreenshot', { format: 'png' });
+  mkdirSync(OUT, { recursive: true });
+  writeFileSync(join(OUT, name), Buffer.from(r.result.data, 'base64'));
+  console.log('saved', join(OUT, name));
+}
+async function evalJs(expression) {
+  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  return r.result && r.result.result ? r.result.result.value : null;
+}
+
+// 等应用加载 + 渲染器初始化（WebGPU 尝试 + 回退）
+await sleep(9000);
+await shot('shot-initial.png');
+
+const ins = await evalJs(`(() => {
+  try {
+    const r = window.__pe && window.__pe.effects.insertTemplate('magic-circle');
+    return JSON.stringify({ hasBridge: !!window.__pe, ok: r && r.ok, reason: r && r.reason });
+  } catch (e) { return 'threw: ' + (e && e.message); }
+})()`);
+console.log('insert magic-circle:', ins);
+await sleep(1500);
+await shot('shot-magic-circle.png');
+
+const t2 = await evalJs(`(() => {
+  try {
+    const s = window.__pe && window.__pe.state;
+    if (s) s.time = 2000;
+    return 'ok';
+  } catch (e) { return 'threw: ' + (e && e.message); }
+})()`);
+console.log('set time 2000:', t2);
+await sleep(1200);
+await shot('shot-magic-circle-t2s.png');
+
+const fps = await evalJs(`(() => {
+  try {
+    const el = document.querySelector('#fps') || document.querySelector('[data-fps]');
+    return el ? el.textContent : (document.body.innerText.match(/FPS[^\\n]{0,40}/) || [null])[0];
+  } catch (e) { return 'threw'; }
+})()`);
+console.log('fps info:', fps);
+
+console.log('console errors:', JSON.stringify(errors, null, 1));
+ws.close();
+proc.kill();

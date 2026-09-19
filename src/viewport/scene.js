@@ -317,19 +317,25 @@ const quatRotate = Fn(([q, v]) => {
 
 // 顶点阶段产出的 varying：同一个节点对象在片元阶段自动变成读取
 const vColor = aColor.toVarying('vColor');
-const vUv = uvAttr.toVarying('vUv');
-const vUV = aUV.toVarying('vUV');
-const vUVScale = aUVScale.toVarying('vUVScale');
-const vUVAnim = aUVAnim.toVarying('vUVAnim');
-const vUVTex = aUVTex.toVarying('vUVTex');
-const vUVMode = aUVMode.toVarying('vUVMode');
+// UV 相关 varying 按材质在 makeParticleShaders 里按需创建：预览材质不读 UV 属性，
+// 不创建就没有对应顶点缓冲槽位（WebGPU 顶点缓冲上限 8，全属性绑定会超限）。
 
 /**
  * 一套粒子着色器（顶点 + 片元）。
- * @param {{quatBillboard:boolean, sizeMul:number, camFadeNode:(object|null)}} opts
+ * @param {{quatBillboard:boolean, sizeMul:number, camFadeNode:(object|null), withUV:boolean}} opts
  */
-function makeParticleShaders({ quatBillboard, sizeMul = 1, camFadeNode = null }) {
+function makeParticleShaders({ quatBillboard, sizeMul = 1, camFadeNode = null, withUV = false }) {
   let vCamDist = null;
+  const uvNodes = withUV
+    ? {
+      vUv: uvAttr.toVarying('vUv'),
+      vUV: aUV.toVarying('vUV'),
+      vUVScale: aUVScale.toVarying('vUVScale'),
+      vUVAnim: aUVAnim.toVarying('vUVAnim'),
+      vUVTex: aUVTex.toVarying('vUVTex'),
+      vUVMode: aUVMode.toVarying('vUVMode'),
+    }
+    : null;
   const vertexNode = Fn(() => {
     // 相机右/上方向（模型恒为单位阵，modelViewMatrix 即 view 矩阵）
     const camRight = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);
@@ -349,57 +355,68 @@ function makeParticleShaders({ quatBillboard, sizeMul = 1, camFadeNode = null })
     return modelViewProjection.mul(worldPos);
   })();
   const fadeNode = camFadeNode || vec2(0.0, 0.0);
-  const fragmentNode = Fn(() => {
+  const makeFragment = (uvNodes) => Fn(() => {
     // 四边形 uv 就是粒子内坐标（0..1），无需再裁剪非正方形点精灵
     const baseColor = vec4(vColor.rgb, vColor.a);
-    const start = vec2(vUVScale.x, vUVScale.y).toVar();
-    If(vUVMode.greaterThan(2.5), () => {
-      const maxF = max(1.0, vUVAnim.w);
-      const rawFrame = floor(shaderTimeNode.mul(vUVAnim.z));
-      const frame = select(vUVMode.greaterThan(3.5), min(rawFrame, maxF.sub(1.0)), mod(rawFrame, maxF));
-      const cols = select(
-        vUVAnim.x.greaterThan(0.0).and(vUVScale.x.lessThan(vUVTex.x)),
-        floor(vUVTex.x.sub(1.0).sub(vUVScale.x).div(vUVAnim.x)).add(1.0),
-        1.0,
-      );
-      start.x.addAssign(vUVAnim.x.mul(mod(frame, cols)));
-      start.y.addAssign(vUVAnim.y.mul(floor(frame.div(cols))));
-    });
-    const sp = start.div(vUVTex);
-    const ep = sp.add(vUVScale.zw.div(vUVTex));
-    const coef = clamp(mix(sp, ep, vUv), 0.0, 1.0);
-    const atlasCoord = mix(vUV.xy, vUV.zw, coef);
-    const tex = texture(atlasTexNode, atlasCoord);
-    const colored = select(vUVMode.lessThan(0.5), baseColor, baseColor.mul(tex));
+    let colored = baseColor;
+    if (uvNodes) {
+      const start = vec2(uvNodes.vUVScale.x, uvNodes.vUVScale.y).toVar();
+      If(uvNodes.vUVMode.greaterThan(2.5), () => {
+        const maxF = max(1.0, uvNodes.vUVAnim.w);
+        const rawFrame = floor(shaderTimeNode.mul(uvNodes.vUVAnim.z));
+        const frame = select(uvNodes.vUVMode.greaterThan(3.5), min(rawFrame, maxF.sub(1.0)), mod(rawFrame, maxF));
+        const cols = select(
+          uvNodes.vUVAnim.x.greaterThan(0.0).and(uvNodes.vUVScale.x.lessThan(uvNodes.vUVTex.x)),
+          floor(uvNodes.vUVTex.x.sub(1.0).sub(uvNodes.vUVScale.x).div(uvNodes.vUVAnim.x)).add(1.0),
+          1.0,
+        );
+        start.x.addAssign(uvNodes.vUVAnim.x.mul(mod(frame, cols)));
+        start.y.addAssign(uvNodes.vUVAnim.y.mul(floor(frame.div(cols))));
+      });
+      const sp = start.div(uvNodes.vUVTex);
+      const ep = sp.add(uvNodes.vUVScale.zw.div(uvNodes.vUVTex));
+      const coef = clamp(mix(sp, ep, uvNodes.vUv), 0.0, 1.0);
+      const atlasCoord = mix(uvNodes.vUV.xy, uvNodes.vUV.zw, coef);
+      const tex = texture(atlasTexNode, atlasCoord);
+      colored = select(uvNodes.vUVMode.lessThan(0.5), baseColor, baseColor.mul(tex));
+    }
     // 近景淡出（近似）：x < y 才生效；[0,0] 关闭。不能用 [0,1e9]：smoothstep 数值上 ≈0，所有粒子 alpha 会被压没。
+    // hi 钳到 low+ε：fade 尚未设置（[0,0]）时 smoothstep 参数不能相等，否则 WGSL 编译直接失败。
+    const hi = max(fadeNode.y, fadeNode.x.add(0.0001));
     const faded = select(
       fadeNode.y.greaterThan(fadeNode.x),
-      colored.a.mul(smoothstep(fadeNode.x, fadeNode.y, vCamDist)),
+      colored.a.mul(smoothstep(fadeNode.x, hi, vCamDist)),
       colored.a,
     );
     // 全透明像素 discard：不写深度，否则 transparent+depthWrite 会让贴图透明区遮挡后面的粒子
     faded.lessThan(0.003).discard();
     return vec4(colored.rgb, faded);
   })();
-  return { vertexNode, fragmentNode };
+  const fragmentNode = makeFragment(uvNodes);
+  return { vertexNode, fragmentNode, uvNodes };
 }
 
 /**
  * 建一份粒子 NodeMaterial。
- * @param {{quatBillboard:boolean, sizeMul:number, camFadeNode:(object|null), depthWrite:boolean, blending:number}} opts
+ * @param {{quatBillboard:boolean, sizeMul:number, camFadeNode:(object|null), withUV:boolean, depthWrite:boolean, blending:number}} opts
  */
-function makeParticleMaterial({ quatBillboard, sizeMul = 1, camFadeNode = null, depthWrite, blending }) {
+function makeParticleMaterial({ quatBillboard, sizeMul = 1, camFadeNode = null, withUV = false, depthWrite, blending }) {
   const m = new THREE.NodeMaterial();
   m.transparent = true;
   m.depthWrite = depthWrite;
   m.blending = blending;
-  const s = makeParticleShaders({ quatBillboard, sizeMul, camFadeNode });
+  const s = makeParticleShaders({ quatBillboard, sizeMul, camFadeNode, withUV });
   m.vertexNode = s.vertexNode;
   m.fragmentNode = s.fragmentNode;
   return m;
 }
 
-export const pointsMaterial = makeParticleMaterial({ quatBillboard: true, depthWrite: true, blending: THREE.NormalBlending });
+export const pointsMaterial = makeParticleMaterial({
+  quatBillboard: true,
+  withUV: true,
+  depthWrite: true,
+  blending: THREE.NormalBlending,
+});
 
 // —— 贴图图集（atlas）：把所有贴图拼成一张大图，粒子用 per-point UV 采样 ——
 export let texAtlasMap = {};
@@ -467,17 +484,22 @@ export function rebuildAtlas() {
 
 // 选中描边（方形边框，中心透明露出粒子本色）。描边色按粒子实际显示颜色（实例色 × 贴图）的 Rec.709 亮度反过来：亮粒子配黑边、暗粒子配白边，保证描边与粒子边缘始终有足够对比度。
 const ringTexNode = texture(makeRingTexture());
-const selectedShaders = makeParticleShaders({ quatBillboard: false, sizeMul: 1.1 });
+// UV 打包缓冲按需创建（首帧着色器构建可能在 render.js 写缓冲之前）
+const selectedShaders = makeParticleShaders({
+  quatBillboard: false,
+  sizeMul: 1.1,
+  withUV: true,
+});
 const selectedFragmentNode = Fn(() => {
-  const tex = texture(ringTexNode, vUv).toVar();
+  const tex = texture(ringTexNode, selectedShaders.uvNodes.vUv).toVar();
   // 与主渲染一样的贴图采样：得到粒子在该像素实际显示的颜色
   const shown = vec3(0.0).toVar();
   shown.assign(vColor.rgb);
-  If(vUVMode.greaterThanEqual(0.5), () => {
-    const sp = vUVScale.xy.div(vUVTex);
-    const ep = sp.add(vUVScale.zw.div(vUVTex));
-    const coef = clamp(mix(sp, ep, vUv), 0.0, 1.0);
-    shown.assign(vColor.rgb.mul(texture(atlasTexNode, mix(vUV.xy, vUV.zw, coef)).rgb));
+  If(selectedShaders.uvNodes.vUVMode.greaterThanEqual(0.5), () => {
+    const sp = selectedShaders.uvNodes.vUVScale.xy.div(selectedShaders.uvNodes.vUVTex);
+    const ep = sp.add(selectedShaders.uvNodes.vUVScale.zw.div(selectedShaders.uvNodes.vUVTex));
+    const coef = clamp(mix(sp, ep, selectedShaders.uvNodes.vUv), 0.0, 1.0);
+    shown.assign(vColor.rgb.mul(texture(atlasTexNode, mix(selectedShaders.uvNodes.vUV.xy, selectedShaders.uvNodes.vUV.zw, coef)).rgb));
   });
   const lum = dot(shown, vec3(0.299, 0.587, 0.114));
   const edge = select(lum.greaterThan(0.5), vec3(0.0), vec3(1.0));
@@ -494,16 +516,17 @@ selectedMaterial.fragmentNode = selectedFragmentNode;
 
 export let points = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
 export let selectedPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), selectedMaterial, 1);
-export let previewPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
-export let previewAdditivePoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), pointsMaterial, 1);
 
 // 预览专用材质（普通 / 加法）：共享 uCamFade 节点（近景淡出近似只在预览上开，不影响旧粒子），
-// 图集与时间已是全局共享节点，不再逐份同步。
+// 图集与时间已是全局共享节点，不再逐份同步。必须在预览网格之前定义（网格初始就用它）。
 function makePreviewMaterial(blending) {
-  return makeParticleMaterial({ quatBillboard: true, camFadeNode: previewCamFadeNode, depthWrite: false, blending });
+  return makeParticleMaterial({ quatBillboard: true, camFadeNode: previewCamFadeNode, withUV: false, depthWrite: false, blending });
 }
 export const previewNormalMaterial = makePreviewMaterial(THREE.NormalBlending);
 export const previewAdditiveMaterial = makePreviewMaterial(THREE.AdditiveBlending);
+// 预览网格初始就用预览材质（无 UV 属性绑定，不占顶点缓冲槽位）
+export let previewPoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), previewNormalMaterial, 1);
+export let previewAdditivePoints = new THREE.InstancedMesh(makeParticleQuadGeometry(), previewAdditiveMaterial, 1);
 points.frustumCulled = false;       // 每个粒子的位置在自定义 attribute 里，包围球无法反映粒子分布
 selectedPoints.frustumCulled = false;
 previewPoints.frustumCulled = false;

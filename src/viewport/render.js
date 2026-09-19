@@ -570,12 +570,7 @@ export function setPreview(positions) {
     siz[i * 3] = PARTICLE_SIZE_FACTOR; siz[i * 3 + 1] = PARTICLE_SIZE_FACTOR; siz[i * 3 + 2] = 1;
   }
   setPointsGeometry(previewPoints, pos, col, siz);
-  // 预览点复用 pointsMaterial（shader 声明了 UV attributes）：补齐全 0 的 UV 数据，
-  // 避免 attribute 缺失时被 shader 读到垃圾值而随机采样贴图（表现为透明/花屏）
-  setPointUVAttributes(previewPoints.geometry, {
-    uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
-    uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),
-  });
+  // 预览材质不读 UV（uvMode 恒 0）：不用补 UV 数据，也不占顶点缓冲槽位
 }
 
 // 近景淡出（近似）：粒子靠近相机时按距离降低透明度。**不是软粒子**——没有深度缓冲，
@@ -609,10 +604,6 @@ export function setPreviewBuffers(positions, colors, sizes, blend, quats) {
   const siz = (sizes && sizes.length >= n * 3) ? sizes : new Float32Array(n * 3).fill(1);
   const q = (quats && quats.length >= n * 4) ? quats : null;
   setPointsGeometry(previewPoints, pos, col, siz, q);
-  setPointUVAttributes(previewPoints.geometry, {
-    uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
-    uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),
-  });
 }
 
 // 多效果共存预览：普通/加法两组缓冲各画一个 InstancedMesh（加法混合与顺序无关，
@@ -628,10 +619,6 @@ export function setPreviewGrouped(groups) {
     mesh.material = material;
     setPreviewCamFade(NEAR_FADE_RANGE);
     setPointsGeometry(mesh, g.positions, g.colors, g.sizes, g.quats);
-    setPointUVAttributes(mesh.geometry, {
-      uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
-      uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),
-    });
   };
   write(previewPoints, previewNormalMaterial, groups.normal);
   write(previewAdditivePoints, previewAdditiveMaterial, groups.additive);

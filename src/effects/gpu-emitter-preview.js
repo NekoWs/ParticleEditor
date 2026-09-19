@@ -8,7 +8,7 @@
 import * as THREE from 'three/webgpu';
 import {
   storage, instanceIndex, uniform, vec3, vec4, Fn, select, cross, sin, cos, smoothstep,
-  positionGeometry, modelViewMatrix, modelViewProjection, uint,
+  positionGeometry, modelViewMatrix, modelViewProjection, uint, struct, max,
 } from 'three/tsl';
 import { makeParticleQuadGeometry } from '../viewport/particle-quad.js';
 import { buildEmitterComputeTSL } from '../script/emit-tsl.js';
@@ -40,10 +40,17 @@ const eulerQuatTsl = Fn(([x, y, z]) => {
 });
 
 // 读存储缓冲里的粒子字段（扁平 f32/粒子，标准 27 字段布局见 emit-wgsl；stride 供脚本层自定义字段扩展）。
+// 用「结构体 + 单次 element 读取」而不是逐字段 element：WebGPU 顶点阶段把每个存储读取计进
+// 顶点缓冲槽位（上限 8），逐字段读 27 次会直接超限——实测踩过。
 // 导出：手写脚本层的 GPU 预览复用同一份材质。
-export function makeGpuPreviewMaterial(particlesNode, blending, stride = PARTICLE_FIELD_COUNT) {
+export function makeGpuPreviewMaterial(attr, blending, stride = PARTICLE_FIELD_COUNT, count = 1) {
   const F = PARTICLE_FIELDS;
-  const R = (off) => particlesNode.element(instanceIndex.mul(uint(stride)).add(uint(off)));
+  const fields = {};
+  for (let i = 0; i < stride; i++) fields['f' + i] = 'float';
+  const ParticleT = struct(fields);
+  const buf = storage(/** @type {THREE.BufferAttribute} */ (attr), ParticleT, count);
+  const el = buf.element(instanceIndex);   // 元素节点只建一次：每字段一个 element 会把存储缓冲计成多个顶点缓冲槽位
+  const R = (off) => el.get('f' + off);
   const vColor = vec4(R(F.cr), R(F.cg), R(F.cb), R(F.ca)).toVarying('vColor');
   let vCamDist = null;
   const vertexNode = Fn(() => {
@@ -66,9 +73,11 @@ export function makeGpuPreviewMaterial(particlesNode, blending, stride = PARTICL
     return modelViewProjection.mul(worldPos);
   })();
   const fragmentNode = Fn(() => {
+    // 范围退化（[0,0]，尚未有预览点）时 smoothstep 会编译失败：上界钳到 low+ε，两个分支都合法
+    const hi = max(gpuCamFade.y, gpuCamFade.x.add(0.0001));
     const alpha = select(
       gpuCamFade.y.greaterThan(gpuCamFade.x),
-      vColor.a.mul(smoothstep(gpuCamFade.x, gpuCamFade.y, vCamDist)),
+      vColor.a.mul(smoothstep(gpuCamFade.x, hi, vCamDist)),
       vColor.a,
     );
     alpha.lessThan(0.003).discard();
@@ -95,7 +104,7 @@ export function makeGpuPreviewMaterial(particlesNode, blending, stride = PARTICL
 export function createGpuEmitterPreview(rawShape, rawBehaviors, opts, blending = THREE.NormalBlending) {
   const built = buildEmitterComputeTSL(rawShape, rawBehaviors, opts);
   const particles = storage(/** @type {THREE.BufferAttribute} */ (built.attr), 'float', built.n * PARTICLE_FIELD_COUNT);
-  const material = makeGpuPreviewMaterial(particles, blending);
+  const material = makeGpuPreviewMaterial(built.attr, blending, PARTICLE_FIELD_COUNT, built.n);
   const geo = makeParticleQuadGeometry();
   const mesh = new THREE.InstancedMesh(geo, material, built.n);
   mesh.frustumCulled = false;
