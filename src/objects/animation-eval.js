@@ -67,6 +67,10 @@ export let groupMemberIndexCache = null;  // Map: particleId -> Set<gname>
 export let groupCentroidPosCache = null;  // Map: gname -> [x,y,z]
 export let groupOpDeltaCache = null;      // Map: gname -> Map(pr -> delta)：op 增量预计算（per 组）
 export let fxOpDeltaCache = null;         // Map: fxId -> Map(pr -> delta)：op 增量预计算（per 函数对象）
+// 「该帧该函数对象有没有自转/公转」的预计算表（per 帧，见 buildOpDeltaCache）。只有 T 对得上才用，
+// 免得鼠标事件之类拿另一个时间的 T 来查表得出错的结果。
+let fxOrientCache = null;                 // Map: fxId -> { spin, rot }（只含有自转/公转的那些）
+let fxOrientCacheT = null;
 export let groupXformCache = null;        // Map: gname -> { rotTr, setTr, op, pivot }：组变换预计算（组-only 粒子快路径）
 export let fxSclTrackCache = null;        // Map: fxId -> scl 轨道（函数对象整体缩放，pr='scl'）
 
@@ -262,6 +266,16 @@ export function buildOpDeltaCache(T) {
   }
   groupOpDeltaCache = gMap;
   fxOpDeltaCache = fMap;
+  // 「这个函数对象在这一帧有没有自转/公转」也按帧预计算：currentVisualDerived 每帧每颗粒子都要问一次，
+  // 直算要拼字符串 + 建数组（每颗粒子 4 个短命对象）。只记非零的那些，没轨道就不进表。
+  const oMap = new Map();
+  for (const fx of state.functions) {
+    const spin = trackVec3At('spin', 'f:' + fx.id, T).some(v => v !== 0);
+    const rot = trackVec3At('rot', 'f:' + fx.id, T).some(v => v !== 0);
+    if (spin || rot) oMap.set(fx.id, { spin, rot });
+  }
+  fxOrientCache = oMap;
+  fxOrientCacheT = T;
 }
 
 // 3x3 行主序矩阵 → 扁平 9 元素数组（自转/公转矩阵共用）。
@@ -741,12 +755,26 @@ export function currentVisual(p) {
   };
 }
 
+// 派生粒子的视觉分量：渲染主循环每帧每颗粒子都要取一次（5000 粒子 = 每帧 5000 次），返回的对象与
+// 三个数组统一复用同一份 scratch，省掉每帧几万个短命对象。
+// **约定**：消费方要么当帧读完（渲染主循环、框选判定），要么自己 slice；要跨帧存下来的地方（拖拽
+// 起点快照）必须 slice —— 下一次调用就会覆写这三个数组。
+const DERIVED_OUT = { pos: [0, 0, 0], color: [1, 1, 1, 1], scale: [1, 1, 1] };
+const XYZ = ['x', 'y', 'z'];
+
 // 派生粒子读取存储值（脚本在 tick/process 中已直接写入 p.pos/p.color/p.scale），
 // 再按「组缩放 → 自转 → 函数对象 pos op → 公转 → 组 op」顺序叠加整体变换。
 // 返回的 scale 为三分量数组 [sx,sy,sz]：粒子自己可按轴（脚本 p.scale 写向量），函数对象缩放轨道也能分轴。
 export function currentVisualDerived(p, T) {
+  const out = DERIVED_OUT;
+  const op = out.pos, oc = out.color, os = out.scale;
   const fx = getFunction(p.fx);
-  if (!fx) return { pos: [0, 0, 0], color: [1, 1, 1, 1], scale: [1, 1, 1] };
+  if (!fx) {
+    op[0] = 0; op[1] = 0; op[2] = 0;
+    oc[0] = 1; oc[1] = 1; oc[2] = 1; oc[3] = 1;
+    os[0] = 1; os[1] = 1; os[2] = 1;
+    return out;
+  }
   // 函数对象级视图变换（脚本 this.viewScale/this.viewOffset）：整条迹线的一次全局变换，套在粒子的
   // 局部坐标上 —— 位置 = pos × scale + offset，尺寸同样 × scale（均匀，不分轴）。缺省 1 / 0 时无变化。
   const view = (fx._runtime && fx._runtime.view) || null;
@@ -756,38 +784,48 @@ export function currentVisualDerived(p, T) {
   const vy = vo && Number.isFinite(vo[1]) ? vo[1] : 0;
   const vz = vo && Number.isFinite(vo[2]) ? vo[2] : 0;
   // 粒子自己的按轴尺寸先留住：函数对象的缩放轨道只覆盖有轨道的那一轴。
-  const sc = Array.isArray(p.scale) ? p.scale : [1, 1, 1];
-  const b0 = Number.isFinite(sc[0]) ? sc[0] : 1;
-  const b1 = Number.isFinite(sc[1]) ? sc[1] : b0;
-  const b2 = Number.isFinite(sc[2]) ? sc[2] : 1;
+  const sc = Array.isArray(p.scale) ? p.scale : null;
+  const b0 = sc && Number.isFinite(sc[0]) ? sc[0] : 1;
+  const b1 = sc && Number.isFinite(sc[1]) ? sc[1] : b0;
+  const b2 = sc && Number.isFinite(sc[2]) ? sc[2] : 1;
   const center = fx.center || [0, 0, 0];
-  const r = {
-    pos: [(p.pos[0] || 0) * vs + vx + center[0], (p.pos[1] || 0) * vs + vy + center[1],
-          (p.pos[2] || 0) * vs + vz + center[2]],
-    color: (p.color || [1, 1, 1, 1]).slice(),
-  };
+  const pp = p.pos || null;
+  op[0] = (pp ? pp[0] || 0 : 0) * vs + vx + center[0];
+  op[1] = (pp ? pp[1] || 0 : 0) * vs + vy + center[1];
+  op[2] = (pp ? pp[2] || 0 : 0) * vs + vz + center[2];
+  const pc = p.color;
+  if (pc) { oc[0] = pc[0]; oc[1] = pc[1]; oc[2] = pc[2]; oc[3] = pc[3]; }
+  else { oc[0] = 1; oc[1] = 1; oc[2] = 1; oc[3] = 1; }
   const sclTrs = (fxSclTrackCache && fxSclTrackCache.get(p.fx)) || null;
-  const scaleVec = sclTrs
-    ? [(sclTrs[0] ? trackValueAt(sclTrs[0], T, b0) : b0) * vs,
-       (sclTrs[1] ? trackValueAt(sclTrs[1], T, b1) : b1) * vs,
-       (sclTrs[2] ? trackValueAt(sclTrs[2], T, b2) : b2) * vs]
-    : [b0 * vs, b1 * vs, b2 * vs];
+  os[0] = (sclTrs && sclTrs[0] ? trackValueAt(sclTrs[0], T, b0) : b0) * vs;
+  os[1] = (sclTrs && sclTrs[1] ? trackValueAt(sclTrs[1], T, b1) : b1) * vs;
+  os[2] = (sclTrs && sclTrs[2] ? trackValueAt(sclTrs[2], T, b2) : b2) * vs;
   const gs = groupMemberIndexCache && groupMemberIndexCache.get(p.id);
   const hasFxOp = fxOpDeltaCache && fxOpDeltaCache.has(p.fx);
-  const hasFxSpin = spinVectorAt('f:' + p.fx, T).some(v => v !== 0);
-  const hasFxRot = rotVectorAt('f:' + p.fx, T).some(v => v !== 0);
-  if (!gs && !hasFxOp && !hasFxSpin && !hasFxRot) {
-    // 快速路径：无组关联、无函数 op / 自转 / 公转
-    return { pos: r.pos, color: r.color, scale: scaleVec };
+  // 自转/公转先查按帧预计算的表（每颗粒子问一次，直算要拼 key + 建数组）；T 对不上就退回直算。
+  let hasFxSpin;
+  let hasFxRot;
+  if (fxOrientCacheT === T) {
+    const o = fxOrientCache.get(p.fx);
+    hasFxSpin = o ? o.spin : false;
+    hasFxRot = o ? o.rot : false;
+  } else {
+    hasFxSpin = spinVectorAt('f:' + p.fx, T).some(v => v !== 0);
+    hasFxRot = rotVectorAt('f:' + p.fx, T).some(v => v !== 0);
   }
-  let pos = applyGroupScale(p, r.pos.slice(), T);
+  if (!gs && !hasFxOp && !hasFxSpin && !hasFxRot) {
+    // 快速路径：无组关联、无函数 op / 自转 / 公转（这些 helper 无事可做时原样返回入参）
+    return out;
+  }
+  let pos = applyGroupScale(p, op, T);
   pos = applySelfRotation(p, pos, T);
   // 函数对象整体 pos op 位移必须在公转之前生效：对象实际世界位置应绕公转中心旋转。
   // 组 op 位移仍保持公转之后（与组变换顺序一致）。
-  pos = pos.map((v, ci) => v + compFxOpDelta(p, 'pos', ['x', 'y', 'z'][ci], T));
+  for (let ci = 0; ci < 3; ci++) pos[ci] += compFxOpDelta(p, 'pos', XYZ[ci], T);
   pos = applyOrbitRotation(p, pos, T);
-  pos = pos.map((v, ci) => v + compGroupOpDelta(p, 'pos', ['x', 'y', 'z'][ci], T));
-  return { pos, color: r.color, scale: scaleVec };
+  for (let ci = 0; ci < 3; ci++) pos[ci] += compGroupOpDelta(p, 'pos', XYZ[ci], T);
+  if (pos !== op) { op[0] = pos[0]; op[1] = pos[1]; op[2] = pos[2]; }
+  return out;
 }
 
 /**

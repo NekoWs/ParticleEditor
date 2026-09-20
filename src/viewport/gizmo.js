@@ -59,7 +59,8 @@ export function orbitGizmoTarget() {
   }
   const sel = state.particles.filter(p => state.selected.has(p.id));
   if (sel.length === 1) {
-    const objectCenter = currentVisual(sel[0]).pos;
+    // 返回值会被 gizmo 留着用，slice 一份（currentVisual 返回的是复用数组，下一帧就被覆写）
+    const objectCenter = currentVisual(sel[0]).pos.slice();
     const orbitCenter = orbitCenterAt(sel[0].id, state.time);
     return { objectCenter, orbitCenter };
   }

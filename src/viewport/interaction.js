@@ -341,7 +341,8 @@ export function enterScale(clientX, clientY, axisKey, faceKey, opts = {}) {
   }
   const gname = beginSelectionTransform(() => enterScale(clientX, clientY, axisKey, faceKey, opts));
   if (gname === undefined) return;
-  const origins = snapshotSelection(p => currentVisual(p).scale);
+  // 拖拽期间要反复用这份起点，必须 slice（currentVisual 返回的是复用数组，下一帧就被覆写）
+  const origins = snapshotSelection(p => currentVisual(p).scale.slice());
   modal = { type: 'scale', groupName: gname, origins, startScale: groupScaleAt(gname, Math.round(state.time)), startClient: { x: clientX, y: clientY }, ...common };
   controls.enabled = false;
 }
