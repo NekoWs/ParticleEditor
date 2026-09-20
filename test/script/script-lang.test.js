@@ -117,6 +117,19 @@ describe('分号可选与换行断句（Kotlin 严格式）', () => {
     expect(st[1].type).toBe('assign');
   });
 
+  it('} 也能结束 return 语句（无返回值写法不长在行尾）', () => {
+    const p = parseProgram('func f() {\nif (a) { return }\nx = 1\n}');
+    const st = p.functions.get('f').body.body;
+    expect(st[0].type).toBe('if');
+    expect(st[0].then.body[0].type).toBe('return');
+    expect(st[0].then.body[0].expr).toBeNull();
+  });
+
+  it('return 的值与 } 同行也读得对', () => {
+    const p = parseProgram('func f() {\nif (a) { return 1 }\n}');
+    expect(p.functions.get('f').body.body[0].then.body[0].expr.value).toBe(1);
+  });
+
   it('do-while 结尾分号可省略', () => {
     const p = parseProgram('func f() {\ndo { } while (a)\n}');
     expect(p.functions.get('f').body.body[0].type).toBe('do');

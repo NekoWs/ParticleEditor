@@ -518,7 +518,8 @@ class Parser {
     if (!this.phase && this.lambdaDepth === 0) this.errorAt(tok, "'return' only allowed inside a function");
     this.next();
     let expr = null;
-    if (!this.check(';') && !this.atEnd() && !this.nlBefore()) expr = this.parseTernary();
+    // `}` 也是语句结尾（与 statementEnd 同一套约定）：没有这句，`{ return }` 会把 `}` 当表达式起点。
+    if (!this.check(';') && !this.check('}') && !this.atEnd() && !this.nlBefore()) expr = this.parseTernary();
     this.statementEnd();
     return { type: 'return', expr, line: tok.line, col: tok.col };
   }
