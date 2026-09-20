@@ -33,7 +33,10 @@
 .cm-item.has-sub { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); }
 .cm-item.has-sub::after { content: '›'; color: var(--muted); font-size: var(--fs-lg); line-height: 1; }
 .cm-item.has-sub.open { background: var(--accent-selected); }
-.cm-sub { min-width: 150px; }
+/* 子菜单绝对定位留在父菜单盒里，跟着父菜单一起缩放淡出。
+   不能用 fixed：父菜单的展开/收起动画是 transform，而 transform 会成为 fixed 后代的包含块，
+   那样收菜单时子菜单会按父菜单的左上角重新定位（表现为瞬移到屏幕右下角）。 */
+.context-menu.cm-sub { position: absolute; min-width: 150px; }
 
 /* ---- 时间轴：左侧标签轨 + 右侧 lane 画布 ---- */
 /* 左轨固定宽度（JS 写入 --tl-tree-w），右侧画布吃满剩余宽度 */

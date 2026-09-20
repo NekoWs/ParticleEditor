@@ -63,6 +63,26 @@ function placeMenu(menu, x, y) {
 }
 
 /**
+ * 摆一层浮出的子菜单：坐标是父菜单盒内的偏移（子菜单绝对定位，见 .context-menu.cm-sub）。
+ * 起点用条目的 offsetLeft/offsetTop（布局坐标，不受菜单缩放动画影响），
+ * 贴边判断换算到视口里做，与 placeMenu 同一套边界。
+ */
+function placeSubmenu(level, subMenu, btn) {
+  const w = subMenu.offsetWidth || 150;
+  const h = subMenu.offsetHeight || 0;
+  // 父菜单 padding 盒左上角的视口坐标（clientLeft/clientTop 是边框宽，绝对定位的零点在这里）
+  const lr = level.getBoundingClientRect();
+  const boxLeft = lr.left + level.clientLeft;
+  const boxTop = lr.top + level.clientTop;
+  let left = btn.offsetLeft + btn.offsetWidth + 2;
+  let top = btn.offsetTop - 4;
+  if (boxLeft + left + w > window.innerWidth - 8) left = Math.max(8, window.innerWidth - w - 8) - boxLeft;
+  if (boxTop + top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8) - boxTop;
+  subMenu.style.left = Math.round(left) + 'px';
+  subMenu.style.top = Math.round(top) + 'px';
+}
+
+/**
  * 往一层菜单里填条目。支持的形状（`null` 的写法是历史用法，保留）：
  *   null / undefined        → 分隔线
  *   { header: '网格' }       → 不可点的小标题（分组用）
@@ -92,8 +112,7 @@ function fillMenu(menu, items) {
         subMenu.className = 'context-menu cm-sub';
         fillMenu(subMenu, sub);
         menu.appendChild(subMenu);
-        const r = btn.getBoundingClientRect();
-        placeMenu(subMenu, r.right + 2, r.top - 4);
+        placeSubmenu(menu, subMenu, btn);
         btn.classList.add('open');
       };
       btn.addEventListener('pointerenter', open);
