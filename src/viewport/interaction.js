@@ -9,6 +9,7 @@ import { currentVisual, componentValueAt, rebuildPoints, clearPreview, rotVector
 import { screenToNdc, viewToWorld, pickParticleAt, particleAt, projectToScreen, distToSegment, selectionCentroid, updateGizmo, updateGizmoFrame, pickPointInCloud } from './gizmo.js';
 import { ARROW_HIT_LEN, AXIS_HIT_PX, RING_HIT_PX, RING_RADIUS, VIEW_RING_RADIUS, SCALE_PLANE_AXES } from './gizmo-layout.js';
 import { ownerCurrentCentroid, deleteGroup, createGroup } from '../ui/object-tree.js';
+import { showAddMenu } from '../ui/add-menu.js';
 import { refreshFunctionPanel } from '../ui/fx-panel.js';
 import { refreshTimelineTree, syncSelectionClasses } from '../ui/timeline-tree.js';
 import { editRotationVector, editScaleVector, editOwnerPosMove, editValueAtPlayheadInner, editParticles, addParticle, removeGroupAndTracks } from '../objects/edit.js';
@@ -32,6 +33,7 @@ export let drag = null;
 export let modal = null;
 export let boxSel = null;
 export const lastMouse = { x: 0, y: 0 };
+let lastModalCancelAt = 0; // 右键打断拖拽的时刻（这次右键用于打断，不再弹「新建」菜单）
 
 // 框选选中的上色点 key 集（'effectId:layerIndex:cpIndex'）；拖动其中任一点 = 整组一起移
 export const selectedColorPoints = new Set();
@@ -1631,7 +1633,7 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
   }
   if (ev.button === 2) {
     // 绘制拖动中右键 = 打断当前笔：阻止后续监听（相机平移等）继续处理这次按下
-    if (modal) { ev.stopImmediatePropagation(); cancelModal(); }
+    if (modal) { ev.stopImmediatePropagation(); cancelModal(); lastModalCancelAt = Date.now(); }
     renderer.domElement.style.cursor = 'grabbing';
     return;
   }
@@ -1834,6 +1836,13 @@ window.addEventListener('contextmenu', (ev) => {
     !!el.closest('[contenteditable="true"]')
   );
   if (!editable) ev.preventDefault();
+});
+
+// 视口右键 = 「新建」菜单（与时间轴左轨共用一份）；刚用右键打断拖拽的那一次不弹。
+renderer.domElement.addEventListener('contextmenu', (ev) => {
+  ev.preventDefault();
+  if (Date.now() - lastModalCancelAt < 350) return;
+  showAddMenu(ev.clientX, ev.clientY);
 });
 renderer.domElement.addEventListener('pointercancel', () => {
   if (boxSel) {

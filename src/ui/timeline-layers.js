@@ -921,18 +921,8 @@ export function tlInitLayerEvents() {
         selectEffect(state, eHit.fx.id);
         refreshTimelineTree(true);
         showEffectRowMenu(eHit.fx.id, clientX, clientY);
-        return;
       }
-      // 空白处右键：新建摄像机/文字对象
-      showContextMenu(clientX, clientY, [
-        {
-          label: t('common.new'),
-          submenu: [
-            { label: t('add.camera'), action: () => { void import('../viewport/interaction.js').then(m => m.addCameraAtViewCenter()); } },
-            { label: t('add.text'), action: () => { void import('../viewport/interaction.js').then(m => m.addTextAtViewCenter()); } },
-          ],
-        },
-      ]);
+      // 空白处右键不弹菜单：新建入口在视口与左侧标签轨（见 ui/add-menu.js）
       return;
     }
     if (kfHit.kind === 'var') {

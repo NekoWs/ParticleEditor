@@ -1,7 +1,7 @@
 // 属性面板 / 底部时间轴标尺 / 函数对象属性面板：右侧属性面板显示与写入、
 // 底部播放进度标尺与 scrub 自动平移、函数对象属性面板与变量关键帧编辑。
 
-import { t } from '../i18n/i18n.js';
+import { t, LANG } from '../i18n/i18n.js';
 import { palette, paletteRgba } from './palette.js';
 import { localizeScriptError } from '../script/script-error-i18n.js';
 import { state, getFunction } from '../state/constants.js';
@@ -154,10 +154,36 @@ export function scrubAutoPan(drag, clientX, rect, viewStart, time, pxPerMs, minS
 
 // —— 函数对象属性面板 ——
 
+// 代码块的展开状态：与选中的是哪个函数对象无关，面板重建（换选中、撤回、换语言）后保持原样
+let codeBlockOpen = false;
+
+// 面板当前渲染的是哪个函数对象、哪种语言；只比这两个值就能判断「选中变了没有」
+let panelFxId;
+let panelLang = null;
+
+// 面板当前渲染内容的标记：内容一样就不重建（重建会拆掉代码编辑器，光标与滚动位置全丢）
+let panelSig = null;
+
+function functionPanelSig(fx) {
+  if (!fx) return 'none';
+  return [fx.id, LANG, fx.center.join(','), fx.duration, fx.seed, fx.frameSync, fx.fastMath, fx.source].join('|');
+}
+
+/** 每帧一次的轻量检查（主循环调用）：选中的函数对象换了就重建面板。
+ *  面板内容本身的变化（改源码、撤回、导入）由各自的调用方显式调 refreshFunctionPanel()。 */
+export function syncFunctionPanel() {
+  if (state.selectedFunction !== panelFxId || LANG !== panelLang) refreshFunctionPanel();
+}
+
 export function refreshFunctionPanel() {
   const box = document.getElementById('fx-panel');
   if (!box) return;
   const fx = getFunction(state.selectedFunction);
+  panelFxId = state.selectedFunction;
+  panelLang = LANG;
+  const sig = functionPanelSig(fx);
+  if (sig === panelSig) return;
+  panelSig = sig;
   if (!fx) { box.innerHTML = '<p class="hint">' + t('fx.noSelection') + '</p>'; return; }
   box.innerHTML = '';
   box.appendChild(/** @type {Node} */ (buildFunctionPanel(fx)));
@@ -251,17 +277,17 @@ export function buildFunctionPanel(fx) {
   const codeToggle = document.createElement('button');
   codeToggle.type = 'button';
   codeToggle.className = 'mini fx-code-toggle';
-  codeToggle.textContent = t('fx.codeBlock') + ' ▸';
+  codeToggle.textContent = t('fx.codeBlock') + (codeBlockOpen ? ' ▾' : ' ▸');
   codeHead.appendChild(codeToggle);
   codeWrap.appendChild(codeHead);
 
   const codeBody = document.createElement('div');
   codeBody.className = 'fx-code-body';
-  codeBody.style.display = 'none';
+  codeBody.style.display = codeBlockOpen ? 'block' : 'none';
   codeToggle.onclick = () => {
-    const opening = codeBody.style.display === 'none';
-    codeBody.style.display = opening ? 'block' : 'none';
-    codeToggle.textContent = t('fx.codeBlock') + (opening ? ' ▾' : ' ▸');
+    codeBlockOpen = codeBody.style.display === 'none';
+    codeBody.style.display = codeBlockOpen ? 'block' : 'none';
+    codeToggle.textContent = t('fx.codeBlock') + (codeBlockOpen ? ' ▾' : ' ▸');
   };
   codeWrap.appendChild(codeBody);
 

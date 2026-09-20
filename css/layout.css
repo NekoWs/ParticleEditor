@@ -963,16 +963,6 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 
 /* ============================ 变量 / 词条行 ============================ */
 
-.vars-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-4);
-  margin: 0 0 var(--sp-4);
-  padding-bottom: var(--sp-4);
-  border-bottom: 1px solid var(--border-soft);
-}
-.vars-head .mini { flex: none; }
 .var-row, .term-row { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--row-h); margin: var(--sp-2) 0; }
 .var-row input, .term-row input {
   flex: 1;

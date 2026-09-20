@@ -23,8 +23,8 @@ export var LANGS = {
     'theme.dark': '暗色', 'theme.light': '亮色',
     'menu.openEllipsis': '打开…', 'menu.saveAs': '另存为…', 'menu.exportAnim': '导出动画…', 'menu.clear': '清空',
     'menu.selectAll': '全选', 'menu.deleteSelected': '删除选中', 'menu.group': '建立组',
-    // —— 添加菜单（Shift+A）与视口右键菜单 ——
-    'add.camera': '摄像机', 'add.text': '文字对象',
+    // —— 新建菜单（视口 / 时间轴左轨右键）——
+    'add.camera': '摄像机', 'add.text': '文字对象', 'add.fx': '函数对象',
     // —— 面板 / 选项卡 ——
     'tab.props': '属性', 'tab.fx': '函数对象',
     'tab.texEditor': '贴图编辑器', 'tab.uv': 'UV', 'tab.assets': '资产库', 'tab.timeline': '时间轴',
@@ -39,7 +39,7 @@ export var LANGS = {
     'prop.pos': '位置', 'prop.target': '目标', 'prop.rot': '公转', 'prop.rotCam': '旋转', 'prop.spin': '自转', 'prop.center': '公转中心', 'prop.vel': '速度', 'prop.col': '颜色', 'prop.scl': '缩放', 'prop.fov': 'FOV',
     'prop.vol': '音量', 'prop.speed': '倍速', 'prop.pan': '声像', 'prop.fadeIn': '淡入', 'prop.fadeOut': '淡出',
     // —— 函数对象 ——
-    'fx.addPresetTitle': '按预设新建函数对象', 'fx.noSelection': '选中一个函数对象以编辑属性',
+    'fx.noSelection': '选中一个函数对象以编辑属性',
     'fx.exprError': '表达式错误', 'fx.center': '中心点 ',
     'fx.duration': '时长（秒） ', 'fx.codeBlock': '公式代码块', 'fx.seed': '随机种子 ',
     'fx.fastMath': '快速数学近似',
@@ -483,8 +483,8 @@ export var LANGS = {
     'theme.dark': 'Dark', 'theme.light': 'Light',
     'menu.openEllipsis': 'Open…', 'menu.saveAs': 'Save As…', 'menu.exportAnim': 'Export Animation…', 'menu.clear': 'Clear',
     'menu.selectAll': 'Select All', 'menu.deleteSelected': 'Delete Selected', 'menu.group': 'Group',
-    // —— Add menu (Shift+A) & viewport context menu ——
-    'add.camera': 'Camera', 'add.text': 'Text Object',
+    // —— Add menu (viewport / timeline label track right-click) ——
+    'add.camera': 'Camera', 'add.text': 'Text Object', 'add.fx': 'Function Object',
     // —— Panels / tabs ——
     'tab.props': 'Properties', 'tab.fx': 'Function Object',
     'tab.texEditor': 'Texture Editor', 'tab.uv': 'UV', 'tab.assets': 'Asset Library', 'tab.timeline': 'Timeline',
@@ -499,7 +499,7 @@ export var LANGS = {
     'prop.pos': 'Position', 'prop.target': 'Target', 'prop.rot': 'Orbit', 'prop.rotCam': 'Rotate', 'prop.spin': 'Spin', 'prop.center': 'Orbit Center', 'prop.vel': 'Velocity', 'prop.col': 'Color', 'prop.scl': 'Scale', 'prop.fov': 'FOV',
     'prop.vol': 'Volume', 'prop.speed': 'Speed', 'prop.pan': 'Pan', 'prop.fadeIn': 'Fade In', 'prop.fadeOut': 'Fade Out',
     // —— 函数对象 ——
-    'fx.addPresetTitle': 'Create function object from preset', 'fx.noSelection': 'Select a function object to edit its properties',
+    'fx.noSelection': 'Select a function object to edit its properties',
     'fx.exprError': 'Expression Error', 'fx.center': 'Center ',
     'fx.duration': 'Duration (s) ', 'fx.codeBlock': 'Code Block', 'fx.seed': 'Seed ',
     'fx.fastMath': 'Fast math approximation',

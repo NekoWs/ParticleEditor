@@ -4,19 +4,17 @@
 import { t, tf, applyI18nDom, setLanguage } from './i18n/i18n.js';
 import { setTheme, getTheme, applyThemeDom } from './ui/theme.js';
 import { hasCoarsePointer } from './app/device.js';
-import { state, FUNCTION_PRESETS, updateTopbarTitle, clearObjectState, setDirty } from './state/constants.js';
+import { state, updateTopbarTitle, clearObjectState, setDirty } from './state/constants.js';
 import { setShiftHeld, setCtrlHeld } from './viewport/input-state.js';
 import { showAboutModal, modalAlert } from './ui/ui.js';
 import { easeInOut } from './script/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
-import { customSelect, refreshCustomSelect } from './ui/select.js';
 import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries } from './viewport/scene.js';
 import { rebuildPoints, rebuildPointsTime, maxMs, invalidateMaxMsCache, updateAnimatedUV, updateCameraWidgets } from './objects/animation.js';
 import { pushUndo, undo, redo } from './state/undo.js';
 import { deleteSelected, selectAll } from './viewport/interaction.js';
 import { createGroup } from './ui/object-tree.js';
-import { createFunctionObject } from './objects/generators.js';
-import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, snapTimelineMs, refreshFunctionPanel, refreshPropPanel } from './ui/fx-panel.js';
+import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, snapTimelineMs, refreshFunctionPanel, syncFunctionPanel, refreshPropPanel } from './ui/fx-panel.js';
 import { drawTimelineLayers, tlInitLayerEvents, setEffectDragHandler } from './ui/timeline-layers.js';
 import { initTimelineTree, refreshTimelineTree, syncVarInputs, tlTreeState, TL_TREE_ROW_H } from './ui/timeline-tree.js';
 import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshTexturePanel, refreshTexList } from './ui/texture-editor.js';
@@ -201,19 +199,6 @@ window.addEventListener('wheel', (ev) => {
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }, { passive: false });
 
-// 重建函数对象预设下拉（语言切换后重新取标签）
-export function refreshFxPresetOptions() {
-  const sel = document.getElementById('fx-preset-add');
-  if (!sel) return;
-  sel.innerHTML = '';
-  for (const id in FUNCTION_PRESETS) {
-    const o = document.createElement('option'); o.value = id; o.textContent = t('fx.preset.' + id);
-    sel.appendChild(o);
-  }
-  sel.value = 'blank';
-  refreshCustomSelect(sel);
-}
-
 // 切换当前工具的唯一入口（工具栏、结构树、快捷键、锁定摄像机都走它）。
 export function selectTool(id) {
   if (!toolDef(id)) return false;
@@ -389,7 +374,6 @@ export function initUI() {
     closeMenus();
     setLanguage(btn.dataset.lang);
     // 动态面板不依赖 data-i18n，需在语言切换后就地重建/刷新
-    refreshFxPresetOptions();
     refreshFunctionPanel();
     refreshTimelineTree();
     drawTimelineLayers();
@@ -521,12 +505,6 @@ export function initUI() {
 
   // 选项卡切换、停靠与分窗由 workspace.js 管理（initWorkspace 在 initUI 之前运行）。
 
-  const fxPresetSel = document.getElementById('fx-preset-add');
-  refreshFxPresetOptions();
-  customSelect(fxPresetSel);
-  document.getElementById('btn-fx-preset-add').addEventListener('click', () => {
-    if (fxPresetSel.value) createFunctionObject(fxPresetSel.value);
-  });
   refreshFunctionPanel();
 
   // 属性面板：动态渲染与事件绑定由 prop-panel.js 承担，内容随选中对象重建。
@@ -759,6 +737,8 @@ export function animate(now) {
     drawAxisGizmo();
     // 选中粒子/函数对象/组变化时，贴图编辑器自动切换到其贴图（内部按目标去重）
     syncTextureSelection();
+    // 选中对象变化时函数对象面板跟着换内容（内部只比一个 id，没换就不动 DOM）
+    syncFunctionPanel();
     // UV 动画预览：贴图 tab 激活且当前为动画模式时，逐帧刷新 overlay 让 UV 预览框跟随动画帧移动
     if (texAnimOverlayActive()) {
       updateTexOverlay();

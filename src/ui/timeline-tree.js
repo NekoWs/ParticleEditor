@@ -15,6 +15,7 @@ import {
   removeGroupAndTracks, removePropTracks, propHasKeyframes, keyframeForEdit,
 } from '../objects/edit.js';
 import { targetComponentValue, startRename, showContextMenu, deleteGroup } from './object-tree.js';
+import { showAddMenu } from './add-menu.js';
 import { deleteFunctionObject, getProgram } from '../objects/generators.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 import { varKfValue } from '../script/easing.js';
@@ -732,11 +733,14 @@ export function initTimelineTree() {
         }
       });
 
-      // 触屏长按行 = 右键菜单（与右侧 lane 画布同一套识别；鼠标按住左键不触发）
+      // 触屏长按行 = 右键菜单（与右侧 lane 画布同一套识别；鼠标按住左键不触发）；
+      // 空白处长按 = 新建菜单，与桌面右键同一套判定
       addLongPress(root, (ev) => {
         if (ev.pointerType === 'mouse') return;
         const rowEl = ev.target.closest && ev.target.closest('.tt-row');
-        if (!rowEl || !openRowContextMenu(rowEl, ev.clientX, ev.clientY)) return;
+        if (!rowEl || !openRowContextMenu(rowEl, ev.clientX, ev.clientY)) {
+          showAddMenu(ev.clientX, ev.clientY);
+        }
         lastLongPressAt = Date.now();
         ev.preventDefault();
       }, { delay: 480, tolerance: 12 });
@@ -1282,9 +1286,11 @@ export function showEffectRowMenu(effectId, x, y) {
 function onTreeContextMenu(ev) {
   // 触屏长按已经弹过菜单时，忽略随后可能发来的 contextmenu，避免重复
   if (Date.now() - lastLongPressAt < 900) return;
-  const rowEl = ev.target.closest('.tt-row');
-  if (!rowEl || !openRowContextMenu(rowEl, ev.clientX, ev.clientY)) return;
   ev.preventDefault();
+  // 行的菜单优先；空白处（或该行没有菜单项）右键 = 新建菜单
+  const rowEl = ev.target.closest('.tt-row');
+  if (rowEl && openRowContextMenu(rowEl, ev.clientX, ev.clientY)) return;
+  showAddMenu(ev.clientX, ev.clientY);
 }
 
 // 行内数值输入写入：播放头恰在该分量关键帧刻度上时改那一帧，否则改基础值（见 ../objects/edit.js）
