@@ -1027,11 +1027,11 @@ function setupDrag() {
       hideInsertionSlot();
       hideTabSlot();
       document.querySelectorAll('.ws-group.drop-target').forEach((g) => g.classList.remove('drop-target'));
-      if (hiddenIcon) { hiddenIcon.style.display = ''; hiddenIcon = null; }
-      if (hiddenTab) { hiddenTab.style.display = ''; hiddenTab = null; }
       if (!started) return;
       suppressClick = true;
       setTimeout(() => { suppressClick = false; }, 0);
+      // 落点解析时被拖的图标/标签仍保持隐藏，和拖动预览用的是同一套布局：
+      // 若先恢复显示，被拖项重新占位会把其余图标整体挤一位，insertionIndex 算出的插入位就和预览错开。
       const tabHit = hitTabBar(ev2);
       const target = resolveDrop(ev2);
       if (wasFloat && win) {
@@ -1047,6 +1047,9 @@ function setupDrag() {
       } else {
         commit(false);
       }
+      // 完成后再恢复显示；applyDrop/commit 会重建图标与标签 DOM，这里的旧引用已脱离文档，重置无害。
+      if (hiddenIcon) { hiddenIcon.style.display = ''; hiddenIcon = null; }
+      if (hiddenTab) { hiddenTab.style.display = ''; hiddenTab = null; }
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
