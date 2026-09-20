@@ -257,6 +257,9 @@ function ensureRuntime(fx) {
     lastPhaseMs: null,
     objState,
     program,
+    // 函数对象级视图变换（脚本 this.viewScale/this.viewOffset 的落点）：跟着运行时跨帧保留，
+    // 渲染端按对象套（位置 ×scale+offset、尺寸 ×scale），不产生逐粒子重写。
+    view: { scale: 1, offset: [0, 0, 0] },
   };
   fx._runtime = runtime;
   const spawn = (config) => spawnFor(fx, runtime, config);
@@ -270,6 +273,7 @@ function ensureRuntime(fx) {
     spawn,
     get: (name) => assetGet(name, st, false),
     print: line => fxTerminalPush(fx, line, 'info'),
+    view: runtime.view,
   };
   runTopLevel(program, objState, setupEnv);
   runSetup(program, objState, setupEnv);
@@ -295,6 +299,7 @@ function makeCtx(fx, runtime, T) {
     get: (name) => assetGet(name, T, state.playing || state.scrubbing),
     fastMath: !!fx.fastMath,
     print: line => fxTerminalPush(fx, line, 'info'),
+    view: runtime.view,
   };
 }
 
@@ -420,7 +425,7 @@ export function validateFunctionScript(fx, sourceOverride) {
     particles.push(w);
     return w;
   };
-  const env = { t: st, st, duration: fx.duration || 0, maxMs: maxMs(), vars: varsAt(fx, st), particles, spawn, get: (name) => assetGet(name, st, false), print: () => {} };
+  const env = { t: st, st, duration: fx.duration || 0, maxMs: maxMs(), vars: varsAt(fx, st), particles, spawn, get: (name) => assetGet(name, st, false), print: () => {}, view: { scale: 1, offset: [0, 0, 0] } };
   runTopLevel(program, objState, env);
   runSetup(program, objState, env);
   if (program.tick) runTick(program, objState, env);

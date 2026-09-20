@@ -18,7 +18,7 @@ import { getAssetPcm, pcmSampleAt, pcmPeakAt } from '../objects/audio-pcm.js';
 export { parseProgram, parseExpression };
 
 // this 字段 → 字节码编号（只读 + 输出共用）。新字段追加在尾部，旧编号保持不变。
-const CTX_FIELD_NAMES = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace'];
+const CTX_FIELD_NAMES = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace', 'viewScale', 'viewOffset'];
 const CTX_FIELD_CODE = {};
 CTX_FIELD_NAMES.forEach((n, i) => { CTX_FIELD_CODE[n] = i; });
 const CTX_FIELD_BY_CODE = CTX_FIELD_NAMES;
@@ -498,7 +498,8 @@ class Runtime {
     if (target.object.type !== 'var' || target.object.name !== CTX_NAME) {
       throw runtimeError(`only this has fields '.${target.field}'`, node);
     }
-    throw runtimeError(`this.${target.field} is read-only`, node);
+    // viewScale/viewOffset 可写（其余 this 字段只读），与 VM 的 STORE_CTX_FIELD 同一条路。
+    ctxWrite(target.field, value, this, node);
   }
 
   assignTarget(target, value, node) {
@@ -508,11 +509,13 @@ class Runtime {
     }
     if (target.type === 'member') {
       if (target.object.type === 'var' && target.object.name === CTX_NAME) {
-        if (this.receiverStack.length > 0) {
+        if (this.receiverStack.length > 0 && !isViewField(target.field)) {
           particleSetField(this.receiverStack[this.receiverStack.length - 1], target.field, value, node);
           return;
         }
-        throw runtimeError(`this.${target.field} is read-only`, node);
+        // `this.x = v`：只有 viewScale/viewOffset 可写，其余在 ctxWrite 里报只读。
+        ctxWrite(target.field, value, this, node);
+        return;
       }
       const obj = this.evalExpr(target.object);
       if (isParticle(obj)) {
@@ -915,7 +918,8 @@ class Runtime {
   evalMember(node) {
     const field = node.field;
     if (node.object.type === 'var' && node.object.name === CTX_NAME) {
-      if (this.receiverStack.length > 0) {
+      // apply 块里裸名走接收者粒子，但 viewScale/viewOffset 始终指函数对象自己。
+      if (this.receiverStack.length > 0 && !isViewField(field)) {
         return particleGetField(this.receiverStack[this.receiverStack.length - 1], field);
       }
       return ctxRead(field, this, node);
@@ -1269,10 +1273,45 @@ function ctxRead(field, rt, node) {
     return d > 0 ? d : (fx && fx.maxMs != null ? fx.maxMs : 0);
   }
   if (field === 'particles') return particleList(fx && Array.isArray(fx.particles) ? fx.particles : []);
+  // 函数对象级视图变换（整条迹线的一次全局变换，渲染端按对象套，逐粒子不重写）。
+  if (field === 'viewScale') return viewState(fx).scale;
+  if (field === 'viewOffset') {
+    const o = viewState(fx).offset;
+    return vec3(o[0], o[1], o[2]);
+  }
   throw runtimeError(`this.${field} is not available here`, node);
 }
 
+// 视图变换的存放处：跟着运行时（fx/_runtime.view）走，缺省 1 / 0，跨帧保留。
+function viewState(fx) {
+  if (!fx) return { scale: 1, offset: [0, 0, 0] };
+  if (!fx.view) fx.view = { scale: 1, offset: [0, 0, 0] };
+  const v = fx.view;
+  if (!Number.isFinite(v.scale)) v.scale = 1;
+  if (!Array.isArray(v.offset)) v.offset = [0, 0, 0];
+  return v;
+}
+
+// 函数对象级视图变换的两个保留成员：任何阶段（含 apply{} 块）都指「对象」，不会落进粒子自定义字段。
+const VIEW_FIELDS = new Set(['viewScale', 'viewOffset']);
+const isViewField = (name) => VIEW_FIELDS.has(name);
+
 function ctxWrite(field, value, rt, node) {
+  const fx = fxRuntime(rt) || null;
+  if (field === 'viewScale') {
+    const n = expectNum(value, 'this.viewScale', node);
+    if (!Number.isFinite(n)) throw runtimeError('this.viewScale requires a finite num', node);
+    viewState(fx).scale = n;
+    return;
+  }
+  if (field === 'viewOffset') {
+    // 位置偏移：vec2 当 z=0，vec3 原样
+    let c;
+    if (isVec(value) && value.t === 'vec2') c = [value.x, value.y, 0];
+    else c = vecFieldValues(value, 3, 'this.viewOffset', node);
+    viewState(fx).offset = [c[0], c[1], c[2]];
+    return;
+  }
   throw runtimeError(`this.${field} is read-only`, node);
 }
 

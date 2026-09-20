@@ -747,6 +747,14 @@ export function currentVisual(p) {
 export function currentVisualDerived(p, T) {
   const fx = getFunction(p.fx);
   if (!fx) return { pos: [0, 0, 0], color: [1, 1, 1, 1], scale: [1, 1, 1] };
+  // 函数对象级视图变换（脚本 this.viewScale/this.viewOffset）：整条迹线的一次全局变换，套在粒子的
+  // 局部坐标上 —— 位置 = pos × scale + offset，尺寸同样 × scale（均匀，不分轴）。缺省 1 / 0 时无变化。
+  const view = (fx._runtime && fx._runtime.view) || null;
+  const vs = view && Number.isFinite(view.scale) ? view.scale : 1;
+  const vo = view && Array.isArray(view.offset) ? view.offset : null;
+  const vx = vo && Number.isFinite(vo[0]) ? vo[0] : 0;
+  const vy = vo && Number.isFinite(vo[1]) ? vo[1] : 0;
+  const vz = vo && Number.isFinite(vo[2]) ? vo[2] : 0;
   // 粒子自己的按轴尺寸先留住：函数对象的缩放轨道只覆盖有轨道的那一轴。
   const sc = Array.isArray(p.scale) ? p.scale : [1, 1, 1];
   const b0 = Number.isFinite(sc[0]) ? sc[0] : 1;
@@ -754,15 +762,16 @@ export function currentVisualDerived(p, T) {
   const b2 = Number.isFinite(sc[2]) ? sc[2] : 1;
   const center = fx.center || [0, 0, 0];
   const r = {
-    pos: [(p.pos[0] || 0) + center[0], (p.pos[1] || 0) + center[1], (p.pos[2] || 0) + center[2]],
+    pos: [(p.pos[0] || 0) * vs + vx + center[0], (p.pos[1] || 0) * vs + vy + center[1],
+          (p.pos[2] || 0) * vs + vz + center[2]],
     color: (p.color || [1, 1, 1, 1]).slice(),
   };
   const sclTrs = (fxSclTrackCache && fxSclTrackCache.get(p.fx)) || null;
   const scaleVec = sclTrs
-    ? [sclTrs[0] ? trackValueAt(sclTrs[0], T, b0) : b0,
-       sclTrs[1] ? trackValueAt(sclTrs[1], T, b1) : b1,
-       sclTrs[2] ? trackValueAt(sclTrs[2], T, b2) : b2]
-    : [b0, b1, b2];
+    ? [(sclTrs[0] ? trackValueAt(sclTrs[0], T, b0) : b0) * vs,
+       (sclTrs[1] ? trackValueAt(sclTrs[1], T, b1) : b1) * vs,
+       (sclTrs[2] ? trackValueAt(sclTrs[2], T, b2) : b2) * vs]
+    : [b0 * vs, b1 * vs, b2 * vs];
   const gs = groupMemberIndexCache && groupMemberIndexCache.get(p.id);
   const hasFxOp = fxOpDeltaCache && fxOpDeltaCache.has(p.fx);
   const hasFxSpin = spinVectorAt('f:' + p.fx, T).some(v => v !== 0);

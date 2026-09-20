@@ -34,6 +34,26 @@
 
 `this` 本身不是值；单独使用 `this` 抛错。
 
+### 视图变换（`this.viewScale` / `this.viewOffset`）
+
+函数对象级的**可写**成员，用来表达「整条迹线的一次全局变换」（自动量程的显示增益、AC 耦合的直流偏移
+这类），是 **per-object uniform**，怎么变都不需要逐粒子重写：
+
+- `this.viewScale`：num，默认 `1`。作用于**该函数对象的派生粒子**：`pos' = pos × viewScale + viewOffset`，
+  且四边形**尺寸也乘 `viewScale`**（均匀缩放，X/Y 同比，不是只缩位置）。
+- `this.viewOffset`：vec2（z 记 0）或 vec3，默认 `0`。只加到位置上。
+- 坐标系与 `p.position` 同一套（对象本地坐标）：脚本负责写「归一化几何」，视图变换负责把它放到屏上。
+  再往外的整体变换（函数对象 center、自转、公转、组变换）照常叠加在它之后。
+- 读回拿到自己设的值；`apply { ... }` 块里这两个名字**仍指函数对象**（不会落进接收者粒子的自定义字段）；
+  UV 单行表达式阶段不暴露它们（与 §4 的 expr 上下文一致）。
+- **线宽补偿**：渲染端尺寸会被 `viewScale` 放大，所以想让屏上线宽恒为 `lineW`，脚本写宽度时必须除以它
+  （`宽度因子 = lineW / viewScale / 0.2`）。不除就会出现「调大 viewScale 线也跟着变粗」。
+  长度同理：段长按归一化单位写，上屏自动跟着 `viewScale` 走（那是要的）。
+- 默认 `viewScale = 1` / `viewOffset = 0` 时行为与没有它们完全一致；这是**脚本运行期状态**，
+  不进 `.pdraw` / `.pdrawc`（文件里没有它的位置）。
+- **播放端必须实现同一套**：在逐 tick 更新里对派生粒子套同样的位置与尺寸变换（见 `docs/work/formats.md`
+  的两端一致性约定）。
+
 ## 3. particle 类型
 
 `this.spawn()` 返回 `particle` 句柄：

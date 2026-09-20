@@ -18,7 +18,7 @@ vi.mock('../../src/viewport/interaction.js', () => ({
 import { state } from '../../src/state/constants.js';
 import {
   buildParticleIndex, buildTrackIndex, buildGroupIndex, buildOpDeltaCache,
-  buildFxSclTrackCache, currentVisualDerived,
+  buildFxSclTrackCache, currentVisualDerived, currentVisual,
 } from '../../src/objects/animation-eval.js';
 
 beforeEach(() => {
@@ -104,5 +104,43 @@ describe('派生粒子缩放', () => {
     const v = currentVisualDerived(p, 0);
     expect(v.scale[0]).toBe(5);
     expect(v.scale[1]).toBe(0.02);
+  });
+
+  it('视图变换：位置 = pos × viewScale + viewOffset、尺寸同样 ×viewScale（均匀，不分轴）', () => {
+    const p = { id: 'fx0:p0', fx: 'fx0', pos: [2, -3, 1], color: [1, 1, 1, 1], scale: [0.8, 0.02, 1], vel: [0, 0, 0] };
+    state.particles = [p];
+    state.functions = [{
+      id: 'fx0', center: [10, 20, 30], vars: {}, duration: 0, st: 0,
+      _runtime: { view: { scale: 2.5, offset: [-1, 4, 0] } },
+    }];
+    rebuild();
+    const v = currentVisualDerived(p, 0);
+    // pos = 粒子位置 × 2.5 + (-1, 4, 0) + center(10, 20, 30)；尺寸 = 原尺寸 × 2.5（均匀）
+    expect(v.pos).toEqual([14, 16.5, 32.5]);
+    expect(v.scale).toEqual([2, 0.05, 2.5]);
+  });
+
+  it('视图变换缺省（没有运行时/没设过）时就是 1 / 0，行为与从前一致', () => {
+    const p = { id: 'fx0:p0', fx: 'fx0', pos: [2, -3, 1], color: [1, 1, 1, 1], scale: [0.8, 0.02, 1], vel: [0, 0, 0] };
+    state.particles = [p];
+    state.functions = [{ id: 'fx0', center: [1, 1, 1], vars: {}, duration: 0, st: 0 }];
+    rebuild();
+    const v = currentVisualDerived(p, 0);
+    expect(v.pos).toEqual([3, -2, 2]);
+    expect(v.scale).toEqual([0.8, 0.02, 1]);
+  });
+
+  it('视图变换只作用于该函数对象的派生粒子，普通粒子不受影响', () => {
+    const plain = { id: 'p1', pos: [2, -3, 1], color: [1, 1, 1, 1], scale: [0.8, 0.02, 1], vel: [0, 0, 0] };
+    state.particles = [plain];
+    state.functions = [{
+      id: 'fx0', center: [0, 0, 0], vars: {}, duration: 0, st: 0,
+      _runtime: { view: { scale: 10, offset: [100, 100, 100] } },
+    }];
+    state.tracks = [];
+    rebuild();
+    const v = currentVisual(plain);
+    expect(v.pos).toEqual([2, -3, 1]);
+    expect(v.scale).toEqual([0.8, 0.02, 1]);
   });
 });

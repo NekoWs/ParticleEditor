@@ -132,6 +132,7 @@ function makeFx(def) {
       return audioValue(a, env.t, false, 1);
     },
     fastMath: false, print: () => {},
+    view: { scale: 1, offset: [0, 0, 0] },   // 函数对象级视图变换（脚本 this.viewScale/this.viewOffset）
   };
   runTopLevel(program, objState, env);
   runSetup(program, objState, env);
@@ -158,7 +159,13 @@ function sampleAt(targetMs) {
     for (const r of rigs) { r.env.t = t; r.env.delta = dt; runProcessFrame(r.program, r.objState, r.env); }
   }
   const all = [];
-  for (const r of rigs) for (const p of r.particles) all.push(p);
+  // 渲染端会把函数对象的视图变换套在派生粒子上：位置 ×scale + offset、尺寸 ×scale（均匀）。
+  // 这里照样套一遍（挂在粒子上，paint 用；每帧覆盖，不累积）。
+  for (const r of rigs) {
+    const v = r.env.view || { scale: 1, offset: [0, 0, 0] };
+    for (const p of r.particles) { p._vs = v.scale; p._vo = v.offset; }
+    for (const p of r.particles) all.push(p);
+  }
   return all;
 }
 
@@ -172,13 +179,17 @@ function paint(ps) {
   const CX = PANEL_W / 2, CY = PANEL_H / 2;
   const DOTS = process.argv.includes('--dots');   // 诊断：只点中点，不看角度/长度
   for (const p of ps) {
-    const sx = Array.isArray(p.scale) ? p.scale[0] : p.scale;
-    const sy = Array.isArray(p.scale) ? p.scale[1] : p.scale;
+    const vs = p._vs == null ? 1 : p._vs;
+    const vo = p._vo || null;
+    const px = p.pos[0] * vs + (vo ? vo[0] : 0);
+    const py = p.pos[1] * vs + (vo ? vo[1] : 0);
+    const sx = (Array.isArray(p.scale) ? p.scale[0] : p.scale) * vs;
+    const sy = (Array.isArray(p.scale) ? p.scale[1] : p.scale) * vs;
     const hw = DOTS ? 0.5 : Math.max(0.5, sx * 0.2 * PPU / 2);   // 半段长（像素）
     const hh = DOTS ? 0.5 : Math.max(0.5, sy * 0.2 * PPU / 2);   // 半线宽（像素）
     const ang = (!DOTS && p.billboard === false && p.rotation) ? p.rotation[2] * Math.PI / 180 : 0;
     const ca = Math.cos(ang), sa = Math.sin(ang);
-    const cx = CX + p.pos[0] * PPU, cy = CY - p.pos[1] * PPU;
+    const cx = CX + px * PPU, cy = CY - py * PPU;
     const rw = Math.abs(hw * ca) + Math.abs(hh * sa);   // 旋转矩形的屏幕包围盒半宽/半高
     const rh = Math.abs(hw * sa) + Math.abs(hh * ca);
     const x0 = Math.max(0, Math.floor(cx - rw));

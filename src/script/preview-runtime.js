@@ -168,6 +168,8 @@ export function createPreviewRunner(source, opts = {}) {
   const env = {
     t: 0, st: 0, dt: 0, delta: 0, duration: 0, maxMs: 0, vars: {},
     particles, spawn, get: () => null, print: () => {},
+    // 函数对象级视图变换（脚本 this.viewScale/this.viewOffset 的落点）：使用方自己套到位置与尺寸上。
+    view: { scale: 1, offset: [0, 0, 0] },
   };
   let lastTick = 0;
   let lastProcessT = -1;

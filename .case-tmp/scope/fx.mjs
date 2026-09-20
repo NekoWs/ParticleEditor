@@ -4,22 +4,25 @@
 // 目标是「和示波器录像一样干净」：一条等宽细实线、一个完整图形、不抖、不重影。要点：
 //
 // 1) **定向线段**：每相邻两个采样之间的一段由一颗粒子画 —— 位置取中点、rotation 取 atan2 角度、
-//    scale 按轴给（[段长 / 0.2 × 1.15, 线宽 / 0.2]）。`billboard = false` 时四边形按 rotation
-//    摆在 XY 平面里，画出来就是恒定线宽的细实线。原先「点径跟着点距放大」那套补缝补偿不再需要：
-//    线宽是常量，密的地方不会糊成粗带，疏的地方也不会串珠。
-// 2) **环形缓冲**：窗口每帧只向前滑一点（160fps 下约 6ms），只有几百个新采样进入窗口，只需把这几个
-//    读进来；旧段的采样没变。整条迹线每帧重采样要 2×段数 次 `sampleAt`（这一帧的主要开销），
-//    环把它压成 2×新增段数 次。粒子每帧照旧整体重写（不采样，成本只跟段数走）。
-// 3) **触发对齐**：找图形的重复周期 P（粗扫 1ms + 最佳处细扫 0.05ms），窗口取 P 的**整数倍**（≤ winMax）。
+//    scale 按轴给（[段长 / 0.2, 线宽 / 0.2]）。`billboard = false` 时四边形按 rotation 摆在 XY 平面里，
+//    画出来就是恒定线宽的细实线。原先「点径跟着点距放大」那套补缝补偿不再需要。
+// 2) **脚本算归一化几何**：迹线按采样自身的尺度写（不做增益/偏移），显示增益与直流偏移交给
+//    函数对象级视图变换 `this.viewScale / this.viewOffset` —— 位置 = 采样 × viewScale + viewOffset、
+//    尺寸也 × viewScale（均匀）。它们是 per-object uniform，怎么变都不用逐段重写。
+// 3) **线宽必须是常量**：渲染端尺寸会跟着 viewScale 放大，所以脚本写宽度时要除以它
+//    （宽度因子 = lineW / viewScale / 0.2），屏上线宽才是 lineW。改 viewScale 前务必记住这条。
+// 4) **环形缓冲**：窗口每帧只向前滑一点（160fps 下约 6ms），只有几百个新采样进入窗口，只需把这几个
+//    读进来、写那几段；旧段的采样没变、位置也不该变，永远不需要整环重算。
+// 5) **触发对齐**：找图形的重复周期 P（粗扫 1ms + 最佳处细扫 0.05ms），窗口取 P 的**整数倍**（≤ winMax）。
 //    在环上这等于「相邻采样的间隔 = 整数个周期 / 段数」：每追加一个采样，环里的相位集合不变，
-//    图形稳定、不重影。不是整数倍就会画成两张错开的图 = 重影。
-// 4) **画不出周期时**（片尾署名那种一笔一笔写出来的）用固定短窗 winFallback：实测整句在 ~80ms
+//    图形稳定、不重影。间隔变了不重排，旧采样的时间格略疏略密，环转一圈（约 0.1s）自己换齐。
+// 6) **画不出周期时**（片尾署名那种一笔一笔写出来的）用固定短窗 winFallback：实测整句在 ~80ms
 //    内画完，给到 110ms 就能看到完整一句；再长就是同一句叠很多遍 → 发虚。
-// 5) **停留时间决定亮度**：笔尖走得慢 = 亮，笔画之间的高速跳跃压暗（真示波器靠停留时间成像）。
-// 6) **AC 耦合**：每帧减去环内采样均值（直流偏移），图形才居中。
-// 7) **显示增益**：按左右声道在窗口内的包络 + 屏面长宽比自动定，图形总是撑满屏；也能关掉用固定增益。
+// 7) **停留时间决定亮度**：笔尖走得慢 = 亮，笔画之间的高速跳跃压暗（真示波器靠停留时间成像）。
+// 8) **AC 耦合**：每帧减去环内采样均值（直流偏移），走 viewOffset，图形才居中。
 //
-// 量纲：p.scale 是「四边形世界尺寸因子」，世界尺寸 = scale × 0.2；屏面半宽 3.3 / 半高 2.45。
+// 量纲：粒子位置与段长都是「采样单位」，上屏时乘视图变换。scale 是「四边形世界尺寸因子」，
+// 世界尺寸 = scale × 0.2；屏面半宽 3.3 / 半高 2.45。
 
 /** 音频对象名（.pdraw 里 audio 的 name，this.get 的查找键） */
 export const AUDIO_NAME = 'Primer';
@@ -31,15 +34,14 @@ const PICK = [
   '  let chR = 0',
   '  if (a.channels > 1) { chR = 1 }',
   '  let prog = a.progress',
-  '  let rate = a.sampleRate',
-  '  if (rate <= 0) { rate = 44100 }',
   '  frame = frame + 1',
   '',
-  '  // 触发搜索与自动量程：每 trigEvery 帧算一次（160fps 下约几十毫秒）。',
-  '  // 环的相位只由「间隔 = 整数个周期 / 段数」决定，周期没有明显变化就不必每帧重扫；',
-  '  // 量程跟着一起节流，图形也不会被包络的逐帧抖动带得发抖。',
-  '  if (frame >= nextSearch) {',
-  '    nextSearch = frame + trigEvery',
+  '  // 两档节流：触发搜索（几百次 sampleAt）每 trigSearchEvery 帧一次；量程/直流只是读数，',
+  '  // 每 trigEvery 帧一次就够，量程跟着节流图形也不会被包络的逐帧抖动带得发抖。',
+  '  if (frame >= nextGain) {',
+  '    nextGain = frame + trigEvery',
+  '    if (frame >= nextSearch) {',
+  '      nextSearch = frame + trigSearchEvery',
   '    // ① 粗扫周期：lagMin..lagMax 每 lagStep 一档，对位距离 = 当前位置与 lag 前位置的 RMS 差',
   '    let bestP = 0',
   '    let bestD = 99',
@@ -78,57 +80,47 @@ const PICK = [
   '    }',
   '    // ② 窗口：有周期取整数倍（同一张图完全重合），没有就用固定短窗（一笔画出来的内容）',
   '    let win = winFallback',
-  '    let reps = 1',
+  '    reps = 1',
   '    if (fineD < tol) {',
   '      reps = int(winMax / fineP)',
   '      if (reps < 1) { reps = 1 }',
   '      win = fineP * reps',
   '    }',
-  '    // ③ 显示增益：包络用环内采样的平均绝对值（×envK 折成峰值量级），跟着环增量维护 —— 不用逐采样',
-  '    // 扫窗口，也不用 peakAt（那要按采样扫整个窗口，192kHz 下是最贵的一笔）。峰值型包络会被',
-  '    // 进出窗口的单个瞬态带得乱跳，平均型平滑得多：量程不会来回抽，整环重排也就少了。',
-  '    let envX = sumAX / segs * envK',
-  '    let envY = sumAY / segs * envK',
-  '    // ④ 布局（显示增益 + 直流偏移 + 多周期权重）：位置与段长都跟着增益走，所以布局一变只能整环',
-  '    // 重排（拆成几帧做会在图形上留下「两种比例」的重影）。阈值卡住肉眼看不出的小抖动：',
-  '    // 增益差 4%、偏移差 0.02 世界单位、亮度差 10% 以内都不理，重排频率就降下来了。',
-  '    let tg = gain * size',
-  '    if (autoGain > 0.5) {',
-  '      let env = max(envY, envX * halfH / halfW)',
-  '      tg = size * clamp(fill / max(env, 0.02), gainMin, gainMax)',
-  '    }',
-  '    let td = 1.0',
-  '    if (dimReps > 0.5) { td = 1 / sqrt(reps) }',
-  '    // 亮度只改颜色，不算「布局」：新写的段用新值、旧段随环转一圈自己换过来，不必整环重排',
-  '    dim = td',
-  '    let tox = sumX / segs',
-  '    let toy = sumY / segs',
-  '    if (dcCut < 0.5) { tox = 0 }',
-  '    if (dcCut < 0.5) { toy = 0 }',
-  '    if (abs(tg - g) > gEps * g || abs(tox - ox) * tg > posEps || abs(toy - oy) * tg > posEps) {',
-  '      g = tg',
-  '      ox = tox',
-  '      oy = toy',
-  '      layDirty = 1',
-  '    }',
-  '    // ⑤ 环的采样间隔：整数个周期摊到 segs 段上。相位集合不随播放前进而变 → 图形稳定。',
-  '    // 间隔变了不重排：旧采样的时间格只是略疏略密，环转一圈（约 0.1s）自己就换齐了。',
+  '    dim = 1.0',
+  '    if (dimReps > 0.5) { dim = 1 / sqrt(reps) }',
+  '    // ⑤ 环的采样间隔：整数个周期摊到 segs 段上',
   '    stp = win / segs',
   '    if (nt < 0) {',
-  '      // 首帧（或倒退重建后）：环从窗口最老的一端开始补，一次补满',
+  '      // 首帧（或倒退重建后）：环从窗口最老的一端开始补，分几帧补满（见下面的 maxApp）',
   '      nt = prog - (segs - 1) * stp',
   '      wn = 0',
+  '      filled = 0',
   '      sumX = 0',
   '      sumY = 0',
   '      sumAX = 0',
   '      sumAY = 0',
   '      have = 0',
-  '      ox = 0',
-  '      oy = 0',
-  '      g = tg',
-  '      dim = td',
-  '      layDirty = 1',
   '    }',
+  '    }',
+  '    // ③ 显示增益：包络用环内采样的平均绝对值（×envK 折成峰值量级），跟着环增量维护 —— 不用逐采样',
+  '    // 扫窗口，也不用 peakAt（那要按采样扫整个窗口，192kHz 下是最贵的一笔）。峰值型包络会被',
+  '    // 进出窗口的单个瞬态带得乱跳，平均型平滑得多：量程不会来回抽。',
+  '    let nf = filled',
+  '    if (nf < 1) { nf = 1 }',
+  '    let envX = sumAX / nf * envK',
+  '    let envY = sumAY / nf * envK',
+  '    let tg = gain * size',
+  '    if (autoGain > 0.5) {',
+  '      let env = max(envY, envX * halfH / halfW)',
+  '      tg = size * clamp(fill / max(env, 0.02), gainMin, gainMax)',
+  '    }',
+  '    let tox = sumX / nf',
+  '    let toy = sumY / nf',
+  '    if (dcCut < 0.5) { tox = 0 }',
+  '    if (dcCut < 0.5) { toy = 0 }',
+  '    // ④ 增益与直流是「整条迹线的一次全局变换」：写成视图变换按对象套，逐段不用重写。',
+  '    this.viewScale = tg',
+  '    this.viewOffset = vec2(0 - tox * tg, 0 - toy * tg)',
   '  }',
 ];
 
@@ -213,34 +205,34 @@ export const FX = [
       lineW: 0.012, overlap: 1.15,
       bright: 0.30, dimReps: 1,
       slopeRef: 0.74, velPow: 1.5, velMin: 0.05,
-      trigEvery: 8, gEps: 0.1, posEps: 0.05, envK: 1.6,
+      trigEvery: 8, trigSearchEvery: 32, envK: 1.6, fillFrames: 64,
     },
     source: [
       '// 主迹线：环形缓冲 + 定向线段（画法与量纲见 fx.mjs 顶部说明）。',
+      '// 位置写「采样单位」的归一化几何，增益/直流走 this.viewScale/this.viewOffset。',
       '',
       'let rx = []',           // 环上的原始采样 X（音频单位）
       'let ry = []',           // 环上的原始采样 Y
-      'let mx = []',           // 每段的中点 X（音频单位；布局重排时只做一次乘加，不再开方）
+      'let mx = []',           // 每段的中点 X（音频单位）
       'let my = []',           // 每段的中点 Y
-      'let lk = []',           // 每段的长度（音频单位；世界长度 = lk × 增益）
-      'let rb = []',           // 每个采样的亮度（按写入时与上一个采样的距离算，段亮度取两端平均）
+      'let lk = []',           // 每段的长度（音频单位；上屏由视图变换放大）
+      'let rb = []',           // 每个采样的亮度（按写入时与上一个采样的距离算；段亮度用它自己的长度）
       'let wn = 0',            // 下一个写入槽
       'let nt = -1',           // 下一个要读的采样时刻（ms）；<0 表示环还没建起来
       'let stp = 0.03',        // 环上相邻采样的间隔（ms）
       'let lx = 0',            // 上一个读到的采样（算笔尖速度用）
       'let ly = 0',
       'let have = 0',          // lx/ly 是否有效
+      'let filled = 0',        // 环里已填的槽数（起步阶段分帧补，均值与包络按它归一化）
       'let sumX = 0',          // 环内采样和（增量维护，用来算直流偏移）
       'let sumY = 0',
       'let sumAX = 0',         // 环内 |采样| 之和（增量维护，用来算包络）
       'let sumAY = 0',
       'let frame = 0',
-      'let nextSearch = 1',    // 下一次跑触发/量程的帧号
-      'let g = 1',             // 显示增益（世界单位 / 音频单位）
-      'let ox = 0',            // 已生效的直流偏移（音频单位）
-      'let oy = 0',
+      'let nextGain = 1',      // 下一次更新量程/直流的帧号
+      'let nextSearch = 1',    // 下一次跑触发搜索的帧号
+      'let reps = 1',          // 窗口里能放下几个周期（触发搜索给出，量程按它做亮度补偿）
       'let dim = 1',           // 多条重叠加权（窗口含 reps 个周期时图形被叠 reps 遍）
-      'let layDirty = 0',      // 1 = 布局（增益/偏移）变了，本帧整环重排
       '',
       'func setup() {',
       '  let i = 0',
@@ -252,8 +244,8 @@ export const FX = [
       '    lk.push(0)',
       '    rb.push(0)',
       '    let p = this.spawn({ glow: true })',
-      '    p.billboard = false',   // 关掉广告牌，rotation 才是「在 XY 平面里转线段」
-      '    p.scale = 0',           // 环没填满前先藏起来
+      '    p.billboard = false',   // 关掉广告牌，rotation 才是「在 XY 平面里转线段」',
+      '    p.scale = 0',           // 环没填满前先藏起来',
       '    i = i + 1',
       '  }',
       '}',
@@ -261,13 +253,20 @@ export const FX = [
       'func process() {',
       ...PICK,
       '',
+      '  // 每帧抄一次视图变换：线宽要除以它才是常量（渲染端尺寸会跟着 viewScale 放大）。',
+      '  let vs = this.viewScale',
+      '  if (vs < 0.000001) { vs = 0.000001 }',
+      '  let lwU = lineW / vs',      // 归一化几何里的线宽（上屏乘回来正好是 lineW）',
       '  // 追帧：把 (nt, prog] 上的采样按 stp 网格读进环。跳帧太大（seek/卡顿）就直接对齐到当前',
       '  // 窗口 —— 环只留最近 segs 个采样，读不到的历史丢了也不影响画面。',
+      '  // 每帧最多补这么多：稳态下就是「这一帧该补的 + 一点余量」（永远咬不到），',
+      '  // 但首帧补环、卡顿后追帧时把活儿摊到多帧，单帧成本有上限。',
       '  if (nt < prog - segs * stp) { nt = prog - (segs - 1) * stp }',
+      '  let maxApp = int(this.delta / stp) + int(segs / fillFrames) + 2',
       '  let firstSeg = 0',
       '  let nNew = 0',
       '  let speedRef = slopeRef * stp',
-      '  while (nt <= prog) {',
+      '  while (nt <= prog && nNew < maxApp) {',
       '    let x = a.sampleAt(nt, 0)',
       '    let y = a.sampleAt(nt, chR)',
       '    let dx = 0',
@@ -284,7 +283,7 @@ export const FX = [
       '      if (b > 1) { b = 1 }',
       '    }',
       '    have = 1',
-      '    // 段的几何在写采样时一次算好存进环（中点/长度），布局重排时就只剩一次乘加',
+      '    // 段的几何在写采样时一次算好存进环（中点/长度），写段时不用再开方',
       '    let ax2 = x',
       '    if (ax2 < 0) { ax2 = 0 - ax2 }',
       '    let oax = rx[wn]',
@@ -305,6 +304,7 @@ export const FX = [
       '    rb[wn] = b',
       '    lx = x',
       '    ly = y',
+      '    if (filled < segs) { filled = filled + 1 }',
       '    // 新采样让「它的前一段」变成有效线段（环上「最新 → 最老」那一段不是迹线的一部分）',
       '    if (nNew == 0) {',
       '      firstSeg = wn - 1',
@@ -316,22 +316,13 @@ export const FX = [
       '    nt = nt + stp',
       '  }',
       '',
-      '  // 写粒子：一段一颗粒子。新追加的那几段立刻写全（笔尖要跟手）；布局（增益/偏移/亮度）变了',
-      '  // 就整环重排一次 —— 位置与段长都跟着增益走，拆成几帧做会在图形上留下「两种比例」的重影。',
+      '  // 写粒子：一段一颗粒子，只写本帧新追加的那几段（旧段的采样没变、位置也不该变）。',
+      '  // 位置是归一化几何、增益与偏移在渲染端按对象套，所以这里永远不需要整环重写。',
       '  // 环上第 k 槽画的是「采样 k → k+1」这一段，它的中点/长度/亮度存在写 k+1 号采样时一起算的',
       '  // 槽里（mi = k+1），所以取几何要往后挪一格：段的亮度用它自己的长度算，跳跃段才会被压暗。',
-      '  let oxg = ox * g',
-      '  let oyg = oy * g',
-      '  let ovl = overlap / 0.2',
-      '  let wid = lineW / 0.2',
-      '  // 循环里把要用的全局先抄进局部：VM 里全局是 Map 查找，逐段读 8 个全局比算段本身还贵。',
-      '  let gL = g',
-      '  let oxL = oxg',
-      '  let oyL = oyg',
-      '  let ovlL = ovl',
-      '  let widL = wid',
+      '  let ovlL = overlap / 0.2',
+      '  let widL = lwU / 0.2',
       '  let dimL = dim',
-      '  let lwL = lineW',
       '  let seam = wn - 1',
       '  if (seam < 0) { seam = segs - 1 }',
       '  let i = 0',
@@ -345,34 +336,14 @@ export const FX = [
       '    } else {',
       '      let mi = k + 1',
       '      if (mi >= segs) { mi = 0 }',
-      '      let len = lk[mi] * gL',
-      '      if (len < lwL) { len = lwL }',   // 采样挤成一点时给最小长度：笔尖停住也留一个方点
-      '      p.position = vec3(mx[mi] * gL - oxL, my[mi] * gL - oyL, 0)',
+      '      let len = lk[mi]',
+      '      if (len < lwU) { len = lwU }',   // 采样挤成一点时给最小长度：笔尖停住也留一个方点',
+      '      p.position = vec3(mx[mi], my[mi], 0)',
       '      p.rotation = vec3(0, 0, atan2(ry[mi] - ry[k], rx[mi] - rx[k]) * RAD2DEG)',
       '      p.scale = vec2(len * ovlL, widL)',
       '      p.color = color(0.30, 1.0, 0.50, rb[mi] * dimL)',
       '    }',
       '    i = i + 1',
-      '  }',
-      '  if (layDirty > 0) {',
-      '    let k2 = firstSeg + nNew',
-      '    if (k2 >= segs) { k2 = k2 - segs }',
-      '    let m = 0',
-      '    while (m < segs - nNew) {',
-      '      if (k2 != seam) {',
-      '        let mi2 = k2 + 1',
-      '        if (mi2 >= segs) { mi2 = 0 }',
-      '        let len2 = lk[mi2] * gL',
-      '        if (len2 < lwL) { len2 = lwL }',
-      '        let p2 = this.particles[k2]',
-      '        p2.position = vec3(mx[mi2] * gL - oxL, my[mi2] * gL - oyL, 0)',
-      '        p2.scale = vec2(len2 * ovlL, widL)',
-      '      }',
-      '      k2 = k2 + 1',
-      '      if (k2 >= segs) { k2 = 0 }',
-      '      m = m + 1',
-      '    }',
-      '    layDirty = 0',
       '  }',
       '}',
     ].join('\n'),

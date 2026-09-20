@@ -32,16 +32,18 @@ function evalProcess(src, ctxOver = {}) {
   const program = parseProgram('func process() {\n' + src + '\n}');
   const obj = createObjectState(0);
   const rt = makeRuntime();
-  runProcessFrame(program, obj, { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0, ...ctxOver });
-  return { particles: rt.particles, obj };
+  const ctx = { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0, view: { scale: 1, offset: [0, 0, 0] }, ...ctxOver };
+  runProcessFrame(program, obj, ctx);
+  return { particles: rt.particles, obj, ctx };
 }
 
 function evalSetup(src, vars = {}) {
   const program = parseProgram('func setup() {\n' + src + '\n}');
   const obj = createObjectState(0);
   const rt = makeRuntime();
-  runSetup(program, obj, { t: 0, duration: 100, vars, particles: rt.particles, spawn: rt.spawn });
-  return { particles: rt.particles, obj };
+  const env = { t: 0, duration: 100, vars, particles: rt.particles, spawn: rt.spawn, view: { scale: 1, offset: [0, 0, 0] } };
+  runSetup(program, obj, env);
+  return { particles: rt.particles, obj, ctx: env };
 }
 
 describe('parser（v12 func 顶层）', () => {
@@ -303,6 +305,49 @@ _c.scale = [4, 1];`);
     const program = parseProgram('func process() { for (const _p of this.particles) { _p.scale = ["a", 1]; } }');
     expect(() => runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 }))
       .toThrow(/particle\.scale\[0]/);
+  });
+
+  it('this.viewScale / this.viewOffset：设置、读回与默认值（AST setup 与 VM process 一致）', () => {
+    // AST 路径（setup）
+    const ast = evalSetup(`
+this.viewScale = 3
+this.viewOffset = vec2(1, -2)
+let _p = this.spawn()
+_p.s = this.viewScale
+_p.o = this.viewOffset`);
+    expect(ast.ctx.view.scale).toBe(3);
+    expect(ast.ctx.view.offset).toEqual([1, -2, 0]);
+    expect(ast.particles[0].cf.s).toBe(3);
+    expect(ast.particles[0].cf.o.y).toBe(-2);
+    // VM 路径（process）：同一套语义，读回自己设的值
+    const vm = evalProcess('this.viewScale = 0.5\nthis.viewOffset = [4, 5, 6]');
+    expect(vm.ctx.view.scale).toBe(0.5);
+    expect(vm.ctx.view.offset).toEqual([4, 5, 6]);
+    // 默认值 1 / 0
+    const def = evalSetup('let _p = this.spawn()\n_p.s = this.viewScale\n_p.o = this.viewOffset');
+    expect(def.ctx.view.scale).toBe(1);
+    expect(def.particles[0].cf.s).toBe(1);
+    expect(def.particles[0].cf.o).toMatchObject({ x: 0, y: 0, z: 0 });
+  });
+
+  it('this 的视图变换只这两个可写，其余仍只读；非法取值报错', () => {
+    expect(() => evalSetup('this.time = 1')).toThrow(/read-only/);
+    expect(() => evalSetup('this.particles = 1')).toThrow(/read-only/);
+    expect(() => evalSetup('this.viewScale = "x"')).toThrow(/viewScale requires a num/);
+    expect(() => evalSetup('this.viewOffset = 5')).toThrow(/viewOffset requires a vec3/);
+    expect(() => evalProcess('this.viewOffset = [1, 2]')).toThrow(/viewOffset/);
+  });
+
+  it('apply{} 里 this.viewScale/viewOffset 仍指函数对象，不会落进粒子自定义字段', () => {
+    const { particles, ctx } = evalSetup(`
+let _p = this.spawn()
+this.viewScale = 4
+_p.apply { this.viewScale = 9; this.viewOffset = vec2(1, 2) }
+_p.a = this.viewScale`);
+    expect(ctx.view.scale).toBe(9);
+    expect(ctx.view.offset).toEqual([1, 2, 0]);
+    expect(particles[0].cf.viewScale).toBeUndefined();
+    expect(particles[0].cf.a).toBe(9);      // 读的是对象上的值，不是粒子字段
   });
 
   it('p.a = 1 按自定义字段写入（setup AST 路径）', () => {

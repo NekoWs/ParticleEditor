@@ -74,6 +74,7 @@ function makeFx(def, extraVars) {
   const env = {
     t: 0, st: 0, duration: 0, maxMs: 0, delta: DT, vars, particles, spawn,
     get: () => audioValue(asset, env.t, false, 1), fastMath: false, print: () => {},
+    view: { scale: 1, offset: [0, 0, 0] },   // 函数对象级视图变换（脚本 this.viewScale/this.viewOffset）
   };
   runTopLevel(program, objState, env);
   runSetup(program, objState, env);
@@ -258,7 +259,9 @@ if (args.includes('--gain')) {
 }
 
 console.log(`fx1: ${r.particles.length} 粒子（segs=${vars.segs}）线宽 ${vars.lineW} 世界单位，触发/量程每 ${vars.trigEvery} 帧重扫一次，dt=${DT}ms`);
-console.log('重扫帧 = 脚本里 frame >= nextSearch 成立的那一帧（触发搜索 + 包络 + 新间隔）');
+console.log('稳态帧 = 没有触发重扫、且环已补满；重扫帧 = 这一帧跑了触发搜索/量程；重建帧 = 环还没补满（首帧/倒退重建后分帧补）');
+
+const pct = (a, p) => (a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : 0);
 
 for (const target of TIMES) {
   // 预热长度可调：JIT 要把 process 里那些节流分支（触发/量程）也编译热了才代表真实播放时的成本
@@ -269,35 +272,34 @@ for (const target of TIMES) {
   while (t < target) {
     t = Math.min(target, t + DT);
     env.t = t;
-    const gBefore = objState.globals.get('g');
+    const filled = objState.globals.get('filled') || 0;
     const t0 = process.hrtime.bigint();
     runProcessFrame(program, objState, env);
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-    // 帧后读全局：重扫帧 = 这一帧刚把 nextSearch 推到 frame + trigEvery；整环重排帧 = g 变了
     const frame = objState.globals.get('frame');
     const stp = objState.globals.get('stp');
     rows.push({
       ms,
+      filling: filled < vars.segs,     // 这一帧开始前环还没满 → 重建帧
       searches: objState.globals.get('nextSearch') === frame + vars.trigEvery,
-      relayout: objState.globals.get('g') !== gBefore,
       appends: DT / stp,
     });
   }
   const pick = (f) => rows.filter(f).map((x) => x.ms).sort((a, b) => a - b);
-  const steady = pick((x) => !x.searches);
-  const scan = pick((x) => x.searches && !x.relayout);
-  const relaid = pick((x) => x.relayout);
+  const steady = pick((x) => !x.searches && !x.filling);
+  const scan = pick((x) => x.searches && !x.filling);
+  const fill = pick((x) => x.filling);
   const med = (a) => (a.length ? a[a.length >> 1] : 0);
   const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
   const max = (a) => (a.length ? a[a.length - 1] : 0);
   const all = rows.map((x) => x.ms).sort((a, b) => a - b);
   console.log(
-    `t=${target}ms  每帧新增段 ≈ ${rows[0].appends.toFixed(0)}  |  全部 ${rows.length} 帧：中位 ${med(all).toFixed(2)} 均值 ${mean(all).toFixed(2)} p95 ${all[Math.floor(all.length * 0.95)].toFixed(2)} 最大 ${max(all).toFixed(2)} ms`
+    `t=${target}ms  每帧新增段 ≈ ${rows[0].appends.toFixed(0)}  |  全部 ${rows.length} 帧：中位 ${med(all).toFixed(2)} 均值 ${mean(all).toFixed(2)} p95 ${pct(all, 0.95).toFixed(2)} 最大 ${max(all).toFixed(2)} ms`
   );
   console.log(
-    `           稳态帧 ×${steady.length}：中位 ${med(steady).toFixed(2)} 最大 ${max(steady).toFixed(2)}` +
-    `  |  触发重扫帧 ×${scan.length}：中位 ${med(scan).toFixed(2)} 最大 ${max(scan).toFixed(2)}` +
-    `  |  整环重排帧 ×${relaid.length}：中位 ${med(relaid).toFixed(2)} 最大 ${max(relaid).toFixed(2)} ms`
+    `           稳态帧 ×${steady.length}：中位 ${med(steady).toFixed(2)} p95 ${pct(steady, 0.95).toFixed(2)} 最大 ${max(steady).toFixed(2)}` +
+    `  |  触发重扫帧 ×${scan.length}：中位 ${med(scan).toFixed(2)} p95 ${pct(scan, 0.95).toFixed(2)} 最大 ${max(scan).toFixed(2)}` +
+    `  |  补环/重建帧 ×${fill.length}：中位 ${med(fill).toFixed(2)} 最大 ${max(fill).toFixed(2)} ms`
   );
 }
 process.exit(0);
