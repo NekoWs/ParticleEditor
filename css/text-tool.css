@@ -19,38 +19,8 @@
 #prop-panel {
   display: flex; flex-direction: column; gap: var(--sp-1);
   padding: var(--sp-1) 0;
-  /* 右缘给分类标签条（.pp-tabs）留出宽度；标签条绝对定位，内容不会滑到它下面 */
-  position: relative;
-  padding-right: calc(28px + var(--sp-1));
 }
 #prop-panel .hint { padding: var(--sp-4); color: var(--muted); font-size: var(--fs-md); }
-
-/* —— 面板右缘的分类标签条（Blender 的属性标签页，位置按用户要求放到右侧）——
-   一次只看一类：切换标签只渲染那一类的分区（§13.1.8）。 */
-.pp-tabs {
-  position: absolute;
-  top: 0; right: 0; bottom: 0;
-  width: 28px;
-  display: flex; flex-direction: column; align-items: center;
-  gap: var(--sp-1);
-  padding: var(--sp-2) 0;
-  border-left: 1px solid var(--border-soft);
-}
-.pp-tab {
-  width: 22px; height: 22px;
-  display: flex; align-items: center; justify-content: center;
-  padding: 0;
-  background: none;
-  border: none;
-  border-radius: var(--r-sm);
-  color: var(--muted);
-  cursor: pointer;
-}
-.pp-tab svg { width: 16px; height: 16px; display: block; }
-.pp-tab:hover:not(:disabled) { background: var(--panel-3); color: var(--text); }
-.pp-tab.active { background: var(--accent-selected); color: var(--text); }
-.pp-tab:disabled { opacity: 0.28; cursor: default; }
-.pp-tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* —— Blender 式的行排布：`[标签右对齐] [控件] [图标…]` ——
    为什么要三列而不是「标签左、控件右」：Blender 的标签是**右对齐**的，于是同一列里

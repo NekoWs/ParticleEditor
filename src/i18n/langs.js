@@ -267,7 +267,6 @@ export var LANGS = {
     // —— 物体面板 ——
     'obj.sec.transform': '变换',
     'obj.sec.look': '外观',
-    'pp.tab.object': '物体',
     // —— 资产库 ——
     'menu.libExport': '导出资产库…', 'menu.libImport': '导入资产库…',
     'lib.title': '资产库', 'lib.summary': '共 {0} 条',
@@ -729,7 +728,6 @@ export var LANGS = {
     // —— Object panel ——
     'obj.sec.transform': 'Transform',
     'obj.sec.look': 'Appearance',
-    'pp.tab.object': 'Object',
     // —— Asset library ——
     'menu.libExport': 'Export asset library…', 'menu.libImport': 'Import asset library…',
     'lib.title': 'Asset library', 'lib.summary': '{0} item(s)',

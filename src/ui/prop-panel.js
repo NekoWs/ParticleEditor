@@ -285,44 +285,6 @@ const PP_SEC_KEY = 'pdraw-pp-sections';
 const PP_SEC_DEFAULT_OPEN = new Set(['shape', 'sampling', 'transform', 'emitter']);
 let ppSecState = null;
 
-// 分类标签条放在面板**右缘**（用户要求；Blender 在左侧）：一次只看一类，只渲染当前类的分区
-export const PP_TABS = [
-  {
-    id: 'object',
-    labelKey: 'pp.tab.object',
-    icon: '<path d="M9 3.2l5 2.9v5.8L9 14.8 4 11.9V6.1z"/><path d="M9 3.2v11.6M4 6.1l5 2.9 5-2.9"/>',
-  },
-];
-const PP_TAB_KEY = 'pdraw-pp-tab';
-let ppTabState = null;
-
-function ppTabMap() {
-  if (ppTabState) return ppTabState;
-  try { ppTabState = { id: localStorage.getItem(PP_TAB_KEY) || 'object' }; }
-  catch (e) { ppTabState = { id: 'object' }; }
-  return ppTabState;
-}
-export function ppActiveTab() {
-  const id = ppTabMap().id;
-  return PP_TABS.some(t2 => t2.id === id) ? id : 'object';
-}
-export function setPpActiveTab(id) {
-  if (!PP_TABS.some(t2 => t2.id === id)) return;
-  ppTabMap().id = id;
-  try { localStorage.setItem(PP_TAB_KEY, id); } catch (e) { /* 存不了就只活在本会话 */ }
-}
-/** 测试用：重置缓存 */
-export function _resetPpTabs() { ppTabState = null; }
-
-/** 分区 → 它属于哪个标签。属性面板现在只有「物体」一类，所有分区都归它。 */
-export function ppTabOfSection() {
-  return 'object';
-}
-
-// 本次渲染**实际生效**的标签：持久化的标签在当前目标下无内容时退到第一个可用标签；
-// section() 必须按生效的这个判，否则一块分区都不渲染、面板整片空白
-let ppEffectiveTab = 'object';
-
 function ppSecMap() {
   if (ppSecState) return ppSecState;
   try { ppSecState = JSON.parse(localStorage.getItem(PP_SEC_KEY)) || {}; }
@@ -352,18 +314,16 @@ export function setPpSectionOpen(id, open) {
 export function _resetPpSections() { ppSecState = null; }
 
 /**
- * 建分区，返回内容体（调用方把行 append 到它上面）。不在当前标签的分区返回游离 body，
- * 调用方无需判空。
+ * 建分区，返回内容体（调用方把行 append 到它上面）。
  * @param {HTMLElement} panel
- * @param {string} id      折叠状态与分类归属键（同一对象类型下唯一）
+ * @param {string} id      折叠状态键（同一对象类型下唯一）
  * @param {string} titleKey i18n 键
  * @param {{extra?:HTMLElement, cls?:string, open?:boolean}} [opts] `open` 覆盖默认展开状态
  */
 function section(panel, id, titleKey, opts = {}) {
   const bodyEl = el('div', 'pp-sec-body');
-  if (ppTabOfSection() !== ppEffectiveTab) return bodyEl;   // 不在当前标签：不接进 DOM
   const sec = el('div', 'pp-sec' + (opts.cls ? ' ' + opts.cls : ''));
-  // 各面板自带的 section() 长得像（asset-panel/effect-panel 也各有一份），但折叠状态与标签归属各管各的，
+  // 各面板自带的 section() 长得像（asset-panel/effect-panel 也各有一份），但折叠状态各管各的，
   // 合成一个反而要传一堆开关
   // noinspection DuplicatedCode
   sec.dataset.secId = id;
@@ -816,46 +776,9 @@ function buildAudioSection(body, a) {
 
 // —— 面板装配 ——
 
-/** 当前目标下可用的分类标签：决定标签条哪些可点、当前标签无内容时退到哪个 */
-function ppTabsForTarget() {
-  return ['object'];                                // 资产库已拆出，属性面板只剩「物体」一类
-}
-
-/** 右缘的分类标签条（位置按用户要求放右侧） */
-function buildTabStrip(panel, available, active) {
-  const strip = el('div', 'pp-tabs');
-  strip.setAttribute('role', 'tablist');
-  for (const def of PP_TABS) {
-    const btn = el('button', 'pp-tab');
-    btn.type = 'button';
-    btn.dataset.tab = def.id;
-    btn.setAttribute('role', 'tab');
-    btn.setAttribute('aria-selected', def.id === active ? 'true' : 'false');
-    btn.classList.toggle('active', def.id === active);
-    const has = available.includes(def.id);
-    btn.disabled = !has;
-    btn.title = t(def.labelKey);
-    btn.innerHTML = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" '
-      + 'stroke-linecap="round" stroke-linejoin="round">' + def.icon + '</svg>';
-    btn.addEventListener('click', () => {
-      if (def.id === ppActiveTab()) return;
-      setPpActiveTab(def.id);
-      refreshPropPanel();
-    });
-    strip.appendChild(btn);
-  }
-  panel.appendChild(strip);
-  return strip;
-}
-
 function rebuildPropPanel(panel) {
   const o = propPanelTarget();
   panel.innerHTML = '';
-  const available = ppTabsForTarget();
-  // 当前标签无内容 → 退到第一个可用标签；只改本次渲染用哪个，不动持久化选择
-  let active = ppActiveTab();
-  if (!available.includes(active)) active = available[0];
-  ppEffectiveTab = active;
   if (!o) {
     const hint = el('p', 'hint');
     hint.textContent = t('propPanel.noSelection');
@@ -863,7 +786,6 @@ function rebuildPropPanel(panel) {
     // 资产库已拆成独立的「资产库」图标选项卡（asset-panel.js），不再挂在这里
     panel.dataset.kind = 'none';
     panel.dataset.key = '';
-    buildTabStrip(panel, available, active);
     return;
   }
   panel.dataset.kind = o.kind;
@@ -882,7 +804,6 @@ function rebuildPropPanel(panel) {
     const a = state.audios.find(x => x.id === o.key.slice(2));
     if (a) buildAudioSection(panel, a);
   }
-  buildTabStrip(panel, available, active);
 }
 
 // 重建判定串：文字样式字段不参与（输入中不重建，避免打断输入/丢焦点），
