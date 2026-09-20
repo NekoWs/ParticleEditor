@@ -538,3 +538,56 @@ _p.scale = a
     expect(() => evalProcess('const a = 0\na = 1\n')).toThrow(/const/);
   });
 });
+
+/* 循环里的 return 必须编成字节码：漏收块作用域时编译器会写出「return 后跟 EXIT_SCOPE」的死代码，
+ * 条件跳转落到 RETURN 上、栈上没值，VM 直接抛 unknown bytecode op undefined，然后被
+ * runProcessFrame 静默回退 AST（合法脚本，只是慢一个量级）。下面锁住两件事：
+ * ① 这些写法确实走 VM（_vmUnsupported 不为真）；② VM 结果与回退 AST 逐帧一致。 */
+describe('循环里的 return（VM 编译 + AST 一致性）', () => {
+  const LOOP_RETURNS = {
+    // 这一条是原始崩法：while 体就是那个块，`if` 的假分支会落到块末尾的 EXIT_SCOPE/RETURN 上
+    'while 体直接 return（原始崩法）': 'let out = 0\nfunc process() {\n  let a = 0\n  while (a < 3) { a = a + 1; if (a > 1) { return } }\n}',
+    'while': 'let out = 0\nfunc process() {\n  let a = 0\n  while (a < 5) {\n    a = a + 1\n    if (a > 2) { return }\n    out = out + a\n  }\n  out = 1000\n}',
+    'for': 'let out = 0\nfunc process() {\n  for (let i = 0; i < 6; i = i + 1) {\n    if (i > 3) { return }\n    out = out + i\n  }\n  out = -1\n}',
+    'for-of': 'let out = 0\nfunc process() {\n  let arr = [5, 6, 7, 8]\n  for (const v of arr) { if (v > 6) { return }\n    out = out + v\n  }\n  out = -1\n}',
+    'do-while': 'let out = 0\nfunc process() {\n  let a = 0\n  do {\n    a = a + 1\n    if (a > 3) { return }\n    out = out + a\n  } while (a < 20)\n  out = -1\n}',
+    '嵌套块里': 'let out = 0\nfunc process() {\n  let a = 0\n  while (a < 9) {\n    a = a + 1\n    if (a > 1) { if (a > 3) { return } }\n    out = out + a\n  }\n  out = 1000\n}',
+    '带返回值': 'let out = 0\nfunc f(x) {\n  let a = 0\n  while (a < 9) { a = a + 1; if (a > x) { return a * 10 } }\n  return -1\n}\nfunc process() { out = f(4) }',
+  };
+
+  // 跑 3 帧，把全局标量、视图变换、粒子几何都记下来（VM 与 AST 两条路各来一份）
+  function framesOf(source, forceAst) {
+    const program = parseProgram(source);
+    if (forceAst) program._vmUnsupported = true;   // runProcessFrame 见它就走 AST 回退
+    const obj = createObjectState(3);
+    const rt = makeRuntime();
+    const ctx = { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 6.25, view: { scale: 1, offset: [0, 0, 0] } };
+    runTopLevel(program, obj, ctx);
+    runSetup(program, obj, ctx);
+    const frames = [];
+    for (let i = 0; i < 3; i++) {
+      ctx.t = i * 6.25;
+      runProcessFrame(program, obj, ctx);
+      const globals = {};
+      for (const k of [...obj.globals.keys()].sort()) {
+        const v = obj.globals.get(k);
+        if (typeof v === 'number' || typeof v === 'boolean') globals[k] = v;
+      }
+      frames.push(JSON.stringify({
+        globals,
+        view: [ctx.view.scale, ctx.view.offset[0], ctx.view.offset[1]],
+        particles: rt.particles.map((p) => [p.pos[0], p.pos[1], p.rotation[2], Array.isArray(p.scale) ? p.scale[0] : p.scale, p.color[3], p.billboard]),
+      }));
+    }
+    return { frames, vmUnsupported: program._vmUnsupported === true };
+  }
+
+  for (const [label, source] of Object.entries(LOOP_RETURNS)) {
+    it(`${label} 里的 return 走字节码 VM，且与 AST 回退结果逐帧一致`, () => {
+      const vm = framesOf(source, false);
+      const ast = framesOf(source, true);
+      expect(vm.vmUnsupported, '应当编成字节码：回退 AST 会慢一个量级').toBe(false);
+      expect(vm.frames).toEqual(ast.frames);
+    });
+  }
+});

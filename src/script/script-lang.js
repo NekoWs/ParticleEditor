@@ -2379,6 +2379,8 @@ class Compiler {
     this.scopeStack = [new Map()];
     this.slotCount = 0;
     this.constSlots = new Map();
+    // 当前正在编译的函数体的「作用域栈深度」：return 要跳到这里（见 compileStmt 的 return）。
+    this.funcBodyDepth = 0;
 
     // 预注册用户函数（便于前向引用）
     for (const [fname, fn] of program.functions) {
@@ -2873,7 +2875,12 @@ class Compiler {
       case 'return': {
         if (st.expr) this.compileExpr(st.expr);
         else this.emit2(OP.CONST, this.internConst(0), st);
+        // return 前面几层块的作用域帧要由它自己收：编译器在块末尾补的那条 EXIT_SCOPE 位于
+        // RETURN 之后（控制流已经走了），是到不了的死代码 —— 收的话返回时就少弹几层。
+        // 跟着补的 JUMP 同时保证 return 是块里最后一个语句时，`if` 的假分支不会落到 RETURN 上。
         this.emit1(OP.RETURN, st);
+        this.emit1(OP.EXIT_SCOPE, st);
+        this.emit2(OP.JUMP, this.funcBodyDepth, st);
         return;
       }
       case 'expr':
@@ -2992,10 +2999,16 @@ function compileProgram(program, varNames, globalNames) {
   // 2) 编译用户函数体（阶段通用：不把属性/内置提前算好）
   c.phase = 'func';
   const funcAddr = new Array(c.funcs.length);
+  // 每个函数体开始时的作用域栈深度：return 要收到这里（函数体的作用域帧由调用方管，见 enterFunction）
+  const funcBodyDepth = new Array(c.funcs.length);
   for (let i = 0; i < c.funcs.length; i++) {
     const fnNode = program.functions.get(c.funcs[i].name);
     funcAddr[i] = c.pc();
+    funcBodyDepth[i] = c.scopeStack.length;
+    const savedBodyDepth = c.funcBodyDepth;
+    c.funcBodyDepth = c.scopeStack.length;
     c.compileStmt(fnNode.body);
+    c.funcBodyDepth = savedBodyDepth;
     c.emit2(OP.CONST, c.internConst(0), fnNode.body); // 隐式返回 0
     c.emit1(OP.RETURN, fnNode.body);
   }
@@ -3011,7 +3024,7 @@ function compileProgram(program, varNames, globalNames) {
 
   return {
     code: c.code, locs: c.locs, consts: c.consts, names: c.names,
-    funcs: c.funcs, funcAddr, funcIdxByName: c.funcIdxByName,
+    funcs: c.funcs, funcAddr, funcBodyDepth, funcIdxByName: c.funcIdxByName,
     prelude, preludeLocs, uniformCount: hoisted.length,
     loopCounterCount: c.loopCounters,
     localCount: c.slotCount,
@@ -3076,6 +3089,9 @@ class Vm {
     this.callStack = [];
     this.inFunctionStack = [];
     this.scopeDepthStack = [];
+    // 进入当前帧（process 顶层或某个用户函数）时的作用域栈深度，return 收到这里
+    this.frameDepth = 0;
+    this.frameDepthStack = [];
     this.loopCounters = new Array(compiled.loopCounterCount || 0).fill(0);
     this.locals = new Array(compiled.localCount || 0).fill(0);
     this.constSlots = compiled.constSlots || null;
@@ -3096,6 +3112,8 @@ class Vm {
     this.callStack.length = 0;
     this.inFunctionStack.length = 0;
     this.scopeDepthStack.length = 0;
+    this.frameDepth = 0;
+    this.frameDepthStack.length = 0;
     this.loopCounters.fill(0);
     this.locals.fill(0);
     const rt = this.rt;
@@ -3560,7 +3578,11 @@ class Vm {
           break;
         }
         case OP.ENTER_SCOPE: this.rt.pushScope(new Map()); break;
-        case OP.EXIT_SCOPE: this.rt.popScope(); break;
+        case OP.EXIT_SCOPE: {
+          // 正常路径：弹一层作用域。
+          this.rt.popScope();
+          break;
+        }
         case OP.LOOP_GUARD: {
           const slot = code[this.pc++];
           const v = (this.loopCounters[slot] = (this.loopCounters[slot] || 0) + 1);
@@ -3572,11 +3594,22 @@ class Vm {
         }
         case OP.RETURN: {
           const value = stack.pop();
+          // return 前的块作用域由编译器补的 EXIT_SCOPE 收掉（块里的 return 后面是死代码），
+          // 这里只把这一帧的收尾做干净：作用域深度、函数标记、调用点。
           const targetDepth = this.scopeDepthStack.pop();
           while (this.rt.scopes.length > targetDepth) this.rt.popScope();
           this.rt.inFunction = this.inFunctionStack.pop();
           this.rt.funcDepth--;
-          this.pc = this.callStack.pop();
+          this.frameDepth = this.frameDepthStack.pop();
+          // 顶层 process 也编了 RETURN（脚本里的 return 就是结束这一帧），此时调用栈是空的：
+          // 把 pc 指到代码末尾正常收尾（break 只跳出 switch，不跳出 run 的取指循环）。
+          const ret = this.callStack.pop();
+          if (ret === undefined) {
+            stack.push(value);
+            this.pc = code.length;
+            break;
+          }
+          this.pc = ret;
           stack.push(value);
           break;
         }
@@ -3597,6 +3630,9 @@ class Vm {
     this.inFunctionStack.push(this.rt.inFunction);
     this.rt.inFunction = true;
     this.scopeDepthStack.push(this.rt.scopes.length);
+    this.frameDepthStack.push(this.frameDepth);
+    const depths = this.compiled.funcBodyDepth;
+    this.frameDepth = depths ? (depths[fidx] || 0) : 0;
     this.callStack.push(this.pc);
     this.rt.pushScope(new Map());
     for (let i = 0; i < fn.params.length; i++) {
@@ -3685,6 +3721,10 @@ function runProcessAst(program, objState, ctx) {
   rt.pushScope(new Map());
   try {
     rt.execStmt(program.process.body);
+  } catch (f) {
+    // process 里的 return 就是「这一帧到此为止」，和自定义函数一样按正常结束处理：
+    // 漏了这一步时，任何带顶层 return 的脚本一旦回退 AST 就会把 Flow 抛到调用方。
+    if (!(f instanceof Flow && f.kind === 'return')) throw f;
   } finally {
     rt.popScope();
   }
