@@ -49,10 +49,15 @@ function wavWindowStart(a, contentMs) {
   return Math.min(idx * WAV_WINDOW_MS, Math.max(0, dur - WAV_WINDOW_MS));
 }
 
+// 资产指纹：id 在不同工程里会重名（都叫 aud1），缓存键必须带上「这份字节」的身份，
+// 否则打开新工程时会命中上一个工程的解码缓冲 —— 听到的还是上一首。
+export function assetKeyOf(a) { return a.id + ':' + (a.data ? a.data.length : 0); }
+
 export async function decodeAsset(a, contentMs = 0) {
   if (!a.data || !a.data.length) return null;
   const wav = a.fmt === 'wav' ? parseWav(a.data) : null;
-  const key = wav ? `${a.id}@${wavWindowStart(a, contentMs)}` : a.id;
+  const base = assetKeyOf(a);
+  const key = wav ? base + '@' + wavWindowStart(a, contentMs) : base;
   if (decodedCache.has(key)) return decodedCache.get(key);
   // 先把解码 Promise 放进缓存：decodeAudioData 要几百毫秒，期间每帧的 updateAudioPlayback
   // 都会再进来一次，不复用同一份就会对同一文件并发解码几十遍，整段 PCM 同时驻留内存 → OOM。
@@ -161,12 +166,12 @@ export async function updateAudioPlayback() {
     // WAV 按窗口解码：目标位置要换算到「本窗口内」，窗口换了就当作跳格重开一次
     if (a.fmt === 'wav' && !a._wav) a._wav = parseWav(a.data);
     const winStartMs = a._wav ? wavWindowStart(a, contentSec * 1000) : 0;
-    const bufKey = a._wav ? `${a.id}@${winStartMs}` : a.id;
+    const bufKey = a._wav ? assetKeyOf(a) + '@' + winStartMs : assetKeyOf(a);
     const buf = await decodeAsset(a, contentSec * 1000);
     if (!buf) { stopCurrent(); return; }
     const target = Math.min(Math.max(contentSec - winStartMs / 1000, 0), Math.max(0, buf.duration - 0.02));
 
-    if (current && current.id === a.id && current.bufKey === bufKey) {
+    if (current && current.bufKey === bufKey) {
       // 内容位置按播放速率积分推进（倍速可关键帧），与目标位置比漂移
       const now = ctx().currentTime;
       current.posSec += (now - current.lastCtxTime) * current.rate;

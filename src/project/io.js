@@ -520,15 +520,22 @@ export async function importProject(obj, audio = null) {
     const wav = parseWav(a.data);
     if (wav) setAssetWavPcm(a.id, a.data, wav);
   }
-  if (state.audios.some(a => a.data && a.fmt !== 'wav')) {
-    import('../objects/audio-playback.js')
-      .then(m => {
-        for (const a of state.audios) {
-          if (a.data && a.fmt !== 'wav' && !getAssetPcm(a.id)) m.decodeAsset(a).catch(() => {});
-        }
-      })
-      .catch(() => {});
-  }
+  // 换工程要先清掉上一个工程留下的解码缓冲、停掉正在放的那一路：
+  // 资产 id 在不同工程里会重名（都叫 aud1），不清就会命中旧工程的音频 —— 画的是新工程、听到的还是上一首。
+  import('../objects/audio-playback.js')
+    .then(m => {
+      m.clearAudioCache();
+      m.stopAudio();
+      for (const a of state.audios) {   // 清缓存会连 PCM 一起清掉，WAV 重新注册一遍
+        if (!a.data || a.fmt !== 'wav') continue;
+        const wav = parseWav(a.data);
+        if (wav) setAssetWavPcm(a.id, a.data, wav);
+      }
+      for (const a of state.audios) {
+        if (a.data && a.fmt !== 'wav') m.decodeAsset(a).catch(() => {});
+      }
+    })
+    .catch(() => {});
   const tlLoop = document.getElementById('tl-loop');
   if (tlLoop) tlLoop.checked = state.loop;
   updateLoopIndicator();
