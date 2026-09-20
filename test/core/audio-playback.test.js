@@ -39,7 +39,7 @@ const fake = vi.hoisted(() => {
     },
   };
   class FakeAudioContext {
-    constructor() { this.state = 'running'; this.destination = {}; }
+    constructor(opts) { this.state = 'running'; this.destination = {}; api.ctxOpts = opts || null; }
     get currentTime() { return api.currentTime; }   // 音频时钟由测试推进（漂移判定依赖它）
     resume() { return Promise.resolve(); }
     decodeAudioData() {
@@ -85,6 +85,7 @@ const fake = vi.hoisted(() => {
 });
 
 import { state } from '../../src/state/constants.js';
+import { PCM_DECODE_RATE } from '../../src/objects/audio-analysis.js';
 import { buildTrackIndex } from '../../src/objects/animation-eval.js';
 import { updateAudioPlayback, clearAudioCache, stopAudio } from '../../src/objects/audio-playback.js';
 
@@ -251,6 +252,14 @@ describe('换源淡入淡出（消爆音）', () => {
     await settle();
     expect(fake.ramps.some(([k, v]) => k === 'to' && v === 0)).toBe(true);
     expect(fake.sources[0].stoppedAt).toBeGreaterThan(0);   // stop 被推后，等淡出走完
+  });
+});
+
+describe('解码采样率', () => {
+  it('按 PCM_DECODE_RATE 解码（用设备采样率会把示波器要的高频细节砍掉）', async () => {
+    await frames([[100, 16.7]]);
+    expect(fake.ctxOpts).toEqual({ sampleRate: PCM_DECODE_RATE });
+    expect(PCM_DECODE_RATE).toBeGreaterThanOrEqual(96000);
   });
 });
 

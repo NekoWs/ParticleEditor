@@ -21,6 +21,9 @@ import { PROJECT_VERSION, normalizeEffect, defaultTimeline } from '../effects/ef
 import { checkProjectVersion, parseProjectDoc } from './project-format.js';
 import { encodePNG } from '../export/png.js';
 import { audioPropBase, normalizeAudioProps } from '../objects/audio-props.js';
+import { parseWav } from '../objects/wav-pcm.js';
+import { packProject, unpackProject } from './project-file.js';
+import { getAssetPcm, setAssetWavPcm } from '../objects/audio-pcm.js';
 import * as tauriBridge from '../app/tauri-bridge.js';
 
 export const r3 = x => Math.round(x * 1000) / 1000;
@@ -463,7 +466,8 @@ export function parseParticlesTracks(obj) {
   }).filter(c => c.id);
 }
 
-export async function importProject(obj) {
+/** @param {object} obj 工程 JSON；@param {Map<string,Uint8Array>|null} [audio] zip 容器里的音频条目（老格式为 null，音频在 obj.audioData 里） */
+export async function importProject(obj, audio = null) {
   // 版本检查：旧工程直接拒绝，不做迁移；检查放在 pushUndo 之前，被拒绝的文件不留撤销痕迹。
   const parsed = parseProjectDoc(obj);
   if (!parsed.ok) {
@@ -499,18 +503,30 @@ export async function importProject(obj) {
       state.tlEnabled[key] = props.slice();
     }
   }
-  // 原始音频字节（base64）写回资产
-  if (obj.audioData && typeof obj.audioData === 'object') {
+  // 原始音频字节：zip 容器里按 id 取条目（原字节），老格式从 audioData 的 base64 解回来
+  if (audio) {
+    for (const a of state.audios) a.data = audio.get(a.id) || null;
+  } else if (obj.audioData && typeof obj.audioData === 'object') {
     for (const a of state.audios) {
       const b64 = obj.audioData[a.name];
       if (typeof b64 === 'string') a.data = base64ToBytes(b64);
     }
   }
-  // 采样级 PCM 不在工程文件里：载入后先在后台解码一遍，脚本 a.sampleAt()/a.peakAt() 才有数据
-  // （不预解码也行——首次播放/拖动播放头时按需解码，只是那之前波形是平的）。
-  if (state.audios.length > 0) {
+  // 采样级 PCM 不在工程文件里，载入后要「有数据」脚本 a.sampleAt()/a.peakAt() 才能画。
+  // WAV 直接注册原始字节就能读（不解码、不建 Float32 数组）—— 96kHz 无损整曲上百 MB，
+  // 每次打开都解码一遍会白等几秒、白占几百 MB；OGG 没有直接寻址的性质，才在后台解码一遍。
+  for (const a of state.audios) {
+    if (!a.data || a.fmt !== 'wav') continue;
+    const wav = parseWav(a.data);
+    if (wav) setAssetWavPcm(a.id, a.data, wav);
+  }
+  if (state.audios.some(a => a.data && a.fmt !== 'wav')) {
     import('../objects/audio-playback.js')
-      .then(m => { for (const a of state.audios) if (a.data) m.decodeAsset(a).catch(() => {}); })
+      .then(m => {
+        for (const a of state.audios) {
+          if (a.data && a.fmt !== 'wav' && !getAssetPcm(a.id)) m.decodeAsset(a).catch(() => {});
+        }
+      })
       .catch(() => {});
   }
   const tlLoop = document.getElementById('tl-loop');
@@ -596,22 +612,23 @@ export function importLibraryFile(text) {
 
 // 从 File 对象载入（文件选择与拖拽打开）
 export async function loadFile(file) {
-  let obj;
+  let doc, audio = null;
   try {
-    const text = await file.text();
-    obj = JSON.parse(text);
+    const unpacked = await readProjectDocFrom(file);
+    doc = unpacked.doc;
+    audio = unpacked.audio;
   } catch (e) {
-    // 读不出文本或不是 JSON 就是打不开，如实提示（悄悄失败会让用户以为「打开没反应」）
+    // 读不出内容或结构不对就是打不开，如实提示（悄悄失败会让用户以为「打开没反应」）
     await modalAlert(t('filePicker.importFailedTitle'), tf('filePicker.importFailedMsg', e && e.message ? e.message : String(e)));
     return;
   }
-  const isProject = file.name.toLowerCase().endsWith('.pdraw') || obj.f || obj.v >= 2;
+  const isProject = file.name.toLowerCase().endsWith('.pdraw') || doc.f || doc.v >= 2;
   if (!isProject) {
     // 不是工程文件（既没有 .pdraw 后缀也没有工程特征字段）：沿用笼统提示
     await modalAlert(t('filePicker.oldVersionTitle'), t('filePicker.oldVersionMsg'));
     return;
   }
-  const gate = checkProjectVersion(obj);
+  const gate = checkProjectVersion(doc);
   if (!gate.ok) {
     // 版本号如实显示：用户需要看到「文件是 18，这版编辑器要 19」，而不是笼统的「版本过旧」。
     const tooNew = gate.code === 'version-too-new';
@@ -623,13 +640,20 @@ export async function loadFile(file) {
     return;
   }
   try {
-    await importProject(obj);
+    await importProject(doc, audio);
   } catch (e) {
     await modalAlert(t('filePicker.importFailedTitle'), tf('filePicker.importFailedMsg', e && e.message ? e.message : String(e)));
     return;
   }
   state.name = file.name.replace(/\.(json|pdraw)$/i, '').slice(0, MAX_PROJECT_NAME_LEN);
   setDirty(state.dirty); // 刷新标题（导入后无修改，标题不带未保存标记）
+}
+
+// 读文件 → { doc, audio }：容器是 zip（音频独立条目）时走解包，老格式（纯 JSON + audioData）走 JSON.parse。
+// 按二进制读再判断魔数，不依赖后缀名。
+async function readProjectDocFrom(file) {
+  const bytes = new Uint8Array(await (file.arrayBuffer ? file.arrayBuffer() : file.text().then(s => new TextEncoder().encode(s))));
+  return unpackProject(bytes);
 }
 
 // 用户主动取消文件选择：AbortError / code 20（File System Access 与 Tauri 都以此为取消信号）
@@ -641,7 +665,8 @@ export async function openFile() {
     try {
       const picked = await tauriBridge.openProjectPicker();
       if (!picked) return;
-      await loadFile({ name: picked.name, text: () => Promise.resolve(picked.text) });
+      const b = picked.bytes;
+      await loadFile({ name: picked.name, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) });
     } catch (e) {
       if (isUserCancel(e)) return;
       await modalAlert(t('filePicker.importFailedTitle'), tf('filePicker.importFailedMsg', e && e.message ? e.message : String(e)));
@@ -667,12 +692,18 @@ export async function openFile() {
   document.getElementById('file-import').click();
 }
 
+// 工程存盘字节：STORE-only zip（project.json + 音频原始字节），见 project-file.js。
+// 音频不再 base64 进 JSON —— 无损整曲上百 MB 时，base64 会让打开多等几秒、多占几百 MB。
+function projectBytes() {
+  return packProject(exportProject(), state.audios);
+}
+
 export async function saveFile() {
   if (tauriBridge.isTauri()) {
     if (!tauriBridge.lastPath()) { await saveFileAs(); return; }
     await ensureProjectKey();
     await refreshTexBase64Cache();
-    await tauriBridge.writeProjectText(tauriBridge.lastPath(), JSON.stringify(exportProject()));
+    await tauriBridge.writeProjectBytes(tauriBridge.lastPath(), projectBytes());
     setDirty(false);
     return;
   }
@@ -682,14 +713,14 @@ export async function saveFile() {
   }
   await ensureProjectKey();
   await refreshTexBase64Cache();
-  const json = JSON.stringify(exportProject());
-  await writeProjectText(state.fileHandle, json);
+  await writeProjectBytes(state.fileHandle, projectBytes());
 }
 
-export async function writeProjectText(handle, json) {
+/** 写入工程字节（File System Access 的 handle）；失败（权限/占位文件等）退回「另存为」。 */
+export async function writeProjectBytes(handle, bytes) {
   try {
     const w = await handle.createWritable();
-    await w.write(json); await w.close();
+    await w.write(bytes); await w.close();
     setDirty(false);
   } catch (e) {
     await saveFileAs();
@@ -731,10 +762,10 @@ async function writeWithPicker(data, { suggestedName, description, mime, ext, ke
 export async function saveFileAs() {
   await ensureProjectKey();
   await refreshTexBase64Cache();
-  await writeWithPicker(JSON.stringify(exportProject()), {
+  await writeWithPicker(projectBytes(), {
     suggestedName: (state.name || 'my_animation') + '.pdraw',
     description: t('filePicker.projectFile'),
-    mime: 'application/json',
+    mime: 'application/zip',
     ext: '.pdraw',
     keepHandle: true,
     markSaved: true,

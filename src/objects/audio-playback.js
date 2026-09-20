@@ -13,13 +13,15 @@ import { state } from '../state/constants.js';
 import { audioActiveAt, audioContentMsAt, audioPropAt } from './animation-eval.js';
 import { audioFadeEnv, audioSpeedOf } from './audio-props.js';
 import { setAssetPcm, clearAllAssetPcm } from './audio-pcm.js';
+import { PCM_DECODE_RATE } from './audio-analysis.js';
+import { parseWav, sliceWav } from './wav-pcm.js';
 
 const FADE_S = 0.004;             // 换源淡入淡出时长（秒）
 const GAIN_SMOOTH_S = 0.02;       // 音量/包络变化的平滑时长（秒）：逐帧设值也不爆音
 const DRIFT_TOL_S = 0.06;         // 实际播放位置与播放头差超过它就重开
 const decodedCache = new Map();   // assetId -> AudioBuffer（解码中暂存 Promise，并发调用共用同一份）
 let audioCtx = null;
-let current = null;               // { id, src, gain, panner, rate, posSec, lastCtxTime, gainTarget, panTarget }
+let current = null;               // { id, bufKey, src, gain, panner, rate, posSec, lastCtxTime, gainTarget, panTarget }
 let cacheGen = 0;                 // clearAudioCache 的代数：清空后，还在飞行的解码不再回填
 let updating = false;             // updateAudioPlayback 重入闸：解码期间每帧调用不能各开一路
 
@@ -27,29 +29,56 @@ function ctx() {
   if (!audioCtx) {
     // noinspection JSUnresolvedVariable
     const AC = window.AudioContext || window.webkitAudioContext;
-    audioCtx = new AC();
+    // 解码采样率按 PCM_DECODE_RATE 要（见 audio-analysis.js 的说明）：不指定的话浏览器按输出
+    // 设备采样率解码，高频细节被砍，示波器那种靠高频扫出来的笔画会糊。播放时浏览器自己重采样到设备率。
+    audioCtx = new AC({ sampleRate: PCM_DECODE_RATE });
   }
   if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
   return audioCtx;
 }
 
-export async function decodeAsset(a) {
-  if (decodedCache.has(a.id)) return decodedCache.get(a.id);
+// WAV 播放：按窗口解码。整曲无损素材（96kHz 立体声 5:56）一次解出整首要几百 MB Float32，
+// 播放只需要当前位置附近的几十秒 —— 切一段、补好 WAV 头再解码，内存与解码耗时都降一个量级。
+// 采样级脚本 API 不走这里（它直接读原始字节，见 audio-pcm.js），所以窗口与脚本无关。
+const WAV_WINDOW_MS = 60000;
+
+/** 该 WAV 资产在 contentMs 处的窗口起点（毫秒，按窗口长度对齐）。 */
+function wavWindowStart(a, contentMs) {
+  const dur = a.durMs || 0;
+  const idx = Math.floor(Math.max(0, Math.min(contentMs, Math.max(0, dur - 1))) / WAV_WINDOW_MS);
+  return Math.min(idx * WAV_WINDOW_MS, Math.max(0, dur - WAV_WINDOW_MS));
+}
+
+export async function decodeAsset(a, contentMs = 0) {
   if (!a.data || !a.data.length) return null;
+  const wav = a.fmt === 'wav' ? parseWav(a.data) : null;
+  const key = wav ? `${a.id}@${wavWindowStart(a, contentMs)}` : a.id;
+  if (decodedCache.has(key)) return decodedCache.get(key);
   // 先把解码 Promise 放进缓存：decodeAudioData 要几百毫秒，期间每帧的 updateAudioPlayback
   // 都会再进来一次，不复用同一份就会对同一文件并发解码几十遍，整段 PCM 同时驻留内存 → OOM。
   const gen = cacheGen;
+  let bytes;
+  if (wav) {
+    const startFrame = Math.floor((wavWindowStart(a, contentMs) / 1000) * wav.rate);
+    bytes = sliceWav(a.data, wav, startFrame, (WAV_WINDOW_MS / 1000) * wav.rate);
+  } else {
+    bytes = a.data;
+  }
   const p = ctx().decodeAudioData(
-    a.data.buffer.slice(a.data.byteOffset, a.data.byteOffset + a.data.byteLength),
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
   ).then((buf) => {
-    if (gen === cacheGen) decodedCache.set(a.id, buf);   // 成功：缓存换成真缓冲
-    registerPcm(a.id, buf);                              // 顺带把采样给脚本用（a.sampleAt/a.peakAt）
+    // 成功：缓存换成真缓冲（WAV 只保留当前窗口，别把整曲的窗口都攒在内存里）
+    if (gen === cacheGen) {
+      if (wav) decodedCache.clear();
+      decodedCache.set(key, buf);
+    }
+    if (!wav) registerPcm(a.id, buf);   // OGG 没别的采样来源，顺手注册给脚本；WAV 走原始字节
     return buf;
   }).catch(() => {
-    if (gen === cacheGen) decodedCache.delete(a.id);     // 失败：清掉，下次再试
+    if (gen === cacheGen) decodedCache.delete(key);     // 失败：清掉，下次再试
     return null;
   });
-  decodedCache.set(a.id, p);
+  decodedCache.set(key, p);
   return p;
 }
 
@@ -127,12 +156,17 @@ export async function updateAudioPlayback() {
     const a = state.audios.find(x => audioActiveAt(x, state.time) && (x.hopCount || 0) > 0);
     if (!a) { stopCurrent(); return; }
 
-    const buf = await decodeAsset(a);
+    // 内容位置（秒）：倍速参与映射（内容位置 = (播放头 − 起点) × 倍速）
+    const contentSec = audioContentMsAt(a, state.time) / 1000;
+    // WAV 按窗口解码：目标位置要换算到「本窗口内」，窗口换了就当作跳格重开一次
+    if (a.fmt === 'wav' && !a._wav) a._wav = parseWav(a.data);
+    const winStartMs = a._wav ? wavWindowStart(a, contentSec * 1000) : 0;
+    const bufKey = a._wav ? `${a.id}@${winStartMs}` : a.id;
+    const buf = await decodeAsset(a, contentSec * 1000);
     if (!buf) { stopCurrent(); return; }
-    // 目标内容位置（秒）：倍速参与映射（内容位置 = (播放头 − 起点) × 倍速）
-    const target = Math.min(audioContentMsAt(a, state.time) / 1000, Math.max(0, buf.duration - 0.02));
+    const target = Math.min(Math.max(contentSec - winStartMs / 1000, 0), Math.max(0, buf.duration - 0.02));
 
-    if (current && current.id === a.id) {
+    if (current && current.id === a.id && current.bufKey === bufKey) {
       // 内容位置按播放速率积分推进（倍速可关键帧），与目标位置比漂移
       const now = ctx().currentTime;
       current.posSec += (now - current.lastCtxTime) * current.rate;
@@ -168,7 +202,7 @@ export async function updateAudioPlayback() {
     if (panner) panner.pan.value = Math.max(-1, Math.min(1, audioPropAt(a, 'pan', state.time)));
     try { src.start(0, target); } catch (e) { return; }
     current = {
-      id: a.id, src, gain, panner, rate,
+      id: a.id, bufKey, src, gain, panner, rate,
       posSec: target, lastCtxTime: c.currentTime,
       gainTarget: startGain, panTarget: panner ? panner.pan.value : 0,
     };

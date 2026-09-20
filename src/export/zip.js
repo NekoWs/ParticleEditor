@@ -85,8 +85,10 @@ export function buildZip(entries) {
 /**
  * 解包：返回 Map<name, Uint8Array>。结构不对抛错（含原因）。
  * @param {Uint8Array} bytes
+ * @param {{copy?: boolean}} [opts] copy=false 时条目是原字节的视图（大文件免一次整段复制）
  */
-export function parseZip(bytes) {
+export function parseZip(bytes, opts = {}) {
+  const copy = opts.copy !== false;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 22) throw new Error('zip: 太短，没有 EOCD');
   // EOCD 在末尾 22 字节（无注释）
@@ -115,7 +117,7 @@ export function parseZip(bytes) {
     const lExtraLen = view.getUint16(localOff + 28, true);
     const dataStart = localOff + 30 + lNameLen + lExtraLen;
     if (dataStart + size > bytes.length) throw new Error('zip: 数据越界：' + name);
-    const data = bytes.slice(dataStart, dataStart + size);
+    const data = copy ? bytes.slice(dataStart, dataStart + size) : bytes.subarray(dataStart, dataStart + size);
     if (crc32(data) !== crc) throw new Error('zip: CRC 校验失败：' + name);
     entries.set(name, data);
     p += 46 + nameLen + extraLen + commentLen;

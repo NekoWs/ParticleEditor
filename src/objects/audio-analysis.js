@@ -73,22 +73,20 @@ function logBands(spec) {
   return out;
 }
 
-// 解码原始音频字节 → 逐声道 PCM（原采样率、不降混）。
-// 采样级脚本 API（a.sampleAt/a.peakAt）要的就是这份多声道数据；特征分析那条路再单独降混到 44100 单声道。
+// 采样级脚本 API（a.sampleAt/a.peakAt）看到的带宽直接决定「能不能画出细笔画」：
+// AudioContext 会按输出设备采样率（通常 48k）重采样，把 96k/192k 素材的一半带宽砍掉 ——
+// 示波器音乐那种「靠高频扫出来的笔画」会直接糊掉，所以解码走 OfflineAudioContext 指定采样率。
+// 内容本身到不了这么高也无妨（只是多占内存）；这是编辑器侧显示细节的上限。
+export const PCM_DECODE_RATE = 96000;
+
+// 解码原始音频字节 → 逐声道 PCM（不降混）。
 // 返回的 channels 是 AudioBuffer 声道数据的视图（零拷贝），buffer 一并带出去让调用方挂住防回收。
 export async function decodeChannels(bytes) {
-  // noinspection JSUnresolvedVariable
-  const AC = window.AudioContext || window.webkitAudioContext;
-  const audioCtx = new AC();
-  try {
-    const buffer = await audioCtx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-    const channels = [];
-    for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
-    return { buffer, channels, sampleRate: buffer.sampleRate, duration: buffer.duration };
-  } finally {
-    // noinspection JSUnresolvedFunction
-    audioCtx.close().catch(() => {});
-  }
+  const off = new OfflineAudioContext(2, 1, PCM_DECODE_RATE);
+  const buffer = await off.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  const channels = [];
+  for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+  return { buffer, channels, sampleRate: buffer.sampleRate, duration: buffer.duration };
 }
 
 // 把已解码的 AudioBuffer 降混 + 重采样成 44100Hz 单声道（OfflineAudioContext：多声道自动取平均）
