@@ -5,14 +5,18 @@
 //       ② 同一时刻、不同窗口的并排对照图
 //       ③ 用 5ms 短窗看「笔尖当时在哪一行」的时间线（客观的笔尖轨迹）
 // 用法：node .case-tmp/scope/align.mjs [--wins=10,20,30,50,85] [--out=...]
+//noinspection DuplicatedCode
 import fs from 'node:fs';
 import path from 'node:path';
+import process from 'node:process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+//noinspection NpmUsedModulesInstalled
 import { AudioContext } from 'node-web-audio-api';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const src = (p) => pathToFileURL(path.join(root, 'src', p)).href;
 globalThis.window = { AudioContext, webkitAudioContext: AudioContext };
+//noinspection NpmUsedModulesInstalled
 globalThis.OfflineAudioContext = (await import('node-web-audio-api')).OfflineAudioContext;
 
 const { setAssetWavPcm } = await import(src('objects/audio-pcm.js'));
@@ -31,6 +35,7 @@ const WINS = str('wins', '10,20,30,50,85').split(',').map(Number);
 const OUT = str('out', path.join(root, '.case-tmp', 'scope', 'align.png'));
 const DT = 6.25, PW = 1100, PH = 640, PPU = 133, TAU = 0.25;
 
+//noinspection DuplicatedCode
 const PDRAW = path.join(root, 'cases', '示波器（示波器音乐冠军）.pdraw');
 const unpacked = unpackProject(new Uint8Array(fs.readFileSync(PDRAW)));
 const a0 = (unpacked.doc.audios || []).find((x) => x.name === AUDIO_NAME);
@@ -45,13 +50,16 @@ const asset = {
 const BASE = FX.find((f) => f.id === 'fx1');
 const VARKEYS = ['winMs', 'segMs', 'lineW', 'velPow', 'ageMix', 'tauMs', 'glowOn', 'bright', 'slopeRef'];
 
+//noinspection DuplicatedCode
 function makeRig(cfg) {
+  //noinspection DuplicatedCode
   const program = parseProgram(BASE.source);
   const objState = createObjectState(BASE.seed | 0);
   const particles = [];
   const vars = {};
   for (const [k, v] of Object.entries(BASE.vars || {})) vars[k] = (v && typeof v === 'object') ? v.b : v;
   for (const k of VARKEYS) if (cfg[k] != null) vars[k] = cfg[k];
+  //noinspection DuplicatedCode
   let serial = 0;
   const spawn = (config) => {
     const w = {
@@ -73,6 +81,7 @@ function makeRig(cfg) {
   return { program, objState, env, particles };
 }
 
+//noinspection DuplicatedCode
 function runTo(rig, target) {
   let t = Math.max(0, target - 1500);
   rig.env.t = t;
@@ -84,6 +93,7 @@ function runTo(rig, target) {
   }
 }
 
+//noinspection DuplicatedCode
 function render(rig) {
   const cov = new Float32Array(PW * PH);
   const vs = rig.env.view.scale, vo = rig.env.view.offset;
@@ -216,6 +226,7 @@ for (const T of TIMES) {
 console.log('   （* = 那一档只认出 1~2 行，说明亮部只盖住了一部分字）');
 
 // 拼图输出统一缩一半（原尺寸的 PNG 太大，读图工具吃不消；这是纯展示用）
+//noinspection DuplicatedCode
 function down2(buf, w, h) {
   const ow = w >> 1, oh = h >> 1;
   const o = new Uint8Array(ow * oh * 4);
@@ -232,12 +243,14 @@ function down2(buf, w, h) {
 // ③ 拼图：列 = 全部窗口档，行 = 三个对照时刻
 const sel = table;
 const COLS = WINS.length, ROWS = TIMES.length;
+//noinspection DuplicatedCode
 const W = PW * COLS, H = PH * ROWS;
 const out = new Uint8Array(W * H * 4);
 for (let i = 0; i < W * H; i++) { out[i * 4] = 6; out[i * 4 + 1] = 12; out[i * 4 + 2] = 9; out[i * 4 + 3] = 255; }
 for (const cell of sel) {
   const ci = WINS.indexOf(cell.w), ri = TIMES.indexOf(cell.T);
   const buf = new Uint8Array(PW * PH * 4);
+  //noinspection DuplicatedCode
   for (let i = 0; i < cell.cov.length; i++) {
     const v = Math.min(1, cell.cov[i]);
     buf[i * 4] = Math.round(30 * v); buf[i * 4 + 1] = Math.round(255 * v); buf[i * 4 + 2] = Math.round(110 * v); buf[i * 4 + 3] = 255;
@@ -248,9 +261,10 @@ const d3 = down2(out, W, H);
 fs.writeFileSync(OUT, encodePNG(d3.buf, d3.w, d3.h));
 console.log(`\n③ ${OUT} ${d3.w}×${d3.h}（原尺寸 ${W}×${H} 缩一半；列 = 窗口 ${WINS.join('/')}ms，行 = 时刻 ${TIMES.join('/')}s）`);
 
-// ④ 短片：10ms 档在 276.25~276.46 之间每 20ms 一帧，看「亮部在字上怎么移动」
+// ④ 短片：第一档窗口在 276.25~276.46 之间每 20ms 一帧，看「亮部在字上怎么移动」
 const FSTART = Number(str('fstart', '276.25')), FSTEP = Number(str('fstep', '0.02')), FN = Number(str('fn', '11'));
-const fRig = makeRig({ winMs: 10 });
+const FWIN = Number(str('filmwin', String(WINS[0])));
+const fRig = makeRig({ winMs: FWIN });
 fRig.env.t = FSTART * 1000 - 1200;
 runProcessFrame(fRig.program, fRig.objState, fRig.env);
 let ft = fRig.env.t;
@@ -277,6 +291,6 @@ shots.forEach((s, i) => {
 const FOUT = str('fout', path.join(root, '.case-tmp', 'scope', 'align-film.png'));
 const d4 = down2(fout, FW, FH);
 fs.writeFileSync(FOUT, encodePNG(d4.buf, d4.w, d4.h));
-console.log(`④ ${FOUT} ${d4.w}×${d4.h}（原尺寸 ${FW}×${FH} 缩一半；10ms 档，${(FSTART * 1000).toFixed(0)}ms 起每 ${(FSTEP * 1000).toFixed(0)}ms 一帧：`
+console.log(`④ ${FOUT} ${d4.w}×${d4.h}（原尺寸 ${FW}×${FH} 缩一半；${FWIN}ms 档，${(FSTART * 1000).toFixed(0)}ms 起每 ${(FSTEP * 1000).toFixed(0)}ms 一帧：`
   + shots.map((s) => (s.t / 1000).toFixed(3)).join(' / ') + '）');
 process.exit(0);

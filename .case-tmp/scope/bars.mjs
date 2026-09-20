@@ -59,6 +59,8 @@ const OUTDIR = str('outdir', path.join(root, '.case-tmp', 'scope'));
 fs.mkdirSync(OUTDIR, { recursive: true });
 const SCAN = str('scan', '');
 const SCANWIN = str('scanwin', '24');     // 扫描用哪几档窗口（逗号分隔）
+const TAG = str('tag', '');               // 出图文件名后缀（多档并存时用，如 --tag=-w12）
+const NAME = (base) => path.join(OUTDIR, `bars${TAG}-${base}.png`);
 
 //noinspection DuplicatedCode
 const PDRAW = path.join(root, 'cases', '示波器（示波器音乐冠军）.pdraw');
@@ -265,7 +267,7 @@ for (const m of MOMENTS) {
 
 // —— ② 默认档（winMs=24）四帧的「两根条 + 中间空」判定 ——
 // 不跑 24ms 档时退到最后一档，图与表照样出。
-const DW = WINS.includes(24) ? 24 : WINS[WINS.length - 1];
+const DW = num('dw', 0) || (WINS.includes(24) ? 24 : WINS[WINS.length - 1]);
 console.log(`一帧里有几条、条间空档里还有没有墨水（winMs=${DW}，阈值 α≥${TAU}）`);
 for (const m of MOMENTS) {
   const r = rows.find((x) => x.w === DW && x.m === m);
@@ -377,7 +379,7 @@ function down2(buf, w, h) {
     const cb = cropBuf(shots.get(`${w}@${m}`), x0, CW);
     for (let y = 0; y < PH; y++) out.set(cb.subarray(y * CW * 4, (y + 1) * CW * 4), (y * W + i * CW) * 4);
   });
-  const p = path.join(OUTDIR, 'bars-width.png');
+  const p = NAME('width');
   fs.writeFileSync(p, encodePNG(out, W, PH));
   console.log(`宽度对照图 → ${p} ${W}×${PH}（左→右：窗口 ${WINS.join('/')}ms，同在 t=${m.toFixed(3)}s，`
     + `裁剪 x∈[${x0}, ${x0 + CW - 1}]，画幅宽 ${FRAME_PX.toFixed(0)}px）`);
@@ -393,7 +395,7 @@ function down2(buf, w, h) {
     for (let y = 0; y < PH; y++) out.set(cb.subarray(y * PW * 4, (y + 1) * PW * 4), ((oy + y) * W + ox) * 4);
   });
   const d = down2(out, W, H);
-  const p = path.join(OUTDIR, 'bars-moments.png');
+  const p = NAME('moments');
   fs.writeFileSync(p, encodePNG(d.buf, d.w, d.h));
   console.log(`四时刻整幅对照图 → ${p} ${d.w}×${d.h}（原 ${W}×${H} 缩一半，winMs=${DW}；`
     + `左起/上起：${MOMENTS.map((m) => m.toFixed(3) + 's').join(' / ')}）`);
@@ -413,7 +415,7 @@ function down2(buf, w, h) {
     const cb = cropBuf(shots.get(`${DW}@${m}`), x0, CW);
     for (let y = 0; y < PH; y++) out.set(cb.subarray(y * CW * 4, (y + 1) * CW * 4), (y * W + i * CW) * 4);
   });
-  const p = path.join(OUTDIR, 'bars-moments-zoom.png');
+  const p = NAME('moments-zoom');
   fs.writeFileSync(p, encodePNG(out, W, PH));
   console.log(`四时刻竖带放大图 → ${p} ${W}×${PH}（左→右：${MOMENTS.map((m) => m.toFixed(3) + 's').join(' / ')}，`
     + `同在 winMs=${DW}，裁剪 x∈[${x0}, ${x0 + CW - 1}]；条宽 1px 就是画幅的 1/${FRAME_PX.toFixed(0)}）`);

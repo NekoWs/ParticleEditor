@@ -25,8 +25,10 @@ export const SECTIONS = [AUDIO_NAME];
 
 /**
  * 预设档（面板变量照这套数值拖就是对应风格；工具脚本出对照图也用这份清单）：
- *   original  —— **原视频风格（工程默认）**：有效余辉只有几十毫秒（τ=12ms，窗口 4τ≈48ms）、
+ *   original  —— **原视频风格（工程默认）**：有效余辉约 12ms（τ=6ms，窗口 cutExp×τ = 12ms）、
  *                按停留时间给亮度（有速度压暗，所以亮部会随笔尖移动在帧间轮换）、固定量程。
+ *                τ 取 6ms 是为了与成品工程对齐到同一条有效余辉：成品是等权固定窗 12ms，平均年龄
+ *                = 窗长/2 = 6ms，而指数余辉的平均年龄就是 τ，所以两边都按 6ms 的平均年龄标。
  *                逐帧看原片（276.320/.370/.410）就是这样：单帧署名残缺、亮部一批一批换，
  *                靠视觉暂留才看成完整一句。
  *   auDiag    —— AU 诊断风格：样本 16384 的固定长度折线 + 均匀亮度。这是**诊断视图**，
@@ -35,7 +37,7 @@ export const SECTIONS = [AUDIO_NAME];
  *   longPersist —— 真机长余辉：τ=150ms，看"同一句话叠很多遍发糊"是什么样。
  */
 export const PRESETS = {
-  original: { samples: 0, winMs: 0, tauMs: 12, cutExp: 4, ageMix: 1, velPow: 1, normalize: 0, dcBlock: 1 },
+  original: { samples: 0, winMs: 0, tauMs: 6, cutExp: 2, ageMix: 1, velPow: 1, normalize: 0, dcBlock: 1 },
   auDiag: { samples: 16384, sampPerSeg: 1, normalize: 0, velPow: 0, ageMix: 0, dcBlock: 0 },
   auNorm: { samples: 16384, sampPerSeg: 1, normalize: 1, velPow: 0, ageMix: 0, dcBlock: 0 },
   longPersist: { samples: 0, winMs: 0, tauMs: 150, cutExp: 4, ageMix: 1, velPow: 1, normalize: 0, dcBlock: 1 },
@@ -538,11 +540,12 @@ export const FX = [
       // ageMix：年龄权重。1 = 纯 exp(-年龄/τ)（真机荧光粉余辉，越老越暗）；0 = 窗口内等权（AU / 固定曝光）。
       ageMix: 1,
       // tauMs：余辉时间常数（ms）。既决定亮度怎么随年龄衰减，也决定窗口（cutExp×τ）。
-      //   默认 12ms（窗口 48ms）的依据：逐帧看原片（4:36.320/.370/.410，帧间隔 40~50ms）——
-      //   单帧里署名是残缺的、亮部一批一批轮换，说明亮部在 ~50ms 内就暗下去了；
-      //   真机 P31 绿粉本身只有 0.1~1ms，录像里能看到的那点余辉就是几十毫秒量级。
-      //   建议档位（手滑）：10 / 20 / 30 / 50 / 85 ms；τ≈150ms 是"叠很多遍发糊"的长余辉对照档。
-      tauMs: 12,
+      //   默认 6ms（窗口 12ms）：与成品工程对齐到**同一条有效余辉**。成品是等权固定窗 12ms，
+      //   它的平均年龄 = 窗长/2 = 6ms；指数余辉的平均年龄就是 τ 本身，所以 τ 取 6ms。
+      //   窗口再配 cutExp=2 让它也是 12ms，两边的可见范围与平均年龄就都对齐了。
+      //   建议档位（手滑）：5 / 10 / 15 / 25 / 43 ms（窗口 = 2τ，跟着一起变）；
+      //   τ≈150ms 是"叠很多遍发糊"的长余辉对照档。
+      tauMs: 6,
       // winMs：窗口长度（ms）的覆盖值。>0 时窗口取它（与 τ 无关）；0 = 用 cutExp×τ。
       winMs: 0,
       // segMs：真机模式下「一段代表多少毫秒」。0.026ms = 192kHz 下 5 个采样（指数余辉要逐帧重写段色，
@@ -557,8 +560,10 @@ export const FX = [
       //   1 = 原样：192kHz 下每帧要连 1200 段，实测 5.7ms（超 160fps 的 3ms 预算）；
       //   2 = 每 2 个采样连一段（折线变粗一点），每帧 600 段，实测 ~3.0ms，回到预算边内。
       sampPerSeg: 1,
-      // cutExp：真机模式窗口取几个 τ。4 → 最老的段只剩 exp(-4)=1.8% 的亮度，扔掉看不出来。
-      cutExp: 4,
+      // cutExp：真机模式窗口取几个 τ。2 → 窗口 12ms（= 成品工程那个等权窗的长度），最老的段
+      //   还剩 exp(-2)=13.5% 的亮度；硬切的边比 cutExp=4（1.8%）略明显一点，换来的窗口长度与
+      //   成品一致。想要更软的长尾就当长余辉对照档用（τ 调大，窗口 = 2τ 跟着变长）。
+      cutExp: 2,
       // fill：normalize=1 时图形撑到多大（世界单位的半径）。
       fill: 1.85,
       // gain：不勾标准化时的固定偏转因数（量程）。8.0 的标定依据见本工程文档：
