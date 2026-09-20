@@ -193,7 +193,7 @@ for (const c of t.chars) {
 | `a.playing` | bool | 是否正在播放（编辑器 = 播放/scrub 且播放头在区间内；播放器 = 播放头在区间内） |
 | `a.loud` | num | 响度（RMS，0..1 量级） |
 | `a.peak` | num | 峰值幅度（0..1） |
-| `a.onset` | num | 瞬态强度（谱通量，按文件最大值归一） |
+| `a.onset` | num | 谱通量（相对上一 hop 的幅度谱正增长量之和；逐曲按实测 max 归一，典型 p50 ≈ 0.19 / p99 ≈ 0.78 / max ≈ 1.6，**不是 0..1**） |
 | `a.centroid` | num | 频谱质心（Hz） |
 | `a.rolloff` | num | 频谱滚降点（Hz，99% 能量） |
 | `a.bpm` | num | 整曲 BPM；0 = 测不出（静音/没有拍点的素材，界面显示「未知」） |

@@ -108,14 +108,16 @@ export async function decodeToMono44100(bytes) {
   return monoAt44100(dec.buffer);
 }
 
-// 单 hop 谱通量（onset 检测）：当前帧与上一帧「幅度增长量」之和（Meyda 公式）。
+// 单 hop 谱通量（onset 检测）：吃的是**幅度谱**，把每个频点相对上一 hop 的「增长量」加起来
+// （Meyda 的 spectralFlux 公式：只累计正差值，能量掉下去不算起跳）。
+// 频点范围取 0..FFT/2-2 —— 与 Meyda 一样避开 bin 0（直流）与最高一个 bin，两端各留一格。
 // 自实现不依赖 meyda：依赖 5.6.3 的 spectralFlux 在所有构建里都是坏的
 // （未声明变量抛 ReferenceError + 循环从负下标起读出 NaN），修这里不影响播放端（特征只在编辑器侧算）。
-function spectralFlux(frame, prev) {
+function spectralFlux(spec, prev) {
   let sf = 0;
-  for (let i = 0; i < frame.length / 2 - 1; i++) {
-    const d = Math.abs(frame[i]) - Math.abs(prev[i]);
-    sf += (d + Math.abs(d)) / 2;   // 只累计正差值
+  for (let i = 0; i < spec.length / 2 - 1; i++) {
+    const d = spec[i] - prev[i];
+    if (d > 0) sf += d;
   }
   return sf;
 }
@@ -149,10 +151,10 @@ export async function analyzeSamples(samples) {
     const finiteOr0 = (v) => (Number.isFinite(v) ? v : 0);
     cols.centroid[i] = silent ? 0 : finiteOr0(extract.spectralCentroid({ ampSpectrum: spec }));
     cols.rolloff[i] = silent ? 0 : finiteOr0(extract.spectralRolloff({ ampSpectrum: spec, sampleRate: AUDIO_SR }));
-    cols.onset[i] = prev ? spectralFlux(frame, prev) : 0;
+    cols.onset[i] = prev ? spectralFlux(spec, prev) : 0;
     const bands = logBands(spec);
     for (let b = 0; b < AUDIO_BANDS; b++) cols.bands[i * AUDIO_BANDS + b] = bands[b];
-    prev = frame.slice();
+    prev = spec;
   }
   return cols;
 }
@@ -177,14 +179,15 @@ const BEAT_ENV_WIN = 34;            // 去局部均值的半窗：34 帧 ≈ 0.4
 const BEAT_MIN_PEAKS = 6;           // 至少 6 个起跳点落在拍上才敢报速度（更短的素材报未知）
 const BEAT_RESID_MAX = 0.25;        // 拍点对拟合直线的残差上限（按拍周期计）
 const BEAT_PEAKINESS_MIN = 10;      // 起跳包络要够「尖」：p99 / 均值。持续音、稳态噪声的谱变化是连着的，
-                                    // 这个比值只有 4～7（实测 纯正弦 3.9、持续和弦 4.0、白噪声 7.2），
-                                    // 有鼓点的素材只在起跳那几帧冒高：点击轨 35～52、示例工程两首 16～19。
+                                    // 这个比值只有 4～8（实测 纯正弦 3.9、持续和弦 4.0、白噪声 7.8），
+                                    // 有鼓点的素材只在起跳那几帧冒高：点击轨 58、示例工程那首 15.2。
 const BEAT_TEMPO_CENTER = 120;      // 速度先验中心：压住 1/2、2 倍拍级的歧义
 const BEAT_TEMPO_SIGMA = 0.9;       // 先验在 log2 空间的高斯宽度
 
 // 起跳包络（onset novelty）：逐 hop 的谱通量再减去 ±0.4s 的局部均值。
+// 谱通量直接调 spectralFlux（与 onset 列同一份公式、同一个量纲，不再另抄一份）；
 // 减局部均值相当于自适应门限：持续音、稳态噪声、窗相位漂移带来的幅度抖动都被压掉，只留突然起来的能量。
-// 导出是给 .case-tmp/check-beats.mjs 出「拍点踩没踩在能量峰上」的证据用（同一份包络，不另抄一份公式）。
+// 导出是给 .case-tmp/check-beats.mjs 出「拍点踩没踩在能量峰上」的证据用。
 export function onsetEnvelope(samples) {
   const hopCount = Math.floor(samples.length / AUDIO_FFT);
   const raw = new Float32Array(hopCount);
@@ -193,14 +196,7 @@ export function onsetEnvelope(samples) {
   for (let i = 0; i < hopCount; i++) {
     frame.set(samples.subarray(i * AUDIO_FFT, (i + 1) * AUDIO_FFT));
     const spec = ampSpectrumOf(frame);
-    if (prev) {
-      let flux = 0;
-      for (let k = 0; k < AUDIO_FFT / 2; k++) {
-        const d = spec[k] - prev[k];
-        if (d > 0) flux += d;      // 只累计增长量：能量掉下去不是起跳
-      }
-      raw[i] = flux;
-    }
+    raw[i] = prev ? spectralFlux(spec, prev) : 0;
     prev = spec;
   }
   const out = new Float32Array(hopCount);

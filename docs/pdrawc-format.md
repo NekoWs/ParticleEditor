@@ -258,7 +258,7 @@ count × {
   hopCount                  varint：特征 hop 数（≤ 2,000,000）
   bpm                       float32：整曲 BPM；0 = 测不出（播放端 a.bpm 即 0）
   beatOffsetMs              float32：首拍偏移毫秒（bpm 为 0 时无意义）
-  onsetMax                  float32：onset 列归一化上限
+  onsetMax                  float32：onset 列归一化上限（= 该曲 onset 实测 max）
   beatCount                 varint
   beatCount × beatMs        varint：逐拍毫秒
   dataLen                   varint
@@ -267,7 +267,7 @@ count × {
   rms                       hopCount × u16（小端）
   peak                      hopCount × u16（小端）
   centroid                  hopCount × u16（小端；0..65535 映射 0..22050Hz）
-  onset                     hopCount × u8（0..255 映射 0..onsetMax）
+  onset                     hopCount × u8（0..255 映射 0..onsetMax；谱通量，见下）
   rolloff                   hopCount × u8（0..255 映射 0..22050Hz）
   bands                     hopCount × 16 × u8（对数频带平均幅度 0..1）
 }
@@ -276,6 +276,12 @@ count × {
 - 特征列为编辑器导入时烘焙的量化数据，与 `.pdraw` 的 base64 列、播放器
   `ScriptAudio.valueAt` 的插值公式逐位一致；hop 宽固定 512/44100 ≈ 11.61ms
   （`durMs ≈ hopCount × 11.61`）。
+- `onset` 是**谱通量**：每个 hop 相对上一 hop，各频点**幅度谱**的正增长量之和（与 Meyda
+  `spectralFlux` 同公式；只累计增长，能量掉下去不算）。量纲**不是** 0..1，逐曲实测：
+  流行乐 p50 ≈ 0.19 / p90 ≈ 0.36 / p99 ≈ 0.78 / max ≈ 1.61，稳态纯音 < 0.001，
+  白噪声 ≈ 0.17～0.27，单次打击 0.6 以上。`onsetMax` 就是该曲实测 max，
+  播放端按它反算（`ScriptAudio` 只用列里的字节与 `onsetMax`，不关心量纲，所以**无需变动**）。
+  旧版曾把时域帧当谱喂进同一公式（波形整流差分，量纲 0..118 左右），该标定已作废。
 - 原始音频供游戏内播放（`AudioStreamPlayer`：STB Vorbis / 手写 WAV 解码 + OpenAL
   队列流式）；脚本 `this.get(id)` 只读访问特征（`loud/peak/band(i)/onset/centroid/rolloff/
   playing/progress/length/st/bpm/beats`）。

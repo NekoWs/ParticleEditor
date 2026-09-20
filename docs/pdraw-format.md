@@ -266,17 +266,24 @@
   "hopCount": 15504,               // 特征 hop 数（列长度）
   "bpm": 128,                      // BPM；0 = 测不出（界面显示「未知」，脚本 a.bpm 读到 0）
   "beatOffsetMs": 12.5,            // 首拍偏移（毫秒；bpm 为 0 时无意义）
-  "onsetMax": 0.12,                // onset 列归一化上限（解码反算用）
+  "onsetMax": 1.606,               // onset 列归一化上限 = 该曲实测 max（解码反算用；逐曲不同）
   "beats": [12.5, 481.25, ...],    // 逐拍毫秒事件表（BPM 网格 + 首拍偏移；bpm 为 0 时是空表）
   "rms": "<base64>",               // u16 小端 × hopCount
   "peak": "<base64>",              // 同上
   "centroid": "<base64>",          // 同上（0..65535 映射 0..22050Hz）
-  "onset": "<base64>",             // u8 × hopCount（0..255 映射 0..onsetMax）
+  "onset": "<base64>",             // u8 × hopCount（0..255 映射 0..onsetMax；谱通量，见下）
   "rolloff": "<base64>",           // u8 × hopCount（0..255 映射 0..22050Hz）
   "bands": "<base64>"              // u8 × hopCount×16（对数频带平均幅度 0..1）
 }
 ```
 
+- `onset` 是**谱通量**（spectral flux）：每个 hop 相对上一 hop，各频点幅度谱的**正增长量**之和
+  （公式与 Meyda 的 `spectralFlux` 一致，见 `src/objects/audio-analysis.js`；只累计增长，能量掉下去不算）。
+  量纲**不是** 0..1，逐曲实测（44100Hz / hop 512）：
+  流行乐（Taishi - Strayer，310s）p50 ≈ 0.19、p90 ≈ 0.36、p99 ≈ 0.78、max ≈ 1.61；
+  稳态纯音 < 0.001（几乎为 0）、白噪声 ≈ 0.17～0.27、单次打击能到 0.6 以上。
+  `onsetMax` 就是该曲的实测 max（只有全曲静音时才回落成 1），脚本 `a.onset` 拿到的值上限即 `onsetMax`。
+  **旧版曾把时域帧当谱喂进同一条公式（波形整流差分），量纲 0..118 左右**，那个标定已作废。
 - 播放属性（`vol`/`speed`/`pan`/`fadeIn`/`fadeOut`）是基础值；动画走 `t` 里属主为 `a:<id>` 的轨道
   （标量 set 轨道）。求值规则（内容本地毫秒、淡入淡出包络、倍速映射）以
   `src/objects/audio-props.js` 为准，`.pdrawc` 侧同一条公式（见 `pdrawc-format.md` §2.8）。
