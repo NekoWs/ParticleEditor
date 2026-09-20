@@ -35,7 +35,7 @@ import { refreshAssetPanel } from './ui/asset-panel.js';
 import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
 import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './effects/effect-pack.js';
 import { updateAngleDialFrame } from './viewport/angle-dial.js';
-import { setPreviewGrouped, clearPreview } from './viewport/render.js';
+import { setPreviewGrouped, clearPreview, pointsNeedRebuild, markPointsDrawn } from './viewport/render.js';
 import { previewEffectGroupedCached } from './effects/effect-preview.js';
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './effects/effect-actions.js';
 import { effectLaneRect, hitEffectLane } from './effects/timeline-effects.js';
@@ -643,6 +643,12 @@ let scrubSkipNext = false;
 /** 拖动播放头时调用：只标记「时间变了」，具体重建交给主循环按帧做，避免一次拖动做 N 遍。 */
 export function markScrubTimeDirty() { scrubTimeDirty = true; }
 const fpsFrameSamples = []; // 最近帧间隔采样
+
+// 空闲帧跳过：播放暂停（也没在拖播放头）时，播放头不动、数据没变，逐粒子重算的结果与上一帧完全相同。
+// lastRebuildMs 记「上一次真正重建用的时间」；pointsNeedRebuild() 记「有没有写入等着画出来」。
+// 两者都没理由重建时，主循环跳过 rebuildPointsTime，但时间轴画布与 renderer.render 照旧走
+// —— 所以画面不会停，只是不再每帧把同样的 5000 段重算一遍。
+let lastRebuildMs = null;
 const COMMON_REFRESH_RATES = [60, 75, 90, 120, 144, 160, 165, 180, 240, 360];
 
 function snapToDisplayRefresh(rawFps, range = 2) {
@@ -667,6 +673,9 @@ export function animate(now) {
   const refresh = snapToDisplayRefresh(fps);
   const fpsEl = document.getElementById('fps-counter');
   if (fpsEl) fpsEl.textContent = refresh + 'FPS';
+
+  // 相机过渡 / 时间轴脉冲动画期间场景在动，别走空闲跳过。
+  if (camTransition || planePulse) lastRebuildMs = null;
 
   if (camTransition) {
     const t = Math.min(1, (now - camTransition.t0) / camTransition.dur);
@@ -698,6 +707,11 @@ export function animate(now) {
   const sceneT0 = performance.now();
 
   if (!skipScene) {
+    // 有没有「时间变了」的理由要重建粒子缓冲。播放暂停 + 不在拖播放头 + 没有待画的写入时，
+    // 这一帧算出来的会与上一帧逐字节相同（见 viewport/render.js 的空闲帧跳过注释），直接跳过。
+    const timeChanged = state.time !== lastRebuildMs;
+    const busy = state.playing || state.scrubbing || camTransition || planePulse;
+    const needBuild = busy || timeChanged || pointsNeedRebuild();
     if (state.playing && !state.scrubbing) {
       // 拖动播放头期间由指针决定位置（播放器不抢着往前推），松手后从这里继续播
       state.time += dt * 1000 * state.playSpeed;
@@ -714,7 +728,13 @@ export function animate(now) {
       scrubTimeDirty = false;
       rebuildPointsTime(false);
       syncVarInputs();
+    } else if (needBuild) {
+      rebuildPointsTime(false);
+    } else {
+      // 跳过重建：属性内容与上一帧相同，只把「已画」这一状态确认下去
+      markPointsDrawn();
     }
+    lastRebuildMs = state.time;
     // 只有动画贴图粒子需要每帧按真实时间推进 UV 帧：轻量更新（只改 sx/sy），
     // 避免对数十万粒子每帧完整 rebuildPoints 造成卡顿。
     updateAnimatedUV();

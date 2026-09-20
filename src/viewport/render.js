@@ -38,6 +38,7 @@ function syncPickGeometry(n, positionsArray) {
 // 复用几何体与实例缓冲：只有粒子数量变化时才重建，否则只更新数组内容（避免每帧 new/dispose 造成 GC 卡顿）。
 // sizes 为每粒子 3 分量（sx, sy, billboard 标志；sx/sy 为四边形世界尺寸）。
 // quats 为可选的非广告牌朝向四元数（缺省 = 单位四元数）。
+// aQuat 缓冲里现在还有没有非单位值（决定下一帧要不要重传；见 writePointBuffers 里的 quatHadSpin 注释）。
 export function setPointsGeometry(pts, positions, colors, sizes, quats = null) {
   const n = positions.length / 3;
   // 三个缓冲长度必须一致：instance attribute 长度对不上时，three 会在渲染流程里
@@ -129,6 +130,9 @@ const _orientQ = new THREE.Quaternion();
 export let rpUV = null, rpUVScale = null, rpUVAnim = null, rpUVTex = null, rpUVMode = null;
 // 动画贴图粒子缓存的「已算好的 UV 字段」，给 updateAnimatedUV 空闲时按真实时间推进（避免逐帧重算表达式）。
 export let rpAnimStart = null, rpAnimStep = null, rpAnimFps = null, rpAnimMax = null;
+// aQuat 缓冲里当前有没有非单位值。初值 true：新建的缓冲是全 0（不是单位四元数），第一次必须传一遍
+// 才能让广告牌粒子的四边形朝向正确，见 writePointBuffers 里的 quatDirty。
+let quatHadSpin = true;
 // 粒子 UV 求值的复用输出（fill 模式下强制全图采样）
 export const UVOUT = { mode: 0, au0: 0, av0: 0, au1: 0, av1: 0, sx: 0, sy: 0, sw: 16, sh: 16, stepx: 16, stepy: 0, fps: 1, maxFrame: 1, tw: 16, th: 16 };
 // 逐粒子 UV 字段求值的复用输出（有表达式用表达式，没有用数值）。
@@ -213,7 +217,7 @@ export function updateAnimatedUV() {
     arr[i * 4 + 1] = off[1];
     changed = true;
   }
-  if (changed) attr.needsUpdate = true;
+  if (changed) { attr.needsUpdate = true; _pointsFresh = false; }
 }
 
 // 设置 UV 相关 instance attribute（在几何体重建后调用）
@@ -299,6 +303,11 @@ function writePointBuffers(full) {
   const uvCtx = { i: 0, n, t: T, dt: 0, duration: maxMs(), life: -1, uv_x: 0, uv_y: 0, vars: {}, out: uvCtxOut };
   // 顺带收集选中粒子（含其在 state.particles 里的下标，供选中描边的 UV 求值复用）
   const selEntries = [];
+  // aQuat 这一帧要不要重传。值只有两种情况：广告牌粒子的恒定单位四元数 (0,0,0,1)、非广告牌粒子的
+  // 逐粒子自转换算值。广告牌重写的是同一个常量值，重传没有任何意义；但**上一帧**整条缓冲里如果
+  // 还有非单位值，这一帧全变广告牌时必须传一次把它们刷回单位值。_quatHasSpin 就是「缓冲里现在还
+  // 有没有非单位值」，用它决定要不要上传，也决定要不要刷新它。
+  let quatDirty = false;
   for (let i = 0; i < n; i++) {
     const p = state.particles[i];
     if (state.selected.size > 0 && state.selected.has(p.id)) selEntries.push({ p, i });
@@ -460,9 +469,14 @@ function writePointBuffers(full) {
     const orient = particleOrientAt(p, T);
     if (orient.billboard) {
       sizes[i * 3 + 2] = 1;
-      quats[i * 4] = 0; quats[i * 4 + 1] = 0; quats[i * 4 + 2] = 0; quats[i * 4 + 3] = 1;
+      // 广告牌模式在顶点着色器里按相机右/上轴展开四边形，根本不看 aQuat，这里只要它是单位四元数。
+      // 上一帧整条缓冲已经是单位值（quatHadSpin 为 false）时，这 4 次写是纯开销，直接不写。
+      if (quatHadSpin) {
+        quats[i * 4] = 0; quats[i * 4 + 1] = 0; quats[i * 4 + 2] = 0; quats[i * 4 + 3] = 1;
+      }
     } else {
       sizes[i * 3 + 2] = 0;
+      quatDirty = true;
       // local = intrinsic XYZ（Rx·Ry·Rz）；world = extrinsic（Rz·Ry·Rx），与 spinMatrix 一致
       _orientEuler.set(orient.rot[0] * DEG2RAD, orient.rot[1] * DEG2RAD, orient.rot[2] * DEG2RAD, orient.space === 'local' ? 'XYZ' : 'ZYX');
       _orientQ.setFromEuler(_orientEuler);
@@ -470,8 +484,10 @@ function writePointBuffers(full) {
       quats[i * 4 + 2] = _orientQ.z; quats[i * 4 + 3] = _orientQ.w;
     }
   }
+  // 全广告牌且上一帧也全广告牌 → 缓冲里本来就只有单位值，不必重传（省掉整条 aQuat 的每帧上传）。
   const attrQ = points.geometry.getAttribute('aQuat');
-  if (attrQ) attrQ.needsUpdate = true;
+  if (attrQ && (quatDirty || quatHadSpin)) attrQ.needsUpdate = true;
+  quatHadSpin = quatDirty;
   // 位置缓冲已直接更新：让拾取点集下次拾取时重算包围球（Raycaster 靠它做射线初筛）。
   if (pointsPick.geometry) pointsPick.geometry.boundingSphere = null;
   const uvAttr = points.geometry.getAttribute('aUV');
@@ -550,16 +566,30 @@ function writePointBuffers(full) {
   }
 }
 
+// —— 空闲帧跳过 ——
+// 播放头不动、又没人改数据时，一帧里逐粒子重算出来的结果与上一帧逐字节相同：派生粒子的分量是
+// 脚本写入的存量值，逐段重算只是把它们再抄一遍。主循环用这两个接口跳过这种帧，把 5000 段规模下
+// 每帧约 1.9ms 的重复劳动省掉（时间轴画布与 renderer.render 照旧每帧走，画面不会停）。
+// 「有人改过数据」由写侧如实上报：所有编辑入口最终都落到 rebuildPoints；若它们之后又自己写了
+// 属性（如 updateAnimatedUV），那里的写入会把 fresh 重新置回 false，跳过不会吃掉这次写入。
+let _pointsFresh = false;
+/** 有没有「重建之后又发生的属性写入」等着下一帧画出来。 */
+export function pointsNeedRebuild() { return !_pointsFresh; }
+/** 渲染主循环重建完一帧后调用：此后到下次写入前，都算「与这一帧相同」。 */
+export function markPointsDrawn() { _pointsFresh = true; }
+
 // 结构变化后的完整刷新：重建索引并写缓冲。
 export function rebuildPoints(full) {
   rebuildIndexes();
   writePointBuffers(full);
+  _pointsFresh = true;
 }
 
 // 播放/拖动时间轴专用：结构未变、仅 time 变化，跳过索引重建以降低帧耗时。
 export function rebuildPointsTime(full) {
   writePointBuffers(full);
-}
+  _pointsFresh = true;
+    }
 
 export function setPreview(positions) {
   const n = positions.length;
