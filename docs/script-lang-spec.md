@@ -38,9 +38,17 @@
 
 `this.spawn()` 返回 `particle` 句柄：
 
-- 可写内建：`position`(vec3)、`color`(color)、`velocity`(vec3)、`scale`(num)、`glow`(bool)、`light`(0..15)、`life`(num)、
+- 可写内建：`position`(vec3)、`color`(color)、`velocity`(vec3)、`scale`(num | vec2 | vec3)、`glow`(bool)、`light`(0..15)、`life`(num)、
   `rotation`(vec3，自转 XYZ 度，默认 `[0,0,0]`)、`billboard`(bool，默认 `true`)、`spinSpace`(`'local'` | `'world'`，默认 `'local'`)。
 - `billboard === true` 时粒子四边形始终朝向相机，`rotation` 被忽略；`billboard === false` 时四边形静止朝世界 +Z，再按 `rotation`（`spinSpace` 空间）旋转。
+- `scale` 是四边形**按轴**的世界尺寸因子：世界尺寸 = `scale[i] × 0.2`（编辑器与播放端同一常量）。写法与读法：
+  - 写 `num`：三轴同值（X/Y 取它，Z 记 1），读回来仍是 `num`；旧脚本的 `p.scale = 2`、`p.scale = p.scale + 0.1` 照旧。
+  - 写 `vec2(l, w)` 或 `[l, w]`：长度 = `l`（四边形 X 轴）、宽度 = `w`（Y 轴），Z 记 1。
+  - 写 `vec3(l, w, t)` 或 `[l, w, t]`：三轴分别给。
+  - 向量写法读 `p.scale` 得到 `vec3`（与 `p.position` 一样是拷贝），可 `p.scale.x = ...` 改分量再写回。
+  - 其他写法（`vec4`、长度不是 2/3 的数组、字符串）报错，不静默取默认值。
+- 定向线段画法（示波器迹线就是这么画的）：`billboard = false` + `rotation = [0, 0, θ]` + `scale = vec2(段长, 线宽)`，
+  得到一条绕 +Z 转了 θ 的细长矩形，也就是一段等宽线段。
 - 只读：`index`（本函数对象内单调递增的 spawn 序号，不复用）。
 - 任意自定义字段：`p.foo = value` 即存即取；未设置的字段读 `undefined`。
 - 分量别名（`x/y/z/w/r/g/b/a/alpha`）对向量与 color 有效（`alpha` 是 `a` 的别名）；写在 `particle` 上时按自定义字段存取（`p.a = 1` 写入自定义字段 `a`）。颜色/位置分量须写 `p.color.a`、`p.color.alpha`、`p.position.x` 等。
@@ -57,7 +65,7 @@
 | `position` | vec3 或 `[x,y,z]` | `[0,0,0]` |
 | `color` | color / vec3 / vec4 / `[r,g,b]` / `[r,g,b,a]` | `[1,1,1,1]` |
 | `velocity` | vec3 或 `[vx,vy,vz]` | `[0,0,0]` |
-| `scale` | num | `1` |
+| `scale` | num（三轴同值）/ vec2 / vec3 / `[l,w]` / `[l,w,t]` | `1` |
 | `glow` | bool 或 num（>0.5 为真） | `false` |
 | `light` | num（取整并钳制 0..15） | `0` |
 | `life` | num（取整，负值视为 -1 无限） | `-1` |

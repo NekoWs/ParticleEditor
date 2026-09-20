@@ -11,7 +11,7 @@ import {
   evalExpressionValue,
 } from '../../src/script/script-lang.js';
 
-function makeRuntime(count = 0) {
+function makeRuntime() {
   const particles = [];
   let serial = 0;
   const spawn = () => {
@@ -212,6 +212,7 @@ for (let _k = 0; _k < 3; _k = _k + 1) {
     rt.spawn();
     const program = parseProgram('func process() { for (const _p of this.particles) { _p.nothing = _p.unknown; } }');
     runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    // noinspection JSUnresolvedVariable —— 这里就是要断言这个字段没被设上
     expect(rt.particles[0].cf.nothing).toBeUndefined();
   });
 
@@ -238,6 +239,70 @@ for (let _k = 0; _k < 3; _k = _k + 1) {
     rt.spawn();
     const program = parseProgram('func process() { for (const _p of this.particles) { _p.index = 5; } }');
     expect(() => runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 })).toThrow(/read-only/);
+  });
+
+  it('p.scale 标量写法原样存读（不破坏旧脚本）', () => {
+    const { particles } = evalSetup('let _p = this.spawn(); _p.scale = 2.5;');
+    expect(particles[0].scale).toBe(2.5);
+    const rt = makeRuntime();
+    rt.spawn();
+    const program = parseProgram('func process() { for (const _p of this.particles) { _p.scale = _p.scale + 0.5; } }');
+    runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles[0].scale).toBe(1.5);
+  });
+
+  it('p.scale 向量写法：vec2 补 z=1、vec3 原样、2/3 个数数组等价（AST setup 与 VM process 一致）', () => {
+    // AST 路径：setup 里三种写法各来一次
+    const ast = evalSetup(`
+let _a = this.spawn();
+_a.scale = vec2(3, 0.5);
+let _b = this.spawn();
+_b.scale = vec3(3, 0.5, 2);
+let _c = this.spawn();
+_c.scale = [4, 1];`);
+    expect(ast.particles.map(p => p.scale)).toEqual([[3, 0.5, 1], [3, 0.5, 2], [4, 1, 1]]);
+    // VM 路径：同样的写法放进 process 循环体
+    const rt = makeRuntime();
+    for (let i = 0; i < 3; i++) rt.spawn();
+    const program = parseProgram(`func process() {
+  for (const _p of this.particles) {
+    if (_p.index == 0) { _p.scale = vec2(3, 0.5); }
+    if (_p.index == 1) { _p.scale = vec3(3, 0.5, 2); }
+    if (_p.index == 2) { _p.scale = [4, 1]; }
+  }
+}`);
+    runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles.map(p => p.scale)).toEqual(ast.particles.map(p => p.scale));
+  });
+
+  it('p.scale 向量写入后读成 vec3：可读分量、可整体回写（VM process）', () => {
+    const rt = makeRuntime();
+    rt.spawn();
+    const program = parseProgram(`func process() {
+  for (const _p of this.particles) {
+    _p.scale = vec2(2, 0.5);
+    _p.scale.y = _p.scale.x + 1;
+  }
+}`);
+    runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles[0].scale).toEqual([2, 3, 1]);
+    // 分量写回在 setup（AST）路径同样成立
+    const { particles } = evalSetup('let _p = this.spawn(); _p.scale = vec3(1, 2, 3); _p.scale.z = 9;');
+    expect(particles[0].scale).toEqual([1, 2, 9]);
+  });
+
+  it('p.scale 非法写法报错（vec4、四个数的数组、字符串）', () => {
+    expect(() => evalSetup('let _p = this.spawn(); _p.scale = vec4(1, 2, 3, 4);'))
+      .toThrow(/particle\.scale requires a num, vec2 or vec3/);
+    expect(() => evalSetup('let _p = this.spawn(); _p.scale = [1, 2, 3, 4];'))
+      .toThrow(/particle\.scale requires a num, vec2, vec3 or array of 2-3 numbers/);
+    expect(() => evalSetup('let _p = this.spawn(); _p.scale = "big";')).toThrow(/particle\.scale/);
+    // VM 路径：数组元素类型不合法
+    const rt = makeRuntime();
+    rt.spawn();
+    const program = parseProgram('func process() { for (const _p of this.particles) { _p.scale = ["a", 1]; } }');
+    expect(() => runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 }))
+      .toThrow(/particle\.scale\[0]/);
   });
 
   it('p.a = 1 按自定义字段写入（setup AST 路径）', () => {

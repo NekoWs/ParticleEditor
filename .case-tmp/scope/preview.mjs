@@ -162,24 +162,40 @@ function sampleAt(targetMs) {
   return all;
 }
 
+// 画旋转矩形：线段粒子是「billboard=false + rotation」的四边形，段长/线宽 = scale[0]/[1] × 0.2。
+// billboard=true 的粒子（栅格点）rotation 无效，按轴对齐方块画（ang 记 0）。
 function paint(ps) {
   const b = new Uint8Array(PANEL_W * PANEL_H * 4);
   for (let i = 0; i < PANEL_W * PANEL_H; i++) {
     b[i * 4] = 6; b[i * 4 + 1] = 12; b[i * 4 + 2] = 9; b[i * 4 + 3] = 255;
   }
   const CX = PANEL_W / 2, CY = PANEL_H / 2;
+  const DOTS = process.argv.includes('--dots');   // 诊断：只点中点，不看角度/长度
   for (const p of ps) {
-    const half = Math.max(1, Math.round(p.scale * 0.2 * PPU / 2));
+    const sx = Array.isArray(p.scale) ? p.scale[0] : p.scale;
+    const sy = Array.isArray(p.scale) ? p.scale[1] : p.scale;
+    const hw = DOTS ? 0.5 : Math.max(0.5, sx * 0.2 * PPU / 2);   // 半段长（像素）
+    const hh = DOTS ? 0.5 : Math.max(0.5, sy * 0.2 * PPU / 2);   // 半线宽（像素）
+    const ang = (!DOTS && p.billboard === false && p.rotation) ? p.rotation[2] * Math.PI / 180 : 0;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const cx = CX + p.pos[0] * PPU, cy = CY - p.pos[1] * PPU;
+    const rw = Math.abs(hw * ca) + Math.abs(hh * sa);   // 旋转矩形的屏幕包围盒半宽/半高
+    const rh = Math.abs(hw * sa) + Math.abs(hh * ca);
+    const x0 = Math.max(0, Math.floor(cx - rw));
+    const x1 = Math.min(PANEL_W - 1, Math.ceil(cx + rw));
+    const y0 = Math.max(0, Math.floor(cy - rh));
+    const y1 = Math.min(PANEL_H - 1, Math.ceil(cy + rh));
     const boost = p.glow ? 1.35 : 1;
     const r = p.color[0] * boost, g = p.color[1] * boost, bl = p.color[2] * boost, a = p.color[3];
-    const x0 = Math.round(CX + p.pos[0] * PPU) - half;
-    const y0 = Math.round(CY - p.pos[1] * PPU) - half;
-    for (let dy = 0; dy <= half * 2; dy++) {
-      const y = y0 + dy;
-      if (y < 0 || y >= PANEL_H) continue;
-      for (let dx = 0; dx <= half * 2; dx++) {
-        const x = x0 + dx;
-        if (x < 0 || x >= PANEL_W) continue;
+    for (let y = y0; y <= y1; y++) {
+      const dy = y - cy;                      // 屏幕 y 向下 = 世界 y 的负方向
+      for (let x = x0; x <= x1; x++) {
+        const dx = x - cx;
+        // 反旋到线段本地坐标：世界偏移是 (dx, -dy)/PPU，长度判定与 PPU 无关
+        const lx = dx * ca - dy * sa;
+        if (lx < -hw || lx > hw) continue;
+        const ly = -(dx * sa + dy * ca);
+        if (ly < -hh || ly > hh) continue;
         const i = (y * PANEL_W + x) * 4;
         b[i] = Math.min(255, b[i] + r * a * 255);
         b[i + 1] = Math.min(255, b[i + 1] + g * a * 255);

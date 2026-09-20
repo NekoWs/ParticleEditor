@@ -141,11 +141,18 @@ function newParticleWrapper(fx, runtime) {
   };
 }
 
+// 脚本侧的 scale 是标量（均匀）或 [sx,sy,sz]（按轴，见 script-lang-spec §3）；状态侧统一存三分量数组。
 function syncParticleState(p) {
   const w = p._w;
   if (!w) return;
-  const s = Number.isFinite(w.scale) ? w.scale : 1;
-  p.scale[0] = s; p.scale[1] = s; p.scale[2] = 1;
+  if (Array.isArray(w.scale)) {
+    p.scale[0] = Number.isFinite(w.scale[0]) ? w.scale[0] : 1;
+    p.scale[1] = Number.isFinite(w.scale[1]) ? w.scale[1] : p.scale[0];
+    p.scale[2] = Number.isFinite(w.scale[2]) ? w.scale[2] : 1;
+  } else {
+    const s = Number.isFinite(w.scale) ? w.scale : 1;
+    p.scale[0] = s; p.scale[1] = s; p.scale[2] = 1;
+  }
   p.glow = !!w.glow;
   p.lightLevel = Math.max(0, Math.min(15, Math.round(w.light)));
   p.life = Number.isFinite(w.life) ? w.life : -1;

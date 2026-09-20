@@ -743,23 +743,26 @@ export function currentVisual(p) {
 
 // 派生粒子读取存储值（脚本在 tick/process 中已直接写入 p.pos/p.color/p.scale），
 // 再按「组缩放 → 自转 → 函数对象 pos op → 公转 → 组 op」顺序叠加整体变换。
-// 返回的 scale 为三分量数组 [sx,sy,sz]（函数对象整体缩放可独立分轴）。
+// 返回的 scale 为三分量数组 [sx,sy,sz]：粒子自己可按轴（脚本 p.scale 写向量），函数对象缩放轨道也能分轴。
 export function currentVisualDerived(p, T) {
   const fx = getFunction(p.fx);
   if (!fx) return { pos: [0, 0, 0], color: [1, 1, 1, 1], scale: [1, 1, 1] };
-  const base = (p.scale && Number.isFinite(p.scale[0])) ? p.scale[0] : 1;
+  // 粒子自己的按轴尺寸先留住：函数对象的缩放轨道只覆盖有轨道的那一轴。
+  const sc = Array.isArray(p.scale) ? p.scale : [1, 1, 1];
+  const b0 = Number.isFinite(sc[0]) ? sc[0] : 1;
+  const b1 = Number.isFinite(sc[1]) ? sc[1] : b0;
+  const b2 = Number.isFinite(sc[2]) ? sc[2] : 1;
   const center = fx.center || [0, 0, 0];
   const r = {
     pos: [(p.pos[0] || 0) + center[0], (p.pos[1] || 0) + center[1], (p.pos[2] || 0) + center[2]],
     color: (p.color || [1, 1, 1, 1]).slice(),
-    scale: base,
   };
   const sclTrs = (fxSclTrackCache && fxSclTrackCache.get(p.fx)) || null;
   const scaleVec = sclTrs
-    ? [sclTrs[0] ? trackValueAt(sclTrs[0], T, base) : base,
-       sclTrs[1] ? trackValueAt(sclTrs[1], T, base) : base,
-       sclTrs[2] ? trackValueAt(sclTrs[2], T, base) : base]
-    : [base, base, base];
+    ? [sclTrs[0] ? trackValueAt(sclTrs[0], T, b0) : b0,
+       sclTrs[1] ? trackValueAt(sclTrs[1], T, b1) : b1,
+       sclTrs[2] ? trackValueAt(sclTrs[2], T, b2) : b2]
+    : [b0, b1, b2];
   const gs = groupMemberIndexCache && groupMemberIndexCache.get(p.id);
   const hasFxOp = fxOpDeltaCache && fxOpDeltaCache.has(p.fx);
   const hasFxSpin = spinVectorAt('f:' + p.fx, T).some(v => v !== 0);

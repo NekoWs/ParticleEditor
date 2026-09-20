@@ -7,7 +7,7 @@ vi.mock('../../src/objects/animation.js', () => ({ rebuildPoints: vi.fn(), maxMs
 vi.mock('../../src/ui/object-tree.js', () => ({ refreshParticleTree: vi.fn(), groupCentroidValue: vi.fn(() => [0, 0, 0]) }));
 vi.mock('../../src/ui/fx-panel.js', () => ({ refreshFunctionPanel: vi.fn() }));
 vi.mock('../../src/viewport/interaction.js', () => ({
-  rotateVector: vi.fn((v, axis) => v.slice()),
+  rotateVector: vi.fn((v) => v.slice()),
 }));
 
 import { state } from '../../src/state/constants.js';
@@ -74,6 +74,7 @@ describe('脚本运行时错误回退', () => {
     const v = currentVisual(p);
     expect(v.pos).toEqual([5, 6, 7]);
     expect(v.color).toEqual([0.2, 0.3, 0.4, 1]);
-    expect(v.scale).toEqual([2, 2, 2]);
+    // 缩放按轴原样返回（Z 就是模型里的第三分量，粒子缩放本来只有 X/Y 两个有效分量）
+    expect(v.scale).toEqual([2, 2, 1]);
   });
 });

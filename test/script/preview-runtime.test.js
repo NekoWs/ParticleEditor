@@ -1,7 +1,7 @@
 /* preview-runtime.js：一次性预览、spawn 配置应用与常驻运行时推进语义。 */
 import { describe, it, expect } from 'vitest';
 
-import { vec3, vec4 } from '../../src/script/vec.js';
+import { vec2, vec3, vec4 } from '../../src/script/vec.js';
 import {
   applySpawnConfig, newPreviewParticle, runProgramPreview, createPreviewRunner,
 } from '../../src/script/preview-runtime.js';
@@ -29,6 +29,15 @@ describe('applySpawnConfig', () => {
     expect(w.light).toBe(8);
     expect(w.life).toBe(3);
     expect(w.cf.uv).toEqual([0.25, 0.5]);
+  });
+
+  it('scale 标量原样、vec2 补 z=1、vec3/数组按轴', () => {
+    const sc = (v) => applySpawnConfig(newPreviewParticle(0), obj({ scale: v })).scale;
+    expect(sc(2)).toBe(2);
+    expect(sc(vec2(3, 0.5))).toEqual([3, 0.5, 1]);
+    expect(sc(vec3(3, 0.5, 2))).toEqual([3, 0.5, 2]);
+    expect(sc([4, 1])).toEqual([4, 1, 1]);
+    expect(sc([4, 1, 2])).toEqual([4, 1, 2]);
   });
 
   it('color vec4 保留 alpha；light 钳 0..15；life 负值与非有限统一 -1', () => {
@@ -71,7 +80,10 @@ describe('applySpawnConfig', () => {
     expect(t({ velocity: vec3(1, 1, 1) })).not.toThrow();
     expect(t({ velocity: ['a', 0, 0] })).toThrow("spawn config 'velocity[0]' requires a num");
     expect(t({ color: 5 })).toThrow("spawn config 'color' requires a color, vec3, vec4 or [r,g,b(,a)]");
-    expect(t({ scale: 'x' })).toThrow("spawn config 'scale' requires a num");
+    expect(t({ scale: 'x' })).toThrow("spawn config 'scale' requires a num, vec2, vec3 or array of 2-3 numbers");
+    expect(t({ scale: vec4(1, 1, 1, 1) })).toThrow("spawn config 'scale' requires a num, vec2, vec3 or array of 2-3 numbers");
+    expect(t({ scale: [1, 2, 3, 4] })).toThrow("spawn config 'scale' requires a num, vec2, vec3 or array of 2-3 numbers");
+    expect(t({ scale: [1, 'a'] })).toThrow("spawn config 'scale[1]' requires a num");
     expect(t({ light: 'x' })).toThrow("spawn config 'light' requires a num");
     expect(t({ life: 'x' })).toThrow("spawn config 'life' requires a num");
     expect(t({ uv: [1] })).toThrow("spawn config 'uv' requires an array of 2 numbers");
@@ -83,6 +95,7 @@ describe('runProgramPreview', () => {
   it('空源码返回空结果', () => {
     expect(runProgramPreview('')).toEqual({ particles: [], truncated: false });
     expect(runProgramPreview('   \n  ')).toEqual({ particles: [], truncated: false });
+    //noinspection JSCheckFunctionSignatures —— 故意传 null 试空入参
     expect(runProgramPreview(null)).toEqual({ particles: [], truncated: false });
   });
 
@@ -132,11 +145,13 @@ func process() {
   it('advanceTo 前进：相同 T 不重跑，向前才跑', () => {
     const runner = createPreviewRunner(HITS_SRC);
     // 创建时已跑 t=0 的 process 一帧
-    expect(runner.advanceTo(0).particles[0].cf.hits).toBe(1);
-    expect(runner.advanceTo(0).particles[0].cf.hits).toBe(1);   // 相同 T 不重跑
-    expect(runner.advanceTo(50).particles[0].cf.hits).toBe(2);
-    expect(runner.advanceTo(50).particles[0].cf.hits).toBe(2);
-    expect(runner.advanceTo(100).particles[0].cf.hits).toBe(3);
+    //noinspection JSUnresolvedVariable —— cf.hits 是脚本写的自定义字段
+    const hitsAt = (ms) => runner.advanceTo(ms).particles[0].cf.hits;
+    expect(hitsAt(0)).toBe(1);
+    expect(hitsAt(0)).toBe(1);   // 相同 T 不重跑
+    expect(hitsAt(50)).toBe(2);
+    expect(hitsAt(50)).toBe(2);
+    expect(hitsAt(100)).toBe(3);
   });
 
   it('tick 按 50ms 网格执行', () => {
@@ -151,8 +166,10 @@ func tick() {
     expect(runner.advanceTo(0).particles.length).toBe(1);
     const r = runner.advanceTo(120);
     expect(r.particles.length).toBe(3);
-    expect(r.particles[1].cf.when).toBe(50);
-    expect(r.particles[2].cf.when).toBe(100);
+    //noinspection JSUnresolvedVariable —— cf.when 是脚本写的自定义字段
+    const whenAt = (i) => r.particles[i].cf.when;
+    expect(whenAt(1)).toBe(50);
+    expect(whenAt(2)).toBe(100);
   });
 
   it('寿命到期 pruneExpired：life>=0 的粒子在 spawn 时刻 + life 移除', () => {

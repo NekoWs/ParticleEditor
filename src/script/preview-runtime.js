@@ -28,6 +28,19 @@ function cfgVec(v, field, len) {
   }
   throw new Error(`spawn config '${field}' requires a vec${len} or array of ${len} numbers`);
 }
+// scale：标量（均匀）原样返回，vec2/vec3（或 2~3 个数数组）返回三分量数组（vec2 的 z 记 1）。
+function cfgScale(v) {
+  if (typeof v === 'number') return v;
+  if (v && v.t === 'vec2') return [v.x, v.y, 1];
+  if (v && v.t === 'vec3') return [v.x, v.y, v.z];
+  if (Array.isArray(v) && (v.length === 2 || v.length === 3)) {
+    return v.map((x, i) => {
+      if (typeof x !== 'number') throw new Error(`spawn config 'scale[${i}]' requires a num`);
+      return x;
+    }).concat(v.length === 2 ? [1] : []);
+  }
+  throw new Error("spawn config 'scale' requires a num, vec2, vec3 or array of 2-3 numbers");
+}
 function cfgColor(v) {
   if (v && v.t === 'color') return [v.r, v.g, v.b, v.a];
   if (v && v.t === 'vec4') return [v.x, v.y, v.z, v.w];
@@ -78,7 +91,7 @@ export function applySpawnConfig(w, config, opts = {}) {
         w.color[3] = c.length > 3 ? c[3] : 1;
         break;
       }
-      case 'scale': w.scale = cfgNum(v, 'scale'); break;
+      case 'scale': w.scale = cfgScale(v); break;
       // 与 particleSetField（逐字段赋值）是同一套含义（script-lang-spec.md §3）：
       // glow >0.5 为真、light 取整钳 0..15、life 取整且负值统一记成 -1（无限）。
       case 'glow': w.glow = v > 0.5; break;

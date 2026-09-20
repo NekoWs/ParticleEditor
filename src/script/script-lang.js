@@ -1332,13 +1332,33 @@ function writeParticleColor(w, value, node) {
   throw runtimeError(`particle.color requires a color, vec3, vec4, [r,g,b] or [r,g,b,a], got ${typeName(value)}`, node);
 }
 
+// 按轴尺寸：长度 = scale[0]（四边形的 X），宽度 = scale[1]（Y），厚度 = scale[2]（只随 vec3 走）。
+// 存法有两种：标量写入仍存 num（老脚本读写都是数），向量写入存三分量数组。
+function writeParticleScale(w, value, node) {
+  if (isNum(value)) { w.scale = value; return; }
+  if (isVec(value)) {
+    if (value.t === 'vec4') {
+      throw runtimeError(`particle.scale requires a num, vec2 or vec3, got ${typeName(value)}`, node);
+    }
+    w.scale = value.t === 'vec2' ? [value.x, value.y, 1] : [value.x, value.y, value.z];
+    return;
+  }
+  if (Array.isArray(value) && (value.length === 2 || value.length === 3)) {
+    const c = value.map((x, i) => expectNum(x, `particle.scale[${i}]`, node));
+    w.scale = c.length === 2 ? [c[0], c[1], 1] : c;
+    return;
+  }
+  throw runtimeError(`particle.scale requires a num, vec2, vec3 or array of 2-3 numbers, got ${typeName(value)}`, node);
+}
+
 function particleGetField(pv, field) {
   const w = pv.w;
   switch (field) {
     case 'position': return vec3(w.pos[0], w.pos[1], w.pos[2]);
     case 'color': return color(w.color[0], w.color[1], w.color[2], w.color[3]);
     case 'velocity': return vec3(w.vel[0], w.vel[1], w.vel[2]);
-    case 'scale': return w.scale;
+    // 向量写入的 scale 读成 vec3（和 position 一样是拷贝）；标量写入的仍读成 num。
+    case 'scale': return Array.isArray(w.scale) ? vec3(w.scale[0], w.scale[1], w.scale[2]) : w.scale;
     case 'glow': return w.glow;
     case 'light': return w.light;
     case 'life': return w.life;
@@ -1370,7 +1390,7 @@ function particleSetField(pv, field, value, node) {
       writeParticleColor(w, value, node);
       return;
     case 'scale':
-      w.scale = expectNum(value, 'particle.scale', node);
+      writeParticleScale(w, value, node);
       return;
     case 'glow':
       if (!isNum(value) && !isBool(value)) {

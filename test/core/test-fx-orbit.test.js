@@ -77,3 +77,32 @@ describe('函数对象公转', () => {
     expect(v.pos[2]).toBeCloseTo(0, 5);
   });
 });
+
+describe('派生粒子缩放', () => {
+  const rebuild = () => {
+    buildParticleIndex();
+    buildTrackIndex();
+    buildGroupIndex();
+    buildFxSclTrackCache();
+    buildOpDeltaCache(0);
+  };
+
+  it('粒子按轴尺寸原样出，不被压成等比', () => {
+    const p = { id: 'fx0:p0', fx: 'fx0', pos: [0, 0, 0], color: [1, 1, 1, 1], scale: [0.8, 0.02, 1], vel: [0, 0, 0] };
+    state.particles = [p];
+    state.functions = [{ id: 'fx0', center: [0, 0, 0], vars: {}, duration: 0, st: 0 }];
+    rebuild();
+    expect(currentVisualDerived(p, 0).scale).toEqual([0.8, 0.02, 1]);
+  });
+
+  it('函数对象缩放轨道只覆盖有轨道的那一轴，其余轴仍用粒子的值', () => {
+    const p = { id: 'fx0:p0', fx: 'fx0', pos: [0, 0, 0], color: [1, 1, 1, 1], scale: [0.8, 0.02, 1], vel: [0, 0, 0] };
+    state.particles = [p];
+    state.functions = [{ id: 'fx0', center: [0, 0, 0], vars: {}, duration: 0, st: 0 }];
+    state.tracks = [{ pr: 'scl.x', m: 'set', ids: ['f:fx0'], kf: [[0, 5, 3]] }];
+    rebuild();
+    const v = currentVisualDerived(p, 0);
+    expect(v.scale[0]).toBe(5);
+    expect(v.scale[1]).toBe(0.02);
+  });
+});
