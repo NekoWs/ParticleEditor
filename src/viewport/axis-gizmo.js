@@ -24,7 +24,7 @@ export const NEG_FILL_ALPHA = 0.22;// 负轴球填充透明度
 export const HOVER_ALPHA = 0.28;   // 悬停白圆透明度
 export const ROT_SPEED = 0.01;     // 旋转速度（弧度/像素）
 
-// 正轴单位向量（用于计算目标视图方向）
+// 正轴单位向量（点轴球切视图时，用来算相机落在轴的哪一侧）
 export const AXIS_DIRS = {
   X: new THREE.Vector3(1, 0, 0),
   Y: new THREE.Vector3(0, 1, 0),
@@ -225,24 +225,23 @@ export function orbitCamera(dx, dy) {
   turntableRotate(dx, dy);
 }
 
-// 点击轴球切视图：连续再点同轴 → 反方向视图；中途离开过轴视图（转动视角、切摄像机等）
-// → 重新回到该轴正视图。判断看**当前视线是否还对着上一轴视图**，而不是只翻 navOriented
-// 标志——切摄像机/过渡被打断这类路径不经过标志位，旧实现会在「点 Y → 转走 → 再点 Y」
-// 时跳到 -Y。
+// 点击轴球切视图：相机移到所点那个球的一侧，让这个球正对镜头（点 -Y 才是 -Y 视图）；
+// 连续再点同轴 → 反方向视图；中途离开过轴视图（转动视角、切摄像机等）→ 重新回到所点球的正视图。
+// 判断看**相机是否还停在上一轴视图上**，而不是只翻 navOriented 标志——切摄像机/过渡被打断
+// 这类路径不经过标志位，旧实现会在「点 Y → 转走 → 再点 Y」时跳到 -Y。
 function stillOnAxisView(axis, sign) {
-  // orientToAxis 把相机放到 target − axis·sign 的一侧，所以「还在该轴视图」
-  // 判的是**相机偏移**与 −axis·sign 对齐（点积接近 1），不是视线方向。
+  // orientToAxis 把相机放在 target + axis·sign 的一侧，所以「还在该轴视图」
+  // 判的是**相机偏移**与 axis·sign 对齐（点积接近 1），不是视线方向。
   const offset = camera.position.clone().sub(controls.target).normalize();
-  const want = AXIS_DIRS[axis].clone().multiplyScalar(-sign);
+  const want = AXIS_DIRS[axis].clone().multiplyScalar(sign);
   return offset.dot(want) > 0.98;
 }
 
+// def 是点到的那个球，带它自己的正负方向：默认切到该球正对镜头的视图
 export function clickAxis(def) {
-  let sign;
+  let sign = def.sign;
   if (lastAxis && lastAxis.axis === def.axis && stillOnAxisView(def.axis, lastAxis.sign)) {
     sign = -lastAxis.sign;
-  } else {
-    sign = +1;
   }
   lastAxis = { axis: def.axis, sign };
   orientToAxis(AXIS_DIRS[def.axis].clone().multiplyScalar(sign));
@@ -343,12 +342,12 @@ export function slerp(a, b, t) {
   return a.clone().applyQuaternion(_qInterp);
 }
 
-// 平滑切到 dir 方向的正交视图：保持当前距离、绕当前旋转中心转过去
+// 平滑切到「dir 一侧」的正交视图（dir 是切完后正对镜头的那个轴方向）：保持当前距离、绕当前旋转中心转过去
 export function orientToAxis(dir) {
   const target = controls.target.clone();
   const dist = camera.position.distanceTo(target);
   const startDir = camera.position.clone().sub(target).normalize();
-  const endPos = target.clone().sub(dir.clone().normalize().multiplyScalar(dist));
+  const endPos = target.clone().add(dir.clone().normalize().multiplyScalar(dist));
   const endDir = endPos.clone().sub(target).normalize();
   const endUp = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
   setCamTransition({ startDir, endDir, startUp: camera.up.clone(), endUp, target, dist, t0: performance.now(), dur: 320 });
