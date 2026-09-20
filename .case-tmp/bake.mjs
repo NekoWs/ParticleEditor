@@ -16,7 +16,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+// noinspection DuplicatedCode
 import { fileURLToPath, pathToFileURL } from 'node:url';
+// noinspection NpmUsedModulesInstalled
 import { AudioContext, OfflineAudioContext } from 'node-web-audio-api';
 
 globalThis.window = { AudioContext, webkitAudioContext: AudioContext };
@@ -65,7 +67,7 @@ const cols = await analyzeSamples(samples);
 quantizeColumns(asset, cols);
 console.log('   hopCount:', asset.hopCount, 'durMs:', asset.durMs, 'onsetMax:', asset.onsetMax.toFixed(4));
 
-console.log('3/4 BPM/首拍（detectBeats，web-audio-beat-detector）…');
+console.log('3/4 BPM/首拍（detectBeats，自实现的纯 JS 探测）…');
 const beat = await detectBeats(samples);
 asset.bpm = beat.bpm;
 asset.beatOffsetMs = beat.offsetMs;

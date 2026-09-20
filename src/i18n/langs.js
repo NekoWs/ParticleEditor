@@ -338,6 +338,7 @@ export var LANGS = {
     'audioObj.sec.play': '播放属性', 'audioObj.sec.info': '音频信息',
     'audioObj.info.file': '文件', 'audioObj.info.length': '内容长度', 'audioObj.info.bpm': 'BPM',
     'audioObj.info.beats': '拍点数', 'audioObj.info.hops': '特征帧数', 'audioObj.info.start': '时间轴起点',
+    'audioObj.unknown': '未知',
     // —— 摄像机 ——
     'cam.default': '默认',
     // —— 贴图提示 ——
@@ -797,6 +798,7 @@ export var LANGS = {
     'audioObj.sec.play': 'Playback Properties', 'audioObj.sec.info': 'Audio Info',
     'audioObj.info.file': 'File', 'audioObj.info.length': 'Content Length', 'audioObj.info.bpm': 'BPM',
     'audioObj.info.beats': 'Beats', 'audioObj.info.hops': 'Feature Hops', 'audioObj.info.start': 'Timeline Start',
+    'audioObj.unknown': 'Unknown',
     // —— 摄像机 ——
     'cam.default': 'Default',
     // —— 贴图提示 ——

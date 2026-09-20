@@ -13,6 +13,7 @@ import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '../objects/edit.js';
 import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../objects/text-objects.js';
 import { AUDIO_PROPS, audioOwnerId, audioPropDef, isAudioProp } from '../objects/audio-props.js';
+import { audioBpmText, audioBeatCountText } from '../objects/audio-assets.js';
 
 const FONT_CUSTOM = '__custom__';
 
@@ -362,6 +363,9 @@ function section(panel, id, titleKey, opts = {}) {
   const bodyEl = el('div', 'pp-sec-body');
   if (ppTabOfSection() !== ppEffectiveTab) return bodyEl;   // 不在当前标签：不接进 DOM
   const sec = el('div', 'pp-sec' + (opts.cls ? ' ' + opts.cls : ''));
+  // 各面板自带的 section() 长得像（asset-panel/effect-panel 也各有一份），但折叠状态与标签归属各管各的，
+  // 合成一个反而要传一堆开关
+  // noinspection DuplicatedCode
   sec.dataset.secId = id;
   const head = el('button', 'pp-sec-head');
   head.type = 'button';
@@ -804,8 +808,8 @@ function buildAudioSection(body, a) {
   };
   addInfo('audioObj.info.file', a.name + '.' + (a.fmt || 'ogg'));
   addInfo('audioObj.info.length', ((a.durMs || 0) / 1000).toFixed(3) + 's');
-  addInfo('audioObj.info.bpm', String(a.bpm || 0));
-  addInfo('audioObj.info.beats', String((a.beats || []).length));
+  addInfo('audioObj.info.bpm', audioBpmText(a));
+  addInfo('audioObj.info.beats', audioBeatCountText(a));
   addInfo('audioObj.info.hops', String(a.hopCount || 0));
   addInfo('audioObj.info.start', ((a.st || 0) / 1000).toFixed(3) + 's');
 }

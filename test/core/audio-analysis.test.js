@@ -1,5 +1,6 @@
 /* analyzeSamples：Node 可跑的逐 hop 特征提取（自实现 FFT/Hann 窗，特征公式走 Meyda）。
-   不测 decodeToMono44100/detectBeats（要浏览器 OfflineAudioContext，Node 没有）。
+   不测 decodeToMono44100（要浏览器 OfflineAudioContext，Node 没有；烘焙示例工程靠 node-web-audio-api 顶）。
+   BPM/首拍探测是纯 Float32Array 的，测试在 audio-beat-detect.test.js。
    谱通量（onset）由 src 自实现——meyda 5.6.3 的 spectralFlux 所有构建都是坏的，见 audio-analysis.js。 */
 import { describe, it, expect } from 'vitest';
 import { analyzeSamples } from '../../src/objects/audio-analysis.js';

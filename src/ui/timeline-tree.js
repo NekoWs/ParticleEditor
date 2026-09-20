@@ -30,6 +30,7 @@ import { selectEffect, renameEffect, duplicateEffect, removeEffect } from '../ef
 import { effTrackRemove, layerTrackTargets, effectTrackTargets } from '../effects/effect-kf.js';
 import { refreshEffectPanel } from './effect-panel.js';
 import { audioOwnerId, audioPropDef, isAudioProp } from '../objects/audio-props.js';
+import { audioBpmText } from '../objects/audio-assets.js';
 
 // 行高由 ui/row-scale.js 统一管理（Ctrl+滚轮缩放；桌面默认 28，触屏默认 32），
 // 标签轨与右侧 lane 画布共用同一个值，避免两边错位。
@@ -435,7 +436,7 @@ function renderFlatRow(row) {
       label.title = row.a.name;
       div.appendChild(label);
       const count = el('span', 'tt-count');
-      count.textContent = tf('audioObj.rowInfo', ((row.a.durMs || 0) / 1000).toFixed(1), row.a.bpm || 0);
+      count.textContent = tf('audioObj.rowInfo', ((row.a.durMs || 0) / 1000).toFixed(1), audioBpmText(row.a));
       div.appendChild(count);
       break;
     }

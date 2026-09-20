@@ -256,8 +256,8 @@ count × {
   fadeIn                    varint：开头淡入毫秒（缺省 0）
   fadeOut                   varint：结尾淡出毫秒（缺省 0）
   hopCount                  varint：特征 hop 数（≤ 2,000,000）
-  bpm                       float32
-  beatOffsetMs              float32
+  bpm                       float32：整曲 BPM；0 = 测不出（播放端 a.bpm 即 0）
+  beatOffsetMs              float32：首拍偏移毫秒（bpm 为 0 时无意义）
   onsetMax                  float32：onset 列归一化上限
   beatCount                 varint
   beatCount × beatMs        varint：逐拍毫秒

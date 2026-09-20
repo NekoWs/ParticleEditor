@@ -147,6 +147,18 @@ export function beatGrid(durMs, bpm, offsetMs) {
   return beats;
 }
 
+// 界面文案：bpm <= 0 是「测不出」（见 audio-analysis.js 的 detectBeats），显示成「未知」而不是误导性的 0
+export function audioBpmText(a) {
+  const bpm = Number(a && a.bpm);
+  return bpm > 0 && Number.isFinite(bpm) ? String(Math.round(bpm * 100) / 100) : t('audioObj.unknown');
+}
+/** 拍点数文案：速度测不出时拍点表本来就是空的，报 0 会让人以为「算过，是 0」 */
+export function audioBeatCountText(a) {
+  const bpm = Number(a && a.bpm);
+  if (!(bpm > 0 && Number.isFinite(bpm))) return t('audioObj.unknown');
+  return String(((a && a.beats) || []).length);
+}
+
 export function deleteAudioAsset(a) {
   const idx = state.audios.indexOf(a);
   if (idx >= 0) state.audios.splice(idx, 1);

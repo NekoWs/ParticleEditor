@@ -196,8 +196,8 @@ for (const c of t.chars) {
 | `a.onset` | num | 瞬态强度（谱通量，按文件最大值归一） |
 | `a.centroid` | num | 频谱质心（Hz） |
 | `a.rolloff` | num | 频谱滚降点（Hz，99% 能量） |
-| `a.bpm` | num | 整曲 BPM（检测失败为 0） |
-| `a.beats` | array | 逐拍毫秒事件表（BPM 网格 + 首拍偏移） |
+| `a.bpm` | num | 整曲 BPM；0 = 测不出（静音/没有拍点的素材，界面显示「未知」） |
+| `a.beats` | array | 逐拍毫秒事件表（BPM 网格 + 首拍偏移；测不出时是空表） |
 | `a.band(i)` | 方法 | 第 i 个对数频带（0..15，带内平均幅度 0..1） |
 | `a.sampleRate` | num | 采样级 PCM 的采样率（未就绪为 0） |
 | `a.channels` | num | 声道数（1 = 单声道；未就绪为 0） |

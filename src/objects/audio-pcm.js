@@ -1,5 +1,4 @@
 // 采样级 PCM 运行期缓存：脚本 a.sampleAt(ms[, ch]) / a.peakAt(ms, win[, ch]) 读的就是这份数据。
-// 采样级 PCM 运行期缓存：脚本 a.sampleAt(ms[, ch]) / a.peakAt(ms, win[, ch]) 读的就是这份数据。
 //
 // 约定：**采样不进工程文件**（工程里存的是原始 OGG/WAV 字节，导入分析时与播放解码时各注册一份
 // PCM），缓存按资产 id 索引，删资产/清缓存时一并清掉。
@@ -8,7 +7,7 @@
 // entry.keepAlive 用来挂住 AudioBuffer，防止底层样本被回收（声道数组是它的视图，零拷贝）。
 // 时间一律用「资产本地毫秒」（= 全局毫秒 − 资产 st），与 a.progress 同一坐标。
 
-import { parseWav, wavSample } from './wav-pcm.js';
+import { wavSample } from './wav-pcm.js';
 
 const cache = new Map();   // assetId -> { channels: Float32Array[], rate, channelCount, frameCount, durationMs, keepAlive }
 
@@ -86,6 +85,8 @@ function sampleOf(entry, data, i, ch) {
 
 /**
  * 单点采样（线性插值）；声道越界/时间越界/无数据一律返回 0（等同静音）。
+ * @param {object} entry 资产 PCM 缓存项（setAssetPcm / setAssetWavPcm 注册的）
+ * @param {number} ms 资产本地毫秒
  * @param {number} [ch] 声道号，缺省 0（单声道文件就是它本身）
  */
 export function pcmSampleAt(entry, ms, ch = 0) {
@@ -102,6 +103,8 @@ export function pcmSampleAt(entry, ms, ch = 0) {
 /**
  * 窗口内峰值（|sample| 最大）；窗口不足一个采样时取该点，越界返回 0。
  * 波形显示用：一列粒子代表一段时间，取峰值才是「真实波形」的包络（单点抽样会走样）。
+ * @param {object} entry 资产 PCM 缓存项（setAssetPcm / setAssetWavPcm 注册的）
+ * @param {number} ms 资产本地毫秒
  * @param {number} windowMs 窗口长度（毫秒，>0）
  * @param {number} [ch] 声道号，缺省 0
  */
