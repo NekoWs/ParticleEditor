@@ -1,9 +1,14 @@
 // 离线预览：用编辑器的脚本运行时算粒子，再自己栅格化成 PNG（和视口一样画方块）。
 // 音频特征直接读已烘焙的 .pdraw，所以调效果时不必重新解码音频。
 // 用法：node .case-tmp/preview.mjs <out.png> [t1,t2,t3,t4]
+//noinspection DuplicatedCode
 import fs from 'node:fs';
+import { Buffer } from 'node:buffer';
 import path from 'node:path';
+import process from 'node:process';
+//noinspection DuplicatedCode
 import { pathToFileURL, fileURLToPath } from 'node:url';
+//noinspection NpmUsedModulesInstalled
 import { AudioContext } from 'node-web-audio-api';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -26,6 +31,7 @@ const PPU = 44;             // 每世界单位像素（画幅 460 覆盖 ±5.2 �
 const CENTER_Y = 0.4;
 
 const doc = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+//noinspection DuplicatedCode
 const b64ToU8 = (b64) => (b64 ? new Uint8Array(Buffer.from(b64, 'base64')) : new Uint8Array(0));
 const b64ToU16 = (b64) => {
   const b = b64ToU8(b64);
@@ -52,6 +58,7 @@ if (doc.audioData && doc.audioData[a0.name]) {
 }
 
 function makeFx(def) {
+  //noinspection DuplicatedCode
   const program = parseProgram(def.source);
   const objState = createObjectState(def.seed | 0);
   const particles = [];
@@ -117,6 +124,7 @@ function paint(particles) {
     buf[i + 2] = Math.min(255, buf[i + 2] + b * a * 255);
   };
   for (const p of particles) {
+    //noinspection DuplicatedCode
     const half = Math.max(1, Math.round(p.scale * 0.2 * PPU / 2));
     const boost = p.glow ? 1.3 : 1;
     const [r, g, b, a] = p.color;
@@ -146,3 +154,5 @@ panels.forEach((p, idx) => {
 });
 fs.writeFileSync(OUT, encodePNG(out, W, H));
 console.log('写出:', OUT);
+// node-web-audio-api 的音频线程会让事件循环一直活着：不显式退出就是「跑完了但不结束」
+process.exit(0);
