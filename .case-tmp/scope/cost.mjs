@@ -1,12 +1,10 @@
 // 量光束脚本每帧的开销，按 160fps 的 6.25ms 预算看够不够。
-// 用法：node .case-tmp/scope/cost.mjs [--probe] [--segs=5000]
+// 用法：node .case-tmp/scope/cost.mjs [--probe] [--segs=3840]
 //
-// --probe：先量清楚钱花在哪（三条独立小程序）：
-//   ① a.sampleAt 单次成本：逐段采样就是「2 次/新增段」
-//   ② 一段粒子写入（position/rotation/scale/color）单次成本：每帧写「段数」次
-//   ③ 触发搜索 + 包络一整块：脚本里按 trigEvery 节流，取真实脚本「重扫帧 − 稳态帧」的差
+// --segs=N：把窗口段数改成 N（= 窗口时长 winMs = N × segMs，默认 segMs 是 192kHz 下一个采样）。
+//   现在的脚本没有触发搜索了，段数只影响环的大小与「补环帧」的摊派，稳态每帧成本几乎不变。
 // 默认：跑真实 fx.mjs 的 fx1，按 160fps（dt=6.25ms）逐帧推进，报 20000/120000/276200ms 三处的
-//       稳态帧 / 重扫帧每帧脚本耗时。
+//       稳态帧 / 补环帧每帧脚本耗时。
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -61,7 +59,8 @@ function makeFx(def, extraVars) {
   const vars = {};
   for (const [k, v] of Object.entries(def.vars || {})) vars[k] = (v && typeof v === 'object') ? v.b : v;
   Object.assign(vars, extraVars || {}, VAR_OVERRIDES);
-  if (SEGS_OVERRIDE > 0) vars.segs = SEGS_OVERRIDE;
+  // --segs=N：把窗口段数定成 N（窗口时长 = N × 一段的时长）
+  if (SEGS_OVERRIDE > 0) vars.winMs = SEGS_OVERRIDE * vars.segMs;
   let serial = 0;
   const spawn = (config) => {
     const w = {
@@ -141,55 +140,7 @@ if (PROBE) {
 const r = makeFx(base);
 const { program, objState, env, vars } = r;
 
-// --bisect：把 fx1 脚本里的几段替换掉，单独量「重扫帧」的成本，定位到底哪一段贵
-if (args.includes('--bisect')) {
-  const src = base.source;
-  const cut = (s, from, to, replacement = '') => {
-    const a = s.indexOf(from);
-    const b = s.indexOf(to, a);
-    if (a < 0 || b < 0) throw new Error('找不到要裁的片段: ' + from.slice(0, 40));
-    return s.slice(0, a) + replacement + s.slice(b);
-  };
-  const ENV_FROM = '    let envX = 0';
-  const COARSE_FROM = '    let bestP = 0';
-  const COARSE_TO = '    // ①b 细扫';
-  const FINE_FROM = '    let fineD = bestD';
-  const FINE_TO = '    // ② 窗口';
-  const LAY_FROM = '    let tg = gain * size';
-  const LAY_TO = '    // ⑤ 环的采样间隔';
-  const variants = {
-    '原样': src,
-    '去掉包络': cut(src, ENV_FROM, LAY_FROM, '    let envX = 1\n    let envY = 1\n'),
-    '去掉粗扫': cut(src, COARSE_FROM, COARSE_TO, '    let bestP = 6\n    let bestD = 0\n'),
-    '去掉细扫': cut(src, FINE_FROM, FINE_TO, '    let fineD = 0\n    let fineP = 6\n'),
-    '去掉布局段': cut(src, LAY_FROM, LAY_TO, '    let tg = g\n    let td = dim\n    let tox = ox\n    let toy = oy\n'),
-    '去掉粗+细+包络': cut(cut(cut(src, COARSE_FROM, COARSE_TO, '    let bestP = 6\n    let bestD = 0\n'), FINE_FROM, FINE_TO, '    let fineD = 0\n    let fineP = 6\n'), ENV_FROM, LAY_FROM, '    let envX = 1\n    let envY = 1\n'),
-  };
-  for (const [name, source] of Object.entries(variants)) {
-    const def = { ...base, source };
-    const rr = makeFx(def);
-    let t = Math.max(0, 120000 - WARM_MS);
-    rr.env.t = t;
-    runProcessFrame(rr.program, rr.objState, rr.env);
-    const scans = [], steady = [];
-    while (t < 120000) {
-      t = Math.min(120000, t + DT);
-      rr.env.t = t;
-      const g0 = rr.objState.globals.get('g');
-      const t0 = process.hrtime.bigint();
-      runProcessFrame(rr.program, rr.objState, rr.env);
-      const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-      const frame = rr.objState.globals.get('frame');
-      const relayout = rr.objState.globals.get('g') !== g0;
-      if (rr.objState.globals.get('nextSearch') === frame + vars.trigEvery) scans.push(ms);
-      else if (!relayout) steady.push(ms);
-    }
-    const med = (a) => (a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0);
-    console.log(`  ${name.padEnd(16)} 重扫帧 ×${String(scans.length).padStart(3)} 中位 ${med(scans).toFixed(2)}ms  稳态帧 中位 ${med(steady).toFixed(2)}ms`);
-  }
-  process.exit(0);
-}
-
+// --frames：逐帧打印「这一帧追加了几段、落后播放头多少」，用来看环有没有被甩掉
 if (args.includes('--frames')) {
   const target = TIMES[1];
   let t = Math.max(0, target - 100);
@@ -206,9 +157,9 @@ if (args.includes('--frames')) {
     runProcessFrame(program, objState, env);
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
     const w1 = objState.globals.get('wn');
-    const segs = vars.segs;
+    const segs = objState.globals.get('segs');
     const dWn = ((w1 - w0) % segs + segs) % segs;
-    console.log(`  t=${t.toFixed(1)} ${ms.toFixed(2)}ms  追加 ${dWn}  落后 prog ${(env.t - nt0).toFixed(1)}ms stp=${stp0.toFixed(4)} frame=${objState.globals.get('frame')} next=${objState.globals.get('nextSearch')}`);
+    console.log(`  t=${t.toFixed(1)} ${ms.toFixed(2)}ms  追加 ${dWn}  落后 prog ${(env.t - nt0).toFixed(1)}ms stp=${stp0.toFixed(4)} frame=${objState.globals.get('frame')}`);
     n++;
   }
   process.exit(0);
@@ -260,8 +211,9 @@ if (args.includes('--gain')) {
   process.exit(0);
 }
 
-console.log(`fx1: ${r.particles.length} 粒子（segs=${vars.segs}）线宽 ${vars.lineW} 世界单位，触发/量程每 ${vars.trigEvery} 帧重扫一次，dt=${DT}ms`);
-console.log('稳态帧 = 没有触发重扫、且环已补满；重扫帧 = 这一帧跑了触发搜索/量程；重建帧 = 环还没补满（首帧/倒退重建后分帧补）');
+console.log(`fx1: ${r.particles.length} 粒子（窗口 ${vars.winMs}ms / 一段 ${vars.segMs}ms）线宽 ${vars.lineW} 世界单位，`
+  + `亮度 velPow=${vars.velPow} ageMix=${vars.ageMix}，dt=${DT}ms`);
+console.log('稳态帧 = 环已补满；补环帧 = 环还没补满（首帧/倒退重建后分帧补）。当前脚本没有触发搜索了。');
 
 const pct = (a, p) => (a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : 0);
 
@@ -298,6 +250,7 @@ for (const target of TIMES) {
     const h1 = heapNow();
     const frame = objState.globals.get('frame');
     const stp = objState.globals.get('stp');
+    const segs = objState.globals.get('segs') || 0;
     // 这一帧里回收掉了哪一代（掉 512KB 以上才算一次 GC）
     const kinds = [];
     if (h0[1] - h1[1] > 512 * 1024) kinds.push('major');
@@ -305,14 +258,13 @@ for (const target of TIMES) {
     if (kinds.length) gcEvents.push({ ms, kinds });
     rows.push({
       ms, gcKinds: kinds,
-      filling: filled < vars.segs,     // 这一帧开始前环还没满 → 重建帧
-      searches: objState.globals.get('nextSearch') === frame + vars.trigEvery,
+      filling: filled < segs,          // 这一帧开始前环还没满 → 补环帧
       appends: DT / stp,
+      frame,
     });
   }
   const pick = (f) => rows.filter(f).map((x) => x.ms).sort((a, b) => a - b);
-  const steady = pick((x) => !x.searches && !x.filling);
-  const scan = pick((x) => x.searches && !x.filling);
+  const steady = pick((x) => !x.filling);
   const fill = pick((x) => x.filling);
   const med = (a) => (a.length ? a[a.length >> 1] : 0);
   const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
@@ -323,7 +275,6 @@ for (const target of TIMES) {
   );
   console.log(
     `           稳态帧 ×${steady.length}：中位 ${med(steady).toFixed(2)} p95 ${pct(steady, 0.95).toFixed(2)} 最大 ${max(steady).toFixed(2)}` +
-    `  |  触发重扫帧 ×${scan.length}：中位 ${med(scan).toFixed(2)} p95 ${pct(scan, 0.95).toFixed(2)} 最大 ${max(scan).toFixed(2)}` +
     `  |  补环/重建帧 ×${fill.length}：中位 ${med(fill).toFixed(2)} 最大 ${max(fill).toFixed(2)} ms`
   );
   // GC 汇总：多少帧里发生了 minor / major，以及这些帧的耗时分布
