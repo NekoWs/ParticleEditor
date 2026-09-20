@@ -40,7 +40,7 @@ function ctx() {
 // WAV 播放：按窗口解码。整曲无损素材（96kHz 立体声 5:56）一次解出整首要几百 MB Float32，
 // 播放只需要当前位置附近的几十秒 —— 切一段、补好 WAV 头再解码，内存与解码耗时都降一个量级。
 // 采样级脚本 API 不走这里（它直接读原始字节，见 audio-pcm.js），所以窗口与脚本无关。
-const WAV_WINDOW_MS = 60000;
+const WAV_WINDOW_MS = 20000;   // 192kHz 立体声 20 秒 ≈ 31MB（窗口越大解码越久、内存越多）
 
 /** 该 WAV 资产在 contentMs 处的窗口起点（毫秒，按窗口长度对齐）。 */
 function wavWindowStart(a, contentMs) {

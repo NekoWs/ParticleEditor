@@ -76,8 +76,8 @@ function logBands(spec) {
 // 采样级脚本 API（a.sampleAt/a.peakAt）看到的带宽直接决定「能不能画出细笔画」：
 // AudioContext 会按输出设备采样率（通常 48k）重采样，把 96k/192k 素材的一半带宽砍掉 ——
 // 示波器音乐那种「靠高频扫出来的笔画」会直接糊掉，所以解码走 OfflineAudioContext 指定采样率。
-// 内容本身到不了这么高也无妨（只是多占内存）；这是编辑器侧显示细节的上限。
-export const PCM_DECODE_RATE = 96000;
+// 本工程素材就是 192kHz（24bit FLAC），按 192k 解码才不会在这一步先把带宽砍掉。
+export const PCM_DECODE_RATE = 192000;
 
 // 解码原始音频字节 → 逐声道 PCM（不降混）。
 // 返回的 channels 是 AudioBuffer 声道数据的视图（零拷贝），buffer 一并带出去让调用方挂住防回收。
