@@ -24,7 +24,7 @@ export var LANGS = {
     'menu.openEllipsis': '打开…', 'menu.saveAs': '另存为…', 'menu.exportAnim': '导出动画…', 'menu.clear': '清空',
     'menu.selectAll': '全选', 'menu.deleteSelected': '删除选中', 'menu.group': '建立组',
     // —— 新建菜单（视口 / 时间轴左轨右键）——
-    'add.camera': '摄像机', 'add.text': '文字对象', 'add.fx': '函数对象',
+    'add.camera': '摄像机', 'add.text': '文字对象', 'add.fx': '函数对象', 'add.effect': '效果',
     // —— 面板 / 选项卡 ——
     'tab.props': '属性', 'tab.fx': '函数对象',
     'tab.texEditor': '贴图编辑器', 'tab.uv': 'UV', 'tab.assets': '资产库', 'tab.timeline': '时间轴',
@@ -79,7 +79,7 @@ export var LANGS = {
     // —— 粒子列表 / 树 ——
     'tree.edit': '编辑',
     'tree.hint': '提示', 'tree.selectParticlesFirst': '请先选中粒子', 'tree.derivedNoGroup': '派生粒子不可建立普通组',
-    'tree.empty': '还没有物体。用工具栏的「添加物体」建一个——粒子由物体的采样或发射器产生（绘制工具已删除）',
+    'tree.empty': '还没有对象：在空白处右键新建来创建',
     'tree.deleteParticle': '删除粒子', 'tree.addKfHint': '添加关键帧（当前时间）',
     'tree.memberCount': '{0} 成员', 'tree.deleteGroup': '删除组及其粒子',
     'objectTree.confirmDelete': '删除「{0}」？',
@@ -110,7 +110,7 @@ export var LANGS = {
     // —— 帮助 / 引导 / 教程 ——
     'menu.help': '帮助',
     'tab.guide': '教程',
-    'tab.effects': '效果', 'eff.panel.templates': '模板',
+    'tab.effects': '效果',
     'eff.pack.renamedMsg': '同名但内容不同的贴图已重命名（效果里的引用已同步改写）：',
     'eff.layer.varBase': '初始值',
     'eff.layer.addScript': '脚本层', 'eff.layer.source': '脚本源码', 'eff.layer.vars': '变量', 'eff.layer.varName': '变量名', 'eff.layer.varExpose': '暴露', 'eff.layer.addVar': '变量', 'eff.layer.sourceError': '脚本有错误：',
@@ -122,7 +122,7 @@ export var LANGS = {
     'eff.panel.start': '起始(ms)', 'eff.panel.duration': '时长(ms)',
     'eff.export.button': '导出此效果', 'eff.export.noEffect': '还没有可导出的效果：先用上面的模板建一条', 'eff.export.warnTitle': '导出提醒', 'eff.panel.texture': '贴图', 'eff.panel.blend': '混合', 'eff.panel.none': '无', 'eff.blend.normal': '普通', 'eff.blend.additive': '加法',
     'eff.menu.duplicate': '复制效果', 'eff.menu.copySuffix': '副本', 'eff.menu.delete': '删除效果',
-    'tpl.magicCircle': '魔法阵', 'tpl.magicCircle.desc': '环形符文：缓慢自转，并由内向外展开', 'tpl.shield': '护盾', 'tpl.shield.desc': '球壳粒子：自转 + 大小循环起伏，适合跟随角色的护盾', 'tpl.p.radius': '半径', 'tpl.p.count': '点数', 'tpl.p.spinSpeed': '自转速度(度/秒)', 'tpl.p.expand': '展开强度', 'tpl.p.size': '粒子大小', 'tpl.p.life': '寿命(秒)', 'tpl.p.color': '颜色', 'tpl.p.duration': '时长(ms)', 'tpl.p.pulseAmp': '呼吸幅度', 'tpl.p.pulseSpeed': '呼吸速度', 'eff.panel.blank': '空白效果', 'eff.panel.effect': '效果', 'eff.panel.empty': '还没有效果：点上面的模板按钮开始', 'eff.panel.common': '常用', 'eff.panel.advanced': '高级', 'eff.panel.noEmitterLayer': '这条效果还没有发射器层', 'eff.action.delete': '删除', 'eff.param.count': '数量', 'eff.param.cols': '列数', 'eff.param.rows': '行数', 'eff.param.spanX': '横向跨度', 'eff.param.spanZ': '纵向跨度', 'eff.param.length': '长度', 'eff.param.radius': '半径', 'eff.param.y': '高度偏移', 'eff.param.place': '分布方式', 'eff.param.turns': '圈数', 'eff.param.n': '每边点数', 'eff.param.size': '尺寸', 'eff.param.sizeX': 'X 间距', 'eff.param.sizeY': 'Y 间距', 'eff.param.sizeZ': 'Z 间距', 'eff.param.meshId': '网格', 'eff.param.mode': '发射方式', 'eff.param.scale': '大小倍率', 'eff.param.glow': '发光', 'eff.param.light': '光照', 'eff.param.life': '寿命(秒)', 'eff.param.seed': '随机种子', 'eff.param.scaleJitter': '大小随机', 'eff.param.lifeJitter': '寿命随机', 'eff.param.speed': '速度', 'eff.param.speedJitter': '速度随机', 'eff.param.jitter': '位置抖动', 'eff.param.color': '颜色', 'eff.param.opacity': '透明度', 'eff.opt.emit.mode.all': '一次铺满', 'eff.opt.placement.place.hash': '均匀随机', 'eff.opt.placement.place.spiral': '螺旋', 'eff.opt.placement.mode.surface': '表面', 'eff.opt.placement.mode.edge': '棱', 'eff.opt.placement.mode.vertex': '顶点',
+    'tpl.magicCircle': '魔法阵', 'tpl.magicCircle.desc': '环形符文：缓慢自转，并由内向外展开', 'tpl.shield': '护盾', 'tpl.shield.desc': '球壳粒子：自转 + 大小循环起伏，适合跟随角色的护盾', 'tpl.p.radius': '半径', 'tpl.p.count': '点数', 'tpl.p.spinSpeed': '自转速度(度/秒)', 'tpl.p.expand': '展开强度', 'tpl.p.size': '粒子大小', 'tpl.p.life': '寿命(秒)', 'tpl.p.color': '颜色', 'tpl.p.duration': '时长(ms)', 'tpl.p.pulseAmp': '呼吸幅度', 'tpl.p.pulseSpeed': '呼吸速度', 'eff.panel.effect': '效果', 'eff.panel.empty': '还没有效果：在视口或时间轴左轨右键新建', 'eff.panel.common': '常用', 'eff.panel.advanced': '高级', 'eff.panel.noEmitterLayer': '这条效果还没有发射器层', 'eff.action.delete': '删除', 'eff.param.count': '数量', 'eff.param.cols': '列数', 'eff.param.rows': '行数', 'eff.param.spanX': '横向跨度', 'eff.param.spanZ': '纵向跨度', 'eff.param.length': '长度', 'eff.param.radius': '半径', 'eff.param.y': '高度偏移', 'eff.param.place': '分布方式', 'eff.param.turns': '圈数', 'eff.param.n': '每边点数', 'eff.param.size': '尺寸', 'eff.param.sizeX': 'X 间距', 'eff.param.sizeY': 'Y 间距', 'eff.param.sizeZ': 'Z 间距', 'eff.param.meshId': '网格', 'eff.param.mode': '发射方式', 'eff.param.scale': '大小倍率', 'eff.param.glow': '发光', 'eff.param.light': '光照', 'eff.param.life': '寿命(秒)', 'eff.param.seed': '随机种子', 'eff.param.scaleJitter': '大小随机', 'eff.param.lifeJitter': '寿命随机', 'eff.param.speed': '速度', 'eff.param.speedJitter': '速度随机', 'eff.param.jitter': '位置抖动', 'eff.param.color': '颜色', 'eff.param.opacity': '透明度', 'eff.opt.emit.mode.all': '一次铺满', 'eff.opt.placement.place.hash': '均匀随机', 'eff.opt.placement.place.spiral': '螺旋', 'eff.opt.placement.mode.surface': '表面', 'eff.opt.placement.mode.edge': '棱', 'eff.opt.placement.mode.vertex': '顶点',
     'guide.menuTour': '开始引导', 'guide.menuPanel': '打开教程', 'guide.menuReset': '重置引导进度',
     'guide.resetMsg': '重置后下次启动会重新自动弹出引导，教程的已读标记也会清掉。继续？',
     'guide.resetDone': '已重置。',
@@ -269,7 +269,7 @@ export var LANGS = {
     'obj.sec.look': '外观',
     // —— 资产库 ——
     'menu.libExport': '导出资产库…', 'menu.libImport': '导入资产库…',
-    'lib.title': '资产库', 'lib.summary': '共 {0} 条',
+    'lib.summary': '共 {0} 条',
     'lib.sigNone': '未签名',
     'lib.sigValid': '已签名 · {0}',
     'lib.sigInvalid': '签名无效（内容被改过）',
@@ -483,7 +483,7 @@ export var LANGS = {
     'menu.openEllipsis': 'Open…', 'menu.saveAs': 'Save As…', 'menu.exportAnim': 'Export Animation…', 'menu.clear': 'Clear',
     'menu.selectAll': 'Select All', 'menu.deleteSelected': 'Delete Selected', 'menu.group': 'Group',
     // —— Add menu (viewport / timeline label track right-click) ——
-    'add.camera': 'Camera', 'add.text': 'Text Object', 'add.fx': 'Function Object',
+    'add.camera': 'Camera', 'add.text': 'Text Object', 'add.fx': 'Function Object', 'add.effect': 'Effect',
     // —— Panels / tabs ——
     'tab.props': 'Properties', 'tab.fx': 'Function Object',
     'tab.texEditor': 'Texture Editor', 'tab.uv': 'UV', 'tab.assets': 'Asset Library', 'tab.timeline': 'Timeline',
@@ -538,7 +538,7 @@ export var LANGS = {
     // —— 粒子列表 / 树 ——
     'tree.edit': 'Edit',
     'tree.hint': 'Notice', 'tree.selectParticlesFirst': 'Please select particles first', 'tree.derivedNoGroup': 'Derived particles cannot form a regular group',
-    'tree.empty': 'No objects yet. Use Add object in the toolbar — particles come from an object\u2019s sampling or emitter (the drawing tools are gone).',
+    'tree.empty': 'No objects yet: right-click empty space to create one',
     'tree.deleteParticle': 'Delete Particle', 'tree.addKfHint': 'Add keyframe (at current time)',
     'tree.memberCount': '{0} members', 'tree.deleteGroup': 'Delete Group and Its Particles',
     'objectTree.confirmDelete': 'Delete "{0}"?',
@@ -571,7 +571,7 @@ export var LANGS = {
     // —— Help / tour / tutorial ——
     'menu.help': 'Help',
     'tab.guide': 'Tutorial',
-    'tab.effects': 'Effects', 'eff.panel.templates': 'Templates',
+    'tab.effects': 'Effects',
     'eff.pack.renamedMsg': 'Textures with the same name but different content were renamed (references in the effect were rewritten):',
     'eff.layer.varBase': 'Initial value',
     'eff.layer.addScript': 'Script layer', 'eff.layer.source': 'Script source', 'eff.layer.vars': 'Variables', 'eff.layer.varName': 'Variable name', 'eff.layer.varExpose': 'Expose', 'eff.layer.addVar': 'Variable', 'eff.layer.sourceError': 'Script error: ',
@@ -583,7 +583,7 @@ export var LANGS = {
     'eff.panel.start': 'Start (ms)', 'eff.panel.duration': 'Duration (ms)',
     'eff.export.button': 'Export effect', 'eff.export.noEffect': 'Nothing to export yet - create one from a template above', 'eff.export.warnTitle': 'Export notice', 'eff.panel.texture': 'Texture', 'eff.panel.blend': 'Blending', 'eff.panel.none': 'None', 'eff.blend.normal': 'Normal', 'eff.blend.additive': 'Additive',
     'eff.menu.duplicate': 'Duplicate', 'eff.menu.copySuffix': 'copy', 'eff.menu.delete': 'Delete effect',
-    'tpl.magicCircle': 'Magic circle', 'tpl.magicCircle.desc': 'Ringed runes: slow spin with an outward expansion', 'tpl.shield': 'Shield', 'tpl.shield.desc': 'Spherical shell: spin + looping size wobble, good for a following shield', 'tpl.p.radius': 'Radius', 'tpl.p.count': 'Count', 'tpl.p.spinSpeed': 'Spin speed (deg/s)', 'tpl.p.expand': 'Expansion', 'tpl.p.size': 'Particle size', 'tpl.p.life': 'Life (s)', 'tpl.p.color': 'Color', 'tpl.p.duration': 'Duration (ms)', 'tpl.p.pulseAmp': 'Pulse amount', 'tpl.p.pulseSpeed': 'Pulse speed', 'eff.panel.blank': 'Blank effect', 'eff.panel.effect': 'Effect', 'eff.panel.empty': 'No effects yet - pick a template above', 'eff.panel.common': 'Common', 'eff.panel.advanced': 'Advanced', 'eff.panel.noEmitterLayer': 'This effect has no emitter layer', 'eff.action.delete': 'Delete', 'eff.param.count': 'Count', 'eff.param.cols': 'Columns', 'eff.param.rows': 'Rows', 'eff.param.spanX': 'Span X', 'eff.param.spanZ': 'Span Z', 'eff.param.length': 'Length', 'eff.param.radius': 'Radius', 'eff.param.y': 'Y offset', 'eff.param.place': 'Distribution', 'eff.param.turns': 'Turns', 'eff.param.n': 'Points per side', 'eff.param.size': 'Size', 'eff.param.sizeX': 'X spacing', 'eff.param.sizeY': 'Y spacing', 'eff.param.sizeZ': 'Z spacing', 'eff.param.meshId': 'Mesh', 'eff.param.mode': 'Emit mode', 'eff.param.scale': 'Scale', 'eff.param.glow': 'Glow', 'eff.param.light': 'Light', 'eff.param.life': 'Life (s)', 'eff.param.seed': 'Seed', 'eff.param.scaleJitter': 'Scale jitter', 'eff.param.lifeJitter': 'Life jitter', 'eff.param.speed': 'Speed', 'eff.param.speedJitter': 'Speed jitter', 'eff.param.jitter': 'Position jitter', 'eff.param.color': 'Color', 'eff.param.opacity': 'Opacity', 'eff.opt.emit.mode.all': 'All at once', 'eff.opt.placement.place.hash': 'Uniform random', 'eff.opt.placement.place.spiral': 'Spiral', 'eff.opt.placement.mode.surface': 'Surface', 'eff.opt.placement.mode.edge': 'Edges', 'eff.opt.placement.mode.vertex': 'Vertices',
+    'tpl.magicCircle': 'Magic circle', 'tpl.magicCircle.desc': 'Ringed runes: slow spin with an outward expansion', 'tpl.shield': 'Shield', 'tpl.shield.desc': 'Spherical shell: spin + looping size wobble, good for a following shield', 'tpl.p.radius': 'Radius', 'tpl.p.count': 'Count', 'tpl.p.spinSpeed': 'Spin speed (deg/s)', 'tpl.p.expand': 'Expansion', 'tpl.p.size': 'Particle size', 'tpl.p.life': 'Life (s)', 'tpl.p.color': 'Color', 'tpl.p.duration': 'Duration (ms)', 'tpl.p.pulseAmp': 'Pulse amount', 'tpl.p.pulseSpeed': 'Pulse speed', 'eff.panel.effect': 'Effect', 'eff.panel.empty': 'No effects yet - right-click the viewport or timeline tree to create one', 'eff.panel.common': 'Common', 'eff.panel.advanced': 'Advanced', 'eff.panel.noEmitterLayer': 'This effect has no emitter layer', 'eff.action.delete': 'Delete', 'eff.param.count': 'Count', 'eff.param.cols': 'Columns', 'eff.param.rows': 'Rows', 'eff.param.spanX': 'Span X', 'eff.param.spanZ': 'Span Z', 'eff.param.length': 'Length', 'eff.param.radius': 'Radius', 'eff.param.y': 'Y offset', 'eff.param.place': 'Distribution', 'eff.param.turns': 'Turns', 'eff.param.n': 'Points per side', 'eff.param.size': 'Size', 'eff.param.sizeX': 'X spacing', 'eff.param.sizeY': 'Y spacing', 'eff.param.sizeZ': 'Z spacing', 'eff.param.meshId': 'Mesh', 'eff.param.mode': 'Emit mode', 'eff.param.scale': 'Scale', 'eff.param.glow': 'Glow', 'eff.param.light': 'Light', 'eff.param.life': 'Life (s)', 'eff.param.seed': 'Seed', 'eff.param.scaleJitter': 'Scale jitter', 'eff.param.lifeJitter': 'Life jitter', 'eff.param.speed': 'Speed', 'eff.param.speedJitter': 'Speed jitter', 'eff.param.jitter': 'Position jitter', 'eff.param.color': 'Color', 'eff.param.opacity': 'Opacity', 'eff.opt.emit.mode.all': 'All at once', 'eff.opt.placement.place.hash': 'Uniform random', 'eff.opt.placement.place.spiral': 'Spiral', 'eff.opt.placement.mode.surface': 'Surface', 'eff.opt.placement.mode.edge': 'Edges', 'eff.opt.placement.mode.vertex': 'Vertices',
     'guide.menuTour': 'Start Tour', 'guide.menuPanel': 'Open Tutorial', 'guide.menuReset': 'Reset Guide Progress',
     'guide.resetMsg': 'After resetting, the tour will pop up again on next launch and the tutorial read marks will be cleared. Continue?',
     'guide.resetDone': 'Reset done.',
@@ -730,7 +730,7 @@ export var LANGS = {
     'obj.sec.look': 'Appearance',
     // —— Asset library ——
     'menu.libExport': 'Export asset library…', 'menu.libImport': 'Import asset library…',
-    'lib.title': 'Asset library', 'lib.summary': '{0} item(s)',
+    'lib.summary': '{0} item(s)',
     'lib.sigNone': 'Unsigned',
     'lib.sigValid': 'Signed by {0}',
     'lib.sigInvalid': 'Bad signature (content changed)',

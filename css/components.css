@@ -401,6 +401,8 @@ body:has(> .curve-editor) > .csel-list {
 /* ---- 函数对象面板 ---- */
 /* 面板行的排版与行高由 layout.css 定义，这里只管面板内部件的样式 */
 .fx-panel { display: flex; flex-direction: column; gap: 0; font-size: var(--fs-sm); }
+/* 空态提示与属性面板一致：同样的内边距、字号与水平内缩（无选中时两边提示要落在同一位置） */
+#fx-panel > .hint { padding: var(--sp-4); margin-left: calc(var(--sp-2) + 1px); margin-right: calc(var(--sp-2) + 1px); font-size: var(--fs-md); }
 
 /* 折叠区：完整源码 + 终端 */
 .fx-code-wrap { margin-top: var(--sp-3); }

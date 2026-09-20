@@ -1,14 +1,13 @@
-// 效果面板：模板一键插入 + 当前效果的层/参数/轨道/上色点编辑。
+// 效果面板：当前效果的层/参数/轨道/上色点编辑。
 // 约定：常用区 ≤ MAX_COMMON_PARAMS（有测试断言）；参数写 state.effects 后通知 main.js 刷预览；模型改动走撤销栈；效果列表唯一入口在时间轴左轨。
 
 import { t } from '../i18n/i18n.js';
 import { state, setDirty } from '../state/constants.js';
-import { modalAlert, rgbaToHex, hexToRgba } from './ui.js';
+import { rgbaToHex, hexToRgba } from './ui.js';
 import { openColorPicker } from './color-picker.js';
-import { EFFECT_TEMPLATES } from '../effects/effect-templates.js';
 import { layerParamGroups, behaviorParams } from '../effects/effect-params.js';
 import {
-  insertEffectFromTemplate, insertBlankEffect, selectEffect, activeEffect,
+  insertBlankEffect, selectEffect, activeEffect,
 } from '../effects/effect-actions.js';
 import { addEmitterLayer, addScriptLayer, removeLayer, moveLayer, toggleLayer, changePlacement } from '../effects/effect-layers.js';
 import { validateScriptSource } from '../effects/script-layer.js';
@@ -49,9 +48,22 @@ function changed() {
   if (typeof onChange === 'function') onChange();
 }
 
+/** 新建一条空白效果并选中（新建菜单入口；模板已从效果面板移除） */
+export function createBlankEffect() {
+  pushUndo();
+  const r = insertBlankEffect(state.effects);
+  if (!r.ok) return null;
+  selectEffect(state, r.effect.id);
+  refreshEffectPanel();
+  changed();
+  import('./timeline-tree.js').then(m => m.refreshTimelineTree(true)).catch(() => {});
+  import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
+  return r.effect;
+}
+
 // —— 分区（与属性面板同一套折叠分区观感；状态存 localStorage，面板每帧可能重建） ——
 const EFF_SEC_KEY = 'pdraw-eff-sections';
-const EFF_SEC_DEFAULT_OPEN = new Set(['templates', 'layers', 'common']);
+const EFF_SEC_DEFAULT_OPEN = new Set(['layers', 'common']);
 let effSecState = null;
 function effSecMap() {
   if (effSecState) return effSecState;
@@ -1039,39 +1051,7 @@ function renderColorPoints(box, layer) {
   body.appendChild(list);
 }
 
-// —— 模板 ——
-function renderTemplates(box) {
-  const body = effSection(box, 'templates', 'eff.panel.templates', { open: true });
-  const bar = document.createElement('div');
-  bar.className = 'eff-tpl-bar';
-  bar.id = 'eff-templates';
-  for (const tpl of EFFECT_TEMPLATES) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'eff-tpl';
-    b.dataset.tpl = tpl.id;
-    b.textContent = t(tpl.nameKey);
-    b.title = t(tpl.descKey);
-    b.addEventListener('click', () => {
-      pushUndo();
-      const r = insertEffectFromTemplate(state.effects, tpl.id);
-      if (r.ok) { selectEffect(state, r.effect.id); refreshEffectPanel(); changed(); }
-    });
-    bar.appendChild(b);
-  }
-  const blank = document.createElement('button');
-  blank.type = 'button';
-  blank.className = 'eff-tpl';
-  blank.dataset.tpl = 'blank';
-  blank.textContent = t('eff.panel.blank');
-  blank.addEventListener('click', () => {
-    pushUndo();
-    const r = insertBlankEffect(state.effects);
-    if (r.ok) { selectEffect(state, r.effect.id); refreshEffectPanel(); changed(); }
-  });
-  bar.appendChild(blank);
-  body.appendChild(bar);
-}
+// 模板已从面板移除：新建效果走视口/时间轴左轨右键的「新建」菜单（add-menu.js → createBlankEffect）。
 
 /** 记下宿主链上的滚动位置（重绘后接回，避免跳顶） */
 function scrollSnapshot() {
@@ -1098,7 +1078,6 @@ export function refreshEffectPanel() {
 
   const wrap = document.createElement('div');
   wrap.className = 'eff-panel';
-  renderTemplates(wrap);
 
   const fx = activeEffect(state);
   // 换效果时把选中层归零；选中层超出范围（层被删/导入不同工程）时拉回 0

@@ -2,7 +2,7 @@
 // 约定：有关键帧时改播放头之前的那一帧，没有关键帧则改基础值（改值永不建帧）；结构变化时重建面板，其余仅轻量回显。
 
 import { t, LANG } from '../i18n/i18n.js';
-import { state, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../state/constants.js';
+import { state, setDirty, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../state/constants.js';
 import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../objects/animation.js';
 import { currentSelected, selectedGroupName } from '../viewport/interaction.js';
 import { targetComponentValue } from './object-tree.js';
@@ -14,6 +14,8 @@ import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '..
 import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../objects/text-objects.js';
 import { AUDIO_PROPS, audioOwnerId, audioPropDef, isAudioProp } from '../objects/audio-props.js';
 import { audioBpmText, audioBeatCountText } from '../objects/audio-assets.js';
+import { effTrackExists, effTrackValueAt, effTrackWrite, effTrackSetKf, effTrackRemove } from '../effects/effect-kf.js';
+import { quantizePreviewTime } from '../script/emitter-preview.js';
 
 const FONT_CUSTOM = '__custom__';
 
@@ -63,6 +65,7 @@ function propPanelTarget() {
   if (state.selectedFunction) return { kind: 'fx', key: 'f:' + state.selectedFunction };
   if (state.selectedText) return { kind: 'text', key: 't:' + state.selectedText };
   if (state.selectedAudio) return { kind: 'audio', key: audioOwnerId(state.selectedAudio) };
+  if (state.selectedEffectId) return { kind: 'effect', key: 'eff:' + state.selectedEffectId };
   const g = selectedGroupName();
   if (g) return { kind: 'group', key: 'g:' + g };
   if (state.selected.size > 0) {
@@ -214,8 +217,8 @@ function numericRow(body, { kind, key, keys, prop, title, comps, withSpace, diam
   }
   row.appendChild(vec);
   const icons = rowIcons(row);
-  icons.appendChild(diamondBtn(keys || [key], prop, diamondTitle));
   if (withSpace) icons.appendChild(spaceBtn(kind, key, withSpace));
+  icons.appendChild(diamondBtn(keys || [key], prop, diamondTitle));
   body.appendChild(row);
   return row;
 }
@@ -727,24 +730,71 @@ function buildTextSection(body, tx) {
 function buildFxSection(body) {
   const tfBody = section(body, 'fx-transform', 'obj.sec.transform');
   buildTrackRows(tfBody, 'fx', propPanelTarget().key, ['pos', 'rot', 'spin', 'center', 'scl']);
-  const lookBody = section(body, 'fx-look', 'obj.sec.look');
-  // 广告牌只能设在函数对象级：派生粒子由脚本生成，单粒子覆盖会被下一次求值抹掉
-  const bbRow = el('label', 'row chk');
-  const bbChk = el('input', 'pp-chk');
-  bbChk.type = 'checkbox';
-  bbChk.id = 'pp-billboard';
-  bbChk.addEventListener('change', (ev) => {
-    const fx = getFunction(propPanelTarget().key.slice(2));
-    if (!fx) return;
+}
+
+// 效果对象：位置 = 中心点（center.x/y/z 是效果级轨道，与效果面板同一套 effTrack 逻辑）。
+// 效果的旋转在层上（层整体旋转 rot.x/y/z），模型里没有效果级旋转，故这里只给位置。
+function effectCenterRow(body, fx, axis, i) {
+  const target = 'center.' + axis;
+  const localT = () => Math.max(0, (state.time || 0) - (Number(fx.start) || 0));
+  const hasKf = effTrackExists(fx, target);
+  const val = hasKf ? effTrackValueAt(fx, target, localT()) : fx.center[i];
+
+  const row = el('div', 'prow');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t('prop.pos') + ' ' + axis.toUpperCase();
+  row.appendChild(lab);
+  const vec = el('div', 'vec3');
+  const seg = vec3Seg(null);
+  const inp = el('input', 'pp-num');
+  inp.type = 'number';
+  inp.step = '0.1';
+  inp.value = String(val);
+  inp.dataset.effId = fx.id;
+  inp.dataset.effTarget = target;
+  inp.dataset.effComp = String(i);
+  seg.appendChild(inp);
+  vec.appendChild(seg);
+  row.appendChild(vec);
+
+  const icons = rowIcons(row);
+  const b = el('button', 'pp-diamond' + (hasKf ? ' on' : ''));
+  b.type = 'button';
+  b.textContent = '◆';
+  b.title = t(hasKf ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
+  b._eff = { fx, target, i };
+  b.addEventListener('click', () => {
     pushUndo();
-    fx.billboard = ev.target.checked;
-    rebuildPoints();
+    setDirty(true);
+    if (effTrackExists(fx, target)) effTrackRemove(fx, target);
+    else effTrackSetKf(fx, target, quantizePreviewTime(localT()), fx.center[i]);
+    // 轨道行在时间轴左轨效果行下面：刷新左轨与效果面板，预览由主循环每帧刷新
+    import('./timeline-tree.js').then(m => m.refreshTimelineTree(true)).catch(() => {});
+    import('./effect-panel.js').then(m => m.refreshEffectPanel()).catch(() => {});
+    refreshPropPanel();
   });
-  bbRow.appendChild(bbChk);
-  const bbTxt = el('span', '');
-  bbTxt.textContent = t('propPanel.billboard');
-  bbRow.appendChild(bbTxt);
-  lookBody.appendChild(bbRow);
+  icons.appendChild(b);
+
+  inp.addEventListener('input', () => {
+    inp._contTok = beginContinuous(inp._contTok);
+    const v = parseFloat(inp.value);
+    if (!isFinite(v)) return;
+    setDirty(true);
+    if (effTrackExists(fx, target)) effTrackWrite(fx, target, v, localT());
+    else fx.center[i] = v;
+  });
+  inp.addEventListener('change', () => endContinuous(inp._contTok));
+
+  body.appendChild(row);
+  return row;
+}
+
+function buildEffectSection(body, fx) {
+  const tfBody = section(body, 'effect-transform', 'obj.sec.transform');
+  if (!Array.isArray(fx.center)) fx.center = [0, 0, 0];
+  effectCenterRow(tfBody, fx, 'x', 0);
+  effectCenterRow(tfBody, fx, 'y', 1);
+  effectCenterRow(tfBody, fx, 'z', 2);
 }
 
 function buildCameraSection(body) {
@@ -799,6 +849,10 @@ function rebuildPropPanel(panel) {
     }
   } else if (o.kind === 'group') buildOwnerSection(panel, 'group', o.key, true);
   else if (o.kind === 'fx') buildFxSection(panel);
+  else if (o.kind === 'effect') {
+    const fx = state.effects.find(e => e && e.id === o.key.slice(4));
+    if (fx) buildEffectSection(panel, fx);
+  }
   else if (o.kind === 'camera') buildCameraSection(panel);
   else if (o.kind === 'audio') {
     const a = state.audios.find(x => x.id === o.key.slice(2));
@@ -826,6 +880,10 @@ function propPanelSig() {
   if (o.kind === 'camera') {
     const cam = state.cameras.find(c => c.id === o.key.slice(2));
     if (cam) s += ';R:' + (cam.rotSpace || 'local');
+  }
+  if (o.kind === 'effect') {
+    const fx = state.effects.find(e => e && e.id === o.key.slice(4));
+    if (fx) s += ';T:' + JSON.stringify(fx.tracks || {}) + ';C:' + JSON.stringify(fx.center || []);
   }
   return s;
 }
@@ -952,13 +1010,23 @@ function updatePropPanelValues(panel) {
       b.title = t(world ? 'rotSpace.world' : 'rotSpace.local');
     });
   }
-  if (kind === 'fx') {
-    const fx = getFunction(key.slice(2));
-    const bbEl = panel.querySelector('#pp-billboard');
-    if (bbEl && fx && document.activeElement !== bbEl) bbEl.checked = fx.billboard !== false;
-    // 广告牌开启时自转输入禁用（与粒子/组行一致；自转在非广告牌下才可见）
-    const allBB = !fx || fx.billboard !== false;
-    panel.querySelectorAll('input[data-prop="spin"]').forEach(inp => { inp.disabled = allBB; });
+  if (kind === 'effect') {
+    const fx = state.effects.find(e => e && e.id === key.slice(4));
+    if (!fx) return;
+    const localT = Math.max(0, state.time - (Number(fx.start) || 0));
+    panel.querySelectorAll('input[data-eff-target]').forEach(inp => {
+      if (document.activeElement === inp) return;
+      const target = inp.dataset.effTarget;
+      const i = parseInt(inp.dataset.effComp, 10);
+      const v = effTrackExists(fx, target) ? effTrackValueAt(fx, target, localT) : fx.center[i];
+      inp.value = fmt(v);
+    });
+    panel.querySelectorAll('.pp-diamond').forEach(b => {
+      if (!b._eff) return;
+      const on = effTrackExists(b._eff.fx, b._eff.target);
+      b.classList.toggle('on', on);
+      b.title = t(on ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
+    });
   }
   if (kind === 'group') {
     const members = state.groups[key.slice(2)] || [];

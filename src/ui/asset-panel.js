@@ -1,5 +1,5 @@
 // 资产库面板（工作区独立选项卡）：全工程共用的货架——签名状态 + 条目列表（名字/版本/规模标签/删除）。
-// 样式复用属性面板的分区/行类（.pp-sec/.prow）。
+// 样式复用属性面板的行类（.prow）。
 
 import { t, tf } from '../i18n/i18n.js';
 import { state } from '../state/constants.js';
@@ -12,35 +12,13 @@ function el(tag, cls) {
   return n;
 }
 
-// 简单分区：标题条 + 内容体（默认展开，条目为空时收起）
-function section(host, id, titleKey, open) {
-  const sec = el('div', 'pp-sec');
-  sec.dataset.secId = id;
-  const head = el('button', 'pp-sec-head');
-  head.type = 'button';
-  const caret = el('span', 'pp-sec-caret');
-  const title = el('span', 'pp-sec-title');
-  title.textContent = t(titleKey);
-  head.append(title, caret);
-  const body = el('div', 'pp-sec-body');
-  sec.append(head, body);
-  host.appendChild(sec);
-  const apply = (o) => {
-    sec.classList.toggle('collapsed', !o);
-    head.setAttribute('aria-expanded', o ? 'true' : 'false');
-  };
-  apply(open);
-  head.addEventListener('click', () => apply(sec.classList.contains('collapsed')));
-  return body;
-}
-
 export function refreshAssetPanel() {
   const host = document.getElementById('pane-assets');
   if (!host) return;
   host.textContent = '';
   const lib = state.assetLib || { items: [] };
   const items = Array.isArray(lib.items) ? lib.items : [];
-  const body = section(host, 'asset-lib', 'lib.title', items.length > 0);
+  const body = host;
 
   const head = el('p', 'hint');
   head.textContent = tf('lib.summary', items.length);
@@ -71,7 +49,7 @@ export function refreshAssetPanel() {
       refreshAssetPanel();
     } catch (e) {
       const ui = await import('./ui.js');
-      ui.modalAlert(e && e.message ? e.message : String(e));
+      await ui.modalAlert(e && e.message ? e.message : String(e));
     }
   });
   sigRow.appendChild(signBtn);

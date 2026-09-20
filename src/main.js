@@ -146,8 +146,12 @@ function concatPreviewGroup(dst, src) {
 export function updateTimeUI() {
   const timeEl = document.getElementById('tl-time');
   const s = (Math.round(state.time) / 1000).toFixed(3);
-  timeEl.value = s;
-  timeEl.size = Math.max(1, s.length);
+  // 正在输入时不要覆盖文本框：否则输入「20」时打完 2 就被写成 2.000，
+  // 多位数打不进去，替换选区输入时光标也会被推到末尾。松手/失焦后再格式化回显。
+  if (document.activeElement !== timeEl) {
+    timeEl.value = s;
+    timeEl.size = Math.max(1, s.length);
+  }
   document.getElementById('tl-max').textContent = (maxMs() / 1000).toFixed(3);
 }
 

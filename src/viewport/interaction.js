@@ -1924,20 +1924,14 @@ window.addEventListener('keydown', (ev) => {
     }
     return;
   }
-  // Blender 式快捷键入口：G 移动 / R 旋转 / S 缩放。
-  // 公转/自转切换用 Shift+R（R 已被「旋转」占用）。
-  if (k === 'r' && ev.shiftKey && state.tool === 'rotate') {
-    state.rotMode = 'orbit'; // 按住 Shift+R 期间为公转
-    updateGizmo();
+  // Blender 式快捷键入口：G 移动 / S 缩放；R 按住期间临时切换为公转（松开恢复自转）。
+  if (k === 'r') {
+    state.rotMode = 'orbit';
+    if (state.tool === 'rotate') updateGizmo();
     return;
   }
   if (k === 'g') {
     enterGrab(lastMouse.x, lastMouse.y, null, null);
-    afterModalStart();
-    return;
-  }
-  if (k === 'r') {
-    enterViewRotate(lastMouse.x, lastMouse.y);
     afterModalStart();
     return;
   }
@@ -1952,7 +1946,7 @@ window.addEventListener('keydown', (ev) => {
 
 window.addEventListener('keyup', (ev) => {
   if (ev.key.toLowerCase() === 'r') {
-    state.rotMode = 'spin'; // 松开 R（或 Shift+R）恢复自转
+    state.rotMode = 'spin'; // 松开 R 恢复自转
     if (state.tool === 'rotate') updateGizmo();
   }
 });

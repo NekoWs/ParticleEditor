@@ -861,6 +861,7 @@ function onTreeClick(ev) {
     // 浏览器把 dblclick 发给已被移除的节点、事件到不了根上——双击重命名就失效了。
     syncSelectionClasses();
     refreshEffectPanel();
+    refreshPropPanel();
     import('./timeline-layers.js').then(m => { if (m.drawTimelineLayers) m.drawTimelineLayers(); }).catch(() => {});
     return;
   }
