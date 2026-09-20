@@ -15,10 +15,10 @@ import {
   removeGroupAndTracks, removePropTracks, propHasKeyframes, keyframeForEdit,
 } from '../objects/edit.js';
 import { targetComponentValue, startRename, showContextMenu, deleteGroup } from './object-tree.js';
-import { deleteFunctionObject } from '../objects/generators.js';
+import { deleteFunctionObject, getProgram } from '../objects/generators.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 import { varKfValue } from '../script/easing.js';
-import { SCRIPT_FUNCTION_NAMES } from '../script/script-lang.js';
+import { SCRIPT_FUNCTION_NAMES, vmUnsupported } from '../script/script-lang.js';
 import { modalAlert, modalConfirm } from './ui.js';
 import { rebuildPoints } from '../objects/animation.js';
 import { refreshFunctionPanel, refreshPropPanel, commitFunctionRebuild } from './fx-panel.js';
@@ -173,7 +173,8 @@ function structureSignature() {
     if (tlTreeState.expanded.has('f:' + fx.id + '|@vars')) {
       for (const n of names) h = hashStr(n, h);
     }
-    parts.push('F:' + fx.id + ':' + hashStr(fx.name || '', 0) + ':' + h);
+    // 源码改了会让「没走字节码」翻转，这一位进签名，否则那条状态行不会重建
+    parts.push('F:' + fx.id + ':' + hashStr(fx.name || '', 0) + ':' + h + ':' + (fxVmFallback(fx) ? '1' : '0'));
     parts.push('FS:' + fx.id + ':' + (fx.spinSpace === 'world' ? 'world' : 'local') + ':' + (fx.rotSpace === 'world' ? 'world' : 'local'));
   }
   for (const cam of state.cameras) {
@@ -208,6 +209,11 @@ function pushPropRows(rows, id, prop, depth, readOnly) {
       rows.push({ key: key + '|' + comp, kind: 'comp', id, prop, comp, readOnly, depth: depth + 1 });
     }
   }
+}
+
+/** 这支脚本回退 AST 解释了吗（true＝没走字节码）。和 runProcessFrame 的判定同一个值；源码解析不了就不提示。 */
+function fxVmFallback(fx) {
+  try { return vmUnsupported(getProgram(fx)); } catch (e) { return false; }
 }
 
 export function tlTreeFlatRows() {
@@ -290,6 +296,9 @@ export function tlTreeFlatRows() {
     const vexpanded = tlTreeState.expanded.has(vkey);
     rows.push({ key: vkey, kind: 'vars', fx, count: names.length, expanded: vexpanded, depth: 1 });
     if (!vexpanded) continue;
+
+    // 变量表顶部一条只读状态行：这支脚本有没有走字节码（回退 AST 能跑但慢，界面上不能没提示）
+    rows.push({ key: 'f:' + fx.id + '|@vm', kind: 'vmflag', fx, fallback: fxVmFallback(fx), depth: 2 });
 
     for (const name of names) {
       rows.push({ key: 'var:' + fx.id + '|' + name, kind: 'var', fx, name, depth: 2 });
@@ -580,6 +589,18 @@ function renderFlatRow(row) {
       const cnt = el('span', 'tt-count');
       cnt.textContent = String(owner.tracks[row.target].kf.length);
       div.appendChild(cnt);
+      break;
+    }
+    case 'vmflag': {
+      // 只读状态行：不走字节码时给「是」，作者一眼能看到这支脚本慢在哪
+      div.appendChild(makeSpacer());
+      const label = el('span', 'tt-sub-label');
+      label.textContent = t('fx.vmFallback');
+      label.title = '_vmUnsupported';
+      div.appendChild(label);
+      const val = el('span', 'tt-vm-val' + (row.fallback ? ' warn' : ''));
+      val.textContent = row.fallback ? t('common.yes') : t('common.no');
+      div.appendChild(val);
       break;
     }
     case 'var': {

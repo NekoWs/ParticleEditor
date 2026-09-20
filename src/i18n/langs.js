@@ -5,7 +5,7 @@ export var LANGS = {
     // —— 通用 ——
     'common.ok': '确定', 'common.cancel': '取消', 'common.delete': '删除', 'common.rename': '重命名',
     'common.new': '新建', 'common.open': '打开', 'common.save': '保存', 'common.undo': '撤回', 'common.redo': '重做',
-    'common.close': '关闭', 'common.color': '颜色',
+    'common.close': '关闭', 'common.color': '颜色', 'common.yes': '是', 'common.no': '否',
     // —— 窗口 / 工作区 ——
     'menu.window': '窗口',
     'titlebar.minimize': '最小化', 'titlebar.maximize': '最大化', 'titlebar.restore': '还原', 'titlebar.close': '关闭',
@@ -46,6 +46,7 @@ export var LANGS = {
     'fx.frameSync': '帧级同步',
     'fx.frameSyncHint': '关闭＝播放器按 game tick 同步派生粒子，与普通粒子一致（约 50ms 渲染延迟）；开启＝每渲染帧精确同步，无延迟（与编辑器预览一致）',
     'fx.varList': '变量列表', 'fx.addVar': '新建变量',
+    'fx.vmFallback': '未走字节码',
     'fx.varNameError': '变量名错误', 'fx.varNameReserved': '变量名 {0} 是属性保留字',
     'fx.varNameInvalid': '变量名 {0} 无效（需以字母或下划线开头，仅含字母、数字、下划线）', 'fx.varNameExists': '变量名 {0} 已存在',
     'fx.defaultName': '函数对象',
@@ -464,7 +465,7 @@ export var LANGS = {
     // —— 通用 ——
     'common.ok': 'OK', 'common.cancel': 'Cancel', 'common.delete': 'Delete', 'common.rename': 'Rename',
     'common.new': 'New', 'common.open': 'Open', 'common.save': 'Save', 'common.undo': 'Undo', 'common.redo': 'Redo',
-    'common.close': 'Close', 'common.color': 'Color',
+    'common.close': 'Close', 'common.color': 'Color', 'common.yes': 'Yes', 'common.no': 'No',
     // —— Window / Workspace ——
     'menu.window': 'Window',
     'titlebar.minimize': 'Minimize', 'titlebar.maximize': 'Maximize', 'titlebar.restore': 'Restore', 'titlebar.close': 'Close',
@@ -505,6 +506,7 @@ export var LANGS = {
     'fx.frameSync': 'Frame sync',
     'fx.frameSyncHint': 'Off = sync derived particles on game tick, consistent with regular particles (~50ms render lag); On = exact per-frame sync, no lag (matches editor preview)',
     'fx.varList': 'Variables', 'fx.addVar': 'Add variable',
+    'fx.vmFallback': 'VM fallback',
     'fx.varNameError': 'Invalid Variable Name', 'fx.varNameReserved': 'Variable name {0} is a reserved attribute name',
     'fx.varNameInvalid': 'Variable name {0} is invalid (must start with a letter or underscore and contain only letters, digits, and underscores)', 'fx.varNameExists': 'Variable name {0} already exists',
     'fx.defaultName': 'Function Object',

@@ -9,6 +9,7 @@ import {
   runTopLevel,
   evalExpression,
   evalExpressionValue,
+  vmUnsupported,
 } from '../../src/script/script-lang.js';
 
 function makeRuntime() {
@@ -544,16 +545,17 @@ _p.scale = a
  * runProcessFrame 静默回退 AST（合法脚本，只是慢一个量级）。下面锁住两件事：
  * ① 这些写法确实走 VM（_vmUnsupported 不为真）；② VM 结果与回退 AST 逐帧一致。 */
 describe('循环里的 return（VM 编译 + AST 一致性）', () => {
-  const LOOP_RETURNS = {
+  // [名字, 源码]；名字里 ASCII 与中文混写会被检查器告警，所以用数组而不是对象键
+  const LOOP_RETURNS = [
     // 这一条是原始崩法：while 体就是那个块，`if` 的假分支会落到块末尾的 EXIT_SCOPE/RETURN 上
-    'while 体直接 return（原始崩法）': 'let out = 0\nfunc process() {\n  let a = 0\n  while (a < 3) { a = a + 1; if (a > 1) { return } }\n}',
-    'while': 'let out = 0\nfunc process() {\n  let a = 0\n  while (a < 5) {\n    a = a + 1\n    if (a > 2) { return }\n    out = out + a\n  }\n  out = 1000\n}',
-    'for': 'let out = 0\nfunc process() {\n  for (let i = 0; i < 6; i = i + 1) {\n    if (i > 3) { return }\n    out = out + i\n  }\n  out = -1\n}',
-    'for-of': 'let out = 0\nfunc process() {\n  let arr = [5, 6, 7, 8]\n  for (const v of arr) { if (v > 6) { return }\n    out = out + v\n  }\n  out = -1\n}',
-    'do-while': 'let out = 0\nfunc process() {\n  let a = 0\n  do {\n    a = a + 1\n    if (a > 3) { return }\n    out = out + a\n  } while (a < 20)\n  out = -1\n}',
-    '嵌套块里': 'let out = 0\nfunc process() {\n  let a = 0\n  while (a < 9) {\n    a = a + 1\n    if (a > 1) { if (a > 3) { return } }\n    out = out + a\n  }\n  out = 1000\n}',
-    '带返回值': 'let out = 0\nfunc f(x) {\n  let a = 0\n  while (a < 9) { a = a + 1; if (a > x) { return a * 10 } }\n  return -1\n}\nfunc process() { out = f(4) }',
-  };
+    ['while 体直接 return（原始崩法）', 'let out = 0\nfunc process() {\n  let a = 0\n  while (a < 3) { a = a + 1; if (a > 1) { return } }\n}'],
+    ['while', 'let out = 0\nfunc process() {\n  let a = 0\n  while (a < 5) {\n    a = a + 1\n    if (a > 2) { return }\n    out = out + a\n  }\n  out = 1000\n}'],
+    ['for', 'let out = 0\nfunc process() {\n  for (let i = 0; i < 6; i = i + 1) {\n    if (i > 3) { return }\n    out = out + i\n  }\n  out = -1\n}'],
+    ['for-of', 'let out = 0\nfunc process() {\n  let arr = [5, 6, 7, 8]\n  for (const v of arr) { if (v > 6) { return }\n    out = out + v\n  }\n  out = -1\n}'],
+    ['do-while', 'let out = 0\nfunc process() {\n  let a = 0\n  do {\n    a = a + 1\n    if (a > 3) { return }\n    out = out + a\n  } while (a < 20)\n  out = -1\n}'],
+    ['嵌套块里', 'let out = 0\nfunc process() {\n  let a = 0\n  while (a < 9) {\n    a = a + 1\n    if (a > 1) { if (a > 3) { return } }\n    out = out + a\n  }\n  out = 1000\n}'],
+    ['带返回值', 'let out = 0\nfunc f(x) {\n  let a = 0\n  while (a < 9) { a = a + 1; if (a > x) { return a * 10 } }\n  return -1\n}\nfunc process() { out = f(4) }'],
+  ];
 
   // 跑 3 帧，把全局标量、视图变换、粒子几何都记下来（VM 与 AST 两条路各来一份）
   function framesOf(source, forceAst) {
@@ -582,7 +584,7 @@ describe('循环里的 return（VM 编译 + AST 一致性）', () => {
     return { frames, vmUnsupported: program._vmUnsupported === true };
   }
 
-  for (const [label, source] of Object.entries(LOOP_RETURNS)) {
+  for (const [label, source] of LOOP_RETURNS) {
     it(`${label} 里的 return 走字节码 VM，且与 AST 回退结果逐帧一致`, () => {
       const vm = framesOf(source, false);
       const ast = framesOf(source, true);
@@ -590,4 +592,38 @@ describe('循环里的 return（VM 编译 + AST 一致性）', () => {
       expect(vm.frames).toEqual(ast.frames);
     });
   }
+});
+
+/* 面板那条「未走字节码」提示的取值来源：vmUnsupported(program) 必须与真跑一帧后
+ * runProcessFrame 自己的判断完全一致——否则界面上写的和实际跑的不是一件事，提示就成了假消息。 */
+describe('vmUnsupported 与真实回退同一个值', () => {
+  // [名字, 源码, 期望「没走字节码」]；名字混写 ASCII 与中文会被检查器告警，所以用数组而不是对象键
+  const CASES = [
+    ['普通每帧脚本', 'func process() { let p = this.spawn(); p.position.x = 1; }', false],
+    ['循环里带返回值（刚修过的那类）', 'func process() { let a = 0; while (a < 5) { a = a + 1; if (a > 2) { return } } }', false],
+    ['循环里带中断与跳过语句（编译期硬拒绝）', 'func process() { for (let i = 0; i < 5; i = i + 1) { if (i == 2) { continue; } if (i > 3) { break; } } }', true],
+    ['只有初始化没有每帧脚本', 'func setup() { let p = this.spawn(); }', false],
+  ];
+
+  for (const [label, source, expected] of CASES) {
+    it(`${label}：面板值 = 真跑一帧后的回退标志`, () => {
+      const panelValue = vmUnsupported(parseProgram(source));
+
+      const program = parseProgram(source);
+      const obj = createObjectState(0);
+      const rt = makeRuntime();
+      const ctx = { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0, view: { scale: 1, offset: [0, 0, 0] } };
+      runProcessFrame(program, obj, ctx);
+
+      expect(panelValue).toBe(expected);
+      expect(panelValue).toBe(program._vmUnsupported === true);
+    });
+  }
+
+  it('不用先跑一帧就能判出来，判定结果写回 program._vmUnsupported', () => {
+    const program = parseProgram('func process() { for (let i = 0; i < 2; i = i + 1) { if (i == 1) { break; } } }');
+    expect(program._vmUnsupported, '光解析不判定：面板必须靠 vmUnsupported() 才有值').toBeUndefined();
+    expect(vmUnsupported(program)).toBe(true);
+    expect(program._vmUnsupported).toBe(true);
+  });
 });

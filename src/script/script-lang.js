@@ -3742,6 +3742,22 @@ function runProcessVm(compiled, program, objState, ctx) {
   vm.run(); // 主代码
 }
 
+// 面板提示用：这支脚本会不会回退 AST 解释（true＝没走字节码）。
+// 判定和 runProcessFrame 的 catch 是同一套（编译不过就是不支持），所以不用先跑一帧；
+// 判定结果写回 program._vmUnsupported，之后 runProcessFrame 见它直接回退，两边永远是同一个值。
+export function vmUnsupported(program) {
+  if (!program || !program.process) return false;
+  if (program._vmUnsupported === true) return true;
+  try {
+    // fx.vars / 全局名只影响热路径提升，不影响能不能编，所以这里给空名字表就够。
+    getCompiledProgram(program, [], []);
+    return false;
+  } catch (e) {
+    program._vmUnsupported = true;
+    return true;
+  }
+}
+
 export function runProcessFrame(program, objState, ctx) {
   if (!program.process) return;
   if (program._vmUnsupported) { runProcessAst(program, objState, ctx); return; }

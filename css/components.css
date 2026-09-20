@@ -135,6 +135,10 @@
 .tt-cval { width: 40px; }
 .tt-var-val { width: 52px; }
 
+/* 变量表顶部的只读状态行（这支脚本走没走字节码）：没走时标红，作者一眼能看到 */
+.tt-vm-val { flex: 0 0 auto; margin-left: var(--sp-2); color: var(--muted); font-size: var(--fs-xs); }
+.tt-vm-val.warn { color: var(--danger); font-weight: var(--fw-strong); }
+
 /* 关键帧按钮：45° 菱形标记 + 加号，随行高缩放 */
 .tt-add-kf, .tt-add-var-kf, .tt-add-var {
   flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
