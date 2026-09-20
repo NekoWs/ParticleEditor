@@ -5,3 +5,7 @@ build-err.txt
 /demo/
 codegraph.json
 /docs/work/
+
+# 离线案例工具、截图与大素材：只在本地用，不进库
+.case-tmp/
+cases/
