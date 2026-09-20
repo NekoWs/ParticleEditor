@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import v8 from 'node:v8';
 import { AudioContext } from 'node-web-audio-api';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -33,7 +34,8 @@ const VAR_OVERRIDES = Object.fromEntries(args.filter((a) => a.startsWith('--var=
   .map((a) => { const [k, v] = a.slice(6).split(':'); return [k, Number(v)]; }));
 const PDRAW = path.join(root, 'cases', '示波器（示波器音乐冠军）.pdraw');
 const DT = 6.25;                       // 160fps 的帧间隔（ms）
-const WARM_MS = Number((args.find((a) => a.startsWith('--warm=')) || '').slice(7)) || 400;
+const WARM_MS = Number((args.find((a) => a.startsWith('--warm=')) || '').slice(7)) || 3000;
+const MEASURE_MS = Number((args.find((a) => a.startsWith('--measure=')) || '').slice(10)) || 3000;
 const TIMES = [20000, 120000, 276200];
 
 // —— 音频：读工程容器里的 WAV 原始字节，按文件采样率直接寻址（与编辑器、预览同一份数据）——
@@ -263,23 +265,46 @@ console.log('稳态帧 = 没有触发重扫、且环已补满；重扫帧 = 这�
 
 const pct = (a, p) => (a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : 0);
 
+// GC 观测：PerformanceObserver 是异步派发的，同步测量循环里收不到事件；改成看 V8 堆空间前后差值：
+// new_space 掉（scavenge 回收新生代）= minor，old_space 掉 = major。
+const spaceUsed = (name) => {
+  for (const s of v8.getHeapSpaceStatistics()) if (s.space_name === name) return s.space_used_size;
+  return 0;
+};
+const heapNow = () => [spaceUsed('new_space'), spaceUsed('old_space')];
+let gcEvents = [];
+
 for (const target of TIMES) {
   // 预热长度可调：JIT 要把 process 里那些节流分支（触发/量程）也编译热了才代表真实播放时的成本
-  let t = Math.max(0, target - WARM_MS);
+  let t = Math.max(0, target - WARM_MS - MEASURE_MS);
   env.t = t;
-  runProcessFrame(program, objState, env);          // 含首帧补环，不计时
+  runProcessFrame(program, objState, env);          // 首帧：建环（分帧补，这里只补第一块）
+  const measureFrom = Math.max(0, target - MEASURE_MS);
+  while (t < measureFrom) {                          // 预热段：只跑不计时（JIT + 补环都在这里完成）
+    t = Math.min(measureFrom, t + DT);
+    env.t = t;
+    runProcessFrame(program, objState, env);
+  }
   const rows = [];
+  gcEvents = [];
   while (t < target) {
     t = Math.min(target, t + DT);
     env.t = t;
     const filled = objState.globals.get('filled') || 0;
+    const h0 = heapNow();
     const t0 = process.hrtime.bigint();
     runProcessFrame(program, objState, env);
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    const h1 = heapNow();
     const frame = objState.globals.get('frame');
     const stp = objState.globals.get('stp');
+    // 这一帧里回收掉了哪一代（掉 512KB 以上才算一次 GC）
+    const kinds = [];
+    if (h0[1] - h1[1] > 512 * 1024) kinds.push('major');
+    if (h0[0] - h1[0] > 512 * 1024) kinds.push('minor');
+    if (kinds.length) gcEvents.push({ ms, kinds });
     rows.push({
-      ms,
+      ms, gcKinds: kinds,
       filling: filled < vars.segs,     // 这一帧开始前环还没满 → 重建帧
       searches: objState.globals.get('nextSearch') === frame + vars.trigEvery,
       appends: DT / stp,
@@ -301,5 +326,13 @@ for (const target of TIMES) {
     `  |  触发重扫帧 ×${scan.length}：中位 ${med(scan).toFixed(2)} p95 ${pct(scan, 0.95).toFixed(2)} 最大 ${max(scan).toFixed(2)}` +
     `  |  补环/重建帧 ×${fill.length}：中位 ${med(fill).toFixed(2)} 最大 ${max(fill).toFixed(2)} ms`
   );
+  // GC 汇总：多少帧里发生了 minor / major，以及这些帧的耗时分布
+  const minor = gcEvents.filter((g) => g.kinds.includes('minor'));
+  const major = gcEvents.filter((g) => g.kinds.includes('major'));
+  const fmt = (a) => (a.length ? `${a.length} 帧（中位 ${med(a.map((x) => x.ms)).toFixed(2)} 最大 ${Math.max(...a.map((x) => x.ms)).toFixed(2)}ms）` : '无');
+  console.log(`           GC：minor ${fmt(minor)}  |  major ${fmt(major)}`);
+  const over = rows.filter((x) => x.ms > 3);
+  console.log(`           >3ms 的帧 ×${over.length}` +
+    (over.length ? `：${over.map((x) => `${x.ms.toFixed(1)}ms[${x.gcKinds.join('+') || '非GC'}]`).slice(0, 5).join('；')}` : ''));
 }
 process.exit(0);

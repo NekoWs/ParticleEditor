@@ -1412,19 +1412,26 @@ function particleGetField(pv, field) {
   }
 }
 
+// 写三分量字段：vec3 直接取分量写进去（vecFieldValues 会经 vecComps 建一个中间数组，
+// 逐粒子热路径上每秒几十万次这种小数组，是 GC 尖峰的主要来源）；数组/非法值仍走校验路径。
+function writeVec3Field(dst, value, what, node) {
+  if (value != null && value.t === 'vec3') {
+    dst[0] = value.x; dst[1] = value.y; dst[2] = value.z;
+    return;
+  }
+  const c = vecFieldValues(value, 3, what, node);
+  dst[0] = c[0]; dst[1] = c[1]; dst[2] = c[2];
+}
+
 function particleSetField(pv, field, value, node) {
   const w = pv.w;
   switch (field) {
-    case 'position': {
-      const c = vecFieldValues(value, 3, 'particle.position', node);
-      w.pos[0] = c[0]; w.pos[1] = c[1]; w.pos[2] = c[2];
+    case 'position':
+      writeVec3Field(w.pos, value, 'particle.position', node);
       return;
-    }
-    case 'velocity': {
-      const c = vecFieldValues(value, 3, 'particle.velocity', node);
-      w.vel[0] = c[0]; w.vel[1] = c[1]; w.vel[2] = c[2];
+    case 'velocity':
+      writeVec3Field(w.vel, value, 'particle.velocity', node);
       return;
-    }
     case 'color':
       writeParticleColor(w, value, node);
       return;
@@ -1445,11 +1452,9 @@ function particleSetField(pv, field, value, node) {
       w.life = Number.isFinite(v) ? (v < 0 ? -1 : v) : -1;
       return;
     }
-    case 'rotation': {
-      const c = vecFieldValues(value, 3, 'particle.rotation', node);
-      w.rotation[0] = c[0]; w.rotation[1] = c[1]; w.rotation[2] = c[2];
+    case 'rotation':
+      writeVec3Field(w.rotation, value, 'particle.rotation', node);
       return;
-    }
     case 'billboard':
       if (!isNum(value) && !isBool(value)) {
         throw runtimeError(`particle.billboard requires a num/bool, got ${typeName(value)}`, node);

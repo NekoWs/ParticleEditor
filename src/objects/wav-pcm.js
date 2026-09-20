@@ -46,7 +46,14 @@ export function wavSample(w, bytes, frame, ch) {
   const bps = w.bits / 8;
   const o = w.dataOffset + (frame * w.channels + ch) * bps;
   if (o + bps > bytes.length) return 0;
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // DataView 建一次就够：逐采样读波形时一帧几万次，每次 new 一个比读样本本身还贵，这些临时对象
+  // 还会堆成 GC 尖峰。按 (wavInfo, bytes) 这一对缓存，换字节就重建。
+  let dv = w._dv;
+  if (dv === undefined || w._dvBytes !== bytes) {
+    dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    w._dv = dv;
+    w._dvBytes = bytes;
+  }
   if (w.float) return dv.getFloat32(o, true);
   return dv.getInt16(o, true) / 32768;
 }
