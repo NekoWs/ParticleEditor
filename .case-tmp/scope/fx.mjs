@@ -99,16 +99,16 @@ const PICK = [
   '    }',
   '    let td = 1.0',
   '    if (dimReps > 0.5) { td = 1 / sqrt(reps) }',
+  '    // 亮度只改颜色，不算「布局」：新写的段用新值、旧段随环转一圈自己换过来，不必整环重排',
+  '    dim = td',
   '    let tox = sumX / segs',
   '    let toy = sumY / segs',
   '    if (dcCut < 0.5) { tox = 0 }',
   '    if (dcCut < 0.5) { toy = 0 }',
-  '    if (abs(tg - g) > gEps * g || abs(tox - ox) * tg > posEps || abs(toy - oy) * tg > posEps || abs(td - dim) > dimEps * dim) {',
-  '      if (abs(td - dim) > dimEps * dim) { dimFix = 1 }',
+  '    if (abs(tg - g) > gEps * g || abs(tox - ox) * tg > posEps || abs(toy - oy) * tg > posEps) {',
   '      g = tg',
   '      ox = tox',
   '      oy = toy',
-  '      if (td != dim) { dim = td; dimFix = 1 }',
   '      layDirty = 1',
   '    }',
   '    // ⑤ 环的采样间隔：整数个周期摊到 segs 段上。相位集合不随播放前进而变 → 图形稳定。',
@@ -213,7 +213,7 @@ export const FX = [
       lineW: 0.012, overlap: 1.15,
       bright: 0.30, dimReps: 1,
       slopeRef: 0.74, velPow: 1.5, velMin: 0.05,
-      trigEvery: 8, gEps: 0.04, posEps: 0.02, dimEps: 0.1, envK: 1.6,
+      trigEvery: 8, gEps: 0.1, posEps: 0.05, envK: 1.6,
     },
     source: [
       '// 主迹线：环形缓冲 + 定向线段（画法与量纲见 fx.mjs 顶部说明）。',
@@ -240,8 +240,7 @@ export const FX = [
       'let ox = 0',            // 已生效的直流偏移（音频单位）
       'let oy = 0',
       'let dim = 1',           // 多条重叠加权（窗口含 reps 个周期时图形被叠 reps 遍）
-      'let dimFix = 0',        // 1 = 亮度变了，整环重排时连颜色一起补
-      'let layDirty = 0',      // 1 = 布局（增益/偏移/亮度）变了，本帧整环重排
+      'let layDirty = 0',      // 1 = 布局（增益/偏移）变了，本帧整环重排
       '',
       'func setup() {',
       '  let i = 0',
@@ -368,14 +367,12 @@ export const FX = [
       '        let p2 = this.particles[k2]',
       '        p2.position = vec3(mx[mi2] * gL - oxL, my[mi2] * gL - oyL, 0)',
       '        p2.scale = vec2(len2 * ovlL, widL)',
-      '        if (dimFix > 0) { p2.color = color(0.30, 1.0, 0.50, rb[mi2] * dimL) }',
       '      }',
       '      k2 = k2 + 1',
       '      if (k2 >= segs) { k2 = 0 }',
       '      m = m + 1',
       '    }',
       '    layDirty = 0',
-      '    dimFix = 0',
       '  }',
       '}',
     ].join('\n'),
