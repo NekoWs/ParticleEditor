@@ -39,6 +39,7 @@ function emptyGroup() {
   return {
     positions: new Float32Array(0), colors: new Float32Array(0), sizes: new Float32Array(0), quats: new Float32Array(0),
     count: 0,
+    uvChunks: [],
   };
 }
 function emptyAt(time) {
@@ -144,6 +145,7 @@ function buildLayerEntry(fx, layer, cap) {
   try {
     return {
       name, bucket, kind: 'emitter',
+      uv: layer.uv || null,
       runner: createPreviewRunner(built.source, { seed: 0, maxParticles: cap }),
     };
   } catch (e) {
@@ -175,6 +177,7 @@ function evalSlotAt(slot, fx, timeMs) {
   }
   const center = Array.isArray(fx.center) ? fx.center : [0, 0, 0];
   const chunks = { normal: [], additive: [] };
+  const uvChunks = { normal: [], additive: [] };
   const out = emptyAt(time);
   out.layers = slot.layers;
   for (const entry of slot.entries) {
@@ -187,7 +190,10 @@ function evalSlotAt(slot, fx, timeMs) {
     }
     if (r.truncated) { out.truncated = true; out.errors.push(entry.name + '：点数超过预览上限，已截断'); }
     const chunk = entry.kind === 'script' ? scriptChunk(r.particles) : emitterParticlesChunk(r.particles);
-    if (chunk.count > 0) chunks[entry.bucket].push(chunk);
+    if (chunk.count > 0) {
+      chunks[entry.bucket].push(chunk);
+      uvChunks[entry.bucket].push({ count: chunk.count, uv: entry.uv || null });
+    }
   }
 
   for (const bucket of ['normal', 'additive']) {
@@ -195,6 +201,7 @@ function evalSlotAt(slot, fx, timeMs) {
     const total = list.reduce((n, c) => n + c.count, 0);
     const g = emptyGroup();
     g.count = total;
+    g.uvChunks = uvChunks[bucket];
     if (total > 0) {
       g.positions = new Float32Array(total * 3);
       g.colors = new Float32Array(total * 4);

@@ -52,25 +52,28 @@ export function applyCurves(flat, curves, path, issues) {
   return flat;
 }
 
-// 层的 uv（编辑器模型）→ 容器像素级 uv，规则照抄播放端（编辑器预览和游戏帧数一致）：
-// uvSize 0 = 铺满整张贴图；动画模式 uvStep = 每帧格子像素尺寸，maxFrame 1 = 自动帧数。
+// 层的 uv（编辑器模型）→ 容器 uv：字段与 UV 面板/粒子 UV 同一套（uvStart/uvSize/uvStep/fps/maxFrame/loop）。
+// 旧工程/旧面板只写过 cols/rows：动画模式没给 uvStep 时按 cols/rows 回推出每帧格子（兼容不丢数据）。
 export function containerUv(layerUv, tex) {
-  const mode = layerUv.mode || 'static';
-  const cols = Math.max(1, Math.round(Number(layerUv.cols) || 1));
-  const rows = Math.max(1, Math.round(Number(layerUv.rows) || 1));
-  const animated = mode === 'animated';
-  const stepX = animated ? Math.max(1, Math.floor(tex.width / cols)) : 0;
-  const stepY = animated ? Math.max(1, Math.floor(tex.height / rows)) : 0;
+  const u = layerUv || {};
+  const v3 = (v, fallback) => (Array.isArray(v) && v.length >= 2 ? v.slice(0, 2).map(Number) : fallback);
+  const mode = u.mode === 'animated' || u.mode === 'fill' ? u.mode : 'static';
+  let uvStep = v3(u.uvStep, [0, 0]);
+  if (mode === 'animated' && !(uvStep[0] > 0) && !(uvStep[1] > 0)) {
+    const cols = Math.max(1, Math.round(Number(u.cols) || 1));
+    const rows = Math.max(1, Math.round(Number(u.rows) || 1));
+    uvStep = [Math.max(1, Math.floor(tex.width / cols)), Math.max(1, Math.floor(tex.height / rows))];
+  }
   return {
-    texture: layerUv.texture,
+    texture: u.texture || null,
     mode,
     texSize: [tex.width, tex.height],
-    uvStart: [0, 0],
-    uvSize: [0, 0],
-    uvStep: [stepX, stepY],
-    fps: animated ? Math.max(0, Number(layerUv.fps) || 0) : 1,
-    maxFrame: 1,
-    loop: true,
+    uvStart: v3(u.uvStart, [0, 0]),
+    uvSize: v3(u.uvSize, [0, 0]),
+    uvStep,
+    fps: mode === 'animated' && Number.isFinite(Number(u.fps)) ? Number(u.fps) : 1,
+    maxFrame: Number.isFinite(Number(u.maxFrame)) && Number(u.maxFrame) > 1 ? Number(u.maxFrame) : 1,
+    loop: u.loop !== false,
   };
 }
 

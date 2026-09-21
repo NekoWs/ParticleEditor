@@ -9,7 +9,7 @@ import { setShiftHeld, setCtrlHeld } from './viewport/input-state.js';
 import { showAboutModal, modalAlert } from './ui/ui.js';
 import { easeInOut } from './script/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
-import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries } from './viewport/scene.js';
+import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, texAtlasMap, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries } from './viewport/scene.js';
 import { rebuildPoints, rebuildPointsTime, maxMs, invalidateMaxMsCache, updateAnimatedUV, updateCameraWidgets } from './objects/animation.js';
 import { pushUndo, undo, redo } from './state/undo.js';
 import { deleteSelected, selectAll } from './viewport/interaction.js';
@@ -17,7 +17,7 @@ import { createGroup } from './ui/object-tree.js';
 import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, snapTimelineMs, refreshFunctionPanel, syncFunctionPanel, refreshPropPanel } from './ui/fx-panel.js';
 import { drawTimelineLayers, tlInitLayerEvents, setEffectDragHandler } from './ui/timeline-layers.js';
 import { initTimelineTree, refreshTimelineTree, syncVarInputs, tlTreeState, TL_TREE_ROW_H } from './ui/timeline-tree.js';
-import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshTexturePanel, refreshTexList } from './ui/texture-editor.js';
+import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshTexturePanel, refreshTexList, normalizeUV } from './ui/texture-editor.js';
 import { initTooltip } from './ui/tooltip.js';
 import { initMobileUI } from './ui/mobile.js';
 import { initRowScale } from './ui/row-scale.js';
@@ -33,7 +33,8 @@ import { refreshAssetPanel } from './ui/asset-panel.js';
 import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
 import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './effects/effect-pack.js';
 import { updateAngleDialFrame } from './viewport/angle-dial.js';
-import { setPreviewGrouped, clearPreview, pointsNeedRebuild, markPointsDrawn } from './viewport/render.js';
+import { setPreviewGrouped, clearPreview, pointsNeedRebuild, markPointsDrawn, computeParticleUVFrom, UV_EVAL, UVOUT } from './viewport/render.js';
+import { evalUVInto } from './objects/uv-eval.js';
 import { previewEffectGroupedCached } from './effects/effect-preview.js';
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './effects/effect-actions.js';
 import { effectLaneRect, hitEffectLane } from './effects/timeline-effects.js';
@@ -65,8 +66,8 @@ export function updateAnimationDuration() {
 // 全部效果一起预览（游戏里本就共存）；缓存按「层数据+取整时刻+效果」命中，每帧调用不重跑解析。
 export function refreshEffectPreview() {
   const groups = {
-    normal: { positions: null, colors: null, sizes: null, quats: null, count: 0 },
-    additive: { positions: null, colors: null, sizes: null, quats: null, count: 0 },
+    normal: { positions: null, colors: null, sizes: null, quats: null, uv: null, uvScale: null, uvAnim: null, uvTex: null, uvMode: null, count: 0 },
+    additive: { positions: null, colors: null, sizes: null, quats: null, uv: null, uvScale: null, uvAnim: null, uvTex: null, uvMode: null, count: 0 },
   };
   const errors = [];
   const cps = [];
@@ -82,7 +83,7 @@ export function refreshEffectPreview() {
       const src = r[bucket];
       if (!src || src.count <= 0) continue;
       const start = groups[bucket].count;
-      groups[bucket] = concatPreviewGroup(groups[bucket], src);
+      groups[bucket] = concatPreviewGroup(groups[bucket], effectUVArrays(src));
       pickChunks[bucket].push({ id: fx.id, start, count: src.count });
     }
     errors.push(...(r.errors || []));
@@ -124,6 +125,35 @@ export function refreshEffectPreview() {
   return { count: total, errors, layers, normal: groups.normal, additive: groups.additive };
 }
 
+// 每个效果层的预览点贴图采样参数：没贴图/没 atlas 条目时全 0（mode 0 = 无贴图）。
+function effectUVArrays(group) {
+  const n = group.count || 0;
+  const uv = new Float32Array(n * 4);
+  const uvScale = new Float32Array(n * 4);
+  const uvAnim = new Float32Array(n * 4);
+  const uvTex = new Float32Array(n * 2);
+  const uvMode = new Float32Array(n);
+  let off = 0;
+  for (const ch of group.uvChunks || []) {
+    const raw = ch.uv ? normalizeUV(ch.uv) : null;
+    const tex = raw && raw.texture ? texAtlasMap[raw.texture] : null;
+    for (let i = 0; i < ch.count; i++) {
+      const j = off + i, j4 = j * 4;
+      if (raw && tex) {
+        evalUVInto(raw, null, UV_EVAL);
+        computeParticleUVFrom(raw, tex, UV_EVAL, UVOUT);
+        uv[j4] = UVOUT.au0; uv[j4 + 1] = UVOUT.av0; uv[j4 + 2] = UVOUT.au1; uv[j4 + 3] = UVOUT.av1;
+        uvScale[j4] = UVOUT.sx; uvScale[j4 + 1] = UVOUT.sy; uvScale[j4 + 2] = UVOUT.sw; uvScale[j4 + 3] = UVOUT.sh;
+        uvAnim[j4] = UVOUT.stepx; uvAnim[j4 + 1] = UVOUT.stepy; uvAnim[j4 + 2] = UVOUT.fps; uvAnim[j4 + 3] = UVOUT.maxFrame;
+        uvTex[j * 2] = UVOUT.tw; uvTex[j * 2 + 1] = UVOUT.th;
+        uvMode[j] = UVOUT.mode;
+      }
+    }
+    off += ch.count;
+  }
+  return { ...group, uv, uvScale, uvAnim, uvTex, uvMode };
+}
+
 // 预览组缓冲拼接（普通/加法各一份；组为空时传 null 缓冲，由 setPreviewGrouped 清空对应 mesh）
 function concatPreviewGroup(dst, src) {
   const n0 = dst.count || 0;
@@ -132,15 +162,26 @@ function concatPreviewGroup(dst, src) {
   const colors = new Float32Array((n0 + n1) * 4);
   const sizes = new Float32Array((n0 + n1) * 3);
   const quats = new Float32Array((n0 + n1) * 4);
+  const uv = new Float32Array((n0 + n1) * 4);
+  const uvScale = new Float32Array((n0 + n1) * 4);
+  const uvAnim = new Float32Array((n0 + n1) * 4);
+  const uvTex = new Float32Array((n0 + n1) * 2);
+  const uvMode = new Float32Array(n0 + n1);
   if (dst.positions) positions.set(dst.positions, 0);
   if (dst.colors) colors.set(dst.colors, 0);
   if (dst.sizes) sizes.set(dst.sizes, 0);
   if (dst.quats) quats.set(dst.quats, 0);
+  if (dst.uv) { uv.set(dst.uv, 0); uvScale.set(dst.uvScale, 0); uvAnim.set(dst.uvAnim, 0); uvTex.set(dst.uvTex, 0); uvMode.set(dst.uvMode, 0); }
   positions.set(src.positions, n0 * 3);
   colors.set(src.colors, n0 * 4);
   sizes.set(src.sizes, n0 * 3);
   quats.set(src.quats, n0 * 4);
-  return { positions, colors, sizes, quats, count: n0 + n1 };
+  uv.set(src.uv, n0 * 4);
+  uvScale.set(src.uvScale, n0 * 4);
+  uvAnim.set(src.uvAnim, n0 * 4);
+  uvTex.set(src.uvTex, n0 * 2);
+  uvMode.set(src.uvMode, n0);
+  return { positions, colors, sizes, quats, uv, uvScale, uvAnim, uvTex, uvMode, count: n0 + n1 };
 }
 
 export function updateTimeUI() {

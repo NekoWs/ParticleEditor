@@ -647,7 +647,7 @@ export function setPreviewBuffers(positions, colors, sizes, blend, quats) {
 }
 
 // 多效果共存预览：普通/加法两组缓冲各画一个 InstancedMesh（加法混合与顺序无关，
-// 普通组按时间轴顺序画在其后）。{normal, additive} 都是 {positions, colors, sizes, quats, count}。
+// 普通组按时间轴顺序画在其后）。{normal, additive} 都是 {positions, colors, sizes, quats, uv, uvScale, uvAnim, uvTex, uvMode, count}。
 export function setPreviewGrouped(groups) {
   const write = (mesh, material, g) => {
     const n = Math.floor((g && g.positions ? g.positions.length : 0) / 3);
@@ -660,8 +660,11 @@ export function setPreviewGrouped(groups) {
     material.uniforms.uCamFade.value = NEAR_FADE_RANGE.slice();
     setPointsGeometry(mesh, g.positions, g.colors, g.sizes, g.quats);
     setPointUVAttributes(mesh.geometry, {
-      uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
-      uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),
+      uv: (g.uv && g.uv.length >= n * 4) ? g.uv : new Float32Array(n * 4),
+      uvScale: (g.uvScale && g.uvScale.length >= n * 4) ? g.uvScale : new Float32Array(n * 4),
+      uvAnim: (g.uvAnim && g.uvAnim.length >= n * 4) ? g.uvAnim : new Float32Array(n * 4),
+      uvTex: (g.uvTex && g.uvTex.length >= n * 2) ? g.uvTex : new Float32Array(n * 2),
+      uvMode: (g.uvMode && g.uvMode.length >= n) ? g.uvMode : new Float32Array(n),
     });
   };
   write(previewPoints, previewNormalMaterial, groups.normal);
