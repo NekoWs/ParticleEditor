@@ -128,8 +128,8 @@ export function compileEffectLayers(effect, ctx = {}) {
     const r = compileEmitter(flat, behaviors, {
       tracks: layer.tracks || {},
       colorPoints: layer.colorPoints || [],
+      pos: layer.pos || [0, 0, 0],
       rot: layer.rot || [0, 0, 0],
-      offset: layer.offset || [0, 0, 0],
       centerTracks: (effect && effect.tracks) || {},
       centerBase: (effect && effect.center) || [0, 0, 0],
     });

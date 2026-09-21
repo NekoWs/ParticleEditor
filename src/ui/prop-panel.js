@@ -4,7 +4,7 @@
 import { t, LANG } from '../i18n/i18n.js';
 import { state, setDirty, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../state/constants.js';
 import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../objects/animation.js';
-import { currentSelected, selectedGroupName } from '../viewport/interaction.js';
+import { currentSelected, selectedGroupName, effectToolLayer } from '../viewport/interaction.js';
 import { targetComponentValue } from './object-tree.js';
 import { modalConfirm, rgbaToHex, hexToRgba } from './ui.js';
 import { openColorPicker } from './color-picker.js';
@@ -732,8 +732,7 @@ function buildFxSection(body) {
   buildTrackRows(tfBody, 'fx', propPanelTarget().key, ['pos', 'rot', 'spin', 'center', 'scl']);
 }
 
-// 效果对象：位置 = 中心点（center.x/y/z 是效果级轨道，与效果面板同一套 effTrack 逻辑）。
-// 效果的旋转在层上（层整体旋转 rot.x/y/z），模型里没有效果级旋转，故这里只给位置。
+// 效果对象：位置 = 效果中心（center.x/y/z 是效果级轨道，与效果面板同一套 effTrack 逻辑）。
 function effectCenterRow(body, fx, axis, i) {
   const target = 'center.' + axis;
   const localT = () => Math.max(0, (state.time || 0) - (Number(fx.start) || 0));
@@ -762,7 +761,7 @@ function effectCenterRow(body, fx, axis, i) {
   b.type = 'button';
   b.textContent = '◆';
   b.title = t(hasKf ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
-  b._eff = { fx, target, i };
+  b._eff = { owner: fx, target, i };
   b.addEventListener('click', () => {
     pushUndo();
     setDirty(true);
@@ -789,12 +788,144 @@ function effectCenterRow(body, fx, axis, i) {
   return row;
 }
 
+// 效果对象：旋转 = 当前作用层的整体旋转（rot.x/y/z 是层轨道）。
+function effectRotRow(body, fx, layer, axis, i) {
+  if (!layer || layer.kind !== 'emitter') return;
+  const target = 'rot.' + axis;
+  const localT = () => Math.max(0, (state.time || 0) - (Number(fx.start) || 0));
+  const hasKf = effTrackExists(layer, target);
+  const val = hasKf ? effTrackValueAt(layer, target, localT()) : layer.rot[i];
+
+  const row = el('div', 'prow');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t('eff.param.' + 'rot' + axis.toUpperCase());
+  row.appendChild(lab);
+  const vec = el('div', 'vec3');
+  const seg = vec3Seg(null);
+  const inp = el('input', 'pp-num');
+  inp.type = 'number';
+  inp.step = '1';
+  inp.value = String(val);
+  inp.dataset.effId = fx.id;
+  inp.dataset.effTarget = target;
+  inp.dataset.effComp = String(i);
+  inp.dataset.effLayer = String((fx.layers || []).indexOf(layer));
+  seg.appendChild(inp);
+  vec.appendChild(seg);
+  row.appendChild(vec);
+
+  const icons = rowIcons(row);
+  const b = el('button', 'pp-diamond' + (hasKf ? ' on' : ''));
+  b.type = 'button';
+  b.textContent = '◆';
+  b.title = t(hasKf ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
+  b._eff = { owner: layer, target, i };
+  b.addEventListener('click', () => {
+    pushUndo();
+    setDirty(true);
+    if (effTrackExists(layer, target)) effTrackRemove(layer, target);
+    else effTrackSetKf(layer, target, quantizePreviewTime(localT()), layer.rot[i]);
+    import('./timeline-tree.js').then(m => {
+      if (m.ensureExpanded) m.ensureExpanded(`eff:${fx.id}:layer:${(fx.layers || []).indexOf(layer)}`);
+      m.refreshTimelineTree(true);
+    }).catch(() => {});
+    import('./effect-panel.js').then(m => m.refreshEffectPanel()).catch(() => {});
+    refreshPropPanel();
+  });
+  icons.appendChild(b);
+
+  inp.addEventListener('input', () => {
+    inp._contTok = beginContinuous(inp._contTok);
+    const v = parseFloat(inp.value);
+    if (!isFinite(v)) return;
+    setDirty(true);
+    if (effTrackExists(layer, target)) effTrackWrite(layer, target, v, localT());
+    else layer.rot[i] = v;
+  });
+  inp.addEventListener('change', () => endContinuous(inp._contTok));
+
+  body.appendChild(row);
+}
+
+// 选中层时：位置 = 层位移（pos.x/y/z 是层轨道）。
+function effectLayerPosRow(body, fx, layer, axis, i) {
+  if (!layer || layer.kind !== 'emitter') return;
+  const target = 'pos.' + axis;
+  const localT = () => Math.max(0, (state.time || 0) - (Number(fx.start) || 0));
+  const hasKf = effTrackExists(layer, target);
+  const val = hasKf ? effTrackValueAt(layer, target, localT()) : layer.pos[i];
+
+  const row = el('div', 'prow');
+  const lab = el('span', 'prow-label');
+  lab.textContent = t('prop.pos') + ' ' + axis.toUpperCase();
+  row.appendChild(lab);
+  const vec = el('div', 'vec3');
+  const seg = vec3Seg(null);
+  const inp = el('input', 'pp-num');
+  inp.type = 'number';
+  inp.step = '0.1';
+  inp.value = String(val);
+  inp.dataset.effId = fx.id;
+  inp.dataset.effTarget = target;
+  inp.dataset.effComp = String(i);
+  inp.dataset.effLayer = String((fx.layers || []).indexOf(layer));
+  seg.appendChild(inp);
+  vec.appendChild(seg);
+  row.appendChild(vec);
+
+  const icons = rowIcons(row);
+  const b = el('button', 'pp-diamond' + (hasKf ? ' on' : ''));
+  b.type = 'button';
+  b.textContent = '◆';
+  b.title = t(hasKf ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
+  b._eff = { owner: layer, target, i };
+  b.addEventListener('click', () => {
+    pushUndo();
+    setDirty(true);
+    if (effTrackExists(layer, target)) effTrackRemove(layer, target);
+    else effTrackSetKf(layer, target, quantizePreviewTime(localT()), layer.pos[i]);
+    import('./timeline-tree.js').then(m => {
+      if (m.ensureExpanded) m.ensureExpanded(`eff:${fx.id}:layer:${(fx.layers || []).indexOf(layer)}`);
+      m.refreshTimelineTree(true);
+    }).catch(() => {});
+    import('./effect-panel.js').then(m => m.refreshEffectPanel()).catch(() => {});
+    refreshPropPanel();
+  });
+  icons.appendChild(b);
+
+  inp.addEventListener('input', () => {
+    inp._contTok = beginContinuous(inp._contTok);
+    const v = parseFloat(inp.value);
+    if (!isFinite(v)) return;
+    setDirty(true);
+    if (effTrackExists(layer, target)) effTrackWrite(layer, target, v, localT());
+    else layer.pos[i] = v;
+  });
+  inp.addEventListener('change', () => endContinuous(inp._contTok));
+
+  body.appendChild(row);
+}
+
 function buildEffectSection(body, fx) {
   const tfBody = section(body, 'effect-transform', 'obj.sec.transform');
   if (!Array.isArray(fx.center)) fx.center = [0, 0, 0];
-  effectCenterRow(tfBody, fx, 'x', 0);
-  effectCenterRow(tfBody, fx, 'y', 1);
-  effectCenterRow(tfBody, fx, 'z', 2);
+
+  const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
+  const layer = li >= 0 ? (fx.layers || [])[li] : null;
+  if (layer && layer.kind === 'emitter') {
+    if (!Array.isArray(layer.pos)) layer.pos = [0, 0, 0];
+    if (!Array.isArray(layer.rot)) layer.rot = [0, 0, 0];
+    effectLayerPosRow(tfBody, fx, layer, 'x', 0);
+    effectLayerPosRow(tfBody, fx, layer, 'y', 1);
+    effectLayerPosRow(tfBody, fx, layer, 'z', 2);
+    effectRotRow(tfBody, fx, layer, 'x', 0);
+    effectRotRow(tfBody, fx, layer, 'y', 1);
+    effectRotRow(tfBody, fx, layer, 'z', 2);
+  } else {
+    effectCenterRow(tfBody, fx, 'x', 0);
+    effectCenterRow(tfBody, fx, 'y', 1);
+    effectCenterRow(tfBody, fx, 'z', 2);
+  }
 }
 
 function buildCameraSection(body) {
@@ -883,7 +1014,11 @@ function propPanelSig() {
   }
   if (o.kind === 'effect') {
     const fx = state.effects.find(e => e && e.id === o.key.slice(4));
-    if (fx) s += ';T:' + JSON.stringify(fx.tracks || {}) + ';C:' + JSON.stringify(fx.center || []);
+    if (fx) {
+      s += ';T:' + JSON.stringify(fx.tracks || {}) + ';C:' + JSON.stringify(fx.center || []);
+      const layer = effectToolLayer(fx);
+      if (layer) s += ';LT:' + JSON.stringify(layer.tracks || {}) + ';LP:' + JSON.stringify(layer.pos || []) + ';LR:' + JSON.stringify(layer.rot || []);
+    }
   }
   return s;
 }
@@ -1018,12 +1153,19 @@ function updatePropPanelValues(panel) {
       if (document.activeElement === inp) return;
       const target = inp.dataset.effTarget;
       const i = parseInt(inp.dataset.effComp, 10);
-      const v = effTrackExists(fx, target) ? effTrackValueAt(fx, target, localT) : fx.center[i];
+      const li = inp.dataset.effLayer != null ? parseInt(inp.dataset.effLayer, 10) : -1;
+      const owner = li >= 0 ? (fx.layers || [])[li] : fx;
+      if (!owner) return;
+      let v;
+      if (target.startsWith('center.')) v = effTrackExists(owner, target) ? effTrackValueAt(owner, target, localT) : (owner.center || [0, 0, 0])[i];
+      else if (target.startsWith('pos.')) v = effTrackExists(owner, target) ? effTrackValueAt(owner, target, localT) : (owner.pos || [0, 0, 0])[i];
+      else if (target.startsWith('rot.')) v = effTrackExists(owner, target) ? effTrackValueAt(owner, target, localT) : (owner.rot || [0, 0, 0])[i];
+      else return;
       inp.value = fmt(v);
     });
     panel.querySelectorAll('.pp-diamond').forEach(b => {
       if (!b._eff) return;
-      const on = effTrackExists(b._eff.fx, b._eff.target);
+      const on = effTrackExists(b._eff.owner, b._eff.target);
       b.classList.toggle('on', on);
       b.title = t(on ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
     });

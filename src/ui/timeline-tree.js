@@ -28,6 +28,7 @@ import { refreshCameraTabs } from '../main.js';
 import { updateGizmo } from '../viewport/gizmo.js';
 import { getRowH } from './row-scale.js';
 import { selectEffect, renameEffect, duplicateEffect, removeEffect } from '../effects/effect-actions.js';
+import { addEmitterLayer, addScriptLayer, removeLayer, moveLayer, toggleLayer } from '../effects/effect-layers.js';
 import { effTrackRemove, layerTrackTargets, effectTrackTargets } from '../effects/effect-kf.js';
 import { refreshEffectPanel } from './effect-panel.js';
 import { audioOwnerId, audioPropDef, isAudioProp } from '../objects/audio-props.js';
@@ -144,14 +145,16 @@ function structureSignature() {
   // 效果行：id/名字/起止/轨道都进签名（块拖动改 start/duration，建删轨增删轨道行）
   for (const fx of state.effects || []) {
     let trH = 0;
+    let layerH = 0;
     (fx.layers || []).forEach((ly, li) => {
+      layerH = hashStr(li + ':' + (ly.name || '') + ':' + (ly.kind || '') + ':' + (ly.enabled !== false ? '1' : '0'), layerH);
       for (const target of Object.keys(ly.tracks || {})) {
         const tr = ly.tracks[target];
         if (!tr || !Array.isArray(tr.kf) || tr.kf.length === 0) continue;
         trH = hashStr(target + ':' + tr.kf.length, trH + li);
       }
     });
-    parts.push('E:' + fx.id + ':' + hashStr(fx.name || '', 0) + ':' + (fx.start || 0) + ':' + (fx.duration || 0) + ':' + trH);
+    parts.push('E:' + fx.id + ':' + hashStr(fx.name || '', 0) + ':' + (fx.start || 0) + ':' + (fx.duration || 0) + ':' + trH + ':' + layerH);
   }
   const groupedIds = new Set();
   for (const members of Object.values(state.groups)) for (const id of members) groupedIds.add(id);
@@ -220,7 +223,7 @@ function fxVmFallback(fx) {
 export function tlTreeFlatRows() {
   const rows = [];
 
-  // 效果行：每条效果一行，块画在 lane 画布对应行；展开显示中心点轨道与各层属性轨道
+  // 效果行：每条效果一行，块画在 lane 画布对应行；展开显示效果级轨道，再按层显示各层及其轨道
   for (const fx of state.effects || []) {
     const ekey = 'eff:' + fx.id;
     const eexpanded = tlTreeState.expanded.has(ekey);
@@ -232,12 +235,16 @@ export function tlTreeFlatRows() {
       if (!tr || !Array.isArray(tr.kf) || tr.kf.length === 0) continue;
       rows.push({ key: 'effkf:' + fx.id + '::' + target, kind: 'effkf', fx, obj: fx, target, ownerKind: 'effect', depth: 1 });
     }
-    // 属性关键帧轨道：每条已建轨的属性一行，菱形画在 lane 画布
+    // 层：上下级关系（效果 → 层 → 该层的轨道）
     (fx.layers || []).forEach((layer, li) => {
+      const lkey = `eff:${fx.id}:layer:${li}`;
+      const lexpanded = tlTreeState.expanded.has(lkey);
+      rows.push({ key: lkey, kind: 'layer', fx, layer, layerIndex: li, depth: 1, expanded: lexpanded });
+      if (!lexpanded) return;
       for (const target of Object.keys(layer.tracks || {})) {
         const tr = layer.tracks[target];
         if (!tr || !Array.isArray(tr.kf) || tr.kf.length === 0) continue;
-        rows.push({ key: 'effkf:' + fx.id + ':' + li + ':' + target, kind: 'effkf', fx, obj: layer, layerIndex: li, target, ownerKind: 'layer', depth: 1 });
+        rows.push({ key: 'effkf:' + fx.id + ':' + li + ':' + target, kind: 'effkf', fx, obj: layer, layerIndex: li, target, ownerKind: 'layer', depth: 2 });
       }
     });
   }
@@ -351,11 +358,27 @@ function renderFlatRow(row) {
     case 'effect': {
       div.dataset.selkind = 'effect';
       div.dataset.effectId = row.fx.id;
-      if (state.selectedEffectId === row.fx.id) div.classList.add('selected');
+      if (state.selectedEffectId === row.fx.id && state.selectedLayerIndex === -1) div.classList.add('selected');
       div.appendChild(makeArrow(row.key, expanded));
       const label = el('span', 'tt-label');
       label.textContent = row.fx.name;
       label.title = row.fx.name;
+      div.appendChild(label);
+      break;
+    }
+    case 'layer': {
+      div.dataset.selkind = 'layer';
+      div.dataset.effectId = row.fx.id;
+      div.dataset.layerIndex = String(row.layerIndex);
+      if (state.selectedEffectId === row.fx.id && state.selectedLayerIndex === row.layerIndex) div.classList.add('selected');
+      div.appendChild(makeArrow(row.key, expanded));
+      const icon = el('span', 'tt-sub-label');
+      icon.textContent = row.layer.kind === 'script' ? 'S' : '•';
+      icon.title = row.layer.kind === 'script' ? t('eff.layer.addScript') : t('eff.layer.add');
+      div.appendChild(icon);
+      const label = el('span', 'tt-label');
+      label.textContent = row.layer.name || ('层 ' + (row.layerIndex + 1));
+      label.title = row.layer.name || label.textContent;
       div.appendChild(label);
       break;
     }
@@ -759,6 +782,7 @@ function clearTreeSelection() {
   state.selectedCamera = null;
   state.selectedText = null;
   state.selectedAudio = null;
+  state.selectedLayerIndex = -1;
   selectEffect(state, null);
 }
 
@@ -857,11 +881,27 @@ function onTreeClick(ev) {
     if (!eid) return;
     clearTreeSelection();
     selectEffect(state, eid);
+    state.selectedLayerIndex = -1;
     // 只轻量同步高亮，不重建 DOM：重建会让双击的两下落在两个不同元素上，
     // 浏览器把 dblclick 发给已被移除的节点、事件到不了根上——双击重命名就失效了。
     syncSelectionClasses();
     refreshEffectPanel();
     refreshPropPanel();
+    import('./timeline-layers.js').then(m => { if (m.drawTimelineLayers) m.drawTimelineLayers(); }).catch(() => {});
+    return;
+  }
+  if (selkind === 'layer') {
+    const eid = rowEl.dataset.effectId;
+    const li = Number(rowEl.dataset.layerIndex);
+    if (!eid || !Number.isInteger(li)) return;
+    clearTreeSelection();
+    selectEffect(state, eid);
+    state.selectedLayerIndex = li;
+    tlTreeAnchor = { kind: 'layer', id: eid, index: li };
+    syncSelectionClasses();
+    refreshEffectPanel();
+    refreshPropPanel();
+    import('./texture-editor.js').then(m => { if (m.refreshUVPanel) m.refreshUVPanel(); }).catch(() => {});
     import('./timeline-layers.js').then(m => { if (m.drawTimelineLayers) m.drawTimelineLayers(); }).catch(() => {});
     return;
   }
@@ -1008,7 +1048,10 @@ export function syncSelectionClasses() {
     r.classList.toggle('selected', state.selectedAudio === r.dataset.audid);
   });
   root.querySelectorAll('.tt-effect').forEach(r => {
-    r.classList.toggle('selected', state.selectedEffectId === r.dataset.effectId);
+    r.classList.toggle('selected', state.selectedEffectId === r.dataset.effectId && state.selectedLayerIndex === -1);
+  });
+  root.querySelectorAll('.tt-layer').forEach(r => {
+    r.classList.toggle('selected', state.selectedEffectId === r.dataset.effectId && state.selectedLayerIndex === Number(r.dataset.layerIndex));
   });
 }
 
@@ -1026,6 +1069,20 @@ function refreshAfterDelete() {
   refreshTimelineTree(true);
   refreshPropPanel();
   import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
+}
+
+// 层增删/排序/开关后刷新：预览、时长、左轨、lane 与两个面板都要更新
+function refreshAfterLayerChange() {
+  setDirty(true);
+  rebuildPoints();
+  refreshTimelineTree(true);
+  refreshEffectPanel();
+  refreshPropPanel();
+  import('../main.js').then(m => {
+    if (m.refreshEffectPreview) m.refreshEffectPreview();
+    if (m.updateAnimationDuration) m.updateAnimationDuration();
+  }).catch(() => {});
+  import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
 }
 
 // 删除类菜单项统一先确认（撤销由各自的删除实现或调用方记录）
@@ -1117,6 +1174,35 @@ function buildRowMenu(rowEl) {
     return [
       renameItem(label, (v) => renameEffectUI(fx, v)),
       {
+        label: t('common.new'),
+        submenu: [
+          {
+            label: t('eff.layer.add'),
+            action: () => {
+              pushUndo();
+              const r = addEmitterLayer(fx);
+              if (r.ok) {
+                selectEffect(state, fx.id);
+                state.selectedLayerIndex = r.index;
+                refreshAfterLayerChange();
+              }
+            },
+          },
+          {
+            label: t('eff.layer.addScript'),
+            action: () => {
+              pushUndo();
+              const r = addScriptLayer(fx);
+              if (r.ok) {
+                selectEffect(state, fx.id);
+                state.selectedLayerIndex = r.index;
+                refreshAfterLayerChange();
+              }
+            },
+          },
+        ],
+      },
+      {
         label: t('eff.menu.duplicate'),
         action: () => {
           pushUndo();
@@ -1151,6 +1237,88 @@ function buildRowMenu(rowEl) {
               if (m.updateAnimationDuration) m.updateAnimationDuration();
             }).catch(() => {});
           import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
+        }),
+      },
+    ];
+  }
+
+  if (kind === 'layer' && rowEl.dataset.effectId && rowEl.dataset.layerIndex != null) {
+    const fx = state.effects.find(e => e && e.id === rowEl.dataset.effectId);
+    const li = Number(rowEl.dataset.layerIndex);
+    const layer = fx && (fx.layers || [])[li];
+    if (!fx || !layer) return null;
+    return [
+      {
+        label: t('common.new'),
+        submenu: [
+          {
+            label: t('eff.layer.add'),
+            action: () => {
+              pushUndo();
+              const r = addEmitterLayer(fx, { index: li + 1 });
+              if (r.ok) {
+                selectEffect(state, fx.id);
+                state.selectedLayerIndex = r.index;
+                refreshAfterLayerChange();
+              }
+            },
+          },
+          {
+            label: t('eff.layer.addScript'),
+            action: () => {
+              pushUndo();
+              const r = addScriptLayer(fx, { index: li + 1 });
+              if (r.ok) {
+                selectEffect(state, fx.id);
+                state.selectedLayerIndex = r.index;
+                refreshAfterLayerChange();
+              }
+            },
+          },
+        ],
+      },
+      null,
+      {
+        label: layer.enabled === false ? t('eff.layer.enable') : t('eff.layer.disable'),
+        action: () => {
+          pushUndo();
+          toggleLayer(fx, li, layer.enabled === false);
+          refreshAfterLayerChange();
+        },
+      },
+      {
+        label: t('eff.layer.up'),
+        disabled: li === 0,
+        action: () => {
+          pushUndo();
+          if (moveLayer(fx, li, li - 1).ok) {
+            state.selectedLayerIndex = li - 1;
+            refreshAfterLayerChange();
+          }
+        },
+      },
+      {
+        label: t('eff.layer.down'),
+        disabled: li >= (fx.layers || []).length - 1,
+        action: () => {
+          pushUndo();
+          if (moveLayer(fx, li, li + 1).ok) {
+            state.selectedLayerIndex = li + 1;
+            refreshAfterLayerChange();
+          }
+        },
+      },
+      null,
+      {
+        label: t('eff.layer.delete'),
+        danger: true,
+        disabled: (fx.layers || []).length <= 1,
+        action: () => confirmed(t('eff.layer.delete'), tf('objectTree.confirmDelete', layer.name || ('层 ' + (li + 1))), () => {
+          pushUndo();
+          if (removeLayer(fx, li).ok) {
+            if (state.selectedLayerIndex === li) state.selectedLayerIndex = Math.max(0, li - 1);
+            refreshAfterLayerChange();
+          }
         }),
       },
     ];

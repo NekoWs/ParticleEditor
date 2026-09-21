@@ -236,38 +236,4 @@ describe('层整体旋转（__layerRot）：绝对角度', () => {
   });
 });
 
-describe('层位移（__offset）：绝对值', () => {
-  // 单个粒子便于断言：grid 排布 1 个点。轨道值显示的是**绝对位移**，
-  // 位移这条内部行为逐帧只加增量，首帧必须一次到位——首帧记 0 会把常量轨道整个吞掉。
-  const shape = { placement: 'grid', cols: 1, rows: 1, spanX: 0, spanZ: 0, count: 1, scale: 1, life: -1, seed: 7 };
-  const times = [];
-  for (let t = 0; t <= 1500; t += 50) times.push(t);
-
-  it('静态 offset 基值不建轨道也生效（面板/移动工具写的就是它）', () => {
-    const r = compileEmitter(shape, [], { offset: [5, -2, 0] });
-    expect(r.ok).toBe(true);
-    const { frames } = runFrames(r.source, [0, 600]);
-    for (const f of frames) {
-      expect(f[0].pos[0]).toBeCloseTo(5, 6);
-      expect(f[0].pos[1]).toBeCloseTo(-2, 6);
-      expect(f[0].pos[2]).toBeCloseTo(0, 6);
-    }
-  });
-
-  it('常量轨道 kf=[[0,5]]：首帧一次到位，之后保持 5', () => {
-    const r = compileEmitter(shape, [], { tracks: { 'offset.x': { kf: [[0, 5]] } } });
-    expect(r.ok).toBe(true);
-    const { frames } = runFrames(r.source, [0, 600, 1200]);
-    for (const f of frames) expect(f[0].pos[0]).toBeCloseTo(5, 6);
-  });
-
-  it('斜坡 0→5：逐帧累计后恰好等于绝对位移（不按相对首帧的增量）', () => {
-    const r = compileEmitter(shape, [], { tracks: { 'offset.x': { kf: [[0, 0], [1000, 5]] } } });
-    expect(r.ok).toBe(true);
-    const { frames } = runFrames(r.source, [0, 600, 1000, 1500]);
-    expect(frames[0][0].pos[0]).toBeCloseTo(0, 6);
-    expect(frames[1][0].pos[0]).toBeCloseTo(3, 6);
-    expect(frames[2][0].pos[0]).toBeCloseTo(5, 6);
-    expect(frames[3][0].pos[0]).toBeCloseTo(5, 6);
-  });
-});
+// 层位移（offset）已移除：位置统一由效果级 center 处理，层只保留 rot。

@@ -42,7 +42,8 @@ describe('效果模型：默认值', () => {
     expect(ly.curves).toEqual([]);
     expect(ly.tracks).toEqual({});          // 属性关键帧轨道
     expect(ly.colorPoints).toEqual([]);     // 场景上色点
-    expect(ly.offset).toEqual([0, 0, 0]);
+    expect(ly.pos).toEqual([0, 0, 0]);      // 层位移
+    expect(ly.rot).toEqual([0, 0, 0]);      // 层整体旋转
   });
 
   it('脚本层只有 source/vars（是「高级发射器」，不是第二套模型）', () => {

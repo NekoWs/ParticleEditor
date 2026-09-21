@@ -420,14 +420,15 @@
       "tracks": {                            // 层属性轨道；kf 值 = 模型原始值
         "emit.count": { "kf": [[0, 96, -1], [800, 40, 3]] },
         "placement.radius": { "kf": [[0, 3, 3], [1000, 6]] },
+        "pos.x": { "kf": [[0, 0], [2000, 5]] },
         "rot.z": { "kf": [[0, 0], [2000, 90]] }
       },
       "colorPoints": [
         { "pos": [1, 0, 0], "color": "#ff8fd0", "radius": 2, "strength": 1, "blend": "mix" }
         // blend: "mix" = 覆盖粒子色（加权平均）| "add" = 叠加到粒子色
       ],
-      "offset": [0, 0, 0],
-      "rot": [0, 0, 0]                       // 层整体旋转（度，绕层中心）
+      "pos": [0, 0, 0],                       // 层位移（世界单位）
+      "rot": [0, 0, 0]                       // 层整体旋转（度，绕层位移后的中心）
     },
     { "kind": "script", "name": "脚本", "enabled": true,
       "source": "func setup() {\n}\n", "vars": [ { "name": "amp", "expose": true, "base": 1 } ] }
@@ -436,7 +437,7 @@
 ```
 
 - 层轨道目标：`emit.count/scale/opacity/color`、`placement.radius`（仅带半径参数的排布）、
-  `offset.x/y/z`、`rot.x/y/z`、`bhv.<类型>.<参数>`（仅开着的行为）；效果级只有 `center.x/y/z`。
+  `pos.x/y/z`、`rot.x/y/z`、`bhv.<类型>.<参数>`（仅开着的行为）；效果级只有 `center.x/y/z`。
 - kf 元组第三位是缓动（`EASINGS` 下标 / 自定义贝塞尔 / 缺省 = 线性 / `-1` = 阶跃保持）；
   编译进生成脚本时用查表近似，编辑器与播放端跑同一段程序，逐位一致。
 - 上色点 `strength` 是影响强度（≥0），`blend` 决定覆盖/叠加；`radius` 是最小 0.001 的影响半径。

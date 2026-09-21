@@ -14,12 +14,12 @@ const PLACEMENT_WITH_RADIUS = ['ring', 'sphere', 'disc'];
 const PLACEMENT_WITHOUT_RADIUS = ['grid', 'line', 'cube'];
 
 describe('layerTrackTargets', () => {
-  it('默认发射器层返回固定清单：emit 四项 + radius + offset/rot 各三条', () => {
+  it('默认发射器层返回固定清单：emit 四项 + radius + pos/rot 各三条', () => {
     const targets = layerTrackTargets(defaultEmitterLayer());
     expect(targets.map(x => x.target)).toEqual([
       'emit.count', 'emit.scale', 'emit.opacity', 'emit.color',
       'placement.radius',
-      'offset.x', 'offset.y', 'offset.z',
+      'pos.x', 'pos.y', 'pos.z',
       'rot.x', 'rot.y', 'rot.z',
     ]);
     expect(targets[0]).toEqual({ target: 'emit.count', labelKey: 'eff.param.count', kind: 'count' });
@@ -50,7 +50,7 @@ describe('layerTrackTargets', () => {
     delete noPlacement.placement;
     const targets1 = layerTrackTargets(noPlacement).map(x => x.target);
     expect(targets1).not.toContain('placement.radius');
-    expect(targets1).toContain('offset.x');
+    expect(targets1).not.toContain('offset.x');
     expect(targets1).toContain('rot.z');
 
     const emptyPlacement = defaultEmitterLayer();
@@ -58,12 +58,12 @@ describe('layerTrackTargets', () => {
     expect(layerTrackTargets(emptyPlacement).map(x => x.target)).not.toContain('placement.radius');
   });
 
-  it('offset.x/y/z 与 rot.x/y/z 恒有（任意排布）', () => {
+  it('rot.x/y/z 恒有（任意排布）', () => {
     for (const type of ['ring', 'grid', 'line', 'cube', 'sphere', 'disc']) {
       const layer = defaultEmitterLayer();
       layer.placement.type = type;
       const ts = layerTrackTargets(layer).map(x => x.target);
-      for (const t of ['offset.x', 'offset.y', 'offset.z', 'rot.x', 'rot.y', 'rot.z']) {
+      for (const t of ['rot.x', 'rot.y', 'rot.z']) {
         expect(ts).toContain(t);
       }
     }
@@ -121,20 +121,20 @@ describe('effTrackOf / effTrackExists / effTrackEnsure / effTrackRemove', () => 
 
   it('ensure 幂等：已有轨道原样返回，不新建', () => {
     const layer = defaultEmitterLayer();
-    const a = effTrackEnsure(layer, 'offset.x');
+    const a = effTrackEnsure(layer, 'rot.x');
     a.kf.push([0, 1, 3]);
-    const b = effTrackEnsure(layer, 'offset.x');
+    const b = effTrackEnsure(layer, 'rot.x');
     expect(b).toBe(a);
     expect(Object.keys(layer.tracks).length).toBe(1);
   });
 
   it('remove 删除指定目标轨道，其他目标不受影响', () => {
     const layer = defaultEmitterLayer();
-    effTrackEnsure(layer, 'offset.x').kf.push([0, 1]);
-    effTrackEnsure(layer, 'offset.y');
-    effTrackRemove(layer, 'offset.x');
-    expect(layer.tracks['offset.x']).toBeUndefined();
-    expect(layer.tracks['offset.y']).toBeDefined();
+    effTrackEnsure(layer, 'rot.x').kf.push([0, 1]);
+    effTrackEnsure(layer, 'rot.y');
+    effTrackRemove(layer, 'rot.x');
+    expect(layer.tracks['rot.x']).toBeUndefined();
+    expect(layer.tracks['rot.y']).toBeDefined();
   });
 });
 
@@ -203,27 +203,23 @@ describe('effTrackValueAt', () => {
   });
 
   it('超出轨道范围钳到首/末帧值', () => {
-    const owner = { tracks: { 'offset.x': { kf: [[100, 2, 3], [200, 8, 3]] } } };
-    expect(effTrackValueAt(owner, 'offset.x', 0)).toBe(2);
-    expect(effTrackValueAt(owner, 'offset.x', 300)).toBe(8);
+    const owner = { tracks: { 'rot.x': { kf: [[100, 2, 3], [200, 8, 3]] } } };
+    expect(effTrackValueAt(owner, 'rot.x', 0)).toBe(2);
+    expect(effTrackValueAt(owner, 'rot.x', 300)).toBe(8);
   });
 
   it('无轨或空轨回退基础值', () => {
-    const owner = { offset: [1, 2, 3], tracks: { 'offset.z': { kf: [] } } };
-    expect(effTrackValueAt(owner, 'offset.x', 50)).toBe(1);
-    expect(effTrackValueAt(owner, 'offset.y', 50)).toBe(2);
-    expect(effTrackValueAt(owner, 'offset.z', 50)).toBe(3);
+    const owner = { rot: [1, 2, 3], tracks: { 'rot.z': { kf: [] } } };
+    expect(effTrackValueAt(owner, 'rot.x', 50)).toBe(1);
+    expect(effTrackValueAt(owner, 'rot.y', 50)).toBe(2);
+    expect(effTrackValueAt(owner, 'rot.z', 50)).toBe(3);
   });
 });
 
 describe('effBaseValue', () => {
-  it('offset / rot / center 按分量取', () => {
+  it('rot / center 按分量取', () => {
     const layer = defaultEmitterLayer();
-    layer.offset = [1, 2, 3];
     layer.rot = [10, 20, 30];
-    expect(effBaseValue(layer, 'offset.x')).toBe(1);
-    expect(effBaseValue(layer, 'offset.y')).toBe(2);
-    expect(effBaseValue(layer, 'offset.z')).toBe(3);
     expect(effBaseValue(layer, 'rot.x')).toBe(10);
     expect(effBaseValue(layer, 'rot.y')).toBe(20);
     expect(effBaseValue(layer, 'rot.z')).toBe(30);
@@ -292,20 +288,19 @@ describe('effBaseValue', () => {
 
 describe('effTrackWrite', () => {
   it('有轨时按 quantizePreviewTime 取整打帧并返回 true', () => {
-    const owner = { offset: [1, 2, 3], tracks: { 'offset.x': { kf: [[0, 1, 3]] } } };
-    expect(effTrackWrite(owner, 'offset.x', 9, 123)).toBe(true);
+    const owner = { rot: [1, 2, 3], tracks: { 'rot.x': { kf: [[0, 1, 3]] } } };
+    expect(effTrackWrite(owner, 'rot.x', 9, 123)).toBe(true);
     // 123 → floor 到 50ms 边界 = 100
-    expect(owner.tracks['offset.x'].kf).toEqual([[0, 1, 3], [100, 9]]);
+    expect(owner.tracks['rot.x'].kf).toEqual([[0, 1, 3], [100, 9]]);
     // 基础值不动
-    expect(owner.offset[0]).toBe(1);
+    expect(owner.rot[0]).toBe(1);
   });
 
-  it('无轨写 offset/rot 基础值并返回 false', () => {
+  it('无轨写 rot 基础值并返回 false', () => {
     const layer = defaultEmitterLayer();
-    expect(effTrackWrite(layer, 'offset.y', 5, 0)).toBe(false);
+    expect(effTrackWrite(layer, 'rot.y', 5, 0)).toBe(false);
     expect(effTrackWrite(layer, 'rot.z', 45, 0)).toBe(false);
-    expect(layer.offset).toEqual([0, 5, 0]);
-    expect(layer.rot).toEqual([0, 0, 45]);
+    expect(layer.rot).toEqual([0, 5, 45]);
   });
 
   it('无轨写 center 与 placement.radius 基础值', () => {

@@ -122,12 +122,18 @@ export function resolveUV(p) {
   return { uv: DEFAULT_UV_OBJECT, src: null };
 }
 
-// 当前要编辑的对象（函数对象 > 组 > 粒子多选）
+// 当前要编辑的对象（函数对象 > 组 > 粒子多选 > 效果层）
 export function currentUVTarget() {
   if (state.selectedFunction) return { kind: 'fx', key: state.selectedFunction };
   const g = selectedGroupName();
   if (g) return { kind: 'group', key: g };
   if (state.selected.size > 0) return { kind: 'particle', key: [...state.selected] };
+  if (state.selectedEffectId) {
+    const fx = (state.effects || []).find(e => e && e.id === state.selectedEffectId);
+    const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
+    const layer = fx && li >= 0 ? (fx.layers || [])[li] : null;
+    if (layer && layer.kind === 'emitter') return { kind: 'effect-layer', key: { effectId: fx.id, layerIndex: li } };
+  }
   return null;
 }
 
@@ -135,6 +141,11 @@ export function readTargetUV(t) {
   if (!t) return null;
   if (t.kind === 'fx') { const fx = getFunction(t.key); return fx ? normalizeUV(fx.uv) : null; }
   if (t.kind === 'group') { return state.groupUV[t.key] ? normalizeUV(state.groupUV[t.key]) : null; }
+  if (t.kind === 'effect-layer') {
+    const fx = (state.effects || []).find(e => e && e.id === t.key.effectId);
+    const layer = fx && (fx.layers || [])[t.key.layerIndex];
+    return layer ? normalizeUV(layer.uv) : null;
+  }
   const p = getParticle(t.key[0]); return p ? normalizeUV(p.uv) : null;
 }
 
@@ -143,6 +154,11 @@ export function writeTargetUV(t, uv) {
   pushUndo();
   if (t.kind === 'fx') { const fx = getFunction(t.key); if (fx) fx.uv = uv; }
   else if (t.kind === 'group') { state.groupUV[t.key] = uv; }
+  else if (t.kind === 'effect-layer') {
+    const fx = (state.effects || []).find(e => e && e.id === t.key.effectId);
+    const layer = fx && (fx.layers || [])[t.key.layerIndex];
+    if (layer) layer.uv = uv;
+  }
   else { for (const id of t.key) { const p = getParticle(id); if (p && !isDerivedParticle(p)) p.uv = uv; } }
   setDirty(true);
   if (typeof rebuildPoints === 'function') rebuildPoints(false);
@@ -1226,7 +1242,13 @@ export function refreshTexturePanel() {
 export let _uvTargetSig = null;
 export function syncTextureSelection() {
   const t = currentUVTarget();
-  const sig = t ? t.kind + ':' + (t.kind === 'particle' ? [...t.key].sort().join(',') : t.key) : '';
+  let key = '';
+  if (t) {
+    if (t.kind === 'particle') key = [...t.key].sort().join(',');
+    else if (t.kind === 'effect-layer') key = t.key.effectId + ':' + t.key.layerIndex;
+    else key = t.key;
+  }
+  const sig = t ? t.kind + ':' + key : '';
   if (sig === _uvTargetSig) return;
   _uvTargetSig = sig;
   if (!t) return;

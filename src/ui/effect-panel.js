@@ -9,7 +9,7 @@ import { layerParamGroups, behaviorParams } from '../effects/effect-params.js';
 import {
   insertBlankEffect, selectEffect, activeEffect,
 } from '../effects/effect-actions.js';
-import { addEmitterLayer, addScriptLayer, removeLayer, moveLayer, toggleLayer, changePlacement } from '../effects/effect-layers.js';
+import { changePlacement } from '../effects/effect-layers.js';
 import { validateScriptSource } from '../effects/script-layer.js';
 import { THUMB_TYPES, drawPlacementThumb } from '../effects/placement-thumbs.js';
 import { behaviorTypes, addBehavior, removeBehaviorAt, setBehaviorAt } from '../effects/effect-behaviors.js';
@@ -18,6 +18,7 @@ import {
   effTrackWrite, effTrackSetKf, effLoopKeys, effBaseValue,
 } from '../effects/effect-kf.js';
 import { quantizePreviewTime } from '../script/emitter-preview.js';
+import { refreshPropPanel } from './prop-panel.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 
 let host = null;
@@ -54,7 +55,10 @@ export function createBlankEffect() {
   const r = insertBlankEffect(state.effects);
   if (!r.ok) return null;
   selectEffect(state, r.effect.id);
+  state.selectedLayerIndex = -1;
   refreshEffectPanel();
+  // 新建后时间轴行已选中，属性面板也要立刻显示该效果的属性（否则要再点一次）
+  refreshPropPanel();
   changed();
   import('./timeline-tree.js').then(m => m.refreshTimelineTree(true)).catch(() => {});
   import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
@@ -287,10 +291,8 @@ function writerFor(layer, def) {
   return (v) => { layer.emit[def.key] = v; };
 }
 
-// —— 层字段：贴图 / 混合 / 层整体旋转 ——
+// —— 层字段：贴图 / 混合（位置/旋转已统一到属性面板） ——
 function renderLayerFields(box, fx, layer) {
-  const localT = () => Math.max(0, (state.time || 0) - (Number(fx.start) || 0));
-  const texNames = Object.keys(state.textures || {});
   const mkSel = (labelKey, options, current, write) => {
     const sel = document.createElement('select');
     for (const o of options) {
@@ -305,64 +307,14 @@ function renderLayerFields(box, fx, layer) {
     row.dataset.field = labelKey;
     return row;
   };
-  box.appendChild(mkSel('eff.panel.texture', [{ value: '', label: t('eff.panel.none') }].concat(texNames.map(n => ({ value: n, label: n }))), layer.uv ? layer.uv.texture : '', (v) => {
-    layer.uv = { ...(layer.uv || { mode: 'static', cols: 1, rows: 1, fps: 12 }), texture: v };
-  }));
   box.appendChild(mkSel('eff.panel.blend', [
     { value: 'normal', label: t('eff.blend.normal') },
     { value: 'additive', label: t('eff.blend.additive') },
   ], layer.blend || 'normal', (v) => { layer.blend = v; }));
-
-  // 层位移（世界单位）：三条带关键帧的行（offset.x/y/z 轨道，编译成位移伪行为）
-  if (!Array.isArray(layer.offset)) layer.offset = [0, 0, 0];
-  for (const [i, pair] of [['eff.param.x', 'x'], ['eff.param.y', 'y'], ['eff.param.z', 'z']].entries()) {
-    const labelKey = pair[0], axis = pair[1];
-    const target = 'offset.' + axis;
-    const hasKf = effTrackExists(layer, target);
-    const val = hasKf ? effTrackValueAt(layer, target, localT()) : layer.offset[i];
-    const write = (v) => {
-      if (hasKf) effTrackWrite(layer, target, v, localT());
-      else layer.offset[i] = v;
-    };
-    box.appendChild(paramRow({ type: 'number', labelKey, key: 'offset' + axis.toUpperCase(), min: -10, max: 10, step: 0.05, def: 0 }, val, write, {
-      kf: true, kfOn: hasKf,
-      kfToggle: () => {
-        pushUndo();
-        if (hasKf) effTrackRemove(layer, target);
-        else effTrackSetKf(layer, target, quantizePreviewTime(localT()), layer.offset[i]);
-        changed();
-        refreshEffectPanel();
-      },
-    }));
-  }
-
-  // 层整体旋转（绕层中心，度）：三条带关键帧的行（rot.x/y/z 轨道）
-  if (!Array.isArray(layer.rot)) layer.rot = [0, 0, 0];
-  for (const [i, pair] of [['eff.param.rotX', 'x'], ['eff.param.rotY', 'y'], ['eff.param.rotZ', 'z']].entries()) {
-    const labelKey = pair[0], axis = pair[1];
-    const target = 'rot.' + axis;
-    const hasKf = effTrackExists(layer, target);
-    const val = hasKf ? effTrackValueAt(layer, target, localT()) : layer.rot[i];
-    const write = (v) => {
-      if (hasKf) effTrackWrite(layer, target, v, localT());
-      else layer.rot[i] = v;
-    };
-    box.appendChild(paramRow({ type: 'number', labelKey, key: 'rot' + axis.toUpperCase(), min: 0, max: 360, step: 1, def: 0 }, val, write, {
-      kf: true, kfOn: hasKf,
-      kfToggle: () => {
-        pushUndo();
-        if (hasKf) effTrackRemove(layer, target);
-        else effTrackSetKf(layer, target, quantizePreviewTime(localT()), layer.rot[i]);
-        changed();
-        refreshEffectPanel();
-      },
-    }));
-  }
 }
 
-// —— 效果块字段：起始/时长 + 中心位置（带关键帧：center.x/y/z 是效果级轨道） ——
+// —— 效果块字段：起始/时长（位置/旋转已统一到属性面板） ——
 function renderEffectTiming(box, fx) {
-  const localT = () => Math.max(0, (state.time || 0) - (Number(fx.start) || 0));
   const mkNum = (labelKey, key, min, max, step) => {
     const num = document.createElement('input');
     num.type = 'number';
@@ -381,31 +333,6 @@ function renderEffectTiming(box, fx) {
   };
   box.appendChild(mkNum('eff.panel.start', 'start', 0, 600000, 50));
   box.appendChild(mkNum('eff.panel.duration', 'duration', 200, 600000, 100));
-
-  // 中心位置（移动工具/面板改这里；center.x/y/z 轨道可打帧）
-  if (!Array.isArray(fx.center)) fx.center = [0, 0, 0];
-  for (const [i, pair] of [['eff.param.x', 'x'], ['eff.param.y', 'y'], ['eff.param.z', 'z']].entries()) {
-    const labelKey = pair[0], axis = pair[1];
-    const target = 'center.' + axis;
-    const hasKf = effTrackExists(fx, target);
-    const val = hasKf ? effTrackValueAt(fx, target, localT()) : fx.center[i];
-    const write = (v) => {
-      if (hasKf) effTrackWrite(fx, target, v, localT());
-      else fx.center[i] = v;
-    };
-    box.appendChild(paramRow({ type: 'number', labelKey, key: axis, min: -10, max: 10, step: 0.05, def: 0 }, val, write, {
-      kf: true, kfOn: hasKf,
-      kfToggle: () => {
-        pushUndo();
-        if (hasKf) effTrackRemove(fx, target);
-        else effTrackSetKf(fx, target, quantizePreviewTime(localT()), fx.center[i]);
-        // 效果级轨道行在时间轴左轨的效果行下面：确保展开，别让用户「建了轨却看不见」
-        import('./timeline-tree.js').then(m => { if (m.ensureExpanded) m.ensureExpanded('eff:' + fx.id); }).catch(() => {});
-        changed();
-        refreshEffectPanel();
-      },
-    }));
-  }
 }
 
 function renderParams(box, fx, layerIndex) {
@@ -613,104 +540,6 @@ function renderScriptEditor(box, layer) {
   });
   varsBox.appendChild(addVar);
   varsBody.appendChild(varsBox);
-}
-
-// —— 层列表：每层一行（启用 / 选中 / 上移 / 下移 / 删除）+ 添加按钮 ——
-function renderLayerList(box, fx) {
-  const body = effSection(box, 'layers', 'eff.layer.section', { open: true });
-  const list = document.createElement('div');
-  list.className = 'eff-layer-list';
-  list.id = 'eff-layer-list';
-
-  const layers = fx.layers || [];
-  layers.forEach((layer, i) => {
-    const row = document.createElement('div');
-    row.className = 'eff-layer' + (i === layerSel ? ' active' : '');
-    row.dataset.index = String(i);
-
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.className = 'eff-layer-enable';
-    chk.checked = layer.enabled !== false;
-    chk.title = t('eff.layer.enable');
-    chk.addEventListener('change', () => { pushUndo(); toggleLayer(fx, i, chk.checked); changed(); });
-
-    const name = document.createElement('button');
-    name.type = 'button';
-    name.className = 'eff-layer-name';
-    name.textContent = layer.name || ('层 ' + (i + 1));
-    name.addEventListener('click', () => { layerSel = i; state.selectedLayerIndex = i; refreshEffectPanel(); });
-
-    const up = document.createElement('button');
-    up.type = 'button';
-    up.className = 'eff-layer-btn';
-    up.textContent = '↑';
-    up.title = t('eff.layer.up');
-    up.disabled = i === 0;
-    up.addEventListener('click', () => {
-      pushUndo();
-      if (moveLayer(fx, i, i - 1).ok) { layerSel = i - 1; refreshEffectPanel(); changed(); }
-    });
-
-    const down = document.createElement('button');
-    down.type = 'button';
-    down.className = 'eff-layer-btn';
-    down.textContent = '↓';
-    down.title = t('eff.layer.down');
-    down.disabled = i === layers.length - 1;
-    down.addEventListener('click', () => {
-      pushUndo();
-      if (moveLayer(fx, i, i + 1).ok) { layerSel = i + 1; refreshEffectPanel(); changed(); }
-    });
-
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'eff-layer-btn';
-    del.textContent = '×';
-    del.title = t('eff.layer.delete');
-    del.disabled = layers.length <= 1;
-    del.addEventListener('click', () => {
-      pushUndo();
-      if (removeLayer(fx, i).ok) {
-        if (layerSel >= fx.layers.length) layerSel = fx.layers.length - 1;
-        refreshEffectPanel();
-        changed();
-      }
-    });
-
-    row.appendChild(chk);
-    row.appendChild(name);
-    row.appendChild(up);
-    row.appendChild(down);
-    row.appendChild(del);
-    list.appendChild(row);
-  });
-
-  const add = document.createElement('button');
-  add.type = 'button';
-  add.className = 'eff-layer-add';
-  add.id = 'btn-layer-add';
-  add.textContent = '＋ ' + t('eff.layer.add');
-  add.addEventListener('click', () => {
-    pushUndo();
-    const r = addEmitterLayer(fx);
-    if (r.ok) { layerSel = r.index; refreshEffectPanel(); changed(); }
-  });
-  list.appendChild(add);
-
-  const addScript = document.createElement('button');
-  addScript.type = 'button';
-  addScript.className = 'eff-layer-add';
-  addScript.id = 'btn-script-add';
-  addScript.textContent = '＋ ' + t('eff.layer.addScript');
-  addScript.addEventListener('click', () => {
-    pushUndo();
-    const r = addScriptLayer(fx);
-    if (r.ok) { layerSel = r.index; refreshEffectPanel(); changed(); }
-  });
-  list.appendChild(addScript);
-
-  body.appendChild(list);
 }
 
 // —— 排布缩略图选择器：10 种排布各画一小图，点即切换 ——
@@ -1080,17 +909,17 @@ export function refreshEffectPanel() {
   wrap.className = 'eff-panel';
 
   const fx = activeEffect(state);
-  // 换效果时把选中层归零；选中层超出范围（层被删/导入不同工程）时拉回 0
-  if (fx !== lastFx) { lastFx = fx; layerSel = 0; state.selectedLayerIndex = -1; }
-  if (fx && layerSel >= (fx.layers || []).length) layerSel = 0;
+  if (fx !== lastFx) { lastFx = fx; layerSel = 0; }
   if (fx) {
+    // 层的选择现在在时间轴左轨：面板只负责编辑当前选中层的参数
+    const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : 0;
+    layerSel = Math.max(0, Math.min(li, (fx.layers || []).length - 1));
     const head = effSection(wrap, 'effect', 'eff.panel.effect', { open: true });
     const nameRow = document.createElement('div');
     nameRow.className = 'eff-head-name';
     nameRow.textContent = fx.name;
     head.appendChild(nameRow);
     renderEffectTiming(head, fx);
-    renderLayerList(wrap, fx);
     renderParams(wrap, fx, layerSel);
 
     // 导出效果包（导入入口在顶栏「导入」菜单）

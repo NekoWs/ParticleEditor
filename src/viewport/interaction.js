@@ -10,7 +10,7 @@ import { screenToNdc, viewToWorld, pickParticleAt, particleAt, projectToScreen, 
 import { ARROW_HIT_LEN, AXIS_HIT_PX, RING_HIT_PX, RING_RADIUS, VIEW_RING_RADIUS, SCALE_PLANE_AXES } from './gizmo-layout.js';
 import { ownerCurrentCentroid, deleteGroup, createGroup } from '../ui/object-tree.js';
 import { showAddMenu } from '../ui/add-menu.js';
-import { refreshFunctionPanel } from '../ui/fx-panel.js';
+import { refreshFunctionPanel, refreshPropPanel } from '../ui/fx-panel.js';
 import { refreshTimelineTree, syncSelectionClasses } from '../ui/timeline-tree.js';
 import { editRotationVector, editScaleVector, editOwnerPosMove, editValueAtPlayheadInner, editParticles, addParticle, removeGroupAndTracks } from '../objects/edit.js';
 import { pushUndo, restore, popUndo, undo, redo } from '../state/undo.js';
@@ -275,20 +275,23 @@ export function enterGrab(clientX, clientY, axis, face) {
     controls.enabled = false;
     return;
   }
-  // 效果线：选中效果时移动 = 拖效果中心；面板选中了层 = 拖该层位移（有轨道时都写关键帧）
+  // 效果线：选中层时移动 gizmo 写层位移（pos.x/y/z）；否则写效果位置（center.x/y/z）
   const efx = activeEffectFx();
   if (efx) {
     pushUndo();
     const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
     const layer = li >= 0 ? (efx.layers || [])[li] : null;
-    const c = effectToolPoint(efx);
+    const center = Array.isArray(efx.center) ? efx.center : [0, 0, 0];
+    const pos = layer && layer.kind === 'emitter' && Array.isArray(layer.pos) ? layer.pos : [0, 0, 0];
+    const useLayer = !!(layer && layer.kind === 'emitter');
     modal = {
       type: 'eff-grab',
       effectId: efx.id,
-      layerIndex: layer && layer.kind === 'emitter' ? li : -1,
-      targets: layer && layer.kind === 'emitter' ? ['offset.x', 'offset.y', 'offset.z'] : ['center.x', 'center.y', 'center.z'],
-      startBase: (layer && layer.kind === 'emitter' && Array.isArray(layer.offset) ? layer.offset : (Array.isArray(efx.center) ? efx.center : [0, 0, 0])).slice(),
-      centroid: c, axis: axis || null, axisKey: axis, face: face || null,
+      layerIndex: useLayer ? li : -1,
+      targets: useLayer ? ['pos.x', 'pos.y', 'pos.z'] : ['center.x', 'center.y', 'center.z'],
+      startBase: (useLayer ? pos : center).slice(),
+      centroid: [center[0] + pos[0], center[1] + pos[1], center[2] + pos[2]],
+      axis: axis || null, axisKey: axis, face: face || null,
     };
     setDragAxisHighlight();
     controls.enabled = false;
@@ -631,8 +634,8 @@ function activeEffectFx() {
   return list[0] || null;
 }
 
-// 工具作用层：面板选中的发射器层，否则第一条开着的发射器层（旋转/缩放必须有一个层）
-function effectToolLayer(fx) {
+// 工具作用层：面板选中的发射器层，否则第一条开着的发射器层（旋转/缩放/移动必须有一个层）
+export function effectToolLayer(fx) {
   const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
   const layers = fx && Array.isArray(fx.layers) ? fx.layers : [];
   if (li >= 0) {
@@ -642,18 +645,19 @@ function effectToolLayer(fx) {
   return layers.find(l => l && l.kind === 'emitter' && l.enabled !== false) || layers.find(l => l && l.kind === 'emitter') || null;
 }
 
-// gizmo 位置（世界坐标）：选中层时 = 中心 + 层位移；否则效果中心
+// gizmo 位置（世界坐标）：选中层 = 效果中心 + 层位移；否则效果中心
 function effectToolPoint(fx) {
   const center = Array.isArray(fx.center) ? fx.center : [0, 0, 0];
   const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
   const layer = li >= 0 ? (fx.layers || [])[li] : null;
-  const off = layer && layer.kind === 'emitter' && Array.isArray(layer.offset) ? layer.offset : [0, 0, 0];
-  return [center[0] + off[0], center[1] + off[1], center[2] + off[2]];
+  const pos = layer && layer.kind === 'emitter' && Array.isArray(layer.pos) ? layer.pos : [0, 0, 0];
+  return [center[0] + pos[0], center[1] + pos[1], center[2] + pos[2]];
 }
 
 // 效果改动后的轻量刷新（拖动期间只刷预览，结构刷新放到拖完）
 function refreshEffectsUI(light) {
   refreshEffectPreview();
+  updateGizmo();
   if (light) return;
   refreshTimelineTree(true);
   import('../ui/effect-panel.js').then(m => { if (m.refreshEffectPanel) m.refreshEffectPanel(); }).catch(() => {});
@@ -975,6 +979,8 @@ export function cancelModal() {
   hideAngleDial();
   const snap = popUndo();
   if (snap) restore(snap);
+  refreshPropPanel();
+  updateGizmo();
   updateGizmoFrame(); // 恢复圆环/视图环显示
   setGizmoHover(null, null, null, false); // 恢复拖拽高亮为基色
 }
@@ -986,8 +992,10 @@ export function confirmModal() {
   resetWorldAxisState();
   hideModalHud();
   hideAngleDial();
+  updateGizmo();
   updateGizmoFrame();
   setGizmoHover(null, null, null, false); // 恢复拖拽高亮为基色
+  refreshPropPanel();
   // 效果线拖动结束：结构/行标签可能变了（轨道帧数、值），做一次完整刷新
   if (wasEffectModal) refreshEffectsUI(false);
 }

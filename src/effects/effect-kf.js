@@ -1,5 +1,5 @@
 // 效果属性关键帧轨道：layer.tracks = { [目标]: { kf: [[ms, value], …] } }；目标只有能编译的才可建轨。
-// kf 值即模型原始值（count 个、scale 倍率、opacity 0..1、color [r,g,b]、offset 世界单位）。
+// kf 值即模型原始值（count 个、scale 倍率、opacity 0..1、color [r,g,b]、center/radius 世界单位、rot 度）。
 
 import { varKfValue } from '../script/easing.js';
 import { BEHAVIORS, PLACEMENT_PARAMS } from '../script/emitters.js';
@@ -21,10 +21,9 @@ export function layerTrackTargets(layer) {
   if (pt && PLACEMENT_PARAMS[pt] && Object.prototype.hasOwnProperty.call(PLACEMENT_PARAMS[pt], 'radius')) {
     out.push({ target: 'placement.radius', labelKey: 'eff.param.radius', kind: 'radius' });
   }
-  out.push({ target: 'offset.x', labelKey: 'eff.param.x', kind: 'offset' });
-  out.push({ target: 'offset.y', labelKey: 'eff.param.y', kind: 'offset' });
-  out.push({ target: 'offset.z', labelKey: 'eff.param.z', kind: 'offset' });
-  // 层整体旋转（绕层中心，度）
+  out.push({ target: 'pos.x', labelKey: 'eff.param.x', kind: 'pos' });
+  out.push({ target: 'pos.y', labelKey: 'eff.param.y', kind: 'pos' });
+  out.push({ target: 'pos.z', labelKey: 'eff.param.z', kind: 'pos' });
   out.push({ target: 'rot.x', labelKey: 'eff.param.rotX', kind: 'rot' });
   out.push({ target: 'rot.y', labelKey: 'eff.param.rotY', kind: 'rot' });
   out.push({ target: 'rot.z', labelKey: 'eff.param.rotZ', kind: 'rot' });
@@ -103,9 +102,9 @@ export function effTrackValueAt(owner, target, ms) {
 /** 属性的基础值（轨道外的模型值；layer 与 effect 通用） */
 export function effBaseValue(owner, target) {
   if (!owner) return 0;
-  if (target === 'offset.x') return (owner.offset || [0, 0, 0])[0];
-  if (target === 'offset.y') return (owner.offset || [0, 0, 0])[1];
-  if (target === 'offset.z') return (owner.offset || [0, 0, 0])[2];
+  if (target === 'pos.x') return (owner.pos || [0, 0, 0])[0];
+  if (target === 'pos.y') return (owner.pos || [0, 0, 0])[1];
+  if (target === 'pos.z') return (owner.pos || [0, 0, 0])[2];
   if (target === 'rot.x') return (owner.rot || [0, 0, 0])[0];
   if (target === 'rot.y') return (owner.rot || [0, 0, 0])[1];
   if (target === 'rot.z') return (owner.rot || [0, 0, 0])[2];
@@ -139,9 +138,9 @@ export function effTrackWrite(owner, target, value, timeMs) {
     effTrackSetKf(owner, target, quantizePreviewTime(timeMs), value);
     return true;
   }
-  if (target === 'offset.x') owner.offset[0] = value;
-  else if (target === 'offset.y') owner.offset[1] = value;
-  else if (target === 'offset.z') owner.offset[2] = value;
+  if (target === 'pos.x') owner.pos[0] = value;
+  else if (target === 'pos.y') owner.pos[1] = value;
+  else if (target === 'pos.z') owner.pos[2] = value;
   else if (target === 'rot.x') owner.rot[0] = value;
   else if (target === 'rot.y') owner.rot[1] = value;
   else if (target === 'rot.z') owner.rot[2] = value;

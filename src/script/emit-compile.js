@@ -388,17 +388,17 @@ function emitBehavior(bhv, ctx) {
     put(`p.color = [clamp(${r}, 0, 1), clamp(${g}, 0, 1), clamp(${b}, 0, 1), p.color.a]`);
     return { pre, body };
   }
-  if (bhv.type === '__offset') {
-    // 位移轨道：每帧加「本帧值 − 上一帧值」的增量（不与行为的位置改写打架），上一帧值存 __offPrevX/Y/Z。
-    // 第一帧一次到位（取本帧值）：首帧记 0 会把常量/单帧轨道整个吞掉（kf=[[0,5]] 恒不动）。
+  if (bhv.type === '__layerPos') {
+    // 层位移轨道：每帧加「本帧值 − 上一帧值」的增量（不与行为的位置改写打架），上一帧值存 __posPrevX/Y/Z。
+    // 第一帧一次到位（取本帧值）：首帧记 0 会把常量/单帧轨道整个吞掉。
     const x = num('x'), y = num('y'), z = num('z');
-    const dx = name('odx'), dy = name('ody'), dz = name('odz');
-    pre.push(`  let ${dx} = __offPrevX < -9000 ? (${x}) : (${x} - __offPrevX)`);
-    pre.push(`  let ${dy} = __offPrevY < -9000 ? (${y}) : (${y} - __offPrevY)`);
-    pre.push(`  let ${dz} = __offPrevZ < -9000 ? (${z}) : (${z} - __offPrevZ)`);
-    pre.push('  __offPrevX = ' + x);
-    pre.push('  __offPrevY = ' + y);
-    pre.push('  __offPrevZ = ' + z);
+    const dx = name('pdx'), dy = name('pdy'), dz = name('pdz');
+    pre.push(`  let ${dx} = __posPrevX < -9000 ? (${x}) : (${x} - __posPrevX)`);
+    pre.push(`  let ${dy} = __posPrevY < -9000 ? (${y}) : (${y} - __posPrevY)`);
+    pre.push(`  let ${dz} = __posPrevZ < -9000 ? (${z}) : (${z} - __posPrevZ)`);
+    pre.push('  __posPrevX = ' + x);
+    pre.push('  __posPrevY = ' + y);
+    pre.push('  __posPrevZ = ' + z);
     put(`p.position = [p.position.x + ${dx}, p.position.y + ${dy}, p.position.z + ${dz}]`);
     return { pre, body };
   }
@@ -493,8 +493,8 @@ function emitBehavior(bhv, ctx) {
     return { pre, body };
   }
   if (bhv.type === '__layerRot') {
-    // 层整体旋转：绕层中心（= offset 当前位置）转位置，顺序 X→Y→Z（外旋）。
-    // 轨道值是绝对角度（度），process 逐帧增量执行——直接按绝对角转会重复转；同 __offset：
+    // 层整体旋转：绕层中心（层位移后的原点）转位置，顺序 X→Y→Z（外旋）。
+    // 轨道值是绝对角度（度），process 逐帧增量执行——直接按绝对角转会重复转；
     // 每帧只转「本帧与上一帧的角度差」（上一帧存 __rotPrevX/Y/Z，首帧差 = 当前角度一次到位）。
     // 只转位置、不动 p.rotation：自转管广告牌朝向，层旋转和它互不干扰，不会转两遍。
     const axes = ['x', 'y', 'z'];
@@ -512,7 +512,6 @@ function emitBehavior(bhv, ctx) {
       pre.push(`  let ${sn} = sin(${dn})`);
       pre.push(`  let ${cn} = cos(${dn})`);
     }
-    // 旋转中心 = offset 当前值（偏移后的层中心）
     const oc = {};
     for (const a of axes) {
       const curve = p['o' + a] != null ? p['o' + a] : 0;
@@ -549,8 +548,8 @@ function emitBehavior(bhv, ctx) {
  * 编译「形状 + 发射器 + 行为 + 关键帧轨道 + 上色点」为生成程序。
  * @param {object} rawShape { placement/…，或已 coerce 的发射器 }
  * @param {object[]} rawBehaviors 行为数组（可空；on:false 的会被过滤）
- * @param {{tracks?:object, colorPoints?:object[], rot?:number[], offset?:number[], centerTracks?:object, centerBase?:number[]}} [opts]
- *   关键帧轨道、上色点、层旋转（度）、层位移基值、效果级中心轨道与其基值
+ * @param {{tracks?:object, colorPoints?:object[], pos?:number[], rot?:number[], centerTracks?:object, centerBase?:number[]}} [opts]
+ *   关键帧轨道、上色点、层位移基值、层旋转（度）、效果级中心轨道与其基值
  * @returns {{ok:boolean, source?:string, reason?:string, stats?:object}}
  */
 export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
@@ -637,20 +636,22 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       },
     });
   }
-  // 层位移：静态 layer.offset 是基值，offset.x/y/z 轨道是它的动画（静态值也必须编译进程序）。
-  const offBase = Array.isArray(opts.offset) ? opts.offset.map(Number) : [0, 0, 0];
-  const off = { x: kfOf('offset.x'), y: kfOf('offset.y'), z: kfOf('offset.z') };
-  const offCurves = {
-    x: off.x == null ? offBase[0] : off.x,
-    y: off.y == null ? offBase[1] : off.y,
-    z: off.z == null ? offBase[2] : off.z,
-  };
-  const offActive = off.x != null || off.y != null || off.z != null
-    || (Number(offBase[0]) || 0) !== 0 || (Number(offBase[1]) || 0) !== 0 || (Number(offBase[2]) || 0) !== 0;
-  if (offActive) {
-    pseudo.push({ type: '__offset', params: offCurves });
+  // 层位移（pos.x/y/z 轨道 或 静态 layer.pos）
+  const posCurves = { x: kfOf('pos.x'), y: kfOf('pos.y'), z: kfOf('pos.z') };
+  const posBase = Array.isArray(opts.pos) ? opts.pos.map(Number) : [0, 0, 0];
+  const posActive = posCurves.x != null || posCurves.y != null || posCurves.z != null
+    || (Number(posBase[0]) || 0) !== 0 || (Number(posBase[1]) || 0) !== 0 || (Number(posBase[2]) || 0) !== 0;
+  if (posActive) {
+    pseudo.push({
+      type: '__layerPos',
+      params: {
+        x: posCurves.x == null ? posBase[0] : posCurves.x,
+        y: posCurves.y == null ? posBase[1] : posCurves.y,
+        z: posCurves.z == null ? posBase[2] : posCurves.z,
+      },
+    });
   }
-  // 层整体旋转（rot.x/y/z 轨道 或 静态 layer.rot）：绕层中心（offset 当前位置）旋转
+  // 层整体旋转（rot.x/y/z 轨道 或 静态 layer.rot）：绕层位移后的中心旋转
   const rotCurves = { x: kfOf('rot.x'), y: kfOf('rot.y'), z: kfOf('rot.z') };
   const rotBase = Array.isArray(opts.rot) ? opts.rot : [0, 0, 0];
   const rotActive = rotCurves.x != null || rotCurves.y != null || rotCurves.z != null
@@ -662,7 +663,9 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
         x: rotCurves.x == null ? (Number(rotBase[0]) || 0) : rotCurves.x,
         y: rotCurves.y == null ? (Number(rotBase[1]) || 0) : rotCurves.y,
         z: rotCurves.z == null ? (Number(rotBase[2]) || 0) : rotCurves.z,
-        ox: offCurves.x, oy: offCurves.y, oz: offCurves.z,
+        ox: posCurves.x == null ? posBase[0] : posCurves.x,
+        oy: posCurves.y == null ? posBase[1] : posCurves.y,
+        oz: posCurves.z == null ? posBase[2] : posCurves.z,
       },
     });
   }
@@ -769,10 +772,10 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
     // dt 用顶层可变全局 __fxLastT（runTopLevel 执行一次后每次 process 可读写）。
     // 初值 -50：第一次 process 的 dt 记 50ms，行为在 0 时刻就生效。
     lines.push('let __fxLastT = -50');
-    if (offActive) {
-      lines.push('let __offPrevX = -99999');
-      lines.push('let __offPrevY = -99999');
-      lines.push('let __offPrevZ = -99999');
+    if (posActive) {
+      lines.push('let __posPrevX = -99999');
+      lines.push('let __posPrevY = -99999');
+      lines.push('let __posPrevZ = -99999');
     }
     if (rotActive) {
       // 层旋转的「上一帧角度」（__layerRot 用差值做增量旋转，见该行为注释）

@@ -66,8 +66,8 @@ export function defaultEmitterLayer(name = '发射器') {
     tracks: {},
     // 场景上色点：{ pos:[x,y,z], color:'#rrggbb', radius, strength, blend }[]
     colorPoints: [],
-    // 层位移（offset.x/y/z 轨道写的就是它）
-    offset: [0, 0, 0],
+    // 层位移（pos.x/y/z 轨道与视口移动工具写它）
+    pos: [0, 0, 0],
     // 层整体旋转（绕层中心，度）：rot.x/y/z 轨道与视口旋转工具写它
     rot: [0, 0, 0],
   };
@@ -178,8 +178,8 @@ export function normalizeLayer(raw) {
         blend: oneOf(cp.blend, ['mix', 'add'], 'mix'),
       }))
     : [];
-  out.offset = Array.isArray(raw.offset) && raw.offset.length >= 3
-    ? raw.offset.slice(0, 3).map(Number)
+  out.pos = Array.isArray(raw.pos) && raw.pos.length >= 3
+    ? raw.pos.slice(0, 3).map(Number)
     : [0, 0, 0];
   out.rot = Array.isArray(raw.rot) && raw.rot.length >= 3
     ? raw.rot.slice(0, 3).map(Number)

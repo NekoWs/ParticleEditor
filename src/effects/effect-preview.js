@@ -1,5 +1,5 @@
 // 效果预览：逐层还原成编译用扁平结构，跑与导出同一套 compileEmitter + 常驻运行器（不重实现排布/行为）。
-// 时刻为精确毫秒；局部时间 t−start 开关控制；effect.center 映射成函数对象 center，layer.offset 由脚本算（勿重复加）。
+// 时刻为精确毫秒；局部时间 t−start 开关控制；effect.center 映射成函数对象 center，层旋转由脚本算（勿重复加）。
 
 import { compileEmitter } from '../script/emit-compile.js';
 import { emitterParticlesChunk, particleColorInto } from '../script/emitter-preview.js';
@@ -132,8 +132,8 @@ function buildLayerEntry(fx, layer, cap) {
     {
       tracks: layer.tracks || {},
       colorPoints: layer.colorPoints || [],
+      pos: layer.pos || [0, 0, 0],
       rot: layer.rot || [0, 0, 0],
-      offset: layer.offset || [0, 0, 0],
       centerTracks: (fx && fx.tracks) || {},
       centerBase: (fx && fx.center) || [0, 0, 0],
     },

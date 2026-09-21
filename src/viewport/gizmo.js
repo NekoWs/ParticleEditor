@@ -121,16 +121,17 @@ export function updateGizmo() {
     const pose = cameraPoseAt(cam.id, state.time);
     if (pose) c = pose.pos;
   } else {
-    // 效果线：选中效果时 gizmo 落在效果中心；面板选中了具体层时落在「中心 + 层位移」点
+    // 效果线：gizmo 落在效果中心
     const efx = state.effects && state.selectedEffectId
       ? state.effects.find(e => e && e.id === state.selectedEffectId)
       : null;
     if (efx) {
+      // 选中层：落在「效果中心 + 层位移」；未选中层：落在效果中心
       const center = Array.isArray(efx.center) ? efx.center : [0, 0, 0];
       const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
       const layer = li >= 0 ? (efx.layers || [])[li] : null;
-      const off = layer && layer.kind === 'emitter' && Array.isArray(layer.offset) ? layer.offset : [0, 0, 0];
-      c = [center[0] + off[0], center[1] + off[1], center[2] + off[2]];
+      const pos = layer && layer.kind === 'emitter' && Array.isArray(layer.pos) ? layer.pos : [0, 0, 0];
+      c = [center[0] + pos[0], center[1] + pos[1], center[2] + pos[2]];
     } else {
       const fx = getFunction(state.selectedFunction);
       if (fx) {
