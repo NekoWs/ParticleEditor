@@ -29,3 +29,14 @@ export function varsToContainer(layer) {
   }
   return out;
 }
+
+/** 把层的 vars 转成预览运行时的注入表（数值 = base）：模型里脚本层 vars 只有 base 没有 kf，
+ *  与导出端容器里的初值同一份，编辑器预览和游戏跑同一段程序、同一组数。 */
+export function varsToPreview(layer) {
+  const out = {};
+  for (const v of (layer && layer.vars) || []) {
+    if (!v || v.expose !== true || !isValidVarName(v.name)) continue;
+    out[v.name] = Number(v.base) || 0;
+  }
+  return out;
+}

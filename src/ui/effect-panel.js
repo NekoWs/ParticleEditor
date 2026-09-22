@@ -342,6 +342,7 @@ function renderParams(box, fx, layerIndex) {
     return;
   }
   if (layer.kind !== 'emitter') {
+    renderLayerFields(box, fx, layer);   // 脚本层同样可选混合模式（导出走同一容器 bit7）
     renderScriptEditor(box, layer);
     return;
   }

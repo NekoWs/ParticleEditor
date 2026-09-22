@@ -181,6 +181,44 @@ describe('效果预览：脚本层（阶段 4 接回）', () => {
     expect(previewEffect(fx, { timeMs: 500 }).blend).toBe('additive');
   });
 
+  it('脚本层暴露变量的 base 值注入预览（setup/process 都读得到，与导出同一组数）', () => {
+    const fx = defaultEffect('脚本变量', 'fxv');
+    fx.duration = 2000;
+    fx.layers = [{
+      kind: 'script', name: 'V', enabled: true,
+      source: [
+        'func setup() {',
+        '  repeat(2) { this.spawn({ position: [it * amp, 0, 0] }) }',
+        '}',
+        'func process() {',
+        '  for (const p of this.particles) {',
+        '    p.position = [p.position.x + spd, p.position.y, this.duration]',
+        '  }',
+        '}',
+      ].join('\n'),
+      vars: [{ name: 'amp', expose: true, base: 3 }, { name: 'spd', expose: true, base: 0 }],
+    }];
+    const r = previewEffect(fx, { timeMs: 150 });
+    expect(r.errors).toEqual([]);
+    expect(r.count).toBe(2);
+    // setup 铺点用 amp：x = 0 与 3；process 写 this.duration：z = 效果时长
+    expect(r.positions[0]).toBeCloseTo(0);
+    expect(r.positions[3]).toBeCloseTo(3);
+    expect(r.positions[2]).toBe(2000);
+    expect(r.positions[5]).toBe(2000);
+  });
+
+  it('未暴露变量不进预览（读不到就报 unknown variable，不悄悄按 0 跑）', () => {
+    const fx = defaultEffect('脚本变量', 'fxw');
+    fx.layers = [{
+      kind: 'script', name: 'W', enabled: true,
+      source: 'func setup() {\n  this.spawn({ position: [amp, 0, 0] })\n}\n',
+      vars: [{ name: 'amp', expose: false, base: 3 }],
+    }];
+    const r = previewEffect(fx, { timeMs: 100 });
+    expect(r.errors.some(e => e.includes('unknown variable'))).toBe(true);
+  });
+
   it('空脚本 → 错误条目（不是悄悄没点）；语法错 → 错误条目且不抛', () => {
     const fx = defaultEffect('脚本', 'fxs');
     fx.layers = [{ kind: 'script', name: 'A', enabled: true, source: '', vars: [] }];

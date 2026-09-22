@@ -155,6 +155,11 @@ export function createPreviewRunner(source, opts = {}) {
   const particles = [];
   let truncated = false;
   let objState = null;
+  // 外部变量按「求值后的数值」注入（与 generators.varsAt 同一形状）：脚本层 vars 在编辑器里只有 base，
+  // 模型规整时 kf 不会留下来，所以直接注入 base 数与导出端（varsToContainer → 容器）一致。
+  const vars = opts.vars && typeof opts.vars === 'object' ? opts.vars : {};
+  // this.duration：效果层传效果块时长；缺省 0（单发射器预览/一次性求值不给也无妨）。
+  const duration = Number.isFinite(Number(opts.duration)) ? Number(opts.duration) : 0;
   const spawn = (config) => {
     const w = newPreviewParticle(particles.length);
     // 生成的发射器程序带自定义字段（dx/dy/dz/ix），预览这条路要放行
@@ -166,7 +171,7 @@ export function createPreviewRunner(source, opts = {}) {
     return w;
   };
   const env = {
-    t: 0, st: 0, dt: 0, delta: 0, duration: 0, maxMs: 0, vars: {},
+    t: 0, st: 0, dt: 0, delta: 0, duration, maxMs: 0, vars,
     particles, spawn, get: () => null, print: () => {},
     // 函数对象级视图变换（脚本 this.viewScale/this.viewOffset 的落点）：使用方自己套到位置与尺寸上。
     view: { scale: 1, offset: [0, 0, 0] },

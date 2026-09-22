@@ -74,7 +74,8 @@ export function defaultEmitterLayer(name = '发射器') {
 }
 
 export function defaultScriptLayer(name = '脚本') {
-  return { kind: 'script', name: str(name, '脚本'), enabled: true, source: '', vars: [] };
+  // blend 与发射器层同款：脚本层导出的函数对象同样走容器 bit7 加法管线（播放端已支持）
+  return { kind: 'script', name: str(name, '脚本'), enabled: true, blend: 'normal', source: '', vars: [] };
 }
 
 // 效果：时间轴上就是一个块（start/duration，单位毫秒，与时间轴同一套）。
@@ -118,6 +119,7 @@ export function normalizeLayer(raw) {
   if (raw.kind === 'script') {
     const out = defaultScriptLayer(raw.name);
     out.enabled = raw.enabled !== false;
+    out.blend = oneOf(raw.blend, BLEND_MODES, 'normal');
     if (typeof raw.source === 'string') out.source = raw.source;
     out.vars = Array.isArray(raw.vars)
       ? raw.vars.filter(isObj).map(v => ({ name: str(v.name, 'v'), expose: v.expose === true, base: Number(v.base) || 0 }))
@@ -267,8 +269,13 @@ export function validateProject(project) {
           issues.push({ path: lat + '.uv', code: 'uv-animated-needs-frames', level: 'warn' });
         }
       }
-      if (ly.kind === 'script' && !str(ly.source, '')) {
-        issues.push({ path: lat + '.source', code: 'script-source-empty', level: 'error' });
+      if (ly.kind === 'script') {
+        if (!BLEND_MODES.includes(ly.blend)) {
+          issues.push({ path: lat + '.blend', code: 'blend-unknown', level: 'error' });
+        }
+        if (!str(ly.source, '')) {
+          issues.push({ path: lat + '.source', code: 'script-source-empty', level: 'error' });
+        }
       }
     });
   });

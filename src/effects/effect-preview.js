@@ -6,7 +6,7 @@ import { emitterParticlesChunk, particleColorInto } from '../script/emitter-prev
 import { createPreviewRunner } from '../script/preview-runtime.js';
 import { EMITTER_COUNT_MAX } from '../script/emitters.js';
 import { flatEmitterOf } from './effect-export.js';
-import { validateScriptSource } from './script-layer.js';
+import { validateScriptSource, varsToPreview } from './script-layer.js';
 import { PARTICLE_SIZE_FACTOR } from '../state/constants.js';
 
 // 每层预览点数上限 = 发射器参数上限（所有排布的 count/网格/点阵都钳到这里，见 emitters.js）：
@@ -113,7 +113,16 @@ function buildLayerEntry(fx, layer, cap) {
     const check = validateScriptSource(src);
     if (!check.ok) return { name, bucket, kind: 'script', error: name + '：脚本错误 ' + (check.error || '') };
     try {
-      return { name, bucket, kind: 'script', runner: createPreviewRunner(src, { seed: 0, maxParticles: cap }) };
+      // vars 注入暴露变量的 base 值、duration 传效果块时长：预览与导出/播放端读同一组数，
+      // 否则脚本层读变量会「未声明变量」报错、this.duration 恒为 0。
+      return {
+        name, bucket, kind: 'script',
+        runner: createPreviewRunner(src, {
+          seed: 0, maxParticles: cap,
+          vars: varsToPreview(layer),
+          duration: Number(fx.duration) > 0 ? Number(fx.duration) : 0,
+        }),
+      };
     } catch (e) {
       return { name, bucket, kind: 'script', error: name + '：脚本运行错误 ' + String(e && e.message ? e.message : e) };
     }

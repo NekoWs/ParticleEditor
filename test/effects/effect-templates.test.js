@@ -6,7 +6,7 @@ import { normalizeEffect, validateProject, blockingIssues } from '../../src/effe
 import { compileEffectLayers } from '../../src/effects/effect-export.js';
 import { LANGS } from '../../src/i18n/langs.js';
 
-const TPL_IDS = ['magic-circle', 'shield'];
+const TPL_IDS = ['magic-circle', 'shield', 'converge-cast'];
 
 describe('模板：注册表', () => {
   it('魔法阵与护盾都在，且 id 唯一', () => {
@@ -157,4 +157,77 @@ describe('模板：必须能编译（不能只是数据结构好看）', () => {
     expect(issues).toEqual([]);
     expect(functions).toHaveLength(1);
   });
+});
+
+describe('模板：汇聚施法（脚本层）', () => {
+  const cc = (params) => normalizeEffect(buildFromTemplate('converge-cast', params));
+
+  it('参数落到效果上：时长/点数/半径/引力/开火/光柱/大小都是脚本层暴露变量', () => {
+    const a = cc({ duration: 8000, count: 600, radius: 6, gravity: 60, fireMs: 4000, beamSpeed: 50, beamLen: 30, size: 0.9 });
+    const b = cc({});
+    expect(a.duration).toBe(8000);
+    expect(b.duration).toBe(5200);
+    const baseOf = (fx) => Object.fromEntries(fx.layers[0].vars.map(v => [v.name, v.base]));
+    expect(baseOf(a)).toEqual({ mc: 600, rr: 6, gv: 60, fms: 4000, bs: 50, bl: 30, sz: 0.9 });
+    // 缺省：开火 2860ms、时长 5200ms
+    expect(baseOf(b).fms).toBe(2860);
+    expect(baseOf(b).bs).toBe(42);
+    expect(baseOf(b).sz).toBe(0.44);
+    expect(b.layers[0].blend).toBe('additive');
+    expect(b.layers[0].kind).toBe('script');
+    expect(b.layers[0].source.length).toBeGreaterThan(2000);
+  });
+
+  it('开火时刻夹在时长内（至少留 300ms 给光柱），非法参数回退不产生 NaN', () => {
+    const early = cc({ duration: 1000, fireMs: 100 });
+    expect(early.layers[0].vars.find(v => v.name === 'fms').base).toBe(400);
+    const late = cc({ duration: 1000, fireMs: 9999 });
+    expect(late.layers[0].vars.find(v => v.name === 'fms').base).toBe(700);
+    const junk = cc({ radius: 'abc', gravity: NaN, size: NaN });
+    for (const v of junk.layers[0].vars) expect(Number.isFinite(v.base)).toBe(true);
+  });
+
+  it('能编译出带 vars 的 additive 函数对象（导出链无提示）', () => {
+    const fx = cc({});
+    const { functions, issues } = compileEffectLayers(fx);
+    expect(issues).toEqual([]);
+    expect(functions).toHaveLength(1);
+    expect(functions[0].blend).toBe('additive');
+    expect(functions[0].vars.mc).toEqual({ base: 900, kf: [] });
+    expect(functions[0].duration).toBe(fx.duration);
+    // 校验层面：脚本层 blend 现在也是合法字段
+    expect(blockingIssues(validateProject({ effects: [fx], timeline: { blocks: [] }, textures: [], meshes: [] }))).toEqual([]);
+  });
+
+  it('预览跑得起来且分阶段有画面（登场→绕转→光柱），全程无 NaN', async () => {
+    const { previewEffectGroupedCached, clearEffectPreviewCache } = await import('../../src/effects/effect-preview.js');
+    clearEffectPreviewCache();
+    const fx = cc({});
+    const shots = [300, 1500, 2860, 2900, 3300, 5200];
+    for (const t of shots) {
+      const r = previewEffectGroupedCached(fx, t);   // 常驻槽增量推进：只在首帧从 0 重跑
+      expect(r.errors, 't=' + t + ' ' + r.errors.join(';')).toEqual([]);
+      expect(r.truncated).toBe(false);
+      expect(r.count).toBeGreaterThan(0);
+      const positions = new Float32Array(r.count * 3);
+      positions.set(r.normal.positions.subarray(0, r.normal.count * 3));
+      positions.set(r.additive.positions.subarray(0, r.additive.count * 3), r.normal.count * 3);
+      for (let i = 0; i < positions.length; i++) expect(Number.isFinite(positions[i]), 'pos t=' + t).toBe(true);
+    }
+    const early = previewEffectGroupedCached(fx, 300);
+    const orbit = previewEffectGroupedCached(fx, 2200);
+    const fire = previewEffectGroupedCached(fx, 3200);
+    const posOf = (g) => {
+      const out = new Float32Array(g.count * 3);
+      out.set(g.normal.positions.subarray(0, g.normal.count * 3));
+      out.set(g.additive.positions.subarray(0, g.additive.count * 3), g.normal.count * 3);
+      return Array.from(out);
+    };
+    expect(Array.from(posOf(early))).not.toEqual(posOf(orbit));
+    expect(Array.from(posOf(orbit))).not.toEqual(posOf(fire));
+    // 光柱沿 +Z：开火后存在 z 显著大于汇聚半径的粒子
+    const farZ = Math.max(...posOf(fire).filter((_, i) => i % 3 === 2));
+    expect(farZ).toBeGreaterThan(4);
+    clearEffectPreviewCache();
+  }, 30000);
 });

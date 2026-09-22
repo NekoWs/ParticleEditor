@@ -46,11 +46,12 @@ describe('效果模型：默认值', () => {
     expect(ly.rot).toEqual([0, 0, 0]);      // 层整体旋转
   });
 
-  it('脚本层只有 source/vars（是「高级发射器」，不是第二套模型）', () => {
+  it('脚本层有 source/vars 与混合模式（blend 与发射器层同款，导出走同一容器位）', () => {
     const ly = defaultScriptLayer();
     expect(ly.kind).toBe('script');
     expect(ly.source).toBe('');
     expect(ly.vars).toEqual([]);
+    expect(ly.blend).toBe('normal');
   });
 
   it('默认效果：一个发射器层、时长 2000ms', () => {
@@ -134,11 +135,13 @@ describe('效果模型：补成合法结构', () => {
     expect(ly.uv.texture).toBe('a');
   });
 
-  it('脚本层保留 source，vars 只留 {name, expose, base}（base 转成数字）', () => {
-    const ly = normalizeLayer({ kind: 'script', source: 'setup(){}', vars: [{ name: 'a', expose: true, base: '2.5' }, { nope: 1 }] });
+  it('脚本层保留 source/blend，vars 只留 {name, expose, base}（base 转成数字）', () => {
+    const ly = normalizeLayer({ kind: 'script', blend: 'additive', source: 'setup(){}', vars: [{ name: 'a', expose: true, base: '2.5' }, { nope: 1 }] });
     expect(ly.kind).toBe('script');
+    expect(ly.blend).toBe('additive');
     expect(ly.source).toBe('setup(){}');
     expect(ly.vars).toEqual([{ name: 'a', expose: true, base: 2.5 }, { name: 'v', expose: false, base: 0 }]);
+    expect(normalizeLayer({ kind: 'script', blend: '加法' }).blend).toBe('normal');
   });
 });
 
