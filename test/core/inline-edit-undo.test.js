@@ -21,7 +21,7 @@ vi.mock('../../src/viewport/interaction.js', () => ({
   selectedGroupName: () => null,
 }));
 vi.mock('../../src/ui/object-tree.js', () => ({ groupCentroidValue: () => [0, 0, 0], ownerCentroidValue: () => [0, 0, 0], ownerCurrentCentroid: () => [0, 0, 0] }));
-vi.mock('../../src/ui/fx-panel.js', () => ({ refreshFunctionPanel: vi.fn(), updateLoopIndicator: vi.fn() }));
+vi.mock('../../src/ui/fx-panel.js', () => ({ updateLoopIndicator: vi.fn() }));
 vi.mock('../../src/main.js', () => ({ refreshCameraTabs: vi.fn() }));
 
 import { state } from '../../src/state/constants.js';
@@ -32,7 +32,7 @@ const oneParticle = () => {
   state.particles = [{ id: 'p0', pos: [0, 0, 0], color: [1, 1, 1, 1], vel: [0, 0, 0], scale: [1, 1, 1], glow: false, lightLevel: 0, life: -1, st: 0 }];
   state.tracks = [];
   state.groups = {};
-  state.functions = [];
+  
   state.time = 0;
 };
 

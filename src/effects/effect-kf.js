@@ -34,6 +34,10 @@ export function layerTrackTargets(layer) {
       out.push({ target: 'bhv.' + b.type + '.' + key, labelKey: 'bhv.' + b.type, paramKey: key, kind: 'behavior' });
     }
   }
+  // 脚本层变量：名字即轨道目标（vars.<name>），标签直接显示变量名（raw，不走 i18n）
+  for (const v of (layer.vars || [])) {
+    if (v && v.name) out.push({ target: 'vars.' + v.name, labelKey: v.name, kind: 'var', raw: true });
+  }
   return out;
 }
 
@@ -123,6 +127,10 @@ export function effBaseValue(owner, target) {
     const k = target.slice(5);
     return owner.emit ? owner.emit[k] : 0;
   }
+  if (target.startsWith('vars.')) {
+    const v = owner.vars ? owner.vars.find(x => x && x.name === target.slice(5)) : null;
+    return v ? Number(v.base) || 0 : 0;
+  }
   if (target.startsWith('bhv.')) {
     const m = /^bhv\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$/.exec(target);
     const b = owner.behaviors ? owner.behaviors.find(x => x.type === m[1]) : null;
@@ -157,6 +165,10 @@ export function effTrackWrite(owner, target, value, timeMs) {
     }
   }
   else if (target.startsWith('emit.')) owner.emit[target.slice(5)] = value;
+  else if (target.startsWith('vars.')) {
+    const v = owner.vars ? owner.vars.find(x => x && x.name === target.slice(5)) : null;
+    if (v) v.base = value;
+  }
   else if (target.startsWith('bhv.')) {
     const m = /^bhv\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$/.exec(target);
     const b = owner.behaviors.find(x => x.type === m[1]);

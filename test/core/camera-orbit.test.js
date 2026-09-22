@@ -13,7 +13,6 @@ vi.mock('../../src/viewport/scene.js', () => ({
     getWorldDirection: () => ({ x: 0, y: 0, z: -1 }),
   },
 }));
-vi.mock('../../src/objects/generators.js', () => ({ evaluateParticleAt: vi.fn() }));
 vi.mock('../../src/ui/object-tree.js', () => ({ groupCentroidValue: vi.fn(() => [0, 0, 0]) }));
 vi.mock('../../src/viewport/interaction.js', () => ({
   rotateVector(v, axis, angle) {

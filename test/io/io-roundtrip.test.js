@@ -9,21 +9,20 @@ vi.mock('../../src/ui/object-tree.js', () => ({
   refreshParticleTree: vi.fn(), groupCentroidValue: () => [0, 0, 0], targetComponentValue: () => 0,
 }));
 vi.mock('../../src/state/undo.js', () => ({ pushUndo: vi.fn(), cloneVars: (v, k) => v }));
-vi.mock('../../src/ui/fx-panel.js', () => ({ commitFunctionRebuild: vi.fn(), updateLoopIndicator: vi.fn(), refreshFunctionPanel: vi.fn(), refreshPropPanel: vi.fn() }));
+vi.mock('../../src/ui/fx-panel.js', () => ({ updateLoopIndicator: vi.fn(), refreshPropPanel: vi.fn() }));
 vi.mock('../../src/main.js', () => ({ updateTimeUI: vi.fn(), refreshCameraTabs: vi.fn() }));
-vi.mock('../../src/objects/generators.js', () => ({ rebuildFunctionObject: vi.fn(), createFunctionObject: vi.fn() }));
 vi.mock('../../src/ui/texture-editor.js', () => ({ markTextureChanged: vi.fn(), refreshTexturePanel: vi.fn(), refreshLoadedTextures: vi.fn() }));
 vi.mock('../../src/ui/ui.js', () => ({ buildModal: vi.fn(), modalPrompt: vi.fn(), modalAlert: vi.fn() }));
 vi.mock('../../src/viewport/interaction.js', () => ({ selectedGroupName: () => null }));
 vi.mock('../../src/app/tauri-bridge.js', () => ({ isTauri: () => false }));
 
 import { state } from '../../src/state/constants.js';
-import { exportProject, serializeParticle, serializeFunction, serializeText, parseParticlesTracks, parseFunction, parseText, serializeUV, parseUV } from '../../src/project/io.js';
+import { exportProject, serializeParticle, serializeText, parseParticlesTracks, parseText, serializeUV, parseUV } from '../../src/project/io.js';
 import { buildPdrawc, decodePdrawc } from '../../src/export/pdrawc.js';
 import { generateKeyPair } from '../../src/export/crypto.js';
 
 function blankState() {
-  state.particles = []; state.tracks = []; state.groups = {}; state.functions = [];
+  state.particles = []; state.tracks = []; state.groups = {}; 
   state.textures = {}; state.groupUV = {}; state.groupSpinSpace = {}; state.groupRotSpace = {};
   state.cameras = []; state.texts = []; state.audios = []; state.tlEnabled = {};
   state.loop = false;
@@ -31,17 +30,12 @@ function blankState() {
 
 // ——— A1：.pdraw JSON 的空间字段取值约定 ———
 describe('A1 .pdraw(JSON) 空间字段取值约定', () => {
-  it('映射表：同一含义在五个对象上写成不同的数字', () => {
+  it('映射表：同一含义在四个对象上写成不同的数字（函数对象已合并进效果脚本层，不再单独序列化）', () => {
     const table = [];
 
     // 粒子
     table.push(['粒子 spinSpace', 'local', serializeParticle({ id: 'p0', pos: [0, 0, 0], color: [1, 1, 1, 1], scale: [1, 1, 1], spinSpace: 'local' }).ssp]);
     table.push(['粒子 spinSpace', 'world', serializeParticle({ id: 'p0', pos: [0, 0, 0], color: [1, 1, 1, 1], scale: [1, 1, 1], spinSpace: 'world' }).ssp]);
-
-    // 函数对象
-    const fxBase = { id: 'fx0', name: 'f', center: [0, 0, 0], source: '', seed: 0, vars: {}, duration: 0 };
-    table.push(['函数对象 spinSpace', 'local', serializeFunction({ ...fxBase, spinSpace: 'local' }).ss]);
-    table.push(['函数对象 spinSpace', 'world', serializeFunction({ ...fxBase, spinSpace: 'world' }).ss]);
 
     // 文字对象
     const txBase = { id: 't0', name: 'x', text: 'a', chars: [], color: [1, 1, 1, 1] };
@@ -66,12 +60,9 @@ describe('A1 .pdraw(JSON) 空间字段取值约定', () => {
     console.log('\n[A1] .pdraw 空间字段序列化映射表：\n' + fmt + '\n');
     blankState();
 
-    // 取值确实相反（函数 local=1；粒子 local=省略）
     expect(table).toEqual([
       ['粒子 spinSpace', 'local', undefined],
       ['粒子 spinSpace', 'world', 1],
-      ['函数对象 spinSpace', 'local', 1],
-      ['函数对象 spinSpace', 'world', undefined],
       ['文字对象 spinSpace', 'local', undefined],
       ['文字对象 spinSpace', 'world', 1],
       ['组 spinSpace', 'local', 1],
@@ -81,28 +72,13 @@ describe('A1 .pdraw(JSON) 空间字段取值约定', () => {
     ]);
   });
 
-  it('同一份 .pdraw 中「都是 local」的函数对象与粒子存成不同数字（但各自读回无损）', () => {
+  it('v19 起 .pdraw 不再写 f 段（函数对象已合并进效果线）', () => {
     blankState();
     state.particles = [{ id: 'p0', pos: [0, 0, 0], color: [1, 1, 1, 1], scale: [1, 1, 1], spinSpace: 'local' }];
-    state.functions = [{ id: 'fx0', name: 'f', center: [0, 0, 0], source: '', seed: 0, vars: {}, duration: 0, spinSpace: 'local', rotSpace: 'local' }];
     const out = exportProject();
     expect(out.p[0].ssp).toBeUndefined();
-    expect(out.f[0].ss).toBe(1);
-    console.log('\n[A1] 同一文件: 粒子 local => ssp=' + out.p[0].ssp + ' ; 函数 local => ss=' + out.f[0].ss);
-
-    parseParticlesTracks(out);
-    expect(state.particles[0].spinSpace).toBe('local');
-    expect(parseFunction(out.f[0]).spinSpace).toBe('local');
-  });
-
-  it('文字对象的 ss 与函数对象的 ss 同名含义却相反（同名不同义的坑）', () => {
-    const tx = serializeText({ id: 't0', name: 'x', text: 'a', chars: [], color: [1, 1, 1, 1], spinSpace: 'world' });
-    const fx = serializeFunction({ id: 'fx0', name: 'f', center: [0, 0, 0], source: '', seed: 0, vars: {}, duration: 0, spinSpace: 'local' });
-    expect(tx.ss).toBe(1);
-    expect(fx.ss).toBe(1);
-    console.log('\n[A1] 文字 ss=1 表示 world，函数 ss=1 表示 local：同名字段反义');
-    expect(parseText(tx).spinSpace).toBe('world');
-    expect(parseFunction(fx).spinSpace).toBe('local');
+    expect(out.f).toBeUndefined();
+    console.log('\n[A1] 合并后 .pdraw: f 段 = ' + out.f + '（函数对象进 effects）');
   });
 });
 

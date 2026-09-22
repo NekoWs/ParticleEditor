@@ -15,7 +15,6 @@ vi.mock('../../src/objects/animation.js', () => ({ rebuildPoints: vi.fn(), maxMs
 vi.mock('../../src/ui/object-tree.js', () => ({ refreshParticleTree: vi.fn() }));
 vi.mock('../../src/ui/fx-panel.js', () => ({ updateLoopIndicator: vi.fn() }));
 vi.mock('../../src/main.js', () => ({ updateTimeUI: vi.fn() }));
-vi.mock('../../src/objects/generators.js', () => ({ rebuildFunctionObject: vi.fn() }));
 vi.mock('../../src/ui/texture-editor.js', () => ({ markTextureChanged: vi.fn(), refreshTexturePanel: vi.fn() }));
 vi.mock('../../src/ui/ui.js', () => ({ buildModal: vi.fn(), modalPrompt: vi.fn(), modalAlert: vi.fn() }));
 
@@ -63,7 +62,7 @@ describe('.pdrawc 二进制', () => {
     const key = await generateKeyPair();
     const st = { ...project, key };
     const png = new Uint8Array([1, 2, 3, 4]);
-    const unsigned = await encodePdrawcUnsigned(st, name => (name === 'tex1' ? png : null));
+    const unsigned = await encodePdrawcUnsigned(st, name => (name === 'tex1' ? png : null), project.functions);
     const decoded = await decodePdrawc(unsigned);
 
     expect(decoded.loop).toBe(true);
@@ -128,7 +127,7 @@ describe('.pdrawc 二进制', () => {
     project.cameras[0].rotSpace = 'world';
     const key = await generateKeyPair();
     const st = { ...project, key };
-    const unsigned = await encodePdrawcUnsigned(st, () => null);
+    const unsigned = await encodePdrawcUnsigned(st, () => null, project.functions);
     const decoded = await decodePdrawc(unsigned);
     expect(decoded.cameras[0].rotLocal).toBe(false);
   });
@@ -138,7 +137,7 @@ describe('.pdrawc 二进制', () => {
     project.tracks[0].kf = [[0, 1, EASING_NONE], [10, 2, EASING_NONE]];
     const key = await generateKeyPair();
     const st = { ...project, key };
-    const unsigned = await encodePdrawcUnsigned(st, name => (name === 'tex1' ? new Uint8Array([1]) : null));
+    const unsigned = await encodePdrawcUnsigned(st, name => (name === 'tex1' ? new Uint8Array([1]) : null), project.functions);
     const decoded = await decodePdrawc(unsigned);
     expect(decoded.tracks[0].kf[0][2]).toBe(EASING_NONE);
     expect(decoded.tracks[0].kf[1][2]).toBe(EASING_NONE);
@@ -148,7 +147,7 @@ describe('.pdrawc 二进制', () => {
     const project = makeProject();
     const key = await generateKeyPair();
     const st = { ...project, key };
-    const unsigned = await encodePdrawcUnsigned(st, name => (name === 'tex1' ? new Uint8Array([9]) : null));
+    const unsigned = await encodePdrawcUnsigned(st, name => (name === 'tex1' ? new Uint8Array([9]) : null), project.functions);
     const sig = await signData(key.private, unsigned);
     expect(sig.length).toBe(PDRAWC_SIG_LEN);
 
@@ -164,7 +163,7 @@ describe('.pdrawc 二进制', () => {
     const project = makeProject();
     const key = await generateKeyPair();
     const st = { ...project, key };
-    const file = await buildPdrawc(st, name => (name === 'tex1' ? new Uint8Array([7]) : null));
+    const file = await buildPdrawc(st, name => (name === 'tex1' ? new Uint8Array([7]) : null), project.functions);
     expect(file.length).toBeGreaterThan(PDRAWC_SIG_LEN);
     expect(await verifyPdrawc(file)).toBe(true);
     // 签名覆盖范围之外的字节不会被误读成 body
@@ -227,7 +226,7 @@ describe('.pdraw v5 密钥', () => {
     state.particles = [];
     state.tracks = [];
     state.groups = {};
-    state.functions = [];
+    
     state.textures = {};
     state.groupUV = {};
     state.cameras = [];
@@ -247,7 +246,7 @@ describe('版本兼容阶梯（§10.5.2 A3）', () => {
   it('更高版本的包照读已知段，并在返回值里标 newer', async () => {
     const project = makeProject();
     const key = await generateKeyPair();
-    const unsigned = await encodePdrawcUnsigned({ ...project, key }, () => null);
+    const unsigned = await encodePdrawcUnsigned({ ...project, key }, () => null, project.functions);
     // 版本是 magic 之后的第一个 varint（17 < 128，占一个字节）
     const bumped = Uint8Array.from(unsigned);
     expect(bumped[4]).toBe(PDRAWC_VERSION);
@@ -260,7 +259,7 @@ describe('版本兼容阶梯（§10.5.2 A3）', () => {
   it('低于下限时给出说得清的错（含最低版本号）', async () => {
     const project = makeProject();
     const key = await generateKeyPair();
-    const unsigned = await encodePdrawcUnsigned({ ...project, key }, () => null);
+    const unsigned = await encodePdrawcUnsigned({ ...project, key }, () => null, project.functions);
     const old = Uint8Array.from(unsigned);
     old[4] = 5;
     await expect(decodePdrawc(old)).rejects.toThrow(/版本过旧/);
@@ -271,7 +270,7 @@ describe('版本兼容阶梯（§10.5.2 A3）', () => {
   it('当前版本不带 newer 标记（别把正常包当新版本）', async () => {
     const project = makeProject();
     const key = await generateKeyPair();
-    const unsigned = await encodePdrawcUnsigned({ ...project, key }, () => null);
+    const unsigned = await encodePdrawcUnsigned({ ...project, key }, () => null, project.functions);
     const decoded = await decodePdrawc(unsigned);
     expect(decoded.version).toBe(PDRAWC_VERSION);
     expect(decoded.newer).toBe(false);

@@ -2,7 +2,7 @@
 // 快捷键与绘制数量编辑。
 
 import * as THREE from 'three';
-import { state, getParticle, getFunction, getCamera, isDerivedParticle, RAD2DEG, DEG2RAD, nextGroupName, DEFAULT_CAMERA_ID } from '../state/constants.js';
+import { state, getParticle, getCamera, RAD2DEG, DEG2RAD, nextGroupName, DEFAULT_CAMERA_ID } from '../state/constants.js';
 import { shiftHeld } from './input-state.js';
 import { camera, renderer, controls, raycaster, pointer, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoScaleHandles, gizmoScalePlanes, GIZMO_SCALE_PLANE_DEFS, AXIS_RING_COLORS, GIZMO_FACE_DEFS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, resetWorldAxisState, focalLengthPx, setMatColor, effectPickData, colorPointPickEntries, setColorPointSelectedKeys } from './scene.js';
 import { currentVisual, componentValueAt, rebuildPoints, clearPreview, rotVectorAt, spinVectorAt, orbitCenterAt, trackValueAt, findTrackByPr, groupScaleAt, spinMatrix, mat3VecArray, applyLocalSpinRotation, applyLocalSpinRotationVec, applyLocalOrbitRotation, applyLocalOrbitRotationVec, eulerNearPrevDeg, ownerSpinSpace, ownerRotSpace } from '../objects/animation.js';
@@ -10,11 +10,10 @@ import { screenToNdc, viewToWorld, pickParticleAt, particleAt, projectToScreen, 
 import { ARROW_HIT_LEN, AXIS_HIT_PX, RING_HIT_PX, RING_RADIUS, VIEW_RING_RADIUS, SCALE_PLANE_AXES } from './gizmo-layout.js';
 import { ownerCurrentCentroid, deleteGroup, createGroup } from '../ui/object-tree.js';
 import { showAddMenu } from '../ui/add-menu.js';
-import { refreshFunctionPanel, refreshPropPanel } from '../ui/fx-panel.js';
+import { refreshPropPanel } from '../ui/fx-panel.js';
 import { refreshTimelineTree, syncSelectionClasses } from '../ui/timeline-tree.js';
 import { editRotationVector, editScaleVector, editOwnerPosMove, editValueAtPlayheadInner, editParticles, addParticle, removeGroupAndTracks } from '../objects/edit.js';
 import { pushUndo, restore, popUndo, undo, redo } from '../state/undo.js';
-import { deleteFunctionObject } from '../objects/generators.js';
 import { texUndo, texRedo, texActive } from '../ui/texture-editor.js';
 import { togglePlay, refreshCameraTabs, refreshEffectPreview } from '../main.js';
 import { saveFile, openFile, newFile } from '../project/io.js';
@@ -56,13 +55,10 @@ const activeTouchIds = new Set();
 const gatedTouchIds = new Set();
 
 function touchGizmoHit(ev) {
-  const derived = selectionHasDerived() && !state.selectedFunction;
   if (state.tool === 'move') {
-    if (derived) return false;
     return !!(hitGizmoAxis(ev.clientX, ev.clientY) || hitGizmoFace(ev.clientX, ev.clientY));
   }
   if (state.tool === 'rotate') {
-    if (derived) return false;
     const viewDist = viewRingDistance(ev.clientX, ev.clientY);
     const ring = ringHitInfo(ev.clientX, ev.clientY);
     return (viewDist < RING_HIT_PX && (!ring || viewDist <= ring.dist)) || !!(ring && ring.dist < RING_HIT_PX);
@@ -93,30 +89,24 @@ export function selectedGroupName() {
   return state.selectedGroup && state.groups[state.selectedGroup] ? state.selectedGroup : null;
 }
 
-// 当前选中的 owner 键（'f:fxId' | 't:txtId' | 'g:名' | null），供 gizmo/面板统一处理
+// 当前选中的 owner 键（'t:txtId' | 'g:名' | null），供 gizmo/面板统一处理
 export function selectedOwnerId() {
-  if (state.selectedFunction) return 'f:' + state.selectedFunction;
   if (state.selectedText) return 't:' + state.selectedText;
   const g = selectedGroupName();
   return g ? 'g:' + g : null;
 }
 
-// 仅当「只选中摄像机（无粒子/组/函数对象/文字选中）」时返回该摄像机；否则返回 null，
-// 保证旋转 gizmo 在混合选择时优先服务粒子/组/函数对象/文字。
+// 仅当「只选中摄像机（无粒子/组/文字选中）」时返回该摄像机；否则返回 null，
+// 保证旋转 gizmo 在混合选择时优先服务粒子/组/文字。
 export function selectedCameraForRotate() {
   const cam = getCamera(state.selectedCamera);
   if (!cam) return null;
-  if (state.selected.size > 0 || state.selectedFunction || state.selectedGroup || state.selectedText) return null;
+  if (state.selected.size > 0 || state.selectedGroup || state.selectedText) return null;
   return cam;
 }
 
-// 当前旋转目标的自转空间（组/函数对象/文字有自转）。
+// 当前旋转目标的自转空间（组/文字有自转）。
 export function currentSpinTarget() {
-  const fxId = state.selectedFunction;
-  if (fxId) {
-    const fx = getFunction(fxId);
-    if (fx) return { prefix: 'f:' + fxId, space: fx.spinSpace === 'local' ? 'local' : 'world' };
-  }
   if (state.selectedText) {
     const tx = state.texts.find(x => x.id === state.selectedText);
     if (tx) return { prefix: 't:' + tx.id, space: tx.spinSpace === 'world' ? 'world' : 'local' };
@@ -131,13 +121,8 @@ export function currentSpinSpace() {
   return t ? t.space : 'world';
 }
 
-// 当前旋转目标的公转空间（仅组/函数对象/文字有公转）。
+// 当前旋转目标的公转空间（仅组/文字有公转）。
 export function currentRotTarget() {
-  const fxId = state.selectedFunction;
-  if (fxId) {
-    const fx = getFunction(fxId);
-    if (fx) return { prefix: 'f:' + fxId, space: fx.rotSpace === 'local' ? 'local' : 'world' };
-  }
   if (state.selectedText) {
     const tx = state.texts.find(x => x.id === state.selectedText);
     if (tx) return { prefix: 't:' + tx.id, space: tx.rotSpace === 'world' ? 'world' : 'local' };
@@ -152,14 +137,13 @@ export function currentRotSpace() {
   return t ? t.space : 'world';
 }
 
-// 当前是否有任何选中（粒子 / 组 / 函数对象 / 文字）
+// 当前是否有任何选中（粒子 / 组 / 文字）
 export function hasSelection() {
-  return state.selected.size > 0 || state.selectedGroup != null || state.selectedFunction != null || state.selectedText != null;
+  return state.selected.size > 0 || state.selectedGroup != null || state.selectedText != null;
 }
 
-// 当前选中成员的粒子 id 数组（组/函数对象/文字展开为其成员，否则为已选粒子）
+// 当前选中成员的粒子 id 数组（组/文字展开为其成员，否则为已选粒子）
 export function selectedMemberIds() {
-  if (state.selectedFunction) return state.particles.filter(p => p.fx === state.selectedFunction).map(p => p.id);
   if (state.selectedText) {
     const tx = state.texts.find(x => x.id === state.selectedText);
     const ids = [];
@@ -169,25 +153,6 @@ export function selectedMemberIds() {
   const g = selectedGroupName();
   if (g) return state.groups[g] || [];
   return [...state.selected];
-}
-
-// 当前选中是否包含派生粒子（基础属性只读）
-export function selectionHasDerived() {
-  for (const id of state.selected) { const p = getParticle(id); if (isDerivedParticle(p)) return true; }
-  return false;
-}
-
-// 从当前选中的派生粒子中推断所属函数对象 id（多个派生粒子必须属于同一函数对象）
-export function derivedFxIdFromSelection() {
-  let fxId = null;
-  for (const id of state.selected) {
-    const p = getParticle(id);
-    if (p && p.fx) {
-      if (fxId && fxId !== p.fx) return null; // 分属不同函数对象，无法统一处理
-      fxId = p.fx;
-    }
-  }
-  return fxId;
 }
 
 // 粒子 id → 文字对象 id 索引（文字粒子归文字对象管理，视口点选/框选按对象处理）
@@ -203,29 +168,15 @@ function textOfParticleIndex() {
 export function selectTextObject(txtId) {
   state.selected.clear();
   state.selectedGroup = null;
-  state.selectedFunction = null;
   state.selectedCamera = null;
   state.selectedAudio = null;
   state.selectedText = txtId;
 }
 
-// 无组但选中了派生粒子时，把选择提升为所属函数对象；返回提升后的 fxId（不可提升返回 null）。
-function promoteDerivedToFunction() {
-  if (selectedGroupName() || !selectionHasDerived()) return null;
-  const fxId = derivedFxIdFromSelection();
-  if (!fxId || !getFunction(fxId)) return null;
-  state.selectedFunction = fxId;
-  state.selectedGroup = null;
-  state.selectedCamera = null;
-  state.selected.clear();
-  return fxId;
-}
-
-// 变换入口共用：无选择或已提升为函数对象时返回 undefined（调用方中止）；
+// 变换入口共用：无选择时返回 undefined（调用方中止）；
 // 否则先记一条撤销记录并返回当前 owner 键（'g:组名' | 't:文字id'；无 owner 为 null）。
-function beginSelectionTransform(recurse) {
+function beginSelectionTransform() {
   if (!hasSelection()) return undefined;
-  if (promoteDerivedToFunction()) { recurse(); return undefined; }
   pushUndo();
   return selectedOwnerId();
 }
@@ -265,16 +216,6 @@ export function enterGrab(clientX, clientY, axis, face) {
     controls.enabled = false;
     return;
   }
-  const fx = getFunction(state.selectedFunction);
-  if (fx) {
-    pushUndo();
-    const startDelta = fxPosDeltaAt(fx.id, Math.round(state.time));
-    const c = fxCurrentPos(fx.id, Math.round(state.time));
-    modal = { type: 'fx-grab', fxId: fx.id, startDelta, centroid: c, axis: axis || null, axisKey: axis, face: face || null };
-    setDragAxisHighlight();
-    controls.enabled = false;
-    return;
-  }
   // 效果线：选中层时移动 gizmo 写层位移（pos.x/y/z）；否则写效果位置（center.x/y/z）
   const efx = activeEffectFx();
   if (efx) {
@@ -297,7 +238,7 @@ export function enterGrab(clientX, clientY, axis, face) {
     controls.enabled = false;
     return;
   }
-  const gname = beginSelectionTransform(() => enterGrab(clientX, clientY, axis, face));
+  const gname = beginSelectionTransform();
   if (gname === undefined) return;
   // 记下粒子当前各分量的 pos 值（base → set 覆盖 → op 增量，不含组/自转/公转变换）：
   // 拖动写回时直接覆盖它，避免把变换后的视觉位置当基础值写、又叠一层变换。
@@ -321,13 +262,6 @@ export function enterScale(clientX, clientY, axisKey, faceKey, opts = {}) {
     if (Math.abs(startProbe) < MIN_SCALE_PROBE_PX) startProbe = (startProbe < 0 ? -1 : 1) * MIN_SCALE_PROBE_PX;
   }
   const common = { axisKey: axisKey || null, face: faceKey || null, axes, handle, probe, startProbe };
-  const fx = getFunction(state.selectedFunction);
-  if (fx) {
-    pushUndo();
-    modal = { type: 'fx-scale', fxId: fx.id, startScale: fxScaleValueAt(fx.id, Math.round(state.time)), startClient: { x: clientX, y: clientY }, ...common };
-    controls.enabled = false;
-    return;
-  }
   // 效果线：缩放 = 改作用层的 emit.scale（有轨道时在播放头打帧）
   const efx = activeEffectFx();
   const elayer = effectToolLayer(efx);
@@ -344,7 +278,7 @@ export function enterScale(clientX, clientY, axisKey, faceKey, opts = {}) {
     controls.enabled = false;
     return;
   }
-  const gname = beginSelectionTransform(() => enterScale(clientX, clientY, axisKey, faceKey, opts));
+  const gname = beginSelectionTransform();
   if (gname === undefined) return;
   // 拖拽期间要反复用这份起点，必须 slice（currentVisual 返回的是复用数组，下一帧就被覆写）
   const origins = snapshotSelection(p => currentVisual(p).scale.slice());
@@ -480,7 +414,7 @@ export function applyTypedModalValue() {
     updateGrab(lastMouse.x, lastMouse.y);
   } else if (kind === 'scale') {
     updateScale(lastMouse.x);
-  } else if (m.type === 'view-rotate' || m.type === 'group-view-rotate' || m.type === 'fx-view-rotate' || m.type === 'camera-view-rotate') {
+  } else if (m.type === 'view-rotate' || m.type === 'group-view-rotate' || m.type === 'camera-view-rotate') {
     updateViewRotate(lastMouse.x, lastMouse.y);
   } else {
     updateRotate(lastMouse.x, lastMouse.y);
@@ -592,8 +526,6 @@ export function angleInBasis(point, centroid, u, v) {
 
 export function groupRotationValueAt(okey, T) { return rotVectorAt(okey, T); }
 
-// 某 id 的自转向量（spin.x/y/z，度）—— 见 animation.js 的 spinVectorAt。
-
 function posDeltaAt(prefix, T) {
   return ['x', 'y', 'z'].map(c => {
     const tr = findTrackByPr('pos.' + c, prefix);
@@ -602,26 +534,6 @@ function posDeltaAt(prefix, T) {
 }
 
 export function groupPosDeltaAt(okey, T) { return posDeltaAt(okey, T); }
-export function fxPosDeltaAt(fxId, T) { return posDeltaAt('f:' + fxId, T); }
-
-export function fxRotationValueAt(fxId, T) { return rotVectorAt('f:' + fxId, T); }
-
-export function fxScaleValueAt(fxId, T) { return fxScaleValuesAt(fxId, T)[0]; }
-
-export function fxScaleValuesAt(fxId, T) {
-  return ['x', 'y', 'z'].map(c => {
-    const tr = findTrackByPr('scl.' + c, 'f:' + fxId);
-    return (tr && tr.kf.length > 0) ? trackValueAt(tr, T, 1) : 1;
-  });
-}
-
-// 函数对象当前整体位置 = center + 当前 pos 增量
-export function fxCurrentPos(fxId, T) {
-  const fx = getFunction(fxId);
-  if (!fx) return null;
-  const d = fxPosDeltaAt(fxId, T);
-  return [fx.center[0] + d[0], fx.center[1] + d[1], fx.center[2] + d[2]];
-}
 
 // —— 效果线交互目标 ——
 // 选中的效果；没明确选中就退回列表第一条（与 activeEffect 同规则，但不依赖 effect-actions 的 state 判断）
@@ -683,18 +595,6 @@ function pickEffectAt(clientX, clientY) {
   return pickPointInCloud(d.positions, d.ids.length, clientX, clientY, 10);
 }
 
-// 记下函数对象自转/公转的旋转值与空间，轴环拖拽与视图环拖拽共用。
-function fxSpinSnapshot(fx) {
-  const T = Math.round(state.time);
-  return {
-    T,
-    startRot: fxRotationValueAt(fx.id, T),
-    startSpin: spinVectorAt('f:' + fx.id, T),
-    spinSpace: state.rotMode === 'spin' ? (fx.spinSpace === 'local' ? 'local' : 'world') : 'world',
-    rotSpace: state.rotMode === 'orbit' ? (fx.rotSpace === 'local' ? 'local' : 'world') : 'world',
-  };
-}
-
 // 旋转轴 → 与轴垂直的一对方向（用于平面求交 + 角度测量）。
 // axisVecOverride 可传入世界坐标下的轴向量（局部自转时局部轴已变换到世界）。
 export function rotationBasis(axis, axisVecOverride) {
@@ -735,25 +635,6 @@ export function enterRotate(clientX, clientY, axis) {
     controls.enabled = false;
     return;
   }
-  const fx = getFunction(state.selectedFunction);
-  if (fx) {
-    pushUndo();
-    const { T, startRot, startSpin, spinSpace, rotSpace } = fxSpinSnapshot(fx);
-    const c = state.rotMode === 'orbit'
-      ? orbitCenterAt('f:' + fx.id, state.time)
-      : fxCurrentPos(fx.id, T);
-    const localAxis = (state.rotMode === 'spin' && spinSpace === 'local') || (state.rotMode === 'orbit' && rotSpace === 'local');
-    const axisWorld = localAxis
-      ? mat3VecArray(spinMatrix(startSpin, spinSpace), AXIS_VECTORS[axis])
-      : AXIS_VECTORS[axis];
-    const { axArr, u, v } = rotationBasis(axis, axisWorld);
-    const p0 = rayOnAxisPlane(clientX, clientY, axArr, c);
-    const startAngle = p0 ? angleInBasis(p0, c, u, v) : 0;
-    modal = { type: 'fx-rotate', fxId: fx.id, centroid: c, axis: axArr, axisKey: axis, axisIndex: AXIS_INDEX[axis] ?? 1, startRot, startSpin, rotMode: state.rotMode, spinSpace, rotSpace, u, v, startAngle };
-    setDragAxisHighlight();
-    controls.enabled = false;
-    return;
-  }
   // 效果线：旋转 = 改作用层的 rot（度，有轨道时打帧）。绕 gizmo 点（层位移点）公转式旋转。
   const efx = activeEffectFx();
   const elayer = effectToolLayer(efx);
@@ -778,7 +659,7 @@ export function enterRotate(clientX, clientY, axis) {
     controls.enabled = false;
     return;
   }
-  const gname = beginSelectionTransform(() => enterRotate(clientX, clientY, axis));
+  const gname = beginSelectionTransform();
   if (gname === undefined) return;
   const selParticles = state.particles.filter(p => state.selected.has(p.id));
   const T = Math.round(state.time);
@@ -875,18 +756,7 @@ export function enterViewRotate(clientX, clientY) {
     controls.enabled = false;
     return;
   }
-  const fx = getFunction(state.selectedFunction);
-  if (fx) {
-    pushUndo();
-    const { T, startRot, startSpin, spinSpace, rotSpace } = fxSpinSnapshot(fx);
-    const c = state.rotMode === 'orbit'
-      ? orbitCenterAt('f:' + fx.id, state.time)
-      : fxCurrentPos(fx.id, T);
-    modal = { type: 'fx-view-rotate', fxId: fx.id, centroid: c, view: true, lookAxis: viewAxisOf(c), startRot, startSpin, rotMode: state.rotMode, spinSpace, rotSpace, angle: 0, lastAngle: screenAngleAt(clientX, clientY, c) };
-    controls.enabled = false;
-    return;
-  }
-  const gname = beginSelectionTransform(() => enterViewRotate(clientX, clientY));
+  const gname = beginSelectionTransform();
   if (gname === undefined) return;
   const selParticles = state.particles.filter(p => state.selected.has(p.id));
   const c = gname
@@ -945,7 +815,7 @@ export function updateViewRotate(clientX, clientY) {
     refreshTimelineTree();
     return;
   }
-  if (m.type === 'fx-view-rotate' || m.type === 'group-view-rotate') {
+  if (m.type === 'group-view-rotate') {
     const base = prop === 'spin' ? m.startSpin : m.startRot;
     let newRot;
     if (prop === 'spin' && m.spinSpace === 'local') {
@@ -960,7 +830,7 @@ export function updateViewRotate(clientX, clientY) {
     } else {
       newRot = applyWorldRotation(base, a, angle);
     }
-    editRotationVector(m.type === 'fx-view-rotate' ? 'f:' + m.fxId : m.gname, prop, newRot);
+    editRotationVector(m.gname, prop, newRot);
     return;
   }
   // 普通粒子：写各自的公转轨道（绕各自 center、绕视线轴旋转）。
@@ -1038,8 +908,7 @@ export function grabDelta(clientX, clientY, m) {
 
 export function updateGrab(clientX, clientY) {
   const m = modal;
-  if (!m || (m.type !== 'grab' && m.type !== 'fx-grab' && m.type !== 'camera-grab' && m.type !== 'eff-grab' && m.type !== 'cp-grab')) return;
-  const fxMode = m.type === 'fx-grab';
+  if (!m || (m.type !== 'grab' && m.type !== 'camera-grab' && m.type !== 'eff-grab' && m.type !== 'cp-grab')) return;
   const typed = m.__typed != null && Number.isFinite(Number(m.__typed));
   let d;
   if (typed) {
@@ -1096,17 +965,11 @@ export function updateGrab(clientX, clientY) {
     refreshEffectsUI(true);
     return;
   }
-  if (fxMode) {
+  if (m.groupName) {
     const base = m.startDelta || [0, 0, 0];
     const nd = [base[0] + d[0], base[1] + d[1], base[2] + d[2]];
     // prevDelta = 上一次写入的增量：editOwnerPosMove 拿差值做增量平移，
     // 传 startDelta 会让累计位移被反复叠加（轻微拖动即飞出）。
-    const prev = m.prevDelta || base;
-    editOwnerPosMove('f:' + m.fxId, nd, prev);
-    m.prevDelta = nd.slice();
-  } else if (m.groupName) {
-    const base = m.startDelta || [0, 0, 0];
-    const nd = [base[0] + d[0], base[1] + d[1], base[2] + d[2]];
     const prev = m.prevDelta || base;
     editOwnerPosMove(m.groupName, nd, prev);
     m.prevDelta = nd.slice();
@@ -1127,7 +990,7 @@ function scaleAxesFrom(m, factor) {
 
 export function updateScale(clientX, clientY) {
   const m = modal;
-  if (!m || (m.type !== 'scale' && m.type !== 'fx-scale' && m.type !== 'eff-scale')) return;
+  if (!m || (m.type !== 'scale' && m.type !== 'eff-scale')) return;
   let factor;
   if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
     factor = Number(m.__typed);
@@ -1143,11 +1006,6 @@ export function updateScale(clientX, clientY) {
   }
   pushModalHud('scale', factor, m);
   const k = scaleAxesFrom(m, factor);
-  if (m.type === 'fx-scale') {
-    const s = m.startScale;
-    editScaleVector('f:' + m.fxId, [Math.max(0.02, s * k[0]), Math.max(0.02, s * k[1]), Math.max(0.02, s * k[2])]);
-    return;
-  }
   if (m.type === 'eff-scale') {
     // 层大小倍率：只改 x（效果层是等比缩放，emit.scale 一个值）
     const fx = state.effects.find(e => e.id === m.effectId);
@@ -1170,7 +1028,7 @@ export function updateScale(clientX, clientY) {
 
 export function updateRotate(clientX, clientY) {
   const m = modal;
-  if (!m || (m.type !== 'rotate' && m.type !== 'group-rotate' && m.type !== 'fx-rotate' && m.type !== 'camera-rotate' && m.type !== 'eff-rotate')) return;
+  if (!m || (m.type !== 'rotate' && m.type !== 'group-rotate' && m.type !== 'camera-rotate' && m.type !== 'eff-rotate')) return;
   let rawDeg;
   if (m.__typed != null && Number.isFinite(Number(m.__typed))) {
     rawDeg = Number(m.__typed);
@@ -1192,7 +1050,7 @@ export function updateRotate(clientX, clientY) {
     refreshTimelineTree();
     return;
   }
-  if (m.type === 'fx-rotate' || m.type === 'group-rotate') {
+  if (m.type === 'group-rotate') {
     const base = prop === 'spin' ? m.startSpin : m.startRot;
     let newRot;
     if (prop === 'spin' && m.spinSpace === 'local') {
@@ -1203,7 +1061,7 @@ export function updateRotate(clientX, clientY) {
       newRot = base.slice();
       newRot[m.axisIndex] += angle * RAD2DEG;
     }
-    editRotationVector(m.type === 'fx-rotate' ? 'f:' + m.fxId : m.gname, prop, newRot);
+    editRotationVector(m.gname, prop, newRot);
     return;
   }
   if (m.type === 'eff-rotate') {
@@ -1229,11 +1087,6 @@ export function updateRotate(clientX, clientY) {
 }
 
 export function deleteSelected() {
-  // 函数对象优先：直接删除整个函数对象及其派生粒子
-  if (state.selectedFunction) {
-    deleteFunctionObject(state.selectedFunction);
-    return;
-  }
   if (state.selectedGroup) {
     deleteGroup(state.selectedGroup);
     return;
@@ -1246,8 +1099,6 @@ export function deleteSelected() {
   if (state.selected.size === 0) return;
   pushUndo();
   for (const id of state.selected) {
-    const p = getParticle(id);
-    if (isDerivedParticle(p)) continue; // 派生粒子不可单独删除
     const idx = state.particles.findIndex(x => x.id === id);
     if (idx >= 0) state.particles.splice(idx, 1);
     state.tracks = state.tracks.filter(tr => !tr.ids.includes(id));
@@ -1258,7 +1109,6 @@ export function deleteSelected() {
   }
   state.selected.clear();
   state.selectedGroup = null;
-  state.selectedFunction = null;
   rebuildPoints();
 }
 
@@ -1273,7 +1123,6 @@ export function selectAll() {
   if (state.selected.size === loose.length && loose.length > 0) state.selected.clear();
   else state.selected = new Set(loose.map(p => p.id));
   state.selectedGroup = null;
-  state.selectedFunction = null;
   state.selectedText = null;
   state.selectedCamera = null; // 选中其他对象即取消摄像机选中
   rebuildPoints();
@@ -1413,11 +1262,9 @@ export function pasteClipboard() {
       });
     }
     state.selectedGroup = newGroupName;
-    state.selectedFunction = null;
     state.selectedCamera = null; // 粘贴后选中新对象，取消摄像机选中
   } else {
     state.selectedGroup = null;
-    state.selectedFunction = null;
     state.selectedCamera = null;
   }
   state.selected = new Set(newIds);
@@ -1436,7 +1283,7 @@ const GIZMO_AXIS_HIT_PX = AXIS_HIT_PX; // 移动箭头命中宽度（屏幕像�
 
 export function hitGizmoAxis(clientX, clientY) {
   if (!gizmoGroup.visible) return null;
-  // 使用 gizmo 实际显示位置（函数对象在 center，粒子/组在质心），与 updateGizmo 一致
+  // 使用 gizmo 实际显示位置（粒子/组在质心），与 updateGizmo 一致
   const c = [gizmoGroup.position.x, gizmoGroup.position.y, gizmoGroup.position.z];
   const rect = renderer.domElement.getBoundingClientRect();
   const px = clientX - rect.left, py = clientY - rect.top;
@@ -1650,18 +1497,17 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
 
 
   if (VIEW_TOOLS.includes(state.tool)) {
-    const derived = selectionHasDerived() && !state.selectedFunction;
     const isMove = state.tool === 'move' || state.tool === 'transform';
     const isRotate = state.tool === 'rotate' || state.tool === 'transform';
     const isScale = state.tool === 'scale' || state.tool === 'transform';
     let handled = false;
     // 面手柄一次判两套（移动的面移动器 + 缩放的面手柄），「变换」工具下两者同时显示；
     // 射线求交按距离排序，靠内的缩放手柄先被命中——正是想要的优先级。
-    const faceHit = (isMove || isScale) && !derived ? hitGizmoFaceAny(ev.clientX, ev.clientY) : null;
+    const faceHit = (isMove || isScale) ? hitGizmoFaceAny(ev.clientX, ev.clientY) : null;
 
     // ① 缩放手柄（小方块）优先：体积小、位置明确，被箭头抢走会很难点中
     if (!handled && isScale) {
-      const sAxis = derived ? null : hitGizmoScaleAxis(ev.clientX, ev.clientY);
+      const sAxis = hitGizmoScaleAxis(ev.clientX, ev.clientY);
       if (sAxis) {
         enterScale(ev.clientX, ev.clientY, sAxis, null, { handle: true }); handled = true;
       } else if (faceHit && faceHit.mode === 'scale') {
@@ -1670,16 +1516,16 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
     }
     // ② 移动控制器：轴箭头 / 面移动器
     if (!handled && isMove) {
-      const axis = derived ? null : hitGizmoAxis(ev.clientX, ev.clientY);
-      const face = (axis || derived) ? null : (faceHit && faceHit.mode === 'move' ? faceHit.face : null);
+      const axis = hitGizmoAxis(ev.clientX, ev.clientY);
+      const face = axis ? null : (faceHit && faceHit.mode === 'move' ? faceHit.face : null);
       if (axis || face) {
         enterGrab(ev.clientX, ev.clientY, axis, face); handled = true;
       }
     }
     // ③ 旋转控制器：白圈（外圈）与轴环（内圈）就近判定，避免互相误命中
     if (!handled && isRotate) {
-      const viewDist = derived ? Infinity : viewRingDistance(ev.clientX, ev.clientY);
-      const ring = derived ? null : ringHitInfo(ev.clientX, ev.clientY);
+      const viewDist = viewRingDistance(ev.clientX, ev.clientY);
+      const ring = ringHitInfo(ev.clientX, ev.clientY);
       if (viewDist < RING_HIT_PX && (!ring || viewDist <= ring.dist)) {
         enterViewRotate(ev.clientX, ev.clientY); handled = true;
       } else if (ring && ring.dist < RING_HIT_PX) {
@@ -1732,7 +1578,6 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
           } else {
             if (ev.shiftKey) { state.selected.has(p.id) ? state.selected.delete(p.id) : state.selected.add(p.id); }
             else if (!state.selected.has(p.id)) { state.selected.clear(); state.selected.add(p.id); }
-            state.selectedFunction = null;
             state.selectedCamera = null; // 视口选中粒子即取消摄像机选中
             state.selectedText = null;
             state.selectedAudio = null;
@@ -1779,10 +1624,10 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
   }
 
   if (modal) {
-    if (modal.type === 'grab' || modal.type === 'fx-grab' || modal.type === 'camera-grab' || modal.type === 'eff-grab' || modal.type === 'cp-grab') updateGrab(ev.clientX, ev.clientY);
-    else if (modal.type === 'scale' || modal.type === 'fx-scale' || modal.type === 'eff-scale') updateScale(ev.clientX, ev.clientY);
-    else if (modal.type === 'view-rotate' || modal.type === 'group-view-rotate' || modal.type === 'fx-view-rotate' || modal.type === 'camera-view-rotate') updateViewRotate(ev.clientX, ev.clientY);
-    else if (modal.type === 'rotate' || modal.type === 'group-rotate' || modal.type === 'fx-rotate' || modal.type === 'camera-rotate' || modal.type === 'eff-rotate') updateRotate(ev.clientX, ev.clientY);
+    if (modal.type === 'grab' || modal.type === 'camera-grab' || modal.type === 'eff-grab' || modal.type === 'cp-grab') updateGrab(ev.clientX, ev.clientY);
+    else if (modal.type === 'scale' || modal.type === 'eff-scale') updateScale(ev.clientX, ev.clientY);
+    else if (modal.type === 'view-rotate' || modal.type === 'group-view-rotate' || modal.type === 'camera-view-rotate') updateViewRotate(ev.clientX, ev.clientY);
+    else if (modal.type === 'rotate' || modal.type === 'group-rotate' || modal.type === 'camera-rotate' || modal.type === 'eff-rotate') updateRotate(ev.clientX, ev.clientY);
     return;
   }
   if (boxSel) { boxSel.x1 = ev.clientX; boxSel.y1 = ev.clientY; updateBoxOverlay(); return; }
@@ -1895,7 +1740,7 @@ window.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey && k === 'o') { ev.preventDefault(); void openFile(); return; }
   if (ev.ctrlKey && k === 'g') { ev.preventDefault(); createGroup(); return; }
   if (ev.ctrlKey && k === 'a') { ev.preventDefault(); selectAll(); return; }
-  if (ev.ctrlKey && k === 'd') { ev.preventDefault(); state.selected.clear(); state.selectedGroup = null; state.selectedFunction = null; state.selectedCamera = null; rebuildPoints(); syncSelectionClasses(); return; }
+  if (ev.ctrlKey && k === 'd') { ev.preventDefault(); state.selected.clear(); state.selectedGroup = null; state.selectedCamera = null; rebuildPoints(); syncSelectionClasses(); return; }
   if (ev.ctrlKey && k === 'c') { ev.preventDefault(); copySelected(); return; }
   if (ev.ctrlKey && k === 'v') { ev.preventDefault(); pasteClipboard(); return; }
   if (k === ' ') { ev.preventDefault(); togglePlay(); return; }
@@ -1949,7 +1794,7 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
   if (k === 'delete') deleteSelected();
-  else if (k === 'escape') { state.selected.clear(); state.selectedGroup = null; state.selectedFunction = null; state.selectedCamera = null; rebuildPoints(); syncSelectionClasses(); }
+  else if (k === 'escape') { state.selected.clear(); state.selectedGroup = null; state.selectedCamera = null; rebuildPoints(); syncSelectionClasses(); }
 });
 
 window.addEventListener('keyup', (ev) => {
@@ -1975,26 +1820,16 @@ export function promoteGroupSelection() {
     if (members.length === 0) continue;
     if (state.selected.size === members.length && members.every(id => state.selected.has(id))) {
       state.selectedGroup = gname;
-      state.selectedFunction = null;
       return;
     }
   }
   state.selectedGroup = null;
 }
 
-// 按优先级解析选中：函数对象 > 组 > 单个粒子
+// 按优先级解析选中：组 > 单个粒子
 export function resolveSelectionPriority() {
-  state.selectedFunction = null;
   state.selectedGroup = null;
-  // 先看函数对象：选中集合覆盖某函数对象的全部派生粒子 → 选中该函数对象
-  for (const fx of state.functions) {
-    const ids = state.particles.filter(p => p.fx === fx.id).map(p => p.id);
-    if (ids.length > 0 && ids.every(id => state.selected.has(id))) {
-      state.selectedFunction = fx.id;
-      return;
-    }
-  }
-  // 再看组：选中集合恰好等于某组全部成员 → 提升为选中该组
+  // 选中集合恰好等于某组全部成员 → 提升为选中该组
   promoteGroupSelection();
 }
 
@@ -2041,7 +1876,6 @@ export function applyBoxSelection() {
       syncColorPointSelection();
       state.selected.clear();
       state.selectedGroup = null;
-      state.selectedFunction = null;
       state.selectedText = null;
       state.selectedAudio = null;
       state.selectedCamera = null;
@@ -2052,7 +1886,6 @@ export function applyBoxSelection() {
   }
 
   const sel = new Set();
-  const derivedFx = new Set();
   const textHits = new Map(); // 文字对象 id → 框内成员数
   const textIdx = textOfParticleIndex();
   for (const p of state.particles) {
@@ -2061,10 +1894,7 @@ export function applyBoxSelection() {
     if (s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1) {
       const txtId = textIdx.get(p.id);
       if (txtId) textHits.set(txtId, (textHits.get(txtId) || 0) + 1);
-      else {
-        sel.add(p.id);
-        if (p.fx) derivedFx.add(p.fx);
-      }
+      else sel.add(p.id);
     }
   }
   if (textHits.size > 0) {
@@ -2074,16 +1904,7 @@ export function applyBoxSelection() {
     state.selected.clear();
     state.selectedText = bestId;
     state.selectedGroup = null;
-    state.selectedFunction = null;
     state.selectedAudio = null;
-  } else if (derivedFx.size > 0) {
-    // 框选命中派生粒子时，直接选中其函数对象（整组派生粒子），不再单独选中部分派生粒子
-    const ids = new Set(state.particles.filter(p => derivedFx.has(p.fx)).map(p => p.id));
-    if (boxSel.shift) for (const id of ids) state.selected.add(id);
-    else state.selected = ids;
-    state.selectedFunction = derivedFx.values().next().value;
-    state.selectedGroup = null;
-    state.selectedText = null;
   } else {
     if (boxSel.shift) for (const id of sel) state.selected.add(id);
     else state.selected = sel;
@@ -2092,5 +1913,4 @@ export function applyBoxSelection() {
   }
   state.selectedCamera = null; // 框选其他对象即取消摄像机选中
   syncSelectionClasses();
-  if (state.selectedFunction) refreshFunctionPanel(); // 选中函数对象时刷新其属性面板
 }

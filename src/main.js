@@ -14,9 +14,9 @@ import { rebuildPoints, rebuildPointsTime, maxMs, invalidateMaxMsCache, updateAn
 import { pushUndo, undo, redo } from './state/undo.js';
 import { deleteSelected, selectAll } from './viewport/interaction.js';
 import { createGroup } from './ui/object-tree.js';
-import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, snapTimelineMs, refreshFunctionPanel, syncFunctionPanel, refreshPropPanel } from './ui/fx-panel.js';
+import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, snapTimelineMs, refreshPropPanel } from './ui/fx-panel.js';
 import { drawTimelineLayers, tlInitLayerEvents, setEffectDragHandler } from './ui/timeline-layers.js';
-import { initTimelineTree, refreshTimelineTree, syncVarInputs, tlTreeState, TL_TREE_ROW_H } from './ui/timeline-tree.js';
+import { initTimelineTree, refreshTimelineTree, tlTreeState, TL_TREE_ROW_H } from './ui/timeline-tree.js';
 import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshTexturePanel, refreshTexList, normalizeUV } from './ui/texture-editor.js';
 import { initTooltip } from './ui/tooltip.js';
 import { initMobileUI } from './ui/mobile.js';
@@ -50,7 +50,6 @@ import { sceneBudgetMs, overSceneBudget } from './viewport/frame-budget.js';
 export function applyTimeChange() {
   updateTimeUI();
   rebuildPoints(false);
-  syncVarInputs();
   refreshEffectPreview();
 }
 
@@ -209,7 +208,6 @@ export function togglePlay() {
       state.time = 0;
       updateTimeUI();
       rebuildPoints();
-      syncVarInputs();
     }
   }
   state.playing = !state.playing;
@@ -419,7 +417,6 @@ export function initUI() {
     closeMenus();
     setLanguage(btn.dataset.lang);
     // 动态面板不依赖 data-i18n，需在语言切换后就地重建/刷新
-    refreshFunctionPanel();
     refreshTimelineTree();
     drawTimelineLayers();
     refreshCameraTabs();
@@ -550,8 +547,6 @@ export function initUI() {
 
   // 选项卡切换、停靠与分窗由 workspace.js 管理（initWorkspace 在 initUI 之前运行）。
 
-  refreshFunctionPanel();
-
   // 属性面板：动态渲染与事件绑定由 prop-panel.js 承担，内容随选中对象重建。
 
   document.getElementById('btn-play').addEventListener('click', togglePlay);
@@ -640,7 +635,7 @@ export function clearAll() {
   clearObjectState();
   stopAudio();
   if (tlTreeState && tlTreeState.expanded) tlTreeState.expanded.clear();
-  updateTimeUI(); rebuildPoints(); refreshTimelineTree(); refreshFunctionPanel();
+  updateTimeUI(); rebuildPoints(); refreshTimelineTree();
   refreshCameraTabs();
 }
 
@@ -745,12 +740,10 @@ export function animate(now) {
       }
       updateTimeUI();
       rebuildPointsTime(false);
-      syncVarInputs();
     } else if (scrubbing && scrubTimeDirty) {
       // 拖动中：一帧只重建一次（一个渲染帧里指针可能来好几个事件），走时间轴轻量路径不重建索引
       scrubTimeDirty = false;
       rebuildPointsTime(false);
-      syncVarInputs();
     } else if (needBuild) {
       rebuildPointsTime(false);
     } else {
@@ -783,7 +776,6 @@ export function animate(now) {
     // 选中粒子/函数对象/组变化时，贴图编辑器自动切换到其贴图（内部按目标去重）
     syncTextureSelection();
     // 选中对象变化时函数对象面板跟着换内容（内部只比一个 id，没换就不动 DOM）
-    syncFunctionPanel();
     // UV 动画预览：贴图 tab 激活且当前为动画模式时，逐帧刷新 overlay 让 UV 预览框跟随动画帧移动
     if (texAnimOverlayActive()) {
       updateTexOverlay();

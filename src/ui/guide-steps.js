@@ -34,7 +34,8 @@ function pausePlayback() {
   if (b) b.textContent = t('timeline.play');
 }
 
-function firstFx() { return state.functions[0] || null; }
+// 函数对象已合并进效果脚本层；教程当前整块停用，此路径不可达（保留函数签名不动教程结构）。
+function firstFx() { return null; }
 function fxKey() { const fx = firstFx(); return fx ? 'f:' + fx.id : null; }
 
 function compInput(comp) {

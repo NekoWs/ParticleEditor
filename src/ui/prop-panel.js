@@ -2,7 +2,7 @@
 // 约定：有关键帧时改播放头之前的那一帧，没有关键帧则改基础值（改值永不建帧）；结构变化时重建面板，其余仅轻量回显。
 
 import { t, LANG } from '../i18n/i18n.js';
-import { state, setDirty, getFunction, getParticle, isDerivedParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../state/constants.js';
+import { state, setDirty, getParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../state/constants.js';
 import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../objects/animation.js';
 import { currentSelected, selectedGroupName, effectToolLayer } from '../viewport/interaction.js';
 import { targetComponentValue } from './object-tree.js';
@@ -56,13 +56,12 @@ function particleSelIds() {
   const ids = [];
   for (const id of state.selected) {
     const p = getParticle(id);
-    if (p && !isDerivedParticle(p)) ids.push(id);
+    if (p) ids.push(id);
   }
   return ids;
 }
 
 function propPanelTarget() {
-  if (state.selectedFunction) return { kind: 'fx', key: 'f:' + state.selectedFunction };
   if (state.selectedText) return { kind: 'text', key: 't:' + state.selectedText };
   if (state.selectedAudio) return { kind: 'audio', key: audioOwnerId(state.selectedAudio) };
   if (state.selectedEffectId) return { kind: 'effect', key: 'eff:' + state.selectedEffectId };
@@ -134,7 +133,7 @@ function applyNumInput(inp) {
   if (kind === 'particle') {
     for (const id of state.selected) {
       const p = getParticle(id);
-      if (!p || isDerivedParticle(p)) continue;
+      if (!p) continue;
       editValueAtPlayheadInner(id, prop, comp, v, t);
     }
   } else {
@@ -157,9 +156,6 @@ function spaceBtn(kind, key, which) {
     } else if (kind === 'text') {
       const tx = getTextObject(key.slice(2));
       if (tx) { if (which === 'rot') tx.rotSpace = world ? 'world' : 'local'; else tx.spinSpace = world ? 'world' : 'local'; }
-    } else if (kind === 'fx') {
-      const fx = getFunction(key.slice(2));
-      if (fx) { if (which === 'rot') fx.rotSpace = world ? 'world' : 'local'; else fx.spinSpace = world ? 'world' : 'local'; }
     } else if (kind === 'camera') {
       const cam = state.cameras.find(c => c.id === key.slice(2));
       if (cam) cam.rotSpace = world ? 'world' : 'local';
@@ -172,7 +168,6 @@ function spaceBtn(kind, key, which) {
     }
     if (kind === 'group') return (state[which === 'rot' ? 'groupRotSpace' : 'groupSpinSpace'] && state[which === 'rot' ? 'groupRotSpace' : 'groupSpinSpace'][key.slice(2)] === 'world');
     if (kind === 'text') { const tx = getTextObject(key.slice(2)); return tx && ((which === 'rot' ? tx.rotSpace : tx.spinSpace) === 'world'); }
-    if (kind === 'fx') { const fx = getFunction(key.slice(2)); return fx && ((which === 'rot' ? fx.rotSpace : fx.spinSpace) === 'world'); }
     if (kind === 'camera') { const cam = state.cameras.find(c => c.id === key.slice(2)); return cam && cam.rotSpace === 'world'; }
     return false;
   };
@@ -367,7 +362,7 @@ function buildTrackRows(body, kind, key, props, opts) {
         if (kind === 'particle') {
           for (const id of state.selected) {
             const p = getParticle(id);
-            if (!p || isDerivedParticle(p)) continue;
+            if (!p) continue;
             comps.forEach((c, i) => editValueAtPlayheadInner(id, 'col', c, rgba[i], t0));
           }
         } else {
@@ -457,7 +452,7 @@ function buildParticleSection(body, target) {
     const v = parseInt(lifeInp.value, 10);
     const life = (isNaN(v) || v < 0) ? -1 : v;
     pushUndo();
-    currentSelected().forEach(p => { if (!isDerivedParticle(p)) p.life = life; });
+    currentSelected().forEach(p => { p.life = life; });
     import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
   });
   lookBody.appendChild(lifeRow);
@@ -468,7 +463,7 @@ function buildParticleSection(body, target) {
   bbChk.id = 'pp-billboard';
   bbChk.addEventListener('change', (ev) => {
     pushUndo();
-    currentSelected().forEach(p => { if (!isDerivedParticle(p)) p.billboard = ev.target.checked; });
+    currentSelected().forEach(p => { p.billboard = ev.target.checked; });
     rebuildPoints();
   });
   bbRow.appendChild(bbChk);
@@ -727,11 +722,6 @@ function buildTextSection(body, tx) {
   body.appendChild(sec);
 }
 
-function buildFxSection(body) {
-  const tfBody = section(body, 'fx-transform', 'obj.sec.transform');
-  buildTrackRows(tfBody, 'fx', propPanelTarget().key, ['pos', 'rot', 'spin', 'center', 'scl']);
-}
-
 // 效果对象：位置 = 效果中心（center.x/y/z 是效果级轨道，与效果面板同一套 effTrack 逻辑）。
 function effectCenterRow(body, fx, axis, i) {
   const target = 'center.' + axis;
@@ -979,7 +969,6 @@ function rebuildPropPanel(panel) {
       buildOwnerSection(panel, 'text', o.key, true);
     }
   } else if (o.kind === 'group') buildOwnerSection(panel, 'group', o.key, true);
-  else if (o.kind === 'fx') buildFxSection(panel);
   else if (o.kind === 'effect') {
     const fx = state.effects.find(e => e && e.id === o.key.slice(4));
     if (fx) buildEffectSection(panel, fx);
@@ -1001,7 +990,7 @@ function propPanelSig() {
   if (o.kind === 'particle') {
     const ids = [...state.selected];
     s += ';N:' + ids.length;
-    s += ';R:' + (ids.some(id => isDerivedParticle(getParticle(id))) ? 1 : 0);
+    s += ';R:' + 0;
     s += ';P:' + ids.map(id => enabledPropsOf(id).join(',')).join('|');
   }
   if (o.kind === 'group') {

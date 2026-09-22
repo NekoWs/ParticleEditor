@@ -1,6 +1,6 @@
 // 分量级关键帧写入与粒子/组增删改。
 
-import { TRACK_COMPS, PARTICLE_SCALE_COMPS, COMP_INDEX, compPr, state, getParticle, getFunction, getCamera, isDerivedParticle, nextId, nextGroupName, indexParticle, migrateEnabledKey } from '../state/constants.js';
+import { TRACK_COMPS, PARTICLE_SCALE_COMPS, COMP_INDEX, compPr, state, getParticle, getCamera, nextId, nextGroupName, indexParticle, migrateEnabledKey } from '../state/constants.js';
 import { baseComponent, findTrackByPr, rebuildPoints, ownerMemberIds, trackValueAt, componentValueAt } from './animation.js';
 import { groupCentroidValue, ownerCentroidValue, ownerCurrentCentroid } from '../ui/object-tree.js';
 import { pushUndo } from '../state/undo.js';
@@ -17,7 +17,7 @@ export function applyBaseValue(p, prop, values) {
   else if (prop === 'scl') p.scale = [values[0], values[1], 1]; // 粒子缩放无 Z 分量
 }
 
-// 某 id（'p0' | 'g:g0' | 't:txt1' | 'f:fx0' | 'c:cam1' | 'a:aud1'）在某分量的基础值
+// 某 id（'p0' | 'g:g0' | 't:txt1' | 'c:cam1' | 'a:aud1'）在某分量的基础值
 export function baseValueFor(id, prop, comp) {
   if (id.startsWith('g:')) {
     const gname = id.slice(2);
@@ -27,12 +27,6 @@ export function baseValueFor(id, prop, comp) {
   if (id.startsWith('t:')) {
     if (prop === 'rot') return 0;
     return ownerCentroidValue(id, prop)[COMP_INDEX[comp]];
-  }
-  if (id.startsWith('f:')) {
-    const fx = getFunction(id.slice(2));
-    if (prop === 'pos') return fx ? fx.center[COMP_INDEX[comp]] : 0;
-    if (prop === 'scl') return 1;
-    return 0; // rot
   }
   if (id.startsWith('c:')) {
     const cam = getCamera(id.slice(2));
@@ -74,9 +68,9 @@ export function keyframeForEdit(kf, ms) {
   return best || kf[0];
 }
 
-// 轨道默认模式：组/文字/函数对象 pos 为 op（相对质心/中心的增量），其余 set
+// 轨道默认模式：组/文字 pos 为 op（相对质心的增量），其余 set
 export function defaultTrackMode(id, prop) {
-  return ((id.startsWith('g:') || id.startsWith('t:') || id.startsWith('f:')) && prop === 'pos') ? 'op' : 'set';
+  return ((id.startsWith('g:') || id.startsWith('t:')) && prop === 'pos') ? 'op' : 'set';
 }
 
 // 确保某 id 某分量轨道存在（无则创建 kf0 基线轨道）
@@ -127,19 +121,6 @@ export function editComponentBase(id, prop, comp, value) {
     kf0Set();
     return;
   }
-  if (id.startsWith('f:')) {
-    const fx = getFunction(id.slice(2));
-    if (prop === 'pos') {
-      if (!fx) return;
-      // 保持当前 op 增量下世界位置 = 输入值：center = value - 当前增量
-      const tr = findTrackByPr(pr, id);
-      const d = (tr && tr.m === 'op' && tr.kf.length > 0) ? trackValueAt(tr, Math.round(state.time), 0) : 0;
-      fx.center[COMP_INDEX[comp]] = value - d;
-      return;
-    }
-    kf0Set();
-    return;
-  }
   if (id.startsWith('c:')) {
     const cam = getCamera(id.slice(2));
     if (prop === 'pos' && cam) { cam.pos[COMP_INDEX[comp]] = value; return; }
@@ -159,7 +140,7 @@ export function editComponentBase(id, prop, comp, value) {
     return;
   }
   const p = getParticle(id);
-  if (!p || isDerivedParticle(p)) return; // 派生粒子基础属性只读
+  if (!p) return;
   if (prop === 'pos') p.pos[COMP_INDEX[comp]] = value;
   else if (prop === 'col') p.color[COMP_INDEX[comp]] = value;
   else if (prop === 'vel') (p.vel || (p.vel = [0, 0, 0]))[COMP_INDEX[comp]] = value;
@@ -221,7 +202,7 @@ function cameraValueInline(id, prop, comp, t) {
 }
 
 function currentValueOf(id, prop, comp, t) {
-  if (id.startsWith('g:') || id.startsWith('t:') || id.startsWith('f:') || id.startsWith('a:')) {
+  if (id.startsWith('g:') || id.startsWith('t:') || id.startsWith('a:')) {
     const base = baseValueFor(id, prop, comp);
     const tr = findTrackByPr(compPr(prop, comp), id);
     if (!tr || tr.kf.length === 0) return base;
@@ -237,7 +218,7 @@ export function editBaseValue(ids, prop, values) {
   const comps = particleComps(prop);
   for (const id of ids) {
     const p = getParticle(id);
-    if (!p || isDerivedParticle(p)) continue;
+    if (!p) continue;
     applyBaseValue(p, prop, values);
     comps.forEach((comp, i) => {
       const tr = findTrackByPr(compPr(prop, comp), id);
@@ -255,28 +236,20 @@ export function editParticles(entries, prop) {
   const comps = particleComps(prop);
   for (const [id, values] of entries) {
     const p = getParticle(id);
-    if (!p || isDerivedParticle(p)) continue;
+    if (!p) continue;
     comps.forEach((comp, i) => editValueAtPlayheadInner(id, prop, comp, values[i], t));
   }
   rebuildPoints();
 }
 
-// 统一值编辑（属性面板）：函数对象 > 文字对象 > 组 > 粒子 优先级。
+// 统一值编辑（属性面板）：文字对象 > 组 > 粒子 优先级。
 // 规则：播放头上有该分量关键帧 → 更新该帧；否则改基础值。
 export function editSelectionUniform(prop, values) {
   const t = Math.round(state.time);
   const comps = TRACK_COMPS[prop];
-  const fxId = state.selectedFunction;
   const txtId = state.selectedText;
   const gname = selectedGroupName();
 
-  if (fxId) {
-    const fx = getFunction(fxId);
-    if (!fx || prop === 'col' || prop === 'vel') return; // 无整体颜色/速度轨道
-    comps.forEach((comp, i) => editValueAtPlayheadInner('f:' + fxId, prop, comp, values[i], t));
-    rebuildPoints();
-    return;
-  }
   if (txtId) {
     const oid = 't:' + txtId;
     comps.forEach((comp, i) => editValueAtPlayheadInner(oid, prop, comp, values[i], t));
@@ -292,7 +265,6 @@ export function editSelectionUniform(prop, values) {
 
   const ids = [...state.selected];
   if (ids.length === 0) return;
-  if (ids.some(id => isDerivedParticle(getParticle(id)))) return; // 派生粒子基础属性只读
   comps.forEach((comp, i) => {
     for (const id of ids) editValueAtPlayheadInner(id, prop, comp, values[i], t);
   });
@@ -304,17 +276,16 @@ export function editSelectionUniform(prop, values) {
 export function editSelectionRotationUniform(prop, values) {
   const t = Math.round(state.time);
   const comps = TRACK_COMPS[prop] || ['x', 'y', 'z'];
-  const fxId = state.selectedFunction;
   const txtId = state.selectedText;
   const gname = selectedGroupName();
-  const targets = fxId ? ['f:' + fxId] : txtId ? ['t:' + txtId] : gname ? ['g:' + gname] : [...state.selected];
+  const targets = txtId ? ['t:' + txtId] : gname ? ['g:' + gname] : [...state.selected];
   for (const id of targets) {
     comps.forEach((comp, i) => editValueAtPlayheadInner(id, prop, comp, values[i], t));
   }
   rebuildPoints();
 }
 
-// gizmo 旋转：向某 id（'g:'/'t:'/'f:'/'c:'/粒子）写绝对旋转向量（帧上更新/基础值）
+// gizmo 旋转：向某 id（'g:'/'t:'/'c:'/粒子）写绝对旋转向量（帧上更新/基础值）
 export function editRotationVector(id, prop, values) {
   const t = Math.round(state.time);
   const comps = TRACK_COMPS[prop];
@@ -329,8 +300,8 @@ export function editScaleVector(id, values) {
   rebuildPoints();
 }
 
-// gizmo 移动（owner/函数对象）：totalDelta 为绝对 op 增量目标，prevTotalDelta 为上一次写入的增量
-//（差值才是本次平移量——传拖动起始增量会导致位移重复叠加）。播放头上有 pos op 关键帧 → 更新该帧为绝对目标；否则平移成员/中心基础值。
+// gizmo 移动（owner）：totalDelta 为绝对 op 增量目标，prevTotalDelta 为上一次写入的增量
+//（差值才是本次平移量——传拖动起始增量会导致位移重复叠加）。播放头上有 pos op 关键帧 → 更新该帧为绝对目标；否则平移成员基础值。
 export function editOwnerPosMove(id, totalDelta, prevTotalDelta) {
   const t = Math.round(state.time);
   const comps = ['x', 'y', 'z'];
@@ -342,14 +313,9 @@ export function editOwnerPosMove(id, totalDelta, prevTotalDelta) {
       continue;
     }
     const d = totalDelta[i] - prevTotalDelta[i];
-    if (id.startsWith('f:')) {
-      const fx = getFunction(id.slice(2));
-      if (fx) fx.center[i] += d;
-    } else {
-      for (const mid of ownerMemberIds(id)) {
-        const m = getParticle(mid);
-        if (m) m.pos[i] += d;
-      }
+    for (const mid of ownerMemberIds(id)) {
+      const m = getParticle(mid);
+      if (m) m.pos[i] += d;
     }
   }
   rebuildPoints();
@@ -389,7 +355,7 @@ function propPrsFor(id, prop) {
 
 function propCompsFor(id, prop) {
   if (prop === 'fov') return [];
-  if (prop === 'scl' && id && !id.startsWith('g:') && !id.startsWith('f:') && !id.startsWith('c:') && !id.startsWith('t:')) return PARTICLE_SCALE_COMPS;
+  if (prop === 'scl' && id && !id.startsWith('g:') && !id.startsWith('c:') && !id.startsWith('t:')) return PARTICLE_SCALE_COMPS;
   return TRACK_COMPS[prop];
 }
 

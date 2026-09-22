@@ -4,6 +4,7 @@
 import {
   parseProgram, createObjectState, runSetup, runTick, runProcessFrame, runTopLevel,
 } from './script-lang.js';
+import { varKfValue } from './easing.js';
 import { EMITTER_COUNT_MAX } from './emitters.js';
 
 // this.spawn(config) 的可选配置字段与校验。config 是脚本层对象值 { t:'obj', fields }。
@@ -155,9 +156,17 @@ export function createPreviewRunner(source, opts = {}) {
   const particles = [];
   let truncated = false;
   let objState = null;
-  // 外部变量按「求值后的数值」注入（与 generators.varsAt 同一形状）：脚本层 vars 在编辑器里只有 base，
-  // 模型规整时 kf 不会留下来，所以直接注入 base 数与导出端（varsToContainer → 容器）一致。
-  const vars = opts.vars && typeof opts.vars === 'object' ? opts.vars : {};
+  // 外部变量按「求值后的数值」注入：数值直接返回；{base,kf} 每次读取按当前 env.t 插值
+  // （与播放端容器的 varsAt 同一规则——变量关键帧在预览里必须实时生效）。
+  const rawVars = opts.vars && typeof opts.vars === 'object' ? opts.vars : {};
+  const vars = {};
+  for (const [name, spec] of Object.entries(rawVars)) {
+    const isTracked = spec && typeof spec === 'object' && Array.isArray(spec.kf) && spec.kf.length > 0;
+    Object.defineProperty(vars, name, {
+      enumerable: true,
+      get: () => isTracked ? varKfValue(spec.kf, env.t) : ((spec && typeof spec === 'object') ? Number(spec.base) || 0 : Number(spec) || 0),
+    });
+  }
   // this.duration：效果层传效果块时长；缺省 0（单发射器预览/一次性求值不给也无妨）。
   const duration = Number.isFinite(Number(opts.duration)) ? Number(opts.duration) : 0;
   const spawn = (config) => {

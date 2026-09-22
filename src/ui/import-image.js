@@ -279,7 +279,6 @@ function finishImport(ids, cols, rows) {
   const groupName = autoGroup(ids);
   state.selected.clear();
   state.selectedGroup = groupName;
-  state.selectedFunction = null;
   state.selectedCamera = null; // 导入后选中新组
   rebuildPoints();
   refreshTimelineTree();

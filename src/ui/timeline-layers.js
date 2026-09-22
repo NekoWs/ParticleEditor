@@ -5,14 +5,14 @@ import { t } from '../i18n/i18n.js';
 import { palette, paletteRgba } from './palette.js';
 import { addLongPress, hasTouch } from '../app/device.js';
 import { state, propComps, compPr, getParticle } from '../state/constants.js';
-import { TL_PX_PER_MS, timelineViewStart, setTimelineViewStart, setTLPxPerMs, drawTimeline, scrubAutoPan, snapTimelineMs, tlNiceStep, commitFunctionRebuild } from './fx-panel.js';
+import { TL_PX_PER_MS, timelineViewStart, setTimelineViewStart, setTLPxPerMs, drawTimeline, scrubAutoPan, snapTimelineMs, tlNiceStep } from './fx-panel.js';
 import { rebuildPoints, maxMs, invalidateMaxMsCache } from '../objects/animation.js';
 import { findTrackByPr } from '../objects/animation-eval.js';
 import { removeKeyframe } from '../objects/edit.js';
 import { markScrubTimeDirty, updateTimeUI } from '../main.js';
 import { pushUndo } from '../state/undo.js';
 import { refreshTimelineTree, tlTreeFlatRows, TL_TREE_ROW_H, showEffectRowMenu } from './timeline-tree.js';
-import { openKeyframeEditor, openVarKeyframeEditor, openEffKeyframeEditor, removeVarKeyframe, showContextMenu, drawDiamond } from './object-tree.js';
+import { openKeyframeEditor, openEffKeyframeEditor, showContextMenu, drawDiamond } from './object-tree.js';
 import { fitCanvasDpr } from './canvas-fit.js';
 import { selectEffect } from '../effects/effect-actions.js';
 import { clampEffectStart, clampEffectDuration, hitEffectLane } from '../effects/timeline-effects.js';
@@ -147,15 +147,6 @@ export function particleLifeEnd(p) {
   return life < 0 ? Infinity : s + life;
 }
 
-/** 函数对象所有变量关键帧的最大毫秒（对象时长至少这么大）。 */
-export function fxVarMaxMs(fx) {
-  let max = 0;
-  for (const v of Object.values(fx.vars || {})) {
-    for (const k of (v.kf || [])) if (k[0] > max) max = k[0];
-  }
-  return max;
-}
-
 /** 顶层对象行的可见性跨度 [start, end]；end 可为 Infinity（无限寿命）。 */
 export function rowSpan(r) {
   if (r.kind === 'group') {
@@ -169,14 +160,6 @@ export function rowSpan(r) {
     }
     if (lo === Infinity) { lo = 0; }
     return [lo, anyInf ? Infinity : Math.max(hi, lo)];
-  }
-  if (r.kind === 'fx') {
-    const fx = r.fx;
-    const st = fx.st || 0;
-    // duration<=0 = 无时长上限（不是"零长度"）：画成无限条，而不是宽度 0 的一小段
-    const dur = Number(fx.duration) || 0;
-    if (!(dur > 0)) return [st, Infinity];
-    return [st, st + Math.max(dur, fxVarMaxMs(fx))];
   }
   if (r.kind === 'text') {
     const txt = r.txt;
@@ -200,7 +183,7 @@ function barRowFor(row) {
   if (row.kind === 'particle') return { kind: 'particle', p: row.p };
   if (row.kind === 'text') return { kind: 'text', txt: row.txt };
   if (row.kind === 'audio') return { kind: 'audio', a: row.a };
-  return { kind: 'fx', fx: row.fx };
+  return null;   // 其余行（效果/轨道行）不画对象条
 }
 
 function drawKfsForTrack(ctx, tr, id, prop, comp, w, cy, color, X) {
@@ -237,22 +220,8 @@ function drawCompLane(ctx, row, y, w, rowH, X) {
   drawKfsForTrack(ctx, tr, row.id, row.prop, row.comp, w, y + rowH / 2, laneKfColor(row.comp), X);
 }
 
-function drawVarLane(ctx, row, y, w, rowH, X) {
-  const v = row.fx.vars && row.fx.vars[row.name];
-  const kfs = v && v.kf ? v.kf : [];
-  const cy = y + rowH / 2;
-  for (const kf of kfs) {
-    const x = X(kf[0]);
-    if (x < -6 || x > w + 6) continue;
-    const sel = tlLayerState.selectedKf && tlLayerState.selectedKf.kind === 'var' &&
-      tlLayerState.selectedKf.fxId === row.fx.id && tlLayerState.selectedKf.name === row.name && tlLayerState.selectedKf.ms === kf[0];
-    drawDiamond(ctx, x, cy, 4, sel ? palette('accent') : palette('kfDefault'));
-    laneKfHits.push({ kind: 'var', x, y: cy, fxId: row.fx.id, name: row.name, ms: kf[0], kf, v, fx: row.fx });
-  }
-}
-
-// 对象条底色：与左侧同名轨保持一致（组/函数对象/粒子/文字/音频/摄像机）
-const BAR_KEYS = { group: 'barGroup', fx: 'barFx', particle: 'barParticle', text: 'barText', audio: 'barAudio', camera: 'barCamera' };
+// 对象条底色：与左侧同名轨保持一致（组/粒子/文字/音频/摄像机）
+const BAR_KEYS = { group: 'barGroup', particle: 'barParticle', text: 'barText', audio: 'barAudio', camera: 'barCamera' };
 
 function drawBarLane(ctx, row, y, w, rowH, X) {
   const r = barRowFor(row);
@@ -318,14 +287,12 @@ function drawLaneRow(ctx, row, y, w, rowH, X) {
     drawEffectLane(ctx, row, y, w, rowH, X);
   } else if (row.kind === 'effkf') {
     drawEffKfLane(ctx, row, y, w, rowH, X);
-  } else if (row.kind === 'group' || row.kind === 'particle' || row.kind === 'fx' || row.kind === 'text' || row.kind === 'audio') {
+  } else if (row.kind === 'group' || row.kind === 'particle' || row.kind === 'text' || row.kind === 'audio') {
     drawBarLane(ctx, row, y, w, rowH, X);
   } else if (row.kind === 'prop') {
     drawPropLane(ctx, row, y, w, rowH, X);
   } else if (row.kind === 'comp') {
     drawCompLane(ctx, row, y, w, rowH, X);
-  } else if (row.kind === 'var') {
-    drawVarLane(ctx, row, y, w, rowH, X);
   }
 }
 
@@ -413,7 +380,6 @@ export function tlLayerHitAt(clientX, clientY) {
 
 export function setRowStart(r, v) {
   if (r.kind === 'particle' || r.kind === 'member') r.p.st = v;
-  else if (r.kind === 'fx') r.fx.st = v;
   else if (r.kind === 'text') r.txt.st = v;
   else if (r.kind === 'audio') r.a.st = v;
 }
@@ -575,15 +541,9 @@ export function tlInitLayerEvents() {
     const kfHit = hitKeyframeAt(ev.clientX, ev.clientY);
     if (kfHit) {
       // 点击即选中；拖动时才 pushUndo（见 pointermove）
-      if (kfHit.kind === 'var') {
-        tlLayerState.selectedKf = { kind: 'var', fxId: kfHit.fxId, name: kfHit.name, ms: kfHit.ms };
-        canvas.setPointerCapture(ev.pointerId);
-        tlLayerState.drag = { kind: 'varkf', ...kfHit, startX: ev.clientX, undoPushed: false };
-      } else {
-        tlLayerState.selectedKf = { kind: 'track', id: kfHit.id, pr: kfHit.pr, ms: kfHit.ms };
-        canvas.setPointerCapture(ev.pointerId);
-        tlLayerState.drag = { kind: 'kf', ...kfHit, startX: ev.clientX, undoPushed: false };
-      }
+      tlLayerState.selectedKf = { kind: 'track', id: kfHit.id, pr: kfHit.pr, ms: kfHit.ms };
+      canvas.setPointerCapture(ev.pointerId);
+      tlLayerState.drag = { kind: 'kf', ...kfHit, startX: ev.clientX, undoPushed: false };
       drawTimelineLayers();
       return;
     }
@@ -663,11 +623,7 @@ export function tlInitLayerEvents() {
     }
     // 点击瞬间不跳位：记录「指针-当前值」的差距，拖动后按差距平移
     if (zone === 'life') {
-      if (hit.r.kind === 'fx') {
-        const fx = hit.r.fx;
-        const [s, e] = rowSpan(hit.r);
-        tlLayerState.drag = { kind: 'fxdur', fx, grabOff: ptrMs - Math.max(1, e - s) };
-      } else if (hit.r.kind === 'text') {
+      if (hit.r.kind === 'text') {
         // 文字行寿命终点手柄：同步拉长/缩短记录与成员粒子寿命
         tlLayerState.drag = { kind: 'textlife', r: hit.r, lastMs: ptrMs };
       } else if (hit.r.kind === 'audio') {
@@ -681,7 +637,7 @@ export function tlInitLayerEvents() {
         tlLayerState.drag = { kind: 'life', p, grabOff: ptrMs - curLife };
       }
     } else {
-      const cur = hit.r.kind === 'fx' ? (hit.r.fx.st || 0) : hit.r.kind === 'text' ? (hit.r.txt.st || 0) : hit.r.kind === 'audio' ? (hit.r.a.st || 0) : (hit.r.p.st || 0);
+      const cur = hit.r.kind === 'text' ? (hit.r.txt.st || 0) : hit.r.kind === 'audio' ? (hit.r.a.st || 0) : (hit.r.p.st || 0);
       tlLayerState.drag = hit.r.kind === 'text'
         ? { kind: 'textshift', r: hit.r, lastMs: ptrMs }
         : { kind: 'start', r: hit.r, grabOff: ptrMs - cur };
@@ -755,18 +711,6 @@ export function tlInitLayerEvents() {
       }
       return;
     }
-    if (d.kind === 'varkf') {
-      const t = Math.max(0, Math.round(timelineXToMsL(ev.clientX)));
-      if (t !== d.kf[0]) {
-        if (!d.undoPushed) { pushUndo(); d.undoPushed = true; }
-        d.kf[0] = t;
-        if (d.v) d.v.kf.sort((a, b) => a[0] - b[0]);
-        tlLayerState.selectedKf = { kind: 'var', fxId: d.fxId, name: d.name, ms: t };
-        commitFunctionRebuild(d.fx);
-        refreshAllPanelsLight();
-      }
-      return;
-    }
     if (d.kind === 'scrub') {
       const rect = canvas.getBoundingClientRect();
       const r = scrubAutoPan(d, ev.clientX, rect, timelineViewStart, state.time, TL_PX_PER_MS, 0, 0);
@@ -802,15 +746,6 @@ export function tlInitLayerEvents() {
         shiftGroup(d.r, 0, delta);
         d.lastMs += delta;
       }
-    } else if (d.kind === 'fxdur') {
-      const minDur = Math.max(1, fxVarMaxMs(d.fx));
-      d.fx.duration = Math.max(minDur, Math.round(ptrMs - d.grabOff));
-      const durEl = document.getElementById('fx-duration');
-      if (durEl && document.activeElement !== durEl) durEl.value = (d.fx.duration / 1000).toFixed(3);
-      // duration 改变会 (1) 作废脚本/life 求值缓存 (2) 重建派生轨道采样范围；
-      // 否则缩短时长后 state.tracks 残留毫秒 > duration 的旧派生关键帧，maxMs() 仍取旧长度，
-      // 编辑器预览会「设置 50 却播放到 100」。与 varkf 分支一样重建。
-      commitFunctionRebuild(d.fx);
     } else if (d.kind === 'audiodur') {
       // 条长按倍速折算：拖到哪儿，内容长度就乘回倍速
       const speed = audioPropBase(d.a, 'speed');
@@ -871,7 +806,7 @@ export function tlInitLayerEvents() {
 
   const handleLaneDblClick = (ev) => {
     const res = tlLayerHitAt(ev.clientX, ev.clientY);
-    if (!res || res.hit.r.kind === 'group' || res.hit.r.kind === 'fx' || res.hit.r.kind === 'text' || res.hit.r.kind === 'audio') return;
+    if (!res || res.hit.r.kind === 'group' || res.hit.r.kind === 'text' || res.hit.r.kind === 'audio') return;
     if (res.zone !== 'life' && !(res.hit.inf && res.zone === 'body')) return;
     const p = res.hit.r.p;
     pushUndo();
@@ -923,26 +858,6 @@ export function tlInitLayerEvents() {
         showEffectRowMenu(eHit.fx.id, clientX, clientY);
       }
       // 空白处右键不弹菜单：新建入口在视口与左侧标签轨（见 ui/add-menu.js）
-      return;
-    }
-    if (kfHit.kind === 'var') {
-      tlLayerState.selectedKf = { kind: 'var', fxId: kfHit.fxId, name: kfHit.name, ms: kfHit.ms };
-      drawTimelineLayers();
-      showContextMenu(clientX, clientY, [
-        {
-          label: t('tree.edit'),
-          action: () => openVarKeyframeEditor(canvas, kfHit.fx, kfHit.name, kfHit.ms, clientX, clientY),
-        },
-        {
-          label: t('common.delete'),
-          danger: true,
-          action: () => {
-            removeVarKeyframe(kfHit.fx, kfHit.name, kfHit.ms);
-            tlLayerState.selectedKf = null;
-            refreshAllPanelsLight();
-          },
-        },
-      ]);
       return;
     }
     tlLayerState.selectedKf = { kind: 'track', id: kfHit.id, pr: kfHit.pr, ms: kfHit.ms };

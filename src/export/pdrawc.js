@@ -198,7 +198,7 @@ function writeRef(w, kind, index) {
 
 // —— body 编码 ——
 
-function encodeBody(state, texPngOf) {
+function encodeBody(state, texPngOf, functionsArg) {
   const w = new ByteWriter();
   w.u8(state.loop ? 1 : 0);
 
@@ -278,8 +278,9 @@ function encodeBody(state, texPngOf) {
     writeUV(w, uv, tidx);
   }
 
-  // 函数对象
-  const functions = state.functions;
+  // 函数对象（容器层概念保留：效果层编译产物经 effects 管线写入；
+  // state.functions 已不存在，由调用方把编译好的函数数组传进来）
+  const functions = (Array.isArray(functionsArg) ? functionsArg : (state.functions || [])).slice();
   const functionIndex = new Map(functions.map((f, i) => [f.id, i]));
   w.varint(functions.length);
   for (const fx of functions) {
@@ -460,9 +461,9 @@ function encodeBody(state, texPngOf) {
 /**
  * 编码未签名部分：magic + version + pubkey + raw-deflate(body)。
  */
-export async function encodePdrawcUnsigned(state, texPngOf) {
+export async function encodePdrawcUnsigned(state, texPngOf, functionsArg = null) {
   const pub = base64ToBytes(state.key.public);
-  const body = encodeBody(state, texPngOf);
+  const body = encodeBody(state, texPngOf, functionsArg);
   const compressed = await deflateRaw(body);
   const w = new ByteWriter();
   w.bytes(PDRAWC_MAGIC);
@@ -483,9 +484,9 @@ export function assemblePdrawc(unsigned, signature) {
 /**
  * 完整导出：编码 + raw-deflate 压缩 + Ed25519 签名。私钥缺失时抛错。
  */
-export async function buildPdrawc(state, texPngOf) {
+export async function buildPdrawc(state, texPngOf, functionsArg = null) {
   if (!state.key || !state.key.private) throw new Error('missing signing key');
-  const unsigned = await encodePdrawcUnsigned(state, texPngOf);
+  const unsigned = await encodePdrawcUnsigned(state, texPngOf, functionsArg);
   const signature = await signData(state.key.private, unsigned);
   return assemblePdrawc(unsigned, signature);
 }

@@ -1,7 +1,6 @@
 /* 欧拉角拖动连续性：跨越 ±90° 时数值不跳变翻转（不出现 ±180） */
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('../../src/objects/generators.js', () => ({ evaluateParticleAt: vi.fn() }));
 vi.mock('../../src/ui/object-tree.js', () => ({ groupCentroidValue: vi.fn(() => [0, 0, 0]) }));
 vi.mock('../../src/viewport/interaction.js', () => ({
   rotateVector(v, axis, angle) {

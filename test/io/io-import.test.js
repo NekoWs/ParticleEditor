@@ -10,9 +10,8 @@ vi.mock('../../src/ui/object-tree.js', () => ({
   refreshParticleTree: vi.fn(), groupCentroidValue: () => [0, 0, 0], targetComponentValue: () => 0,
 }));
 vi.mock('../../src/state/undo.js', () => ({ pushUndo: vi.fn(), cloneVars: (v, k) => v }));
-vi.mock('../../src/ui/fx-panel.js', () => ({ commitFunctionRebuild: vi.fn(), updateLoopIndicator: vi.fn(), refreshFunctionPanel: vi.fn(), refreshPropPanel: vi.fn() }));
+vi.mock('../../src/ui/fx-panel.js', () => ({ updateLoopIndicator: vi.fn(), refreshPropPanel: vi.fn() }));
 vi.mock('../../src/main.js', () => ({ updateTimeUI: vi.fn(), refreshCameraTabs: vi.fn() }));
-vi.mock('../../src/objects/generators.js', () => ({ rebuildFunctionObject: vi.fn(), createFunctionObject: vi.fn() }));
 vi.mock('../../src/ui/texture-editor.js', () => ({ markTextureChanged: vi.fn(), refreshTexturePanel: vi.fn(), refreshLoadedTextures: vi.fn() }));
 vi.mock('../../src/ui/ui.js', () => ({ buildModal: vi.fn(), modalPrompt: vi.fn(), modalAlert: vi.fn() }));
 vi.mock('../../src/viewport/interaction.js', () => ({ selectedGroupName: () => null }));
@@ -22,7 +21,7 @@ import { state } from '../../src/state/constants.js';
 import { importProject, textureToBase64 } from '../../src/project/io.js';
 
 const blank = () => {
-  state.particles = []; state.tracks = []; state.groups = {}; state.functions = [];
+  state.particles = []; state.tracks = []; state.groups = {}; 
   state.textures = {}; state.groupUV = {}; state.groupSpinSpace = {}; state.groupRotSpace = {};
   state.cameras = []; state.texts = []; state.audios = []; state.tlEnabled = {};
   state.effects = []; state.timeline = { blocks: [] };

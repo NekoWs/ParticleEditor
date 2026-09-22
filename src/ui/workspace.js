@@ -13,17 +13,17 @@ const LS_CUSTOM_LEGACY = 'pdraw-workspace-custom';
 
 // 面板注册表是图标栏/停靠/存档合法性的唯一依据。
 // 引导停用时把 guide 摘掉，旧存档里的 guide 会被 normalize() 自动过滤，不留点不开的图标。
-const PANELS = ['effects', 'props', 'fx', 'texEditor', 'uv', 'assets', 'timeline', 'guide']
+const PANELS = ['effects', 'props', 'texEditor', 'uv', 'assets', 'timeline', 'guide']
   .filter((id) => id !== 'guide' || GUIDE_ENABLED);
 const SECTIONS = ['left', 'right', 'bottom'];
 const PANE_EL_ID = {
   effects: 'pane-effects',
-  props: 'pane-props', fx: 'pane-fx', texEditor: 'pane-tex-editor',
+  props: 'pane-props', texEditor: 'pane-tex-editor',
   uv: 'pane-uv', assets: 'pane-assets', timeline: 'pane-timeline', guide: 'pane-guide',
 };
 const FLOAT_SIZES = {
   effects: { w: 360, h: 560 },
-  props: { w: 340, h: 480 }, fx: { w: 340, h: 480 },
+  props: { w: 340, h: 480 },
   texEditor: { w: 560, h: 460 }, uv: { w: 380, h: 460 }, assets: { w: 340, h: 480 },
   timeline: { w: 780, h: 420 }, guide: { w: 620, h: 520 },
 };
@@ -49,7 +49,7 @@ const ACT_ICONS = {
 const EMPTY_MAX = { left: -1, right: -1, bottom: -1 };
 
 // 右栏图标默认顺序（左栏放时间轴，底部坞也是它）
-const RIGHT_STRIP = ['effects', 'props', 'fx', 'texEditor', 'uv', 'assets', 'guide'].filter((id) => PANELS.includes(id));
+const RIGHT_STRIP = ['effects', 'props', 'texEditor', 'uv', 'assets', 'guide'].filter((id) => PANELS.includes(id));
 
 function defaultState() {
   return {

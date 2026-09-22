@@ -13,7 +13,7 @@ import { maxMs, invalidateMaxMsCache } from '../../src/objects/animation-eval.js
 beforeEach(() => {
   state.tracks = [];
   state.particles = [];
-  state.functions = [];
+  
   state.texts = [];
   state.effects = [];
   state.audios = [];

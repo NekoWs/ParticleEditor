@@ -208,15 +208,51 @@ describe('效果预览：脚本层（阶段 4 接回）', () => {
     expect(r.positions[5]).toBe(2000);
   });
 
-  it('未暴露变量不进预览（读不到就报 unknown variable，不悄悄按 0 跑）', () => {
+  it('变量按名字注入预览（合法即注入）；非法名读不到就报 unknown variable，不悄悄按 0 跑', () => {
     const fx = defaultEffect('脚本变量', 'fxw');
     fx.layers = [{
       kind: 'script', name: 'W', enabled: true,
       source: 'func setup() {\n  this.spawn({ position: [amp, 0, 0] })\n}\n',
-      vars: [{ name: 'amp', expose: false, base: 3 }],
+      vars: [{ name: 'amp', base: 3 }],
     }];
     const r = previewEffect(fx, { timeMs: 100 });
-    expect(r.errors.some(e => e.includes('unknown variable'))).toBe(true);
+    expect(r.errors).toEqual([]);
+    expect(r.count).toBe(1);
+    expect(r.positions[0]).toBeCloseTo(3);
+    // 非法名不注入：脚本读不到就报 unknown variable（不悄悄按 0 跑）
+    fx.layers = [{
+      kind: 'script', name: 'W', enabled: true,
+      source: 'func setup() {\n  this.spawn({ position: [amp, 0, 0] })\n}\n',
+      vars: [{ name: 'a-b', base: 3 }],
+    }];
+    const bad = previewEffect(fx, { timeMs: 100 });
+    expect(bad.errors.some(e => e.includes('unknown variable'))).toBe(true);
+  });
+
+  it('变量关键帧在预览里按时间生效（base + 层轨道插值，与容器 vars {base,kf} 同规则）', () => {
+    const fx = defaultEffect('变量关键帧', 'fxk');
+    fx.layers = [{
+      kind: 'script', name: 'W', enabled: true,
+      // setup 铺一个点，process 每帧按变量当前值写位置：变量带轨道时 process 读到的应随时间插值
+      source: [
+        'func setup() {',
+        '  this.spawn({ position: [0, 0, 0] })',
+        '}',
+        'func process() {',
+        '  for (const p of this.particles) {',
+        '    p.position = [amp, 0, 0]',
+        '  }',
+        '}',
+      ].join('\n'),
+      vars: [{ name: 'amp', base: 1 }],
+      tracks: { 'vars.amp': { kf: [[0, 1], [1000, 3]] } },
+    }];
+    const a = previewEffect(fx, { timeMs: 500 });
+    expect(a.errors).toEqual([]);
+    expect(a.positions[0]).toBeCloseTo(2);
+    const b = previewEffect(fx, { timeMs: 1000 });
+    expect(b.errors).toEqual([]);
+    expect(b.positions[0]).toBeCloseTo(3);
   });
 
   it('空脚本 → 错误条目（不是悄悄没点）；语法错 → 错误条目且不抛', () => {

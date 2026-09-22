@@ -81,7 +81,7 @@ describe('效果列表：删除与选中', () => {
   it('选中的效果优先，选中的不在了就回退到第一条', () => {
     const state = {
       effects: [], selectedEffectId: null,
-      selected: new Set(), selectedGroup: null, selectedFunction: null,
+      selected: new Set(), selectedGroup: null,
       selectedCamera: null, selectedText: null, selectedAudio: null,
     };
     insertEffectFromTemplate(state.effects, 'magic-circle');

@@ -452,7 +452,7 @@
   gap: var(--sp-1);
 }
 .eff-var-name {
-  flex: 1;
+  flex: 0 1 34%;
   min-width: 0;
   height: var(--h-input-sm);
   background: var(--panel);
@@ -463,14 +463,26 @@
   padding: 0 var(--sp-1);
 }
 .eff-var-base {
-  width: var(--w-field-num);
+  flex: 1;
+  min-width: 64px;
   height: var(--h-input-sm);
   background: var(--panel);
   border: 1px solid var(--border-soft);
   border-radius: var(--r-sm);
   color: var(--text);
   font-size: var(--fs-xs);
+  padding: 0 var(--sp-1);
 }
+/* CodeMirror 脚本编辑器：占满分区宽度，下沿与错误行留一点空隙 */
+.eff-script-editor {
+  margin-bottom: var(--sp-1);
+}
+.eff-script-editor .cm-editor {
+  width: 100%;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+}
+.eff-script-editor .cm-scroller { overflow: auto; }
 
 /* —— 导出条 —— */
 .eff-export-bar {

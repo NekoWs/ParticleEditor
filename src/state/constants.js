@@ -142,12 +142,10 @@ export const PARTICLE_SIZE_FACTOR = 0.2; // 编辑器点整宽因子；游戏端
 /**
  * 全局状态。数据模型：
  * - particle: { id, color:[r,g,b,a], scale:[sx,sy,sz], glow, lightLevel,
- *              pos:[x,y,z], vel:[vx,vy,vz], life, st, ent, uv, fx? }
- *   由函数生成的粒子 id 固定为 `${fxId}:p${spawn序号}`，由函数对象脚本在运行期 spawn。
- * - track: { pr:'pos.x'|'scl'|..., m:'set'|'op', ids:[...], kf:[[ms,value,easing],...], fx? }
+ *              pos:[x,y,z], vel:[vx,vy,vz], life, st, ent, uv }
+ *   函数对象已合并进效果脚本层：效果粒子由预览/导出运行时生成，不进 state.particles。
+ * - track: { pr:'pos.x'|'scl'|..., m:'set'|'op', ids:[...], kf:[[ms,value,easing],...] }
  * - group: state.groups[组名] = [粒子id...]；组级 UV 在 state.groupUV[组名]。
- * - function object: { id:'fxN', name, center:[x,y,z], source, vars:{name:{base,kf}},
- *                      duration, preset, params, st, ent, ui, uv, fastMath, frameSync, spinSpace, rotSpace }
  */
 export const state = {
   name: 'my_animation',
@@ -157,8 +155,6 @@ export const state = {
   particles: [],
   groups: {},
   tracks: [],
-  functions: [],
-  selectedFunction: null,
   rotMode: 'spin',    // 旋转 gizmo 编辑目标：默认自转；按住 R 时临时改为公转(orbit)
   tool: 'select',
   selected: new Set(),
@@ -188,7 +184,7 @@ export const state = {
   // 资产库：本工程导入/制作的库条目。**随工程存**——
   // 条目要能单独在别的工程里用，不必额外文件。
   assetLib: { v: 1, name: '资产库', author: '', items: [] },
-  tlEnabled: {},         // 下拉时间轴启用集：对象键（'p0' | 'g:名' | 'f:fx0' | 'c:cam1' | 't:txt1' | 'a:aud1'）→ [prop...]
+  tlEnabled: {},         // 下拉时间轴启用集：对象键（'p0' | 'g:名' | 'c:cam1' | 't:txt1' | 'a:aud1'）→ [prop...]
   // 效果创作模型（v19，见 effects/effect-model.js）：
   // 一个工程 = 若干效果；效果 = 若干层；效果在时间轴上的位置 = start/duration。
   // 这里写字面量而不是 import effect-model：constants 是最底层模块，不引入新依赖，避免成环。
@@ -229,7 +225,7 @@ export function setDirty(v) {
 // 清空所有对象数据（粒子/轨道/组/函数/贴图/摄像机/选中/展开状态/时间），
 // 保留工程级字段（name/key/loop/fileHandle/dirty 等）。newFile / clearAll 共用。
 export function clearObjectState() {
-  state.particles = []; state.tracks = []; state.groups = {}; state.functions = [];
+  state.particles = []; state.tracks = []; state.groups = {};
   state.textures = {}; state.currentTexture = null; state.groupUV = {}; state.groupSpinSpace = {}; state.groupRotSpace = {};
   state.cameras = []; state.activeCamera = null; state.selectedCamera = null;
   state.texts = []; state.selectedText = null;
@@ -240,7 +236,7 @@ export function clearObjectState() {
   // 效果模型（v19）：新建工程 = 没有效果、空时间轴
   state.effects = [];
   state.timeline = { blocks: [] };
-  state.selected.clear(); state.selectedGroup = null; state.selectedFunction = null;
+  state.selected.clear(); state.selectedGroup = null;
   state.expandedParticles.clear(); state.expandedProps.clear();
   state.time = 0;
 }
@@ -268,11 +264,6 @@ export function nextGroupName() {
   while ((pre + n) in state.groups) n++;
   return pre + n;
 }
-export function nextFunctionId() {
-  let n = 0;
-  while (state.functions.some(f => f.id === 'fx' + n)) n++;
-  return 'fx' + n;
-}
 export function nextCameraId() {
   let n = 1;
   while (state.cameras.some(c => c.id === 'cam' + n)) n++;
@@ -286,16 +277,11 @@ export function nextCameraName() {
 }
 export function getCamera(id) { return state.cameras.find(c => c.id === id) || null; }
 export const DEFAULT_CAMERA_ID = '__default__';
-export function getFunction(id) { return functionIndexCache ? functionIndexCache.get(id) : state.functions.find(f => f.id === id); }
-// 粒子是否由函数对象生成（基础属性只读）
-export function isDerivedParticle(p) { return p != null && !!p.fx; }
 // 粒子索引（animation.js 的 buildParticleIndex 在 rebuildPoints 时重建，给 getParticle 做 O(1) 查找用）
 export let particleIndexCache = null;
-export let functionIndexCache = null; // 函数对象索引（buildParticleIndex 时重建，给 getFunction 做 O(1) 查找用）
-export let plainParticleCache = [];   // 普通粒子数组（时间轴树/签名用，避免每帧扫描 20w 函数生成的粒子）
+export let plainParticleCache = [];   // 普通粒子数组（时间轴树/签名用，避免每帧扫描 20w 粒子）
 // 索引缓存由 animation.js 的 buildParticleIndex 重建；这里提供 setter 给它写（ESM 导入绑定不能重新赋值）。
 export function setParticleIndex(map) { particleIndexCache = map; }
-export function setFunctionIndex(map) { functionIndexCache = map; }
 export function setPlainParticles(arr) { plainParticleCache = arr; }
 // 给 nextId / addParticle 在批量添加期间维护索引用，避免 nextId 慢成 O(N²)。
 function ensureParticleIndex() {
@@ -308,289 +294,3 @@ function ensureParticleIndex() {
 }
 export function indexParticle(p) { if (particleIndexCache) particleIndexCache.set(p.id, p); }
 export function getParticle(id) { return particleIndexCache ? particleIndexCache.get(id) : state.particles.find(p => p.id === id); }
-
-// 函数对象预设形状模板（参数面板 + 脚本视图）
-// 上下文通过 this 对象访问：this.time（对象本地毫秒）/ this.duration / this.animTime / this.particles 等（见 docs/script-lang-spec.md）。
-
-// 欢迎面板里特殊预设的预览覆盖：键为预设 id，值为 { pos:[x,y,z], fov:度, frame:毫秒 }。
-// 没列出的预设用默认值（相机 (10,10,10) 看向原点、FOV 50、第一帧 0）。
-export const PRESET_PREVIEW_OVERRIDES = {};
-
-export const FUNCTION_PRESETS = {
-  blank: {
-    label: '空',
-    params: [],
-    build: () => ({
-      vars: {},
-      source: '',
-    }),
-  },
-  sin: {
-    label: 'SIN 函数',
-    params: [
-      { key: 'amp', label: '振幅', def: 2 },
-      { key: 'freq', label: '频率', def: 2 },
-      { key: 'wid', label: '宽度', def: 8 },
-    ],
-    build: p => ({
-      vars: { amp: { base: Number(p.amp), kf: [] }, freq: { base: Number(p.freq), kf: [] }, wid: { base: Number(p.wid), kf: [] } },
-      source: `func setup() {
-  for (let i = 0; i < 200; i++) {
-    let p = this.spawn()
-    p.f = p.index / 200 - 0.5
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    p.position = [p.f * wid, amp * sin(freq * PI * p.f), 0]
-  }
-}`,
-    }),
-  },
-  sphere: {
-    label: '球体',
-    params: [
-      { key: 'rad', label: '半径', def: 3 },
-    ],
-    build: p => ({
-      vars: { rad: { base: Number(p.rad), kf: [] } },
-      source: `func setup() {
-  for (let i = 0; i < 200; i++) {
-    let p = this.spawn()
-    p.th = acos(1 - 2 * (p.index + 0.5) / 200)
-    p.ph = p.index * PI * (3 - sqrt(5))
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    p.position = [rad * sin(p.th) * cos(p.ph), rad * cos(p.th), rad * sin(p.th) * sin(p.ph)]
-  }
-}`,
-    }),
-  },
-  cube: {
-    label: '立方体',
-    params: [
-      { key: 'edge', label: '边长', def: 4 },
-    ],
-    build: p => ({
-      vars: { edge: { base: Number(p.edge), kf: [] }, sx: { base: 8, kf: [] }, sy: { base: 8, kf: [] }, sz: { base: 8, kf: [] } },
-      source: `func setup() {
-  for (let i = 0; i < sx * sy * sz; i++) {
-    let p = this.spawn()
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    p.position = [(floor(p.index / (sy * sz)) / (sx - 1) - 0.5) * edge, (floor((p.index % (sy * sz)) / sz) / (sy - 1) - 0.5) * edge, ((p.index % sz) / (sz - 1) - 0.5) * edge]
-  }
-}`,
-    }),
-  },
-  torus: {
-    label: '甜甜圈',
-    params: [
-      { key: 'major', label: '大半径', def: 3 },
-      { key: 'minor', label: '管半径', def: 1 },
-      { key: 'm', label: '密度', def: 45 },
-      { key: 'k', label: '圆环密度', def: 16 },
-    ],
-    build: p => ({
-      vars: { major: { base: Number(p.major), kf: [] }, minor: { base: Number(p.minor), kf: [] }, m: { base: Number(p.m), kf: [] }, k: { base: Number(p.k), kf: [] } },
-      source: `func setup() {
-  for (let i = 0; i < m * k; i++) {
-    let p = this.spawn()
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    let th = (p.index % k) / k * 2 * PI
-    let ph = floor(p.index / k) / m * 2 * PI
-    p.position = [(major + minor * cos(th)) * cos(ph), minor * sin(th), (major + minor * cos(th)) * sin(ph)]
-  }
-}`,
-    }),
-  },
-  cylinder: {
-    label: '圆柱',
-    params: [
-      { key: 'rad', label: '半径', def: 2 },
-      { key: 'h', label: '高度', def: 4 },
-      { key: 'm', label: '密度', def: 45 },
-      { key: 'k', label: '圆环密度', def: 12 },
-      { key: 'cr', label: '顶/底密度', def: 8 },
-    ],
-    build: p => ({
-      vars: { rad: { base: Number(p.rad), kf: [] }, h: { base: Number(p.h), kf: [] }, m: { base: Number(p.m), kf: [] }, k: { base: Number(p.k), kf: [] }, cr: { base: Number(p.cr), kf: [] } },
-      source: `func setup() {
-  for (let i = 0; i < m * (k + 2 * cr); i++) {
-    let p = this.spawn()
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    let ly = floor(p.index / m)
-    let aa = (p.index % m) / m * 2 * PI
-    let rf = clamp(min(ly / (cr - 1), (k + 2 * cr - 1 - ly) / (cr - 1)), 0, 1)
-    let yf = (clamp(ly, cr, cr + k - 1) - cr) / (k - 1)
-    p.position = [rad * rf * cos(aa), yf * h - h / 2, rad * rf * sin(aa)]
-  }
-}`,
-    }),
-  },
-  cone: {
-    label: '圆锥',
-    params: [
-      { key: 'rad', label: '底面半径', def: 2 },
-      { key: 'h', label: '高度', def: 4 },
-    ],
-    build: p => ({
-      vars: { rad: { base: Number(p.rad), kf: [] }, h: { base: Number(p.h), kf: [] }, m: { base: 32, kf: [] }, k: { base: 16, kf: [] } },
-      source: `func setup() {
-  for (let i = 0; i < m * k; i++) {
-    let p = this.spawn()
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    let aa = (p.index % m) / m * 2 * PI
-    let yy = floor(p.index / m) / (k - 1)
-    p.position = [rad * (1 - yy) * cos(aa), (yy - 0.5) * h, rad * (1 - yy) * sin(aa)]
-  }
-}`,
-    }),
-  },
-  helix: {
-    label: '螺旋线',
-    params: [
-      { key: 'rad', label: '半径', def: 2 },
-      { key: 'h', label: '总高度', def: 6 },
-    ],
-    build: p => ({
-      vars: { rad: { base: Number(p.rad), kf: [] }, h: { base: Number(p.h), kf: [] }, turns: { base: 3, kf: [] }, ppr: { base: 40, kf: [] } },
-      source: `func setup() {
-  for (let i = 0; i < turns * ppr; i++) {
-    let p = this.spawn()
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    let aa = p.index / ppr * 2 * PI
-    let yf = p.index / (turns * ppr) - 0.5
-    p.position = [rad * cos(aa), yf * h, rad * sin(aa)]
-  }
-}`,
-    }),
-  },
-  plane: {
-    label: '平面网格',
-    params: [
-      { key: 'w', label: '宽', def: 8 },
-      { key: 'd', label: '深', def: 8 },
-    ],
-    build: p => ({
-      vars: { w: { base: Number(p.w), kf: [] }, d: { base: Number(p.d), kf: [] }, cols: { base: 16, kf: [] }, rows: { base: 16, kf: [] } },
-      source: `func setup() {
-  for (let i = 0; i < cols * rows; i++) {
-    let p = this.spawn()
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    p.position = [((p.index % cols) / (cols - 1) - 0.5) * w, 0, (floor(p.index / cols) / (rows - 1) - 0.5) * d]
-  }
-}`,
-    }),
-  },
-  circle: {
-    label: '圆周',
-    params: [
-      { key: 'rad', label: '半径', def: 4 }
-    ],
-    build: p => ({
-      vars: { rad: { base: Number(p.rad), kf: [] } },
-      source: `func setup() {
-  for (let i = 0; i < 200; i++) {
-    let p = this.spawn()
-    p.ang = p.index / 200 * 2 * PI
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    p.position = [rad * cos(p.ang), 0, rad * sin(p.ang)]
-  }
-}`,
-    }),
-  },
-  disc: {
-    label: '圆盘',
-    params: [
-      { key: 'diskR', label: '半径', def: 4 },
-    ],
-    build: p => ({
-      vars: { diskR: { base: Number(p.diskR), kf: [] } },
-      source: `func setup() {
-  for (let i = 0; i < 400; i++) {
-    let p = this.spawn()
-    p.rf = sqrt(p.index / 400)
-    p.th = p.index * PI * (3 - sqrt(5))
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    p.position = [diskR * p.rf * cos(p.th), 0, diskR * p.rf * sin(p.th)]
-  }
-}`,
-    }),
-  },
-  star: {
-    label: '星形',
-    params: [
-      { key: 'rad', label: '半径', def: 5 },
-    ],
-    build: p => ({
-      vars: { rad: { base: Number(p.rad), kf: [] } },
-      source: `func setup() {
-  let m = floor(pow(2000, 0.5))
-  for (let i = 0; i < 2000; i++) {
-    let p = this.spawn()
-    p.a = floor(p.index / m) * 2 * PI / m
-    p.b = (p.index % m) * PI / m - PI / 2
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    p.position.x = rad * pow(cos(p.a) * cos(p.b), 3)
-    p.position.y = rad * pow(sin(p.a) * cos(p.b), 3)
-    p.position.z = rad * pow(sin(p.b), 3)
-  }
-}`,
-    })
-  },
-  rising_smoke: {
-    label: '循环上升烟雾',
-    params: [
-      { key: 'rad', label: '半径', def: 50 },
-      { key: 'spd', label: '上升速度', def: 0.01 },
-    ],
-    build: p => ({
-      vars: { rad: { base: Number(p.rad), kf: []}, spd: { base: Number(p.spd), kf: [] } },
-      source: `func setup() {
-  for (let i = 0; i < 2000; i++) {
-    let p = this.spawn()
-    p.rx = rand(i * 2)
-    p.rz = rand(i * 4)
-    p.ry = rand(i * 6)
-  }
-}
-func process() {
-  for (const p of this.particles) {
-    p.position.x = (p.rx * 2 - 1) * rad
-    p.position.z = (p.rz * 2 - 1) * rad
-    let y = (p.ry * 2 - 1) * rad
-    p.position.y = -rad + (y + rad + this.time * spd) % (2 * rad)
-  }
-}`,
-    })
-  },
-};

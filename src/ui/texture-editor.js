@@ -1,5 +1,5 @@
 // 贴图编辑器 + 取色板 + 贴图文件管理 + UV 面板。
-// 数据格式：state.textures[name] = { width, height, data(Uint8ClampedArray RGBA) }；UV 来源优先级：fx.uv > state.groupUV[gname] > p.uv。
+// 数据格式：state.textures[name] = { width, height, data(Uint8ClampedArray RGBA) }；UV 来源优先级：state.groupUV[组] > p.uv。
 
 import {t, tf} from '../i18n/i18n.js';
 import { palette, paletteRgba } from './palette.js';
@@ -7,9 +7,7 @@ import {
   autoFramesFor,
   defaultUV,
   effMaxFrame,
-  getFunction,
   getParticle,
-  isDerivedParticle,
   setDirty,
   state,
   UV_MODES
@@ -103,7 +101,7 @@ export function normalizeUV(uv) {
   };
 }
 
-// 按 f > g > p 顺序查 UV 用谁的；返回「生效的 UV 参数」与「来源」。
+// 按 粒子 > 组 顺序查 UV 用谁的；返回「生效的 UV 参数」与「来源」。
 // 无贴图时返回同一个只读默认对象，避免循环里反复新建。
 const DEFAULT_UV_OBJECT = defaultUV(16, 16);
 export function resolveUV(p) {
@@ -115,16 +113,11 @@ export function resolveUV(p) {
       if (guv && guv.texture) return { uv: normalizeUV(guv), src: 'g:' + gname };
     }
   }
-  if (p.fx) {
-    const fx = getFunction(p.fx);
-    if (fx && fx.uv && fx.uv.texture) return { uv: normalizeUV(fx.uv), src: 'f:' + fx.id };
-  }
   return { uv: DEFAULT_UV_OBJECT, src: null };
 }
 
-// 当前要编辑的对象（函数对象 > 组 > 粒子多选 > 效果层）
+// 当前要编辑的对象（组 > 粒子多选 > 效果层）
 export function currentUVTarget() {
-  if (state.selectedFunction) return { kind: 'fx', key: state.selectedFunction };
   const g = selectedGroupName();
   if (g) return { kind: 'group', key: g };
   if (state.selected.size > 0) return { kind: 'particle', key: [...state.selected] };
@@ -139,7 +132,6 @@ export function currentUVTarget() {
 
 export function readTargetUV(t) {
   if (!t) return null;
-  if (t.kind === 'fx') { const fx = getFunction(t.key); return fx ? normalizeUV(fx.uv) : null; }
   if (t.kind === 'group') { return state.groupUV[t.key] ? normalizeUV(state.groupUV[t.key]) : null; }
   if (t.kind === 'effect-layer') {
     const fx = (state.effects || []).find(e => e && e.id === t.key.effectId);
@@ -152,14 +144,13 @@ export function readTargetUV(t) {
 export function writeTargetUV(t, uv) {
   if (!t) return;
   pushUndo();
-  if (t.kind === 'fx') { const fx = getFunction(t.key); if (fx) fx.uv = uv; }
-  else if (t.kind === 'group') { state.groupUV[t.key] = uv; }
+  if (t.kind === 'group') { state.groupUV[t.key] = uv; }
   else if (t.kind === 'effect-layer') {
     const fx = (state.effects || []).find(e => e && e.id === t.key.effectId);
     const layer = fx && (fx.layers || [])[t.key.layerIndex];
     if (layer) layer.uv = uv;
   }
-  else { for (const id of t.key) { const p = getParticle(id); if (p && !isDerivedParticle(p)) p.uv = uv; } }
+  else { for (const id of t.key) { const p = getParticle(id); if (p) p.uv = uv; } }
   setDirty(true);
   if (typeof rebuildPoints === 'function') rebuildPoints(false);
 }
@@ -1085,7 +1076,6 @@ export function replaceTextureRef(oldName, newName) {
     }
   };
   for (const p of state.particles) set(p.uv);
-  for (const fx of state.functions) set(fx.uv);
   for (const gname of Object.keys(state.groupUV)) set(state.groupUV[gname]);
   if (state.currentTexture === oldName) state.currentTexture = newName;
 }

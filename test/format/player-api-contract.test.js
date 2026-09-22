@@ -28,14 +28,14 @@ describe('播放端 API 约定：效果实例 = 一组函数对象', () => {
     }
   });
 
-  it('参数覆盖的目标：脚本层 vars {name:{base,kf}}；发射器层 vars 恒空（覆盖只对暴露变量生效）', () => {
+  it('参数覆盖的目标：脚本层 vars {name:{base,kf}}（名字合法即进容器）；发射器层 vars 恒空', () => {
     const script = {
       ...defaultScriptLayer(),
       source: 'func setup() {\n}\n',
-      vars: [{ name: 'speed', expose: true }, { name: 'hidden', expose: false }],
+      vars: [{ name: 'speed' }, { name: 'hidden' }, { name: '1bad' }],
     };
     const { functions } = compileEffectLayers(mk(script));
-    expect(functions[0].vars).toEqual({ speed: { base: 0, kf: [] } });
+    expect(functions[0].vars).toEqual({ speed: { base: 0, kf: [] }, hidden: { base: 0, kf: [] } });
     const emitter = compileEffectLayers(mk(defaultEmitterLayer()));
     expect(emitter.functions[0].vars).toEqual({});
   });

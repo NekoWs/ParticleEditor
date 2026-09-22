@@ -4,7 +4,6 @@ import { t } from '../i18n/i18n.js';
 import { palette } from './palette.js';
 import { EASINGS, EASING_NONE } from '../state/constants.js';
 import { easeVal, cubicBezierX, cubicBezierY } from '../script/easing.js';
-import { refreshFunctionPanel } from './fx-panel.js';
 import { customSelect } from './select.js';
 export function easingToBezier(easing) {
   if (easing === EASING_NONE) return null; // 无缓动不是贝塞尔，编辑器以阶跃曲线展示
@@ -44,7 +43,6 @@ function onEasingEsc(e) {
   if (e.key !== 'Escape') return;
   e.stopPropagation();
   closeEasingEditor();
-  refreshFunctionPanel();
 }
 
 export function openEasingEditor(easing, applyFn, anchor) {
@@ -83,7 +81,7 @@ export function openEasingEditor(easing, applyFn, anchor) {
         easingEditor.apply(easingEditor.bezier.slice());
         drawEasingEditor();
       });
-      inp.addEventListener('change', () => { refreshFunctionPanel(); });
+      inp.addEventListener('change', () => {});
       easingEditor.inputs[idx] = inp;
       row.appendChild(inp);
     };
@@ -129,7 +127,6 @@ export function openEasingEditor(easing, applyFn, anchor) {
       syncEasingInputs();
     }
     drawEasingEditor();
-    refreshFunctionPanel();
   };
   pop.appendChild(presetSel);
   document.body.appendChild(pop); // 先放进 body：下拉列表只有 body 下一份，晚插入才能排到它后面
@@ -143,7 +140,7 @@ export function openEasingEditor(easing, applyFn, anchor) {
   drawEasingEditor();
   canvas.addEventListener('pointerdown', onEasingPointerDown);
   canvas.addEventListener('pointermove', onEasingPointerMove);
-  canvas.addEventListener('pointerup', () => { if (easingEditor) { easingEditor.dragging = -1; refreshFunctionPanel(); } });
+  canvas.addEventListener('pointerup', () => { if (easingEditor) { easingEditor.dragging = -1; } });
   canvas.addEventListener('pointercancel', () => { if (easingEditor) easingEditor.dragging = -1; });
   setTimeout(() => {
     document.addEventListener('pointerdown', onEasingDocPointerDown);
@@ -160,7 +157,7 @@ export function syncEasingInputs() {
 }
 
 export function onEasingDocPointerDown(e) {
-  if (easingEditor && !e.target.closest('#easing-editor')) { closeEasingEditor(); refreshFunctionPanel(); }
+  if (easingEditor && !e.target.closest('#easing-editor')) { closeEasingEditor(); }
 }
 
 export function closeEasingEditor() {

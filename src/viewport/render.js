@@ -1,16 +1,15 @@
 // 渲染缓冲组装：把 animation-eval.js 算出的分量值写进 THREE BufferAttribute，
 // 并在 rebuildPoints 里统一安排索引重建、UV 计算、gizmo/面板/树刷新。
 
-import { PARTICLE_SIZE_FACTOR, DEG2RAD, state, functionIndexCache, getFunction } from '../state/constants.js';
+import { PARTICLE_SIZE_FACTOR, DEG2RAD, state } from '../state/constants.js';
 import { points, selectedPoints, previewPoints, previewAdditivePoints, previewAdditiveMaterial, previewNormalMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
 import { cameraPoseAt } from '../objects/cameras.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from './gizmo.js';
-import { drawTimeline, updatePropPanel, refreshFxTerminal } from '../ui/fx-panel.js';
+import { drawTimeline, updatePropPanel } from '../ui/fx-panel.js';
 import { evalUVInto, hasUvExpressions, evaledAutoFrames, evaledEffMaxFrame } from '../objects/uv-eval.js';
 
-import { buildParticleIndex, buildTrackIndex, buildGroupIndex, buildOpDeltaCache, buildGroupXforms, buildFxSclTrackCache, currentVisual, velOffsetAt, trackValueAt, trackIntegral, trVersion, groupMemberIndexCache, groupXformCache, invalidateMaxMsCache, maxMs, fxParticleVisible, particleValueAt, particleOrientAt } from '../objects/animation-eval.js';
-import { evaluateFxFrame } from '../objects/generators.js';
+import { buildParticleIndex, buildTrackIndex, buildGroupIndex, buildOpDeltaCache, buildGroupXforms, currentVisual, velOffsetAt, trackValueAt, trackIntegral, trVersion, groupMemberIndexCache, groupXformCache, invalidateMaxMsCache, maxMs, particleValueAt, particleOrientAt } from '../objects/animation-eval.js';
 import * as THREE from "three";
 
 // 行主序 3x3 矩阵作用于「相对 pivot 的偏移」：M·(p - pivot) + pivot。
@@ -245,7 +244,6 @@ function rebuildIndexes() {
   buildParticleIndex();
   buildTrackIndex();
   buildGroupIndex();
-  buildFxSclTrackCache();
 }
 
 // 完整求值保底：位置（含速度位移）+ 颜色 + 缩放，写进返回值数组。
@@ -257,26 +255,10 @@ function readVisualFallback(p, T) {
           v.scale[0], v.scale[1]];
 }
 
-// 派生粒子读取存储值（脚本已在 tick/process 中直接写入 p.pos/p.color/p.scale），
-// 并叠加函数对象整体变换；不再逐粒子执行脚本，也不叠加速度积分（运动由脚本显式控制）。
-function readDerivedVisual(p) {
-  const v = currentVisual(p);
-  return [v.pos[0], v.pos[1], v.pos[2],
-          v.color[0], v.color[1], v.color[2], v.color[3],
-          v.scale[0], v.scale[1]];
-}
-
 function writePointBuffers(full) {
   buildOpDeltaCache(state.time);
   buildGroupXforms(state.time);
   const T = state.time;
-  // 先执行函数对象的 tick/process：脚本可能 spawn/kill 粒子，改变 state.particles 数量，
-  // 必须在分配缓冲与遍历之前跑完，否则 kill 后仍按旧数量遍历会读到 undefined。
-  for (const fx of state.functions) {
-    evaluateFxFrame(fx, T);
-  }
-  // 脚本可能在 tick/process 中 print：同步当前函数面板的终端显示（无新输出时内部跳过）。
-  refreshFxTerminal(getFunction(state.selectedFunction));
   const n = state.particles.length;
   if (!rpUV || rpUV.length !== n * 4) rpUV = new Float32Array(n * 4);
   if (!rpUVScale || rpUVScale.length !== n * 4) rpUVScale = new Float32Array(n * 4);
@@ -314,95 +296,85 @@ function writePointBuffers(full) {
     let px, py, pz, cr, cg, cb, ca, ssx, ssy;
     let gate = p;
     let plife = -1;
-    if (p.fx) {
-      gate = (functionIndexCache.get(p.fx) || p);
-      [px, py, pz, cr, cg, cb, ca, ssx, ssy] = readDerivedVisual(p);
-      plife = typeof p.life === 'number' ? p.life : -1;
-    } else {
-      const inGroup = hasGroups && memberIdx.has(p.id);
-      const tr = (p._trVersion === trVersion) ? p._tr : null;
-      if (tr && !inGroup) {
-        // 自己 set 轨道的快速路径（无组无 fx）
-        px = tr[0] ? trackValueAt(tr[0], T, p.pos[0]) : p.pos[0];
-        py = tr[1] ? trackValueAt(tr[1], T, p.pos[1]) : p.pos[1];
-        pz = tr[2] ? trackValueAt(tr[2], T, p.pos[2]) : p.pos[2];
-        cr = tr[3] ? trackValueAt(tr[3], T, p.color[0]) : p.color[0];
-        cg = tr[4] ? trackValueAt(tr[4], T, p.color[1]) : p.color[1];
-        cb = tr[5] ? trackValueAt(tr[5], T, p.color[2]) : p.color[2];
-        ca = tr[6] ? trackValueAt(tr[6], T, p.color[3]) : p.color[3];
-        ssx = tr[7] ? trackValueAt(tr[7], T, p.scale[0]) : p.scale[0];
-        ssy = tr[8] ? trackValueAt(tr[8], T, p.scale[1]) : p.scale[1];
-        px += tr[10] ? trackIntegral(tr[10], T) : p.vel[0] * T;
-        py += tr[11] ? trackIntegral(tr[11], T) : p.vel[1] * T;
-        pz += tr[12] ? trackIntegral(tr[12], T) : p.vel[2] * T;
-      } else if (!tr && inGroup) {
-        const gs = memberIdx.get(p.id);
-        let xf = null;
-        if (gs.size === 1) xf = xforms.get(gs.values().next().value);
-        if (xf) {
-          // 单组快速路径：set 覆盖 → 组整体缩放 → 组旋转 → op 增量 → vel 积分
-          if (xf.hasSet) {
-            px = xf.setTr[0] ? trackValueAt(xf.setTr[0], T, p.pos[0]) : p.pos[0];
-            py = xf.setTr[1] ? trackValueAt(xf.setTr[1], T, p.pos[1]) : p.pos[1];
-            pz = xf.setTr[2] ? trackValueAt(xf.setTr[2], T, p.pos[2]) : p.pos[2];
-            cr = xf.setTr[3] ? trackValueAt(xf.setTr[3], T, p.color[0]) : p.color[0];
-            cg = xf.setTr[4] ? trackValueAt(xf.setTr[4], T, p.color[1]) : p.color[1];
-            cb = xf.setTr[5] ? trackValueAt(xf.setTr[5], T, p.color[2]) : p.color[2];
-            ca = xf.setTr[6] ? trackValueAt(xf.setTr[6], T, p.color[3]) : p.color[3];
-            ssx = p.scale[0]; ssy = p.scale[1];
-          } else {
-            px = p.pos[0]; py = p.pos[1]; pz = p.pos[2];
-            cr = p.color[0]; cg = p.color[1]; cb = p.color[2]; ca = p.color[3];
-            ssx = p.scale[0]; ssy = p.scale[1];
-          }
-          if (xf.hasScale) {
-            const pivot = xf.pivot || [0, 0, 0];
-            const sc = xf.scale;
-            px = pivot[0] + (px - pivot[0]) * sc[0];
-            py = pivot[1] + (py - pivot[1]) * sc[1];
-            pz = pivot[2] + (pz - pivot[2]) * sc[2];
-          }
-          if (xf.hasSpin) {
-            [px, py, pz] = mat3Point(xf.spinMat, px, py, pz, xf.pivot || [0, 0, 0]);
-          }
-          if (xf.hasRot) {
-            [px, py, pz] = mat3Point(xf.orbitMat, px, py, pz, xf.orbitCenter || [0, 0, 0]);
-          }
-          if (xf.hasOp) {
-            px += xf.op[0]; py += xf.op[1]; pz += xf.op[2];
-            cr += xf.op[3]; cg += xf.op[4]; cb += xf.op[5]; ca += xf.op[6];
-            // scl op 已并入 xf.scale（位置级缩放），不再叠加粒子大小
-          }
-          if (xf.hasVel) {
-            px += xf.velTr[0] ? trackIntegral(xf.velTr[0], T) : p.vel[0] * T;
-            py += xf.velTr[1] ? trackIntegral(xf.velTr[1], T) : p.vel[1] * T;
-            pz += xf.velTr[2] ? trackIntegral(xf.velTr[2], T) : p.vel[2] * T;
-          } else {
-            px += p.vel[0] * T; py += p.vel[1] * T; pz += p.vel[2] * T;
-          }
+    const inGroup = hasGroups && memberIdx.has(p.id);
+    const tr = (p._trVersion === trVersion) ? p._tr : null;
+    if (tr && !inGroup) {
+      // 自己 set 轨道的快速路径（无组）
+      px = tr[0] ? trackValueAt(tr[0], T, p.pos[0]) : p.pos[0];
+      py = tr[1] ? trackValueAt(tr[1], T, p.pos[1]) : p.pos[1];
+      pz = tr[2] ? trackValueAt(tr[2], T, p.pos[2]) : p.pos[2];
+      cr = tr[3] ? trackValueAt(tr[3], T, p.color[0]) : p.color[0];
+      cg = tr[4] ? trackValueAt(tr[4], T, p.color[1]) : p.color[1];
+      cb = tr[5] ? trackValueAt(tr[5], T, p.color[2]) : p.color[2];
+      ca = tr[6] ? trackValueAt(tr[6], T, p.color[3]) : p.color[3];
+      ssx = tr[7] ? trackValueAt(tr[7], T, p.scale[0]) : p.scale[0];
+      ssy = tr[8] ? trackValueAt(tr[8], T, p.scale[1]) : p.scale[1];
+      px += tr[10] ? trackIntegral(tr[10], T) : p.vel[0] * T;
+      py += tr[11] ? trackIntegral(tr[11], T) : p.vel[1] * T;
+      pz += tr[12] ? trackIntegral(tr[12], T) : p.vel[2] * T;
+    } else if (!tr && inGroup) {
+      const gs = memberIdx.get(p.id);
+      let xf = null;
+      if (gs.size === 1) xf = xforms.get(gs.values().next().value);
+      if (xf) {
+        // 单组快速路径：set 覆盖 → 组整体缩放 → 组旋转 → op 增量 → vel 积分
+        if (xf.hasSet) {
+          px = xf.setTr[0] ? trackValueAt(xf.setTr[0], T, p.pos[0]) : p.pos[0];
+          py = xf.setTr[1] ? trackValueAt(xf.setTr[1], T, p.pos[1]) : p.pos[1];
+          pz = xf.setTr[2] ? trackValueAt(xf.setTr[2], T, p.pos[2]) : p.pos[2];
+          cr = xf.setTr[3] ? trackValueAt(xf.setTr[3], T, p.color[0]) : p.color[0];
+          cg = xf.setTr[4] ? trackValueAt(xf.setTr[4], T, p.color[1]) : p.color[1];
+          cb = xf.setTr[5] ? trackValueAt(xf.setTr[5], T, p.color[2]) : p.color[2];
+          ca = xf.setTr[6] ? trackValueAt(xf.setTr[6], T, p.color[3]) : p.color[3];
+          ssx = p.scale[0]; ssy = p.scale[1];
         } else {
-          [px, py, pz, cr, cg, cb, ca, ssx, ssy] = readVisualFallback(p, T);
+          px = p.pos[0]; py = p.pos[1]; pz = p.pos[2];
+          cr = p.color[0]; cg = p.color[1]; cb = p.color[2]; ca = p.color[3];
+          ssx = p.scale[0]; ssy = p.scale[1];
         }
-      } else if (!tr && !inGroup) {
-        const vel = p.vel;
-        px = p.pos[0] + vel[0] * T; py = p.pos[1] + vel[1] * T; pz = p.pos[2] + vel[2] * T;
-        [cr, cg, cb, ca] = p.color;
-        ssx = p.scale[0]; ssy = p.scale[1];
+        if (xf.hasScale) {
+          const pivot = xf.pivot || [0, 0, 0];
+          const sc = xf.scale;
+          px = pivot[0] + (px - pivot[0]) * sc[0];
+          py = pivot[1] + (py - pivot[1]) * sc[1];
+          pz = pivot[2] + (pz - pivot[2]) * sc[2];
+        }
+        if (xf.hasSpin) {
+          [px, py, pz] = mat3Point(xf.spinMat, px, py, pz, xf.pivot || [0, 0, 0]);
+        }
+        if (xf.hasRot) {
+          [px, py, pz] = mat3Point(xf.orbitMat, px, py, pz, xf.orbitCenter || [0, 0, 0]);
+        }
+        if (xf.hasOp) {
+          px += xf.op[0]; py += xf.op[1]; pz += xf.op[2];
+          cr += xf.op[3]; cg += xf.op[4]; cb += xf.op[5]; ca += xf.op[6];
+          // scl op 已并入 xf.scale（位置级缩放），不再叠加粒子大小
+        }
+        if (xf.hasVel) {
+          px += xf.velTr[0] ? trackIntegral(xf.velTr[0], T) : p.vel[0] * T;
+          py += xf.velTr[1] ? trackIntegral(xf.velTr[1], T) : p.vel[1] * T;
+          pz += xf.velTr[2] ? trackIntegral(xf.velTr[2], T) : p.vel[2] * T;
+        } else {
+          px += p.vel[0] * T; py += p.vel[1] * T; pz += p.vel[2] * T;
+        }
       } else {
-        // 自身轨道 + 组：走完整求值
         [px, py, pz, cr, cg, cb, ca, ssx, ssy] = readVisualFallback(p, T);
       }
+    } else if (!tr && !inGroup) {
+      const vel = p.vel;
+      px = p.pos[0] + vel[0] * T; py = p.pos[1] + vel[1] * T; pz = p.pos[2] + vel[2] * T;
+      [cr, cg, cb, ca] = p.color;
+      ssx = p.scale[0]; ssy = p.scale[1];
+    } else {
+      // 自身轨道 + 组：走完整求值
+      [px, py, pz, cr, cg, cb, ca, ssx, ssy] = readVisualFallback(p, T);
     }
-    // 入场/寿命开关控制：t<st 隐藏、有限 life 到期隐藏、函数对象粒子在对象时长结束后隐藏；fade 预设做入场 alpha 渐显。
+    // 入场/寿命开关控制：t<st 隐藏、有限 life 到期隐藏；fade 预设做入场 alpha 渐显。
     const gst = gate.st || 0;
     let vis;
-    if (p.fx) {
-      vis = fxParticleVisible(gate, T) ? 1 : 0;
-    } else {
-      plife = typeof gate.life === 'number' ? gate.life : -1;
-      vis = T >= gst ? 1 : 0;
-      if (vis > 0 && plife >= 0 && T - gst >= plife) vis = 0;
-    }
+    plife = typeof gate.life === 'number' ? gate.life : -1;
+    vis = T >= gst ? 1 : 0;
+    if (vis > 0 && plife >= 0 && T - gst >= plife) vis = 0;
     if (vis > 0 && gate.ent && gate.ent.p === 'fade') {
       const fd = gate.ent.d || 5;
       if (T - gst < fd) vis *= Math.max(0, (T - gst) / fd);
@@ -417,7 +389,7 @@ function writePointBuffers(full) {
       const tex = (uv && uv.texture) ? texAtlasMap[uv.texture] : null;
       if (uv && tex) {
         if (hasUvExpressions(uv)) {
-          uvCtx.i = (p.fx && p._fxIdx != null) ? p._fxIdx : i;
+          uvCtx.i = i;
           uvCtx.n = n;
           uvCtx.t = T;
           uvCtx.life = plife;
@@ -538,9 +510,8 @@ function writePointBuffers(full) {
     const tex = (uv && uv.texture) ? texAtlasMap[uv.texture] : null;
     if (uv && tex) {
       if (hasUvExpressions(uv)) {
-        const plife = p.fx ? (typeof p.life === 'number' ? p.life : -1) : -1;
-        const ctxOut = { pos: v.pos.slice(), color: v.color.slice(), vel: particleValueAt(p, 'vel', T), scale: v.scale[0], glow: !!p.glow, light: p.lightLevel || 0, life: plife };
-        const ctx = { i: (p.fx && p._fxIdx != null) ? p._fxIdx : pi, n, t: T, dt: 0, duration: maxMs(), life: plife, uv_x: 0, uv_y: 0, vars: {}, out: ctxOut };
+        const ctxOut = { pos: v.pos.slice(), color: v.color.slice(), vel: particleValueAt(p, 'vel', T), scale: v.scale[0], glow: !!p.glow, light: p.lightLevel || 0, life: -1 };
+        const ctx = { i: pi, n, t: T, dt: 0, duration: maxMs(), life: -1, uv_x: 0, uv_y: 0, vars: {}, out: ctxOut };
         evalUVInto(uv, ctx, UV_EVAL);
       } else {
         evalUVInto(uv, null, UV_EVAL);
@@ -567,8 +538,8 @@ function writePointBuffers(full) {
 }
 
 // —— 空闲帧跳过 ——
-// 播放头不动、又没人改数据时，一帧里逐粒子重算出来的结果与上一帧逐字节相同：派生粒子的分量是
-// 脚本写入的存量值，逐段重算只是把它们再抄一遍。主循环用这两个接口跳过这种帧，把 5000 段规模下
+// 播放头不动、又没人改数据时，一帧里逐粒子重算出来的结果与上一帧逐字节相同，逐段重算只是
+// 把它们再抄一遍。主循环用这两个接口跳过这种帧，把 5000 段规模下
 // 每帧约 1.9ms 的重复劳动省掉（时间轴画布与 renderer.render 照旧每帧走，画面不会停）。
 // 「有人改过数据」由写侧如实上报：所有编辑入口最终都落到 rebuildPoints；若它们之后又自己写了
 // 属性（如 updateAnimatedUV），那里的写入会把 fresh 重新置回 false，跳过不会吃掉这次写入。

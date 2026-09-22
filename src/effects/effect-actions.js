@@ -84,7 +84,6 @@ export function selectEffect(state, id) {
   state.selectedEffectId = id || null;
   state.selected.clear();
   state.selectedGroup = null;
-  state.selectedFunction = null;
   state.selectedCamera = null;
   state.selectedText = null;
   state.selectedAudio = null;

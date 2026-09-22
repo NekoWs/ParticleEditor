@@ -10,7 +10,6 @@ vi.mock('../../src/objects/animation.js', () => ({ rebuildPoints: vi.fn(), maxMs
 vi.mock('../../src/ui/object-tree.js', () => ({ refreshParticleTree: vi.fn() }));
 vi.mock('../../src/ui/fx-panel.js', () => ({ updateLoopIndicator: vi.fn() }));
 vi.mock('../../src/main.js', () => ({ updateTimeUI: vi.fn() }));
-vi.mock('../../src/objects/generators.js', () => ({ rebuildFunctionObject: vi.fn() }));
 vi.mock('../../src/ui/texture-editor.js', () => ({ markTextureChanged: vi.fn(), refreshTexturePanel: vi.fn() }));
 vi.mock('../../src/ui/ui.js', () => ({ buildModal: vi.fn(), modalPrompt: vi.fn(), modalAlert: vi.fn() }));
 vi.mock('../../src/viewport/interaction.js', () => ({ selectedGroupName: () => null }));
@@ -152,7 +151,7 @@ describe('.pdraw / .pdrawc 音频序列化', () => {
   });
 
   it('exportProject v19 包含 audios + audioData', () => {
-    state.particles = []; state.tracks = []; state.groups = {}; state.functions = [];
+    state.particles = []; state.tracks = []; state.groups = {}; 
     state.textures = {}; state.groupUV = {}; state.groupSpinSpace = {}; state.groupRotSpace = {};
     state.cameras = []; state.texts = []; state.loop = false; state.key = null; state.tlEnabled = {};
     state.audios = [makeAudioAsset()];

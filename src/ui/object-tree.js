@@ -2,7 +2,7 @@
 // 左侧粒子树 UI 与 .comp-timeline 分量时间轴已移除（由 timeline-layers.js 承担）。
 
 import { t, tf } from '../i18n/i18n.js';
-import { state, COMP_LABELS, compPr, splitCompPr, getParticle, isDerivedParticle, nextGroupName } from '../state/constants.js';
+import { state, COMP_LABELS, compPr, splitCompPr, getParticle, nextGroupName } from '../state/constants.js';
 import { modalAlert } from './ui.js';
 import { baseValue, componentValueAt, particleValueAt, trackValueAt, findTrackByPr, zeroArray, rebuildPoints } from '../objects/animation.js';
 import { removeGroupAndTracks, baseValueFor } from '../objects/edit.js';
@@ -10,7 +10,7 @@ import { cameraValueAt } from '../objects/cameras.js';
 import { pushUndo, popUndo } from '../state/undo.js';
 import { makeEasingBtn, easingCurveSVG } from './easing-editor.js';
 import { r3 } from '../project/io.js';
-import { TL_PX_PER_MS, compTimelineViewStart, commitFunctionRebuild } from './fx-panel.js';
+import { TL_PX_PER_MS, compTimelineViewStart } from './fx-panel.js';
 import { effTrackLabel } from '../effects/effect-kf.js';
 import { quantizePreviewTime } from '../script/emitter-preview.js';
 
@@ -20,7 +20,7 @@ export function createGroup() {
   if (state.selected.size < 1) { void modalAlert(t('tree.hint'), t('tree.selectParticlesFirst')); return; }
   pushUndo();
   const name = nextGroupName();
-  const idSet = new Set([...state.selected].filter(id => !isDerivedParticle(getParticle(id))));
+  const idSet = new Set([...state.selected].filter(id => getParticle(id)));
   if (idSet.size < 1) { popUndo(); void modalAlert(t('tree.hint'), t('tree.derivedNoGroup')); return; }
   for (const g in state.groups) {
     state.groups[g] = state.groups[g].filter(id => !idSet.has(id));
@@ -293,23 +293,7 @@ export function openKeyframeEditor(canvas, id, pr, ms, clientX, clientY) {
   });
 }
 
-/** 函数对象变量的关键帧编辑弹窗（变量关键帧存储在 fx.vars[name].kf，不走粒子轨道）。 */
-export function openVarKeyframeEditor(canvas, fx, name, ms, clientX, clientY) {
-  const v = fx && fx.vars && fx.vars[name];
-  const kfArr = v && v.kf ? v.kf : [];
-  const kf = kfArr.find(k => k[0] === ms);
-  if (!kf) return;
-  closeContextMenu();
-  closeKeyframeEditor(true);
-  openKeyframeEditorCommon({
-    title: tf('tree.editVarKf', name),
-    kfArr, kf, clientX, clientY,
-    onCommit: () => commitFunctionRebuild(fx),
-    onCancel: () => commitFunctionRebuild(fx),
-  });
-}
-
-// 关键帧编辑弹窗的共用 DOM 构建（openKeyframeEditor / openVarKeyframeEditor 复用）。
+// 关键帧编辑弹窗的共用 DOM 构建（openKeyframeEditor / openEffKeyframeEditor 复用）。
 // 差异点：标题、提交/取消后的动作、无 clientX/clientY 时的悬浮定位（positionFallback，可省略）。
 function openKeyframeEditorCommon({ title, kfArr, kf, clientX, clientY, onCommit, onCancel, positionFallback }) {
   const orig = [kf[0], kf[1], kf[2]];
@@ -382,14 +366,6 @@ function openKeyframeEditorCommon({ title, kfArr, kf, clientX, clientY, onCommit
   keyframeEditorInputs = { tIn, vIn, kf };
   keyframeEditorBox = box;
   setTimeout(() => document.addEventListener('pointerdown', onKfDocPointerDown), 0);
-}
-
-export function removeVarKeyframe(fx, name, ms) {
-  const v = fx && fx.vars && fx.vars[name];
-  if (!v || !Array.isArray(v.kf)) return;
-  pushUndo();
-  v.kf = v.kf.filter(k => k[0] !== ms);
-  commitFunctionRebuild(fx);
 }
 
 // —— 效果属性关键帧编辑弹窗（时间轴菱形右键「编辑」）——

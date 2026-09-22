@@ -16,9 +16,8 @@ vi.mock('../../src/ui/object-tree.js', () => ({
   targetComponentValue: () => 0,
 }));
 vi.mock('../../src/state/undo.js', () => ({ pushUndo: vi.fn() }));
-vi.mock('../../src/ui/fx-panel.js', () => ({ commitFunctionRebuild: vi.fn(), updateLoopIndicator: vi.fn() }));
+vi.mock('../../src/ui/fx-panel.js', () => ({ updateLoopIndicator: vi.fn() }));
 vi.mock('../../src/main.js', () => ({ updateTimeUI: vi.fn() }));
-vi.mock('../../src/objects/generators.js', () => ({ rebuildFunctionObject: vi.fn() }));
 vi.mock('../../src/ui/texture-editor.js', () => ({ markTextureChanged: vi.fn(), refreshTexturePanel: vi.fn() }));
 vi.mock('../../src/ui/ui.js', () => ({ buildModal: vi.fn(), modalPrompt: vi.fn() }));
 vi.mock('../../src/viewport/interaction.js', () => ({ selectedGroupName: () => null }));
@@ -34,7 +33,7 @@ describe('贴图/UV 与 scale 模型', () => {
     state.groups = {};
     state.groupUV = {};
     state.textures = {};
-    state.functions = [];
+    
     state.loop = true;
   });
 

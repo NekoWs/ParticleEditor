@@ -32,18 +32,20 @@ describe('变量名与 vars 映射', () => {
     expect(isValidVarName(null)).toBe(false);
   });
 
-  it('varsToContainer：只带暴露的、名字合法的；base 转成数字', () => {
+  it('varsToContainer：名字合法即进容器（不再有暴露开关）；kf 来自层轨道；base 转成数字', () => {
     const layer = {
       vars: [
-        { name: 'speed', expose: true, base: 1.5 },
-        { name: 'hidden', expose: false },
-        { name: '1bad', expose: true },
-        { name: 'bob', expose: true, base: '3' },
+        { name: 'speed', base: 1.5 },
+        { name: 'hidden', base: 0 },
+        { name: '1bad', base: 9 },
+        { name: 'bob', base: '3' },
       ],
+      tracks: { 'vars.bob': { kf: [[0, 1], [100, 2]] } },
     };
     expect(varsToContainer(layer)).toEqual({
       speed: { base: 1.5, kf: [] },
-      bob: { base: 3, kf: [] },
+      hidden: { base: 0, kf: [] },
+      bob: { base: 3, kf: [[0, 1], [100, 2]] },
     });
     expect(varsToContainer(null)).toEqual({});
     expect(varsToContainer({ vars: null })).toEqual({});

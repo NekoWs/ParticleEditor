@@ -1,7 +1,6 @@
 /* 分组 scale 轨道 */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('../../src/objects/generators.js', () => ({ evaluateParticleAt: vi.fn() }));
 vi.mock('../../src/ui/object-tree.js', () => ({ groupCentroidValue: vi.fn(() => [0, 0, 0]) }));
 vi.mock('../../src/viewport/interaction.js', () => ({ rotateVector: vi.fn() }));
 
@@ -20,7 +19,7 @@ beforeEach(() => {
   state.particles = [];
   state.tracks = [];
   state.groups = {};
-  state.functions = [];
+  
   state.time = 0;
 });
 
@@ -63,23 +62,5 @@ describe('分组缩放轨道', () => {
 
     expect(findSetTrackFor('p0', 'scl', 'x')).not.toBeNull();
     expect(componentValueAt(p0, 'scl', 'x', 0)).toBe(5);
-  });
-
-  it('函数对象自身 scl 覆盖组 scl（不改变大小）', () => {
-    const p0 = {
-      id: 'fx0:p0', color: [1, 1, 1, 1], scale: [1, 1, 1], glow: false, lightLevel: 0,
-      pos: [0, 0, 0], vel: [0, 0, 0], life: 20, st: 0, fx: 'fx0',
-    };
-    state.particles = [p0];
-    state.functions = [{ id: 'fx0', center: [0, 0, 0], count: 1, vars: {}, duration: 0, st: 0 }];
-    state.tracks = [
-      { pr: 'scl.x', m: 'set', ids: ['f:fx0'], kf: [[0, 3, 3]] },
-      { pr: 'scl.y', m: 'set', ids: ['f:fx0'], kf: [[0, 3, 3]] },
-    ];
-    buildParticleIndex();
-    buildTrackIndex();
-
-    expect(findSetTrackFor('fx0:p0', 'scl', 'x')).not.toBeNull();
-    expect(componentValueAt(p0, 'scl', 'x', 0)).toBe(3);
   });
 });

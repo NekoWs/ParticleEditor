@@ -132,43 +132,54 @@ export const EFFECT_TEMPLATES = [
       const size = num(p.size, 0.44, -5, 5);
       return {
         id: 'fx1', name: '汇聚施法', start: 0, duration,
-        layers: [{
-          kind: 'script', name: '引力汇聚', enabled: true, blend: 'additive',
-          source: convergeCastSource(),
-          vars: [
-            { name: 'mc', expose: true, base: count },
-            { name: 'rr', expose: true, base: radius },
-            { name: 'gv', expose: true, base: gravity },
-            { name: 'fms', expose: true, base: fireMs },
-            { name: 'bs', expose: true, base: beamSpeed },
-            { name: 'bl', expose: true, base: beamLen },
-            { name: 'sz', expose: true, base: size },
-          ],
-        }],
+        // 阶段拆成三个图层：时间轴树里能分开看/关每阶段，变量各层各自注入
+        layers: [
+          {
+            kind: 'script', name: '汇聚粒子', enabled: true, blend: 'additive',
+            source: convergeGatherSource(),
+            vars: [
+              { name: 'mc', base: count },
+              { name: 'rr', base: radius },
+              { name: 'gv', base: gravity },
+              { name: 'fms', base: fireMs },
+              { name: 'sz', base: size },
+            ],
+          },
+          {
+            kind: 'script', name: '引力球', enabled: true, blend: 'additive',
+            source: convergeBallSource(),
+            vars: [
+              { name: 'fms', base: fireMs },
+              { name: 'sz', base: size },
+            ],
+          },
+          {
+            kind: 'script', name: '开火光柱', enabled: true, blend: 'additive',
+            source: convergeFireSource(),
+            vars: [
+              { name: 'fms', base: fireMs },
+              { name: 'bs', base: beamSpeed },
+              { name: 'bl', base: beamLen },
+              { name: 'sz', base: size },
+            ],
+          },
+        ],
       };
     },
   },
 ];
 
-// 汇聚施法的脚本层源码。单层把五个阶段织在一起（变量 mc/rr/gv/fms/bs/bl/sz 由模板注入）：
-// 1) 汇聚粒子在球壳深处渐次登场、由小变大，切向初速（打折的圆轨道速度）配合软核引力
-//    gv/(r²+ε²)（限幅防爆）落进绕核轨道——「真实引力」的离散积分版本；
-// 2) 拖尾 = 预铺槽位池按时间错位快照粒子位置（粒子数恒定，不运行时 spawn/kill）；
-//    位置/速度在热路径存自定义数值字段 px/py/pz/vx/vy/vz——读 p.position/p.velocity 每次
-//    都是 vec3 拷贝，万级粒子每帧读 6 个分量会把预览拖垮；每帧只写一次 p.position 给渲染；
-// 3) 引力球在中心渐长、自转 + 呼吸，开火瞬间闪光；
-// 4) 光柱沿 +Z：预铺粒子按序号错位出场、以速度绝对推进，到位后驻留满长，接近尾声整体淡出；
-//    核心亮柱 + 边缘雾柱，宽度随距离微张；
-// 5) 力量感配件：开火前 480ms 引力吞吸、开火后反冲火花向后喷、横纵两圈冲击波。
-// 全部粒子在 setup 一次铺满，显隐/大小/透明度按时间门控——编辑器与播放端跑同一份程序。
-function convergeCastSource() {
+// 汇聚施法的脚本层源码：三个阶段拆成三个图层（时间轴树里每条效果下能看到 3 行层）——
+// 汇聚层（登场 + 引力汇聚 + 拖尾）、引力球层（中心球 + 开火闪光）、开火层（光柱 + 反冲 + 冲击环）。
+// 各层独立跑自己的粒子（this.particles 是层内的），阶段协作靠同一组变量（fms/bs/bl/sz）与 this.time。
+// 汇聚层：亮紫粒子在球壳深处渐次登场（由小变大），切向初速配合软核引力落进绕核轨道；
+// 拖尾 = 预铺槽位池按时间错位快照粒子位置（粒子数恒定，不运行时 spawn/kill）。
+function convergeGatherSource() {
   return [
-    '// 汇聚施法：亮紫粒子渐生 → 引力汇聚成绕核轨道（拖尾）→ 蓄满沿 +Z 射出光柱',
-    '// 粒子全在 setup 预铺、process 按时间门控显隐，粒子数恒定（编辑器与播放端同一份程序）。',
+    '// 汇聚层：亮紫粒子渐生登场 → 引力汇聚成绕核轨道；拖尾 = 槽位池错位快照',
     'let __fxLastT = -50',
     'func setup() {',
     '  let i = 0',
-    '  // 汇聚粒子：球壳深度内随机，带切向初速（圆轨道速度打折 → 落进椭圆轨道）',
     '  while (i < mc) {',
     '    let h1 = hash(0, i * 8 + 1)',
     '    let h2 = hash(0, i * 8 + 2)',
@@ -210,7 +221,6 @@ function convergeCastSource() {
     '    p.vz = tz * vc * vk - dz * vc * vr2',
     '    i = i + 1',
     '  }',
-    '  // 拖尾槽位池：每粒子错位换槽快照，寿命窗口内留一串衰减残影',
     '  i = 0',
     '  while (i < mc * 8) {',
     '    let p = this.spawn({',
@@ -233,106 +243,6 @@ function convergeCastSource() {
     '    p.vz = 0',
     '    i = i + 1',
     '  }',
-    '  // 光柱：前 1500 是核心亮柱，后 1500 是边缘雾柱；各占一段槽位，推进头扫过即点亮',
-    '  i = 0',
-    '  while (i < 3000) {',
-    '    let h1 = hash(0, i * 8 + 1)',
-    '    let h2 = hash(0, i * 8 + 2)',
-    '    let h3 = hash(0, i * 8 + 3)',
-    '    let h4 = hash(0, i * 8 + 4)',
-    '    let h5 = hash(0, i * 8 + 5)',
-    '    let core = 0',
-    '    if (i < 1500) {',
-    '      core = 1',
-    '    }',
-    '    let p = this.spawn({',
-    '      position: [0, 0, 0],',
-    '      color: core == 1 ? [0.84 + 0.12 * h1, 0.68 + 0.22 * h2, 1, 0] : [0.45 + 0.15 * h1, 0.16 + 0.12 * h2, 0.99, 0],',
-    '      scale: 0,',
-    '      glow: true,',
-    '      life: -1',
-    '    })',
-    '    p.kind = 2',
-    '    p.hz = 0.35 + (bl - 0.35) * h5',
-    '    p.jx = h2 * 2 - 1',
-    '    p.jy = h3 * 2 - 1',
-    '    p.ph = 6.2831853 * h4',
-    '    p.core = core',
-    '    p.sw = 0.75 + 0.5 * h5',
-    '    i = i + 1',
-    '  }',
-    '  // 反冲火花：开火瞬间向后喷（后坐力感）',
-    '  i = 0',
-    '  while (i < 1000) {',
-    '    let h1 = hash(0, i * 8 + 1)',
-    '    let h2 = hash(0, i * 8 + 2)',
-    '    let h3 = hash(0, i * 8 + 3)',
-    '    let h4 = hash(0, i * 8 + 4)',
-    '    let p = this.spawn({',
-    '      position: [0, 0, 0],',
-    '      color: [0.6 + 0.2 * h1, 0.4 + 0.2 * h2, 1, 0],',
-    '      scale: 0,',
-    '      glow: true,',
-    '      life: -1',
-    '    })',
-    '    p.kind = 3',
-    '    p.d0 = fms + h1 * 25',
-    '    p.fd = 0',
-    '    p.sp = 60 + 40 * h2',
-    '    p.jx = h3 * 2 - 1',
-    '    p.jy = h4 * 2 - 1',
-    '    p.jz = 0.7 + 0.3 * h1',
-    '    p.px = 0',
-    '    p.py = 0',
-    '    p.pz = 0',
-    '    p.vx = 0',
-    '    p.vy = 0',
-    '    p.vz = 0',
-    '    i = i + 1',
-    '  }',
-    '  // 冲击环：开火时横圈 + 纵圈各一圈扩散',
-    '  i = 0',
-    '  while (i < 320) {',
-    '    let h1 = hash(0, i * 8 + 1)',
-    '    let p = this.spawn({',
-    '      position: [0, 0, 0],',
-    '      color: [0.85, 0.8, 1, 0],',
-    '      scale: 0,',
-    '      glow: true,',
-    '      life: -1',
-    '    })',
-    '    p.kind = 4',
-    '    if (i < 160) {',
-    '      p.pl = 0',
-    '    } else {',
-    '      p.pl = 1',
-    '    }',
-    '    p.oa = mod(i, 160) * 6.2831853 / 160',
-    '    p.jy = h1 * 2 - 1',
-    '    i = i + 1',
-    '  }',
-    '  // 引力球：小壳 + 热核，绕 y 缓慢自转、呼吸',
-    '  i = 0',
-    '  while (i < 280) {',
-    '    let h1 = hash(0, i * 8 + 1)',
-    '    let h2 = hash(0, i * 8 + 2)',
-    '    let inner = 0',
-    '    if (i >= 210) {',
-    '      inner = 1',
-    '    }',
-    '    let p = this.spawn({',
-    '      position: [0, 0, 0],',
-    '      color: inner == 1 ? [0.9, 0.86, 1, 0] : [0.6, 0.44, 1, 0],',
-    '      scale: 0,',
-    '      glow: true,',
-    '      life: -1',
-    '    })',
-    '    p.kind = 5',
-    '    p.oi = inner',
-    '    p.oa = h1 * 6.2831853',
-    '    p.oy = h2 * 2 - 1',
-    '    i = i + 1',
-    '  }',
     '}',
     'func process() {',
     '  let dt = this.time - __fxLastT',
@@ -346,11 +256,6 @@ function convergeCastSource() {
     '  let t0 = this.time',
     '  let gulp = 1 + 1.15 * smoothstep(fms - 480, fms, t0)',
     '  let absorb = smoothstep(fms, fms + 240, t0)',
-    '  let wv = t0 - fms',
-    '  let flash = 1',
-    '  if (wv > 0) {',
-    '    flash = 1 + 4.2 * exp(-wv / 80)',
-    '  }',
     '  for (const p of this.particles) {',
     '    if (p.kind == 0) {',
     '      let m_vis = 0',
@@ -377,7 +282,7 @@ function convergeCastSource() {
     '      p.position = [p.px, p.py, p.pz]',
     '      p.scale = sz * 1.25 * m_vis * m_vis * m_vis * (1 - 0.5 * smoothstep(fms - 400, fms - 40, t0)) * (1 - 0.82 * absorb)',
     '      p.color = [p.color.r, p.color.g, p.color.b, 0.55 * m_vis * (1 - 0.45 * smoothstep(fms - 400, fms - 40, t0)) * (1 - absorb)]',
-    '    } else if (p.kind == 1) {',
+    '    } else {',
     '      let m2 = this.particles[p.tk]',
     '      let t_s = mod(floor((t0 + p.so) / 70), 8)',
     '      if (t_s != p.cur) {',
@@ -411,8 +316,180 @@ function convergeCastSource() {
     '        p.scale = sz * 1.4 * t_fade * (1 - absorb)',
     '        p.color = [p.color.r, p.color.g, p.color.b, 0.4 * t_fade * (1 - absorb)]',
     '      }',
-    '    } else if (p.kind == 2) {',
-    '      // 推进头沿 +Z 扫过槽位：扫到即点亮，满长后驻留到尾声（bs 控推进速度、bl 控满长）',
+    '    }',
+    '  }',
+    '}',
+  ].join('\n');
+}
+
+// 引力球层：小壳 + 热核，绕 y 缓慢自转、呼吸；开火瞬间半径膨胀 + 内核过曝脉冲，尾声缓慢淡出。
+function convergeBallSource() {
+  return [
+    '// 引力球层：中心球自转 + 呼吸；开火瞬间闪光膨胀（fms/sz 由模板注入）',
+    'let __fxLastT = -50',
+    'func setup() {',
+    '  let i = 0',
+    '  while (i < 280) {',
+    '    let h1 = hash(0, i * 8 + 1)',
+    '    let h2 = hash(0, i * 8 + 2)',
+    '    let inner = 0',
+    '    if (i >= 210) {',
+    '      inner = 1',
+    '    }',
+    '    let p = this.spawn({',
+    '      position: [0, 0, 0],',
+    '      color: inner == 1 ? [0.9, 0.86, 1, 0] : [0.6, 0.44, 1, 0],',
+    '      scale: 0,',
+    '      glow: true,',
+    '      life: -1',
+    '    })',
+    '    p.kind = 0',
+    '    p.oi = inner',
+    '    p.oa = h1 * 6.2831853',
+    '    p.oy = h2 * 2 - 1',
+    '    i = i + 1',
+    '  }',
+    '}',
+    'func process() {',
+    '  let dt = this.time - __fxLastT',
+    '  if (__fxLastT < 0) {',
+    '    dt = 50',
+    '  }',
+    '  __fxLastT = this.time',
+    '  if (dt > 100) {',
+    '    dt = 100',
+    '  }',
+    '  let t0 = this.time',
+    '  let wv = t0 - fms',
+    '  let flash = 1',
+    '  if (wv > 0) {',
+    '    flash = 1 + 4.2 * exp(-wv / 80)',
+    '  }',
+    '  for (const p of this.particles) {',
+    '    let o_gr = smoothstep(0, 900, t0)',
+    '    let o_pu = 1 + 0.22 * sin(t0 / 160 + p.oa)',
+    '    p.oa = p.oa + 1.7 * dt / 1000',
+    '    let o_r = 0.6 * (0.7 + 0.3 * flash)',
+    '    if (p.oi == 1) {',
+    '      o_r = 0.32 * (0.7 + 0.3 * flash)',
+    '    }',
+    '    p.position = [cos(p.oa) * o_r, p.oy * o_r, sin(p.oa) * o_r]',
+    '    let o_s = o_gr * o_pu * min(1.4, flash) * 1.25',
+    '    if (p.oi == 1) {',
+    '      o_s = o_s * 1.15',
+    '      if (wv > 0) {',
+    '        o_s = o_s * (1 + 1.5 * exp(-wv / 120))',
+    '      }',
+    '    }',
+    '    p.scale = sz * o_s',
+    '    let o_a = 0.8 * o_gr * min(2, flash)',
+    '    if (p.oi == 1) {',
+    '      o_a = 0.9 * o_gr * min(1.8, flash)',
+    '    }',
+    '    p.color = [p.color.r, p.color.g, p.color.b, o_a * (1 - 0.6 * smoothstep(this.duration - 900, this.duration, t0))]',
+    '  }',
+    '}',
+  ].join('\n');
+}
+
+// 开火层：光柱「槽位驻留」——每粒子固定一段槽位（hz∈[0.35, bl]），全局推进头沿 +Z 扫过即点亮、
+// 满长后驻留到尾声整体淡出；反冲火花锥沿 -Z；横纵两圈冲击波从核心外起爆。
+function convergeFireSource() {
+  return [
+    '// 开火层：光柱槽位驻留沿 +Z 射出；反冲火花锥沿 -Z；横纵冲击环（fms/bs/bl/sz 由模板注入）',
+    'let __fxLastT = -50',
+    'func setup() {',
+    '  let i = 0',
+    '  // 光柱：前 1500 是核心亮柱，后 1500 是边缘雾柱；各占一段槽位，推进头扫过即点亮',
+    '  while (i < 3000) {',
+    '    let h1 = hash(0, i * 8 + 1)',
+    '    let h2 = hash(0, i * 8 + 2)',
+    '    let h3 = hash(0, i * 8 + 3)',
+    '    let h4 = hash(0, i * 8 + 4)',
+    '    let h5 = hash(0, i * 8 + 5)',
+    '    let core = 0',
+    '    if (i < 1500) {',
+    '      core = 1',
+    '    }',
+    '    let p = this.spawn({',
+    '      position: [0, 0, 0],',
+    '      color: core == 1 ? [0.84 + 0.12 * h1, 0.68 + 0.22 * h2, 1, 0] : [0.45 + 0.15 * h1, 0.16 + 0.12 * h2, 0.99, 0],',
+    '      scale: 0,',
+    '      glow: true,',
+    '      life: -1',
+    '    })',
+    '    p.kind = 0',
+    '    p.hz = 0.35 + (bl - 0.35) * h5',
+    '    p.jx = h2 * 2 - 1',
+    '    p.jy = h3 * 2 - 1',
+    '    p.ph = 6.2831853 * h4',
+    '    p.core = core',
+    '    p.sw = 0.75 + 0.5 * h5',
+    '    i = i + 1',
+    '  }',
+    '  // 反冲火花：开火瞬间向后喷（后坐力感）',
+    '  i = 0',
+    '  while (i < 1000) {',
+    '    let h1 = hash(0, i * 8 + 1)',
+    '    let h2 = hash(0, i * 8 + 2)',
+    '    let h3 = hash(0, i * 8 + 3)',
+    '    let h4 = hash(0, i * 8 + 4)',
+    '    let p = this.spawn({',
+    '      position: [0, 0, 0],',
+    '      color: [0.6 + 0.2 * h1, 0.4 + 0.2 * h2, 1, 0],',
+    '      scale: 0,',
+    '      glow: true,',
+    '      life: -1',
+    '    })',
+    '    p.kind = 1',
+    '    p.d0 = fms + h1 * 25',
+    '    p.fd = 0',
+    '    p.sp = 60 + 40 * h2',
+    '    p.jx = h3 * 2 - 1',
+    '    p.jy = h4 * 2 - 1',
+    '    p.jz = 0.65 + 0.35 * h1',
+    '    p.px = 0',
+    '    p.py = 0',
+    '    p.pz = 0',
+    '    p.vx = 0',
+    '    p.vy = 0',
+    '    p.vz = 0',
+    '    i = i + 1',
+    '  }',
+    '  // 冲击环：开火时横圈 + 纵圈各一圈扩散',
+    '  i = 0',
+    '  while (i < 320) {',
+    '    let h1 = hash(0, i * 8 + 1)',
+    '    let p = this.spawn({',
+    '      position: [0, 0, 0],',
+    '      color: [0.85, 0.8, 1, 0],',
+    '      scale: 0,',
+    '      glow: true,',
+    '      life: -1',
+    '    })',
+    '    p.kind = 2',
+    '    if (i < 160) {',
+    '      p.pl = 0',
+    '    } else {',
+    '      p.pl = 1',
+    '    }',
+    '    p.oa = mod(i, 160) * 6.2831853 / 160',
+    '    p.jy = h1 * 2 - 1',
+    '    i = i + 1',
+    '  }',
+    '}',
+    'func process() {',
+    '  let dt = this.time - __fxLastT',
+    '  if (__fxLastT < 0) {',
+    '    dt = 50',
+    '  }',
+    '  __fxLastT = this.time',
+    '  if (dt > 100) {',
+    '    dt = 100',
+    '  }',
+    '  let t0 = this.time',
+    '  for (const p of this.particles) {',
+    '    if (p.kind == 0) {',
     '      let b_head = 0.35 + bs * (t0 - fms) / 1000',
     '      if (b_head < p.hz) {',
     '        p.scale = 0',
@@ -439,7 +516,7 @@ function convergeCastSource() {
     '        p.scale = sz * b_sw * b_ramp * b_end',
     '        p.color = [p.color.r, p.color.g, p.color.b, b_al * b_ramp * b_end]',
     '      }',
-    '    } else if (p.kind == 3) {',
+    '    } else if (p.kind == 1) {',
     '      if (p.fd == 0) {',
     '        if (t0 >= p.d0) {',
     '          p.fd = 1',
@@ -469,7 +546,7 @@ function convergeCastSource() {
     '          p.color = [p.color.r, p.color.g, p.color.b, 0.95 * r_fade]',
     '        }',
     '      }',
-    '    } else if (p.kind == 4) {',
+    '    } else {',
     '      let s_age = t0 - fms',
     '      if (s_age < 0 || s_age > 520) {',
     '        p.scale = 0',
@@ -485,36 +562,306 @@ function convergeCastSource() {
     '        p.scale = sz * (1.3 + s_rad * 0.3) * s_fade',
     '        p.color = [p.color.r, p.color.g, p.color.b, 1 * s_fade]',
     '      }',
-    '    } else {',
-    '      let o_gr = smoothstep(0, 900, t0)',
-    '      let o_pu = 1 + 0.22 * sin(t0 / 160 + p.oa)',
-    '      p.oa = p.oa + 1.7 * dt / 1000',
-    '      let o_r = 0.6 * (0.7 + 0.3 * flash)',
-    '      if (p.oi == 1) {',
-    '        o_r = 0.32 * (0.7 + 0.3 * flash)',
-    '      }',
-    '      p.position = [cos(p.oa) * o_r, p.oy * o_r, sin(p.oa) * o_r]',
-    '      let o_s = o_gr * o_pu * min(1.4, flash) * 1.25',
-    '      if (p.oi == 1) {',
-    '        o_s = o_s * 1.15',
-    '        // 开火瞬间的内核过曝脉冲（120ms 内衰减）',
-    '        if (wv > 0) {',
-    '          o_s = o_s * (1 + 1.5 * exp(-wv / 120))',
-    '        }',
-    '      }',
-    '      p.scale = sz * o_s',
-    '      let o_a = 0.8 * o_gr * min(2, flash)',
-    '      if (p.oi == 1) {',
-    '        o_a = 0.9 * o_gr * min(1.8, flash)',
-    '      }',
-    '      // 尾声缓慢淡出，留一点余韵',
-    '      p.color = [p.color.r, p.color.g, p.color.b, o_a * (1 - 0.6 * smoothstep(this.duration - 900, this.duration, t0))]',
     '    }',
     '  }',
     '}',
   ].join('\n');
 }
 
+
+// 旧「函数对象」预设形状：合并进效果模板（单脚本层）。nameKey 复用 fx.preset.* 文案键；
+// build 产出旧 build() 的 { source, vars }，vars 直接映射成脚本层变量 {name, base}。
+const SHAPE_PRESETS = {
+sin: {
+    label: 'SIN 函数',
+    params: [
+      { key: 'amp', def: 2 },
+      { key: 'freq', def: 2 },
+      { key: 'wid', def: 8 },
+    ],
+    build: p => ({
+      vars: { amp: { base: Number(p.amp), kf: [] }, freq: { base: Number(p.freq), kf: [] }, wid: { base: Number(p.wid), kf: [] } },
+      source: `func setup() {
+  for (let i = 0; i < 200; i++) {
+    let p = this.spawn()
+    p.f = p.index / 200 - 0.5
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    p.position = [p.f * wid, amp * sin(freq * PI * p.f), 0]
+  }
+}`,
+    }),
+  },
+  sphere: {
+    label: '球体',
+    params: [
+      { key: 'rad', def: 3 },
+    ],
+    build: p => ({
+      vars: { rad: { base: Number(p.rad), kf: [] } },
+      source: `func setup() {
+  for (let i = 0; i < 200; i++) {
+    let p = this.spawn()
+    p.th = acos(1 - 2 * (p.index + 0.5) / 200)
+    p.ph = p.index * PI * (3 - sqrt(5))
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    p.position = [rad * sin(p.th) * cos(p.ph), rad * cos(p.th), rad * sin(p.th) * sin(p.ph)]
+  }
+}`,
+    }),
+  },
+  cube: {
+    label: '立方体',
+    params: [
+      { key: 'edge', def: 4 },
+    ],
+    build: p => ({
+      vars: { edge: { base: Number(p.edge), kf: [] }, sx: { base: 8, kf: [] }, sy: { base: 8, kf: [] }, sz: { base: 8, kf: [] } },
+      source: `func setup() {
+  for (let i = 0; i < sx * sy * sz; i++) {
+    let p = this.spawn()
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    p.position = [(floor(p.index / (sy * sz)) / (sx - 1) - 0.5) * edge, (floor((p.index % (sy * sz)) / sz) / (sy - 1) - 0.5) * edge, ((p.index % sz) / (sz - 1) - 0.5) * edge]
+  }
+}`,
+    }),
+  },
+  torus: {
+    label: '甜甜圈',
+    params: [
+      { key: 'major', def: 3 },
+      { key: 'minor', def: 1 },
+      { key: 'm', def: 45 },
+      { key: 'k', def: 16 },
+    ],
+    build: p => ({
+      vars: { major: { base: Number(p.major), kf: [] }, minor: { base: Number(p.minor), kf: [] }, m: { base: Number(p.m), kf: [] }, k: { base: Number(p.k), kf: [] } },
+      source: `func setup() {
+  for (let i = 0; i < m * k; i++) {
+    let p = this.spawn()
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    let th = (p.index % k) / k * 2 * PI
+    let ph = floor(p.index / k) / m * 2 * PI
+    p.position = [(major + minor * cos(th)) * cos(ph), minor * sin(th), (major + minor * cos(th)) * sin(ph)]
+  }
+}`,
+    }),
+  },
+  cylinder: {
+    label: '圆柱',
+    params: [
+      { key: 'rad', def: 2 },
+      { key: 'h', def: 4 },
+      { key: 'm', def: 45 },
+      { key: 'k', def: 12 },
+      { key: 'cr', def: 8 },
+    ],
+    build: p => ({
+      vars: { rad: { base: Number(p.rad), kf: [] }, h: { base: Number(p.h), kf: [] }, m: { base: Number(p.m), kf: [] }, k: { base: Number(p.k), kf: [] }, cr: { base: Number(p.cr), kf: [] } },
+      source: `func setup() {
+  for (let i = 0; i < m * (k + 2 * cr); i++) {
+    let p = this.spawn()
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    let ly = floor(p.index / m)
+    let aa = (p.index % m) / m * 2 * PI
+    let rf = clamp(min(ly / (cr - 1), (k + 2 * cr - 1 - ly) / (cr - 1)), 0, 1)
+    let yf = (clamp(ly, cr, cr + k - 1) - cr) / (k - 1)
+    p.position = [rad * rf * cos(aa), yf * h - h / 2, rad * rf * sin(aa)]
+  }
+}`,
+    }),
+  },
+  cone: {
+    label: '圆锥',
+    params: [
+      { key: 'rad', def: 2 },
+      { key: 'h', def: 4 },
+    ],
+    build: p => ({
+      vars: { rad: { base: Number(p.rad), kf: [] }, h: { base: Number(p.h), kf: [] }, m: { base: 32, kf: [] }, k: { base: 16, kf: [] } },
+      source: `func setup() {
+  for (let i = 0; i < m * k; i++) {
+    let p = this.spawn()
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    let aa = (p.index % m) / m * 2 * PI
+    let yy = floor(p.index / m) / (k - 1)
+    p.position = [rad * (1 - yy) * cos(aa), (yy - 0.5) * h, rad * (1 - yy) * sin(aa)]
+  }
+}`,
+    }),
+  },
+  helix: {
+    label: '螺旋线',
+    params: [
+      { key: 'rad', def: 2 },
+      { key: 'h', def: 6 },
+    ],
+    build: p => ({
+      vars: { rad: { base: Number(p.rad), kf: [] }, h: { base: Number(p.h), kf: [] }, turns: { base: 3, kf: [] }, ppr: { base: 40, kf: [] } },
+      source: `func setup() {
+  for (let i = 0; i < turns * ppr; i++) {
+    let p = this.spawn()
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    let aa = p.index / ppr * 2 * PI
+    let yf = p.index / (turns * ppr) - 0.5
+    p.position = [rad * cos(aa), yf * h, rad * sin(aa)]
+  }
+}`,
+    }),
+  },
+  plane: {
+    label: '平面网格',
+    params: [
+      { key: 'w', def: 8 },
+      { key: 'd', def: 8 },
+    ],
+    build: p => ({
+      vars: { w: { base: Number(p.w), kf: [] }, d: { base: Number(p.d), kf: [] }, cols: { base: 16, kf: [] }, rows: { base: 16, kf: [] } },
+      source: `func setup() {
+  for (let i = 0; i < cols * rows; i++) {
+    let p = this.spawn()
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    p.position = [((p.index % cols) / (cols - 1) - 0.5) * w, 0, (floor(p.index / cols) / (rows - 1) - 0.5) * d]
+  }
+}`,
+    }),
+  },
+  circle: {
+    label: '圆周',
+    params: [
+      { key: 'rad', def: 4 }
+    ],
+    build: p => ({
+      vars: { rad: { base: Number(p.rad), kf: [] } },
+      source: `func setup() {
+  for (let i = 0; i < 200; i++) {
+    let p = this.spawn()
+    p.ang = p.index / 200 * 2 * PI
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    p.position = [rad * cos(p.ang), 0, rad * sin(p.ang)]
+  }
+}`,
+    }),
+  },
+  disc: {
+    label: '圆盘',
+    params: [
+      { key: 'diskR', def: 4 },
+    ],
+    build: p => ({
+      vars: { diskR: { base: Number(p.diskR), kf: [] } },
+      source: `func setup() {
+  for (let i = 0; i < 400; i++) {
+    let p = this.spawn()
+    p.rf = sqrt(p.index / 400)
+    p.th = p.index * PI * (3 - sqrt(5))
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    p.position = [diskR * p.rf * cos(p.th), 0, diskR * p.rf * sin(p.th)]
+  }
+}`,
+    }),
+  },
+  star: {
+    label: '星形',
+    params: [
+      { key: 'rad', def: 5 },
+    ],
+    build: p => ({
+      vars: { rad: { base: Number(p.rad), kf: [] } },
+      source: `func setup() {
+  let m = floor(pow(2000, 0.5))
+  for (let i = 0; i < 2000; i++) {
+    let p = this.spawn()
+    p.a = floor(p.index / m) * 2 * PI / m
+    p.b = (p.index % m) * PI / m - PI / 2
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    p.position.x = rad * pow(cos(p.a) * cos(p.b), 3)
+    p.position.y = rad * pow(sin(p.a) * cos(p.b), 3)
+    p.position.z = rad * pow(sin(p.b), 3)
+  }
+}`,
+    })
+  },
+  rising_smoke: {
+    label: '循环上升烟雾',
+    params: [
+      { key: 'rad', def: 50 },
+      { key: 'spd', def: 0.01 },
+    ],
+    build: p => ({
+      vars: { rad: { base: Number(p.rad), kf: [] }, spd: { base: Number(p.spd), kf: [] } },
+      source: `func setup() {
+  for (let i = 0; i < 2000; i++) {
+    let p = this.spawn()
+    p.rx = rand(i * 2)
+    p.rz = rand(i * 4)
+    p.ry = rand(i * 6)
+  }
+}
+func process() {
+  for (const p of this.particles) {
+    p.position.x = (p.rx * 2 - 1) * rad
+    p.position.z = (p.rz * 2 - 1) * rad
+    let y = (p.ry * 2 - 1) * rad
+    p.position.y = -rad + (y + rad + this.time * spd) % (2 * rad)
+  }
+}`,
+    })
+  },
+};
+
+for (const [id, spec] of Object.entries(SHAPE_PRESETS)) {
+  EFFECT_TEMPLATES.push({
+    id,
+    nameKey: 'fx.preset.' + id,
+    params: (spec.params || []).map((p) => ({ key: p.key, labelKey: 'fx.preset.' + id + '.p.' + p.key, def: p.def })),
+    build(params) {
+      const q = {};
+      for (const p of spec.params) q[p.key] = params[p.key] != null ? params[p.key] : p.def;
+      const b = spec.build(q);
+      return {
+        id: 'fx1', name: spec.label, start: 0, duration: 5000,
+        layers: [{
+          kind: 'script', name: spec.label, enabled: true, blend: 'normal',
+          source: b.source,
+          vars: Object.entries(b.vars || {}).map(([k, v]) => ({ name: k, base: v.base })),
+        }],
+      };
+    },
+  });
+}
 export function findTemplate(id) {
   return EFFECT_TEMPLATES.find(t => t.id === id) || null;
 }

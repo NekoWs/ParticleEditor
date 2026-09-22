@@ -1,7 +1,6 @@
 /* 旋转空间（世界/局部）轨道逻辑 */
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('../../src/objects/generators.js', () => ({ evaluateParticleAt: vi.fn() }));
 vi.mock('../../src/ui/object-tree.js', () => ({ groupCentroidValue: vi.fn(() => [0, 0, 0]) }));
 vi.mock('../../src/viewport/interaction.js', () => ({
   rotateVector(v, axis, angle) {

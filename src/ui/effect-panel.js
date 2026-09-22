@@ -11,6 +11,7 @@ import {
 } from '../effects/effect-actions.js';
 import { changePlacement } from '../effects/effect-layers.js';
 import { validateScriptSource } from '../effects/script-layer.js';
+import { createScriptEditor } from './script-editor.js';
 import { THUMB_TYPES, drawPlacementThumb } from '../effects/placement-thumbs.js';
 import { behaviorTypes, addBehavior, removeBehaviorAt, setBehaviorAt } from '../effects/effect-behaviors.js';
 import {
@@ -343,7 +344,7 @@ function renderParams(box, fx, layerIndex) {
   }
   if (layer.kind !== 'emitter') {
     renderLayerFields(box, fx, layer);   // 脚本层同样可选混合模式（导出走同一容器 bit7）
-    renderScriptEditor(box, layer);
+    renderScriptEditor(box, fx, layer);
     return;
   }
   const localT = () => Math.max(0, (state.time || 0) - (Number(fx.start) || 0));
@@ -448,30 +449,34 @@ function renderLifeRow(box, fx, layer) {
   box.appendChild(row);
 }
 
-// —— 脚本层编辑器：源码 textarea + 语法校验 + 变量暴露；校验只报语法错，不改含义 ——
-function renderScriptEditor(box, layer) {
+// —— 脚本层编辑器：CodeMirror 源码 + 语法校验 + 变量行（◆ 建轨，与发射器参数同规则） ——
+function renderScriptEditor(box, fx, layer) {
   const srcBody = effSection(box, 'script', 'eff.layer.source', { open: true });
-  const ta = document.createElement('textarea');
-  ta.className = 'eff-script-src';
-  ta.id = 'eff-script-src';
-  ta.rows = 8;
-  ta.spellcheck = false;
-  ta.value = layer.source || '';
+  // 补全/诊断闭包按需读 fx.source / fx.vars：给一个随层同步的包装对象
+  const editorFx = { source: layer.source || '', vars: {} };
+  for (const v of (layer.vars || [])) if (v && v.name) editorFx.vars[v.name] = { base: Number(v.base) || 0, kf: [] };
   const err = document.createElement('div');
   err.className = 'eff-script-err';
   err.id = 'eff-script-err';
   const setErr = (check) => {
     err.textContent = check.ok ? '' : t('eff.layer.sourceError') + ' ' + (check.error || '');
   };
-  setErr(validateScriptSource(ta.value));
-  ta.addEventListener('input', () => {
-    ta._contTok = beginContinuous(ta._contTok);
-    layer.source = ta.value;
-    setErr(validateScriptSource(ta.value));
-    changed();   // 预览实时刷新：脚本有错时预览会如实报错误条目
+  const host = document.createElement('div');
+  host.className = 'eff-script-editor';
+  srcBody.appendChild(host);
+  const view = createScriptEditor(host, {
+    fx: editorFx,
+    rows: 8,
+    onChange: (text) => {
+      view._contTok = beginContinuous(view._contTok);
+      layer.source = text;
+      editorFx.source = text;
+      setErr(validateScriptSource(text));
+      changed();   // 预览实时刷新：脚本有错时预览会如实报错误条目
+    },
   });
-  ta.addEventListener('change', () => endContinuous(ta._contTok));
-  srcBody.appendChild(ta);
+  view.contentDOM.addEventListener('blur', () => endContinuous(view._contTok));
+  setErr(validateScriptSource(layer.source || ''));
   srcBody.appendChild(err);
 
   const varsBody = effSection(box, 'vars', 'eff.layer.vars', { open: true });
@@ -479,6 +484,7 @@ function renderScriptEditor(box, layer) {
   varsBox.className = 'eff-var-list';
   varsBox.id = 'eff-var-list';
   const vars = Array.isArray(layer.vars) ? layer.vars : (layer.vars = []);
+  const localT = () => Math.max(0, (state.time || 0) - (Number(fx.start) || 0));
   vars.forEach((v, i) => {
     const row = document.createElement('div');
     row.className = 'eff-var-row';
@@ -488,29 +494,46 @@ function renderScriptEditor(box, layer) {
     name.placeholder = t('eff.layer.varName');
     name.value = v.name || '';
     name.addEventListener('change', () => {
+      const before = v.name || '';
+      const after = name.value.trim();
+      if (before === after) return;
       pushUndo();
-      v.name = name.value.trim();
+      v.name = after;
+      // 改名把旧轨道搬到新名字下面（有冲突时保留旧轨道不动）
+      if (before && after && layer.tracks && layer.tracks['vars.' + before] && !layer.tracks['vars.' + after]) {
+        layer.tracks['vars.' + after] = layer.tracks['vars.' + before];
+        delete layer.tracks['vars.' + before];
+      }
       changed();
       refreshEffectPanel();
     });
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.className = 'eff-var-expose';
-    chk.checked = v.expose === true;
-    chk.title = t('eff.layer.varExpose');
-    chk.addEventListener('change', () => { pushUndo(); v.expose = chk.checked; changed(); });
-    // 初始值（进容器的 vars.base；播放端 setParam 可运行时覆盖它）
+    const target = 'vars.' + v.name;
+    const hasKf = !!v.name && effTrackExists(layer, target);
+    // 初始值（进容器的 vars.base；有轨道时显示播放头时刻的值、编辑即打帧）
     const base = document.createElement('input');
     base.type = 'number';
     base.className = 'eff-var-base';
     base.step = '0.1';
     base.title = t('eff.layer.varBase');
-    base.value = String(Number(v.base) || 0);
-    base.addEventListener('change', () => {
-      pushUndo();
-      v.base = Number(base.value) || 0;
-      base.value = String(v.base);
+    base.value = String(hasKf ? effTrackValueAt(layer, target, localT()) : (Number(v.base) || 0));
+    base.addEventListener('input', () => {
+      base._contTok = beginContinuous(base._contTok);
+      const val = Number(base.value);
+      if (!Number.isFinite(val)) return;
+      if (effTrackExists(layer, target)) effTrackWrite(layer, target, val, localT());
+      else v.base = val;
       changed();
+    });
+    base.addEventListener('change', () => endContinuous(base._contTok));
+    // 变量「暴露」改为与参数一致的 ◆ 关键帧按钮：建轨/删轨，帧在时间轴菱形上编辑
+    const kf = kfButton(hasKf, () => {
+      pushUndo();
+      if (effTrackExists(layer, target)) effTrackRemove(layer, target);
+      else effTrackSetKf(layer, target, quantizePreviewTime(localT()), Number.isFinite(Number(v.base)) ? Number(v.base) : 0);
+      // 轨道行在时间轴左轨的效果行下面：确保展开
+      import('./timeline-tree.js').then(m => { if (m.ensureExpanded) m.ensureExpanded('eff:' + fx.id); }).catch(() => {});
+      changed();
+      refreshEffectPanel();
     });
     const del = document.createElement('button');
     del.type = 'button';
@@ -524,7 +547,7 @@ function renderScriptEditor(box, layer) {
     });
     row.appendChild(name);
     row.appendChild(base);
-    row.appendChild(chk);
+    row.appendChild(kf);
     row.appendChild(del);
     varsBox.appendChild(row);
   });
@@ -535,7 +558,7 @@ function renderScriptEditor(box, layer) {
   addVar.textContent = '＋ ' + t('eff.layer.addVar');
   addVar.addEventListener('click', () => {
     pushUndo();
-    vars.push({ name: '', expose: false });
+    vars.push({ name: '', base: 0 });
     changed();
     refreshEffectPanel();
   });
@@ -741,7 +764,7 @@ function renderTrackSection(box, fx, layer) {
     row.dataset.track = target.target;
     const label = document.createElement('span');
     label.className = 'eff-track-label';
-    label.textContent = t(target.labelKey) + (target.paramKey ? '.' + target.paramKey : '');
+    label.textContent = (target.raw ? target.labelKey : t(target.labelKey)) + (target.paramKey ? '.' + target.paramKey : '');
     row.appendChild(label);
     const del = document.createElement('button');
     del.type = 'button';

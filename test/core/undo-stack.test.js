@@ -3,23 +3,23 @@ import { describe, it, expect, vi } from 'vitest';
 
 // restore 会碰 UI 刷新函数：换成假模块（照搬 undo-snapshot 测试的 mock 方式）
 vi.mock('../../src/objects/animation.js', () => ({ rebuildPoints: vi.fn() }));
-vi.mock('../../src/ui/fx-panel.js', () => ({ refreshFunctionPanel: vi.fn(), updateLoopIndicator: vi.fn() }));
+vi.mock('../../src/ui/fx-panel.js', () => ({ updateLoopIndicator: vi.fn() }));
 vi.mock('../../src/main.js', () => ({ refreshCameraTabs: vi.fn() }));
 
 import { state } from '../../src/state/constants.js';
 import {
-  undoStack, redoStack, pushUndo, popUndo, undo, redo, cloneVars, cloneFunctions,
+  undoStack, redoStack, pushUndo, popUndo, undo, redo, cloneVars,
 } from '../../src/state/undo.js';
 
 // 快照会读全量字段：每个用例先清成最小空状态，并清空两个栈。
 const blank = () => {
   state.name = '空工程';
   state.loop = false;
-  state.particles = []; state.tracks = []; state.groups = {}; state.functions = [];
+  state.particles = []; state.tracks = []; state.groups = {}; 
   state.textures = {}; state.groupUV = {}; state.groupSpinSpace = {}; state.groupRotSpace = {};
   state.cameras = []; state.texts = []; state.audios = []; state.tlEnabled = {};
   state.effects = []; state.timeline = { blocks: [] }; state.selectedEffectId = null;
-  state.selected = new Set(); state.selectedGroup = null; state.selectedFunction = null;
+  state.selected = new Set(); state.selectedGroup = null; 
   state.selectedCamera = null; state.selectedText = null; state.selectedAudio = null;
   state.activeCamera = null; state.expandedParticles = new Set(); state.expandedProps = new Set();
   state.assetLib = { v: 1, name: '资产库', author: '', items: [] };
@@ -165,40 +165,5 @@ describe('cloneVars', () => {
     expect(out.v.base).toBeUndefined();
     expect(cloneVars(null)).toEqual({});
     expect(cloneVars(undefined)).toEqual({});
-  });
-});
-
-describe('cloneFunctions', () => {
-  it('center / vars / params / ui 深拷贝，改克隆不影响原对象', () => {
-    const src = [{
-      id: 'fx0', name: '正弦', center: [1, 2, 3],
-      vars: { amp: { base: 2, kf: [[0, 2, 3]] } },
-      params: { freq: 2 }, ui: { name: '面板', items: [{ id: 1 }] },
-    }];
-    const out = cloneFunctions(src);
-
-    expect(out).toHaveLength(1);
-    expect(out[0].center).toEqual([1, 2, 3]);
-    expect(out[0].center).not.toBe(src[0].center);
-    expect(out[0].vars.amp.kf[0]).not.toBe(src[0].vars.amp.kf[0]);
-    expect(out[0].params).not.toBe(src[0].params);
-    expect(out[0].ui).not.toBe(src[0].ui);
-    expect(out[0].ui.items[0]).not.toBe(src[0].ui.items[0]);
-
-    out[0].center[0] = 9;
-    out[0].vars.amp.kf[0][1] = 8;
-    out[0].params.freq = 9;
-    out[0].ui.items[0].id = 9;
-    expect(src[0].center[0]).toBe(1);
-    expect(src[0].vars.amp.kf[0][1]).toBe(2);
-    expect(src[0].params.freq).toBe(2);
-    expect(src[0].ui.items[0].id).toBe(1);
-  });
-
-  it('params / ui 为 null 或输入为空时安全', () => {
-    const out = cloneFunctions([{ center: [0, 0, 0], vars: {}, params: null, ui: null }]);
-    expect(out[0].params).toBeNull();
-    expect(out[0].ui).toBeNull();
-    expect(cloneFunctions()).toEqual([]);
   });
 });

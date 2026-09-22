@@ -398,36 +398,6 @@ body:has(> .curve-editor) > .csel-list {
   background: var(--panel-2);
 }
 
-/* ---- 函数对象面板 ---- */
-/* 面板行的排版与行高由 layout.css 定义，这里只管面板内部件的样式 */
-.fx-panel { display: flex; flex-direction: column; gap: 0; font-size: var(--fs-sm); }
-/* 空态提示与属性面板一致：同样的内边距、字号与水平内缩（无选中时两边提示要落在同一位置） */
-#fx-panel > .hint { padding: var(--sp-4); margin-left: calc(var(--sp-2) + 1px); margin-right: calc(var(--sp-2) + 1px); font-size: var(--fs-md); }
-
-/* 折叠区：完整源码 + 终端 */
-.fx-code-wrap { margin-top: var(--sp-3); }
-.fx-code-head { display: flex; align-items: center; gap: var(--sp-3); }
-.fx-code-toggle { flex: 1; text-align: left; }
-.fx-code-body { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-2); }
-.fx-code {
-  width: 100%; box-sizing: border-box; resize: none; overflow: hidden;
-  background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--r-sm);
-  padding: var(--sp-4); color: var(--text);
-  font-family: var(--font-mono), monospace; font-size: var(--fs-sm); line-height: var(--lh);
-}
-.fx-code:focus { border-color: var(--accent); outline: none; }
-.fx-code .cm-editor { width: 100%; }
-.fx-code .cm-scroller { overflow: auto; }
-.fx-terminal {
-  display: none; max-height: 140px; overflow: auto;
-  padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-sm);
-  background: var(--terminal-bg); color: var(--text);
-  font-family: var(--font-mono), monospace; font-size: var(--fs-sm); line-height: var(--lh);
-  white-space: pre-wrap; word-break: break-word; user-select: text;
-}
-.fx-terminal-line { color: var(--text); }
-.fx-terminal-line.fx-terminal-err { color: var(--danger); }
-
 /* ---- 触屏自定义下拉（替代原生全屏 select，见 ui/select.js） ---- */
 .csel { position: relative; display: flex; align-items: center; width: 100%; min-width: 0; }
 .row .csel { flex: 1; min-width: 0; margin-right: var(--sp-5); }

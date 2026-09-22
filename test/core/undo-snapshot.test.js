@@ -3,7 +3,7 @@
 import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('../../src/objects/animation.js', () => ({ rebuildPoints: vi.fn() }));
-vi.mock('../../src/ui/fx-panel.js', () => ({ refreshFunctionPanel: vi.fn(), updateLoopIndicator: vi.fn() }));
+vi.mock('../../src/ui/fx-panel.js', () => ({ updateLoopIndicator: vi.fn() }));
 vi.mock('../../src/main.js', () => ({ refreshCameraTabs: vi.fn() }));
 
 import { state } from '../../src/state/constants.js';
@@ -12,11 +12,11 @@ import {
 } from '../../src/state/undo.js';
 
 const blank = () => {
-  state.particles = []; state.tracks = []; state.groups = {}; state.functions = [];
+  state.particles = []; state.tracks = []; state.groups = {}; 
   state.textures = {}; state.groupUV = {}; state.groupSpinSpace = {}; state.groupRotSpace = {};
   state.cameras = []; state.texts = []; state.audios = []; state.tlEnabled = {};
   state.effects = []; state.timeline = { blocks: [] }; state.selectedEffectId = null;
-  state.selected = new Set(); state.selectedGroup = null; state.selectedFunction = null;
+  state.selected = new Set(); state.selectedGroup = null; 
   state.selectedCamera = null; state.selectedText = null; state.selectedAudio = null;
   state.activeCamera = null; state.expandedParticles = new Set(); state.expandedProps = new Set();
   state.key = null;

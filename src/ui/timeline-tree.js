@@ -4,25 +4,22 @@
 import { t, tf, LANG } from '../i18n/i18n.js';
 import { hasTouch, addLongPress } from '../app/device.js';
 import {
-  state, setDirty, propComps, COMP_LABELS, FUNCTION_PRESETS, enabledPropsOf, setPropEnabled,
-  getParticle, getFunction, getCamera, isDerivedParticle, plainParticleCache,
+  state, setDirty, propComps, COMP_LABELS, enabledPropsOf, setPropEnabled,
+  getParticle, getCamera, plainParticleCache,
 } from '../state/constants.js';
 import { getTextObject } from '../objects/text-objects.js';
 import { renameTextObjectDirect, deleteTextObjectUI } from './text-tool.js';
 import { renameAudioAssetDirect, deleteAudioAssetUI } from './audio-tool.js';
 import {
   editComponentValue, addComponentKeyframe, renameGroup, renameParticle,
-  removeGroupAndTracks, removePropTracks, propHasKeyframes, keyframeForEdit,
+  removeGroupAndTracks, removePropTracks, propHasKeyframes,
 } from '../objects/edit.js';
 import { targetComponentValue, startRename, showContextMenu, deleteGroup } from './object-tree.js';
 import { showAddMenu } from './add-menu.js';
-import { deleteFunctionObject, getProgram } from '../objects/generators.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
-import { varKfValue } from '../script/easing.js';
-import { SCRIPT_FUNCTION_NAMES, vmUnsupported } from '../script/script-lang.js';
 import { modalAlert, modalConfirm } from './ui.js';
 import { rebuildPoints } from '../objects/animation.js';
-import { refreshFunctionPanel, refreshPropPanel, commitFunctionRebuild } from './fx-panel.js';
+import { refreshPropPanel } from './fx-panel.js';
 import { camTrackId, unlockCamera } from '../objects/cameras.js';
 import { refreshCameraTabs } from '../main.js';
 import { updateGizmo } from '../viewport/gizmo.js';
@@ -46,10 +43,6 @@ let lastLongPressAt = 0; // 触屏长按刚弹出菜单的时刻（用于忽略�
 
 let lastSig = null;
 let eventsBound = false;
-
-// 变量名约束：必须能作为公式标识符，且不能与属性保留字、内置变量/常量、函数名冲突
-const VAR_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const VAR_RESERVED = new Set(['this', 'cx', 'cy', 'cz', 'out', 'PI', 'E', ...SCRIPT_FUNCTION_NAMES]);
 
 // —— 小工具 ——
 
@@ -100,13 +93,10 @@ export function ensureExpanded(key) {
   }
 }
 
-// 切换自转空间（world/local）。id 为 'g:组名' 或 'f:fxId'。
+// 切换自转空间（world/local）。id 为 'g:组名'。
 function toggleSpinSpace(id) {
   pushUndo();
-  if (id.startsWith('f:')) {
-    const fx = getFunction(id.slice(2));
-    if (fx) fx.spinSpace = fx.spinSpace === 'local' ? 'world' : 'local';
-  } else if (id.startsWith('g:')) {
+  if (id.startsWith('g:')) {
     const gname = id.slice(2);
     state.groupSpinSpace[gname] = state.groupSpinSpace[gname] === 'world' ? 'local' : 'world';
   }
@@ -114,13 +104,10 @@ function toggleSpinSpace(id) {
   refreshTimelineTree(true);
 }
 
-// 切换公转空间（world/local）。id 为 'g:组名' | 'f:fxId' | 'c:camId'。
+// 切换公转空间（world/local）。id 为 'g:组名' | 'c:camId'。
 function toggleRotSpace(id) {
   pushUndo();
-  if (id.startsWith('f:')) {
-    const fx = getFunction(id.slice(2));
-    if (fx) fx.rotSpace = fx.rotSpace === 'local' ? 'world' : 'local';
-  } else if (id.startsWith('g:')) {
+  if (id.startsWith('g:')) {
     const gname = id.slice(2);
     state.groupRotSpace[gname] = state.groupRotSpace[gname] === 'world' ? 'local' : 'world';
   } else if (id.startsWith('c:')) {
@@ -171,16 +158,6 @@ function structureSignature() {
     parts.push('GS:' + name + ':' + ((state.groupSpinSpace && state.groupSpinSpace[name] === 'world') ? 'world' : 'local'));
     parts.push('GR:' + name + ':' + ((state.groupRotSpace && state.groupRotSpace[name] === 'world') ? 'world' : 'local'));
   }
-  for (const fx of state.functions) {
-    const names = Object.keys(fx.vars || {});
-    let h = names.length;
-    if (tlTreeState.expanded.has('f:' + fx.id + '|@vars')) {
-      for (const n of names) h = hashStr(n, h);
-    }
-    // 源码改了会让「没走字节码」翻转，这一位进签名，否则那条状态行不会重建
-    parts.push('F:' + fx.id + ':' + hashStr(fx.name || '', 0) + ':' + h + ':' + (fxVmFallback(fx) ? '1' : '0'));
-    parts.push('FS:' + fx.id + ':' + (fx.spinSpace === 'world' ? 'world' : 'local') + ':' + (fx.rotSpace === 'world' ? 'world' : 'local'));
-  }
   for (const cam of state.cameras) {
     parts.push('C:' + cam.id + ':' + hashStr(cam.name || '', 0));
     parts.push('CR:' + cam.id + ':' + (cam.rotSpace === 'world' ? 'world' : 'local'));
@@ -213,11 +190,6 @@ function pushPropRows(rows, id, prop, depth, readOnly) {
       rows.push({ key: key + '|' + comp, kind: 'comp', id, prop, comp, readOnly, depth: depth + 1 });
     }
   }
-}
-
-/** 这支脚本回退 AST 解释了吗（true＝没走字节码）。和 runProcessFrame 的判定同一个值；源码解析不了就不提示。 */
-function fxVmFallback(fx) {
-  try { return vmUnsupported(getProgram(fx)); } catch (e) { return false; }
 }
 
 export function tlTreeFlatRows() {
@@ -260,7 +232,7 @@ export function tlTreeFlatRows() {
     const pexpanded = tlTreeState.expanded.has(pkey);
     rows.push({ key: pkey, kind: 'particle', p, expanded: pexpanded, depth: 0 });
     if (pexpanded) {
-      for (const prop of enabledPropsOf(p.id)) pushPropRows(rows, p.id, prop, 1, isDerivedParticle(p));
+      for (const prop of enabledPropsOf(p.id)) pushPropRows(rows, p.id, prop, 1, false);
     }
   }
 
@@ -286,30 +258,8 @@ export function tlTreeFlatRows() {
       const pexpanded = tlTreeState.expanded.has(pkey);
       rows.push({ key: pkey, kind: 'particle', p, expanded: pexpanded, depth: 2 });
       if (pexpanded) {
-        for (const prop of enabledPropsOf(p.id)) pushPropRows(rows, p.id, prop, 3, isDerivedParticle(p));
+        for (const prop of enabledPropsOf(p.id)) pushPropRows(rows, p.id, prop, 3, false);
       }
-    }
-  }
-
-  for (const fx of state.functions) {
-    const fkey = 'f:' + fx.id;
-    const fexpanded = tlTreeState.expanded.has(fkey);
-    rows.push({ key: fkey, kind: 'fx', fx, expanded: fexpanded, depth: 0 });
-    if (!fexpanded) continue;
-
-    for (const prop of enabledPropsOf(fkey)) pushPropRows(rows, fkey, prop, 1, false);
-
-    const names = Object.keys(fx.vars || {});
-    const vkey = 'f:' + fx.id + '|@vars';
-    const vexpanded = tlTreeState.expanded.has(vkey);
-    rows.push({ key: vkey, kind: 'vars', fx, count: names.length, expanded: vexpanded, depth: 1 });
-    if (!vexpanded) continue;
-
-    // 变量表顶部一条只读状态行：这支脚本有没有走字节码（回退 AST 能跑但慢，界面上不能没提示）
-    rows.push({ key: 'f:' + fx.id + '|@vm', kind: 'vmflag', fx, fallback: fxVmFallback(fx), depth: 2 });
-
-    for (const name of names) {
-      rows.push({ key: 'var:' + fx.id + '|' + name, kind: 'var', fx, name, depth: 2 });
     }
   }
 
@@ -407,17 +357,6 @@ function renderFlatRow(row) {
       div.appendChild(label);
       break;
     }
-    case 'fx': {
-      div.dataset.selkind = 'fx';
-      div.dataset.fxid = row.fx.id;
-      if (state.selectedFunction === row.fx.id) div.classList.add('selected');
-      div.appendChild(makeArrow(row.key, expanded));
-      const label = el('span', 'tt-label');
-      label.textContent = row.fx.name;
-      label.title = row.fx.name;
-      div.appendChild(label);
-      break;
-    }
     case 'members': {
       div.appendChild(makeArrow(row.key, expanded));
       const label = el('span', 'tt-sub-label');
@@ -473,18 +412,6 @@ function renderFlatRow(row) {
       div.appendChild(count);
       break;
     }
-    case 'vars': {
-      div.appendChild(makeArrow(row.key, expanded));
-      const label = el('span', 'tt-sub-label');
-      label.textContent = t('fx.varList') + ' (' + row.count + ')';
-      div.appendChild(label);
-      const add = el('button', 'tt-add-var');
-      add.textContent = '+';
-      add.title = t('fx.addVar');
-      add.dataset.fxid = row.fx.id;
-      div.appendChild(add);
-      break;
-    }
     case 'prop': {
       // 右键菜单靠行上的 owner/prop 查找，不做逐行扫描
       div.dataset.owner = row.id;
@@ -536,23 +463,19 @@ function renderFlatRow(row) {
       div.appendChild(vec);
 
       // 空间切换按钮（W/L）放在 XYZ 之后：
-      // 自转行 → 组/函数对象；公转行 → 组/函数对象 + 摄像机（旋转空间，默认 L=local）
-      if (row.prop === 'spin' && (row.id.startsWith('g:') || row.id.startsWith('f:'))) {
+      // 自转行 → 组；公转行 → 组 + 摄像机（旋转空间，默认 L=local）
+      if (row.prop === 'spin' && row.id.startsWith('g:')) {
         const spaceBtn = el('button', 'tt-spin-space');
         spaceBtn.type = 'button';
-        const cur = row.id.startsWith('f:')
-          ? !((getFunction(row.id.slice(2)) || {}).spinSpace === 'world')
-          : !(state.groupSpinSpace && state.groupSpinSpace[row.id.slice(2)] === 'world');
+        const cur = !(state.groupSpinSpace && state.groupSpinSpace[row.id.slice(2)] === 'world');
         spaceBtn.textContent = t(cur ? 'spinSpace.local' : 'spinSpace.world');
         spaceBtn.title = t('spinSpace.hint');
         spaceBtn.dataset.id = row.id;
         div.appendChild(spaceBtn);
-      } else if (row.prop === 'rot' && (row.id.startsWith('g:') || row.id.startsWith('f:'))) {
+      } else if (row.prop === 'rot' && row.id.startsWith('g:')) {
         const spaceBtn = el('button', 'tt-rot-space');
         spaceBtn.type = 'button';
-        const cur = row.id.startsWith('f:')
-          ? !((getFunction(row.id.slice(2)) || {}).rotSpace === 'world')
-          : !(state.groupRotSpace && state.groupRotSpace[row.id.slice(2)] === 'world');
+        const cur = !(state.groupRotSpace && state.groupRotSpace[row.id.slice(2)] === 'world');
         spaceBtn.textContent = t(cur ? 'rotSpace.local' : 'rotSpace.world');
         spaceBtn.title = t('rotSpace.hint');
         spaceBtn.dataset.id = row.id;
@@ -607,7 +530,7 @@ function renderFlatRow(row) {
       const owner = row.obj;
       const meta = (row.ownerKind === 'effect' ? effectTrackTargets() : layerTrackTargets(owner)).find(x => x.target === row.target);
       const ownerName = row.ownerKind === 'effect' ? (row.fx.name || row.fx.id) : (owner.name || '层');
-      label.textContent = ownerName + ' · ' + t(meta ? meta.labelKey : row.target) + (meta && meta.paramKey ? '.' + meta.paramKey : '');
+      label.textContent = ownerName + ' · ' + (meta && meta.raw ? meta.labelKey : t(meta ? meta.labelKey : row.target)) + (meta && meta.paramKey ? '.' + meta.paramKey : '');
       label.title = row.target;
       div.appendChild(label);
       const cnt = el('span', 'tt-count');
@@ -615,82 +538,11 @@ function renderFlatRow(row) {
       div.appendChild(cnt);
       break;
     }
-    case 'vmflag': {
-      // 只读状态行：不走字节码时给「是」，作者一眼能看到这支脚本慢在哪
-      div.appendChild(makeSpacer());
-      const label = el('span', 'tt-sub-label');
-      label.textContent = t('fx.vmFallback');
-      label.title = '_vmUnsupported';
-      div.appendChild(label);
-      const val = el('span', 'tt-vm-val' + (row.fallback ? ' warn' : ''));
-      val.textContent = row.fallback ? t('common.yes') : t('common.no');
-      div.appendChild(val);
-      break;
-    }
-    case 'var': {
-      div.dataset.fxid = row.fx.id;
-      div.dataset.vname = row.name;
-      div.appendChild(makeSpacer());
-      const label = el('span', 'tt-vname');
-      label.textContent = row.name;
-      label.title = row.name;
-      label.addEventListener('dblclick', (e) => {
-        e.stopPropagation();
-        startRename(label, (v) => renameVariable(row.fx, row.name, v), () => refreshTimelineTree(true));
-      });
-      const inp = el('input', 'tt-var-val');
-      inp.type = 'number';
-      inp.step = '0.01';
-      inp.dataset.fxid = row.fx.id;
-      inp.dataset.name = row.name;
-      const add = el('button', 'tt-add-var-kf');
-      add.textContent = '◇+';
-      add.title = t('tree.addKfHint');
-      add.dataset.fxid = row.fx.id;
-      add.dataset.name = row.name;
-      const del = el('button', 'tt-del-var');
-      del.textContent = '×';
-      del.title = t('common.delete');
-      del.dataset.fxid = row.fx.id;
-      del.dataset.name = row.name;
-      div.appendChild(label);
-      // 预设参数对应的变量：在变量名右侧以灰色显示参数提示（如 rad → 半径）。
-      const preset = row.fx.preset && FUNCTION_PRESETS[row.fx.preset];
-      const prm = preset && (preset.params || []).find(p => p.key === row.name);
-      if (prm) {
-        const hint = el('span', 'tt-var-hint');
-        hint.textContent = t('fx.param.' + prm.key);
-        div.appendChild(hint);
-      }
-      div.appendChild(inp);
-      div.appendChild(add);
-      div.appendChild(del);
-      break;
-    }
   }
   return div;
 }
 
 // —— 刷新 / 初始化 ——
-
-// 变量输入框显示播放头处的插值（编辑中不覆盖）；播放/拖播放头只走这里，不重建 DOM
-export function syncVarInputs() {
-  const root = document.getElementById('tl-tree');
-  if (!root) return;
-  root.querySelectorAll('input.tt-var-val').forEach(inp => {
-    if (document.activeElement === inp) return;
-    const fx = getFunction(inp.dataset.fxid);
-    const v = fx && fx.vars && fx.vars[inp.dataset.name];
-    if (!v) {
-      inp.value = '0';
-      inp.disabled = true;
-      return;
-    }
-    const kf = v.kf || [];
-    inp.disabled = false;
-    inp.value = fmtNum(kf.length > 0 ? varKfValue(kf, state.time) : (Number.isFinite(v.base) ? v.base : 0));
-  });
-}
 
 // 轻刷新：仅更新数值输入框（不重建 DOM、不画 canvas）
 export function drawTimelineTree() {
@@ -703,7 +555,6 @@ export function drawTimelineTree() {
     const comp = inp.dataset.comp;
     inp.value = fmtNum(targetComponentValue(id, prop, comp, state.time));
   });
-  syncVarInputs();
 }
 
 // 结构刷新：仅在对象/展开状态/语言变化时重建 HTML，随后更新数值。
@@ -778,7 +629,6 @@ export function initTimelineTree() {
 function clearTreeSelection() {
   state.selected.clear();
   state.selectedGroup = null;
-  state.selectedFunction = null;
   state.selectedCamera = null;
   state.selectedText = null;
   state.selectedAudio = null;
@@ -806,16 +656,6 @@ function onTreeClick(ev) {
     toggleKey(arrow.dataset.key);
     return;
   }
-  const addVar = ev.target.closest('.tt-add-var');
-  if (addVar) {
-    addVariable(addVar.dataset.fxid);
-    return;
-  }
-  const delVar = ev.target.closest('.tt-del-var');
-  if (delVar) {
-    deleteVariable(delVar.dataset.fxid, delVar.dataset.name);
-    return;
-  }
   const addKf = ev.target.closest('.tt-add-kf');
   if (addKf) {
     const id = addKf.dataset.id;
@@ -823,11 +663,6 @@ function onTreeClick(ev) {
     const comp = addKf.dataset.comp;
     addComponentKeyframe(id, prop, comp);   // 0t 同样可以建帧（过渡起点）
     refreshTimelineTree();
-    return;
-  }
-  const addVarKf = ev.target.closest('.tt-add-var-kf');
-  if (addVarKf) {
-    addVariableKeyframe(addVarKf.dataset.fxid, addVarKf.dataset.name);
     return;
   }
   const spinSpaceBtn = ev.target.closest('.tt-spin-space');
@@ -916,18 +751,6 @@ function onTreeClick(ev) {
     syncSelectionClasses();
     return;
   }
-  if (selkind === 'fx') {
-    const fxid = rowEl.dataset.fxid;
-    if (!fxid) return;
-    clearTreeSelection();
-    state.selectedFunction = fxid;
-    tlTreeAnchor = { kind: 'fx', id: fxid };
-    rebuildPoints();
-    refreshFunctionPanel();
-    refreshPropPanel();
-    syncSelectionClasses();
-    return;
-  }
   if (selkind === 'camera') {
     const camid = rowEl.dataset.camid;
     if (!camid) return;
@@ -977,15 +800,8 @@ function onTreeDblClick(ev) {
     }
     if (selkind === 'particle' && rowEl.dataset.pid) {
       const p = getParticle(rowEl.dataset.pid);
-      if (p && !isDerivedParticle(p)) {
+      if (p) {
         startRename(nameLabel, (v) => renameParticleUI(p, v), () => refreshTimelineTree(true));
-        return;
-      }
-    }
-    if (selkind === 'fx' && rowEl.dataset.fxid) {
-      const fx = getFunction(rowEl.dataset.fxid);
-      if (fx) {
-        startRename(nameLabel, (v) => renameFunctionUI(fx, v), () => refreshTimelineTree(true));
         return;
       }
     }
@@ -1034,9 +850,6 @@ export function syncSelectionClasses() {
   });
   root.querySelectorAll('.tt-group').forEach(r => {
     r.classList.toggle('selected', state.selectedGroup === r.dataset.gname);
-  });
-  root.querySelectorAll('.tt-fx').forEach(r => {
-    r.classList.toggle('selected', state.selectedFunction === r.dataset.fxid);
   });
   root.querySelectorAll('.tt-camera').forEach(r => {
     r.classList.toggle('selected', state.selectedCamera === r.dataset.camid);
@@ -1101,12 +914,9 @@ function renameItem(label, onCommit) {
   };
 }
 
-// 删除普通粒子及其轨道与组内引用（空组一并移除；派生粒子归函数对象，不在删除范围）
+// 删除普通粒子及其轨道与组内引用（空组一并移除）
 function deleteParticles(ids) {
-  const idSet = new Set(ids.filter((id) => {
-    const p = getParticle(id);
-    return p && !isDerivedParticle(p);
-  }));
+  const idSet = new Set(ids.filter((id) => getParticle(id)));
   if (idSet.size === 0) return;
   pushUndo();
   state.particles = state.particles.filter(p => !idSet.has(p.id));
@@ -1156,7 +966,7 @@ function buildRowMenu(rowEl) {
 
   if (kind === 'particle') {
     const p = getParticle(rowEl.dataset.pid);
-    if (!p || isDerivedParticle(p)) return null; // 派生粒子的结构属于函数对象，不能改名/删除
+    if (!p) return null;
     return [
       renameItem(label, (v) => renameParticleUI(p, v)),
       null,
@@ -1324,23 +1134,6 @@ function buildRowMenu(rowEl) {
     ];
   }
 
-  if (kind === 'fx') {
-    const fx = getFunction(rowEl.dataset.fxid);
-    if (!fx) return null;
-    return [
-      renameItem(label, (v) => renameFunctionUI(fx, v)),
-      null,
-      {
-        label: t('tree.deleteFx'),
-        danger: true,
-        action: () => confirmed(t('tree.deleteFx'), tf('objectTree.confirmDelete', fx.name), () => {
-          deleteFunctionObject(fx.id); // 内部记录撤销并移除其派生粒子与轨道
-          refreshAfterDelete();
-        }),
-      },
-    ];
-  }
-
   if (kind === 'camera') {
     const cam = getCamera(rowEl.dataset.camid);
     if (!cam) return null;
@@ -1422,18 +1215,6 @@ function buildRowMenu(rowEl) {
     ];
   }
 
-  // 变量行：重命名 / 删除（删除与行尾 × 按钮同一条路径）
-  if (rowEl.dataset.vname && rowEl.dataset.fxid) {
-    const fx = getFunction(rowEl.dataset.fxid);
-    const name = rowEl.dataset.vname;
-    if (!fx) return null;
-    return [
-      renameItem(label, (v) => renameVariable(fx, name, v)),
-      null,
-      { label: t('common.delete'), danger: true, action: () => { deleteVariable(fx.id, name); refreshNameViews(); } },
-    ];
-  }
-
   return null;
 }
 
@@ -1469,8 +1250,6 @@ function commitTreeValue(target) {
   const comp = target.dataset.comp;
   const v = parseFloat(target.value);
   if (!isFinite(v)) return false;
-  const p = getParticle(id);
-  if (p && isDerivedParticle(p)) return false; // 派生粒子基础属性只读
   editComponentValue(id, prop, comp, Math.round(state.time), v);
   return true;
 }
@@ -1480,8 +1259,6 @@ function onTreeInput(ev) {
   if (!target.classList || !target.classList.contains('tt-val')) return;
   const v = parseFloat(target.value);
   if (!isFinite(v)) return;
-  const p = getParticle(target.dataset.id);
-  if (p && isDerivedParticle(p)) return; // 派生粒子基础属性只读
   // 先开会话再写入：整段连续输入合并成一步撤销（会话内 pushUndo 不逐键推栈）
   target._contTok = beginContinuous(target._contTok);
   commitTreeValue(target);
@@ -1498,22 +1275,6 @@ function onTreeChange(ev) {
     target._lastInputVal = undefined;
     refreshTimelineTree();
     return;
-  }
-  if (target.classList && target.classList.contains('tt-var-val')) {
-    const fxId = target.dataset.fxid;
-    const name = target.dataset.name;
-    const fx = getFunction(fxId);
-    const v = fx && fx.vars && fx.vars[name];
-    if (!v) return;
-    const nv = parseFloat(target.value);
-    if (!isFinite(nv)) return;
-    pushUndo();
-    // 与分量关键帧同一条规则：有关键帧改播放头之前的最后一帧，没有关键帧改基础值，绝不自动建帧
-    const kf = v.kf || [];
-    if (kf.length > 0) keyframeForEdit(kf, Math.max(0, Math.round(state.time)))[1] = nv;
-    else v.base = nv;
-    commitFunctionRebuild(fx);
-    refreshTimelineTree();
   }
 }
 
@@ -1535,9 +1296,8 @@ function renameGroupUI(oldName, raw) {
   refreshTimelineTree(true);
 }
 
-// 重命名普通粒子（派生粒子 id 是函数对象结构的一部分，不允许改名）
+// 重命名普通粒子
 function renameParticleUI(p, raw) {
-  if (isDerivedParticle(p)) { refreshTimelineTree(true); return; }
   const nn = (raw || '').trim();
   if (!nn || nn === p.id) { refreshTimelineTree(true); return; }
   if (getParticle(nn)) {
@@ -1553,16 +1313,6 @@ function renameParticleUI(p, raw) {
   if (tlTreeAnchor && tlTreeAnchor.kind === 'particle' && tlTreeAnchor.id === p.id) tlTreeAnchor.id = nn;
   migrateExpandedKeys('p:' + p.id, 'p:' + nn);
   refreshTimelineTree(true);
-}
-
-// 重命名函数对象（id 不变，仅改显示名）
-function renameFunctionUI(fx, raw) {
-  const nn = (raw || '').trim();
-  if (!nn || nn === fx.name) { refreshTimelineTree(true); return; }
-  pushUndo();
-  fx.name = nn;
-  refreshTimelineTree(true);
-  refreshFunctionPanel();
 }
 
 // 重命名效果（id 不变，仅改显示名）
@@ -1585,69 +1335,3 @@ function renameCameraUI(cam, raw) {
   refreshCameraTabs();
 }
 
-function renameVariable(fx, oldName, raw) {
-  const nn = (raw || '').trim();
-  if (!nn || nn === oldName) { refreshTimelineTree(true); return; }
-  if (!VAR_IDENT_RE.test(nn)) {
-    void modalAlert(t('fx.varNameError'), tf('fx.varNameInvalid', nn));
-    refreshTimelineTree(true);
-    return;
-  }
-  if (VAR_RESERVED.has(nn)) {
-    void modalAlert(t('fx.varNameError'), tf('fx.varNameReserved', nn));
-    refreshTimelineTree(true);
-    return;
-  }
-  if (Object.prototype.hasOwnProperty.call(fx.vars || {}, nn)) {
-    void modalAlert(t('fx.varNameError'), tf('fx.varNameExists', nn));
-    refreshTimelineTree(true);
-    return;
-  }
-  pushUndo();
-  fx.vars[nn] = fx.vars[oldName];
-  delete fx.vars[oldName];
-  commitFunctionRebuild(fx);
-  refreshTimelineTree(true);
-}
-
-function addVariable(fxId) {
-  const fx = getFunction(fxId);
-  if (!fx) return;
-  pushUndo();
-  if (!fx.vars) fx.vars = {};
-  let k = 0;
-  while (('v' + k) in fx.vars) k++;
-  fx.vars['v' + k] = { base: 0, kf: [] };
-  // 展开变量行，让新建变量立即可见并可直接编辑
-  tlTreeState.expanded.add('f:' + fx.id + '|@vars');
-  commitFunctionRebuild(fx);
-  refreshTimelineTree();
-}
-
-function deleteVariable(fxId, name) {
-  const fx = getFunction(fxId);
-  if (!fx || !fx.vars || !Object.prototype.hasOwnProperty.call(fx.vars, name)) return;
-  pushUndo();
-  delete fx.vars[name];
-  commitFunctionRebuild(fx);
-  refreshTimelineTree();
-}
-
-function addVariableKeyframe(fxId, name) {
-  const fx = getFunction(fxId);
-  const v = fx && fx.vars && fx.vars[name];
-  if (!v) return;
-  pushUndo();
-  const ms = Math.max(0, Math.round(state.time));
-  const kf = v.kf || (v.kf = []);
-  const cur = kf.length > 0 ? varKfValue(kf, ms) : (Number.isFinite(v.base) ? v.base : 0);
-  const existing = kf.find(k => k[0] === ms);
-  if (existing) {
-    existing[1] = cur;
-  } else {
-    kf.push([ms, cur, state.defaultEasing]);
-    kf.sort((a, b) => a[0] - b[0]);
-  }
-  commitFunctionRebuild(fx);
-  refreshTimelineTree();
-}

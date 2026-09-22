@@ -1,7 +1,7 @@
 // 分量级轨道求值与索引缓存（纯逻辑，不碰 DOM / THREE）。
 // 渲染缓冲见 render.js。
 
-import { COMP_INDEX, compPr, DEG2RAD, RAD2DEG, state, getParticle, getFunction, particleIndexCache, setParticleIndex, setFunctionIndex, setPlainParticles } from '../state/constants.js';
+import { COMP_INDEX, compPr, DEG2RAD, RAD2DEG, state, getParticle, particleIndexCache, setParticleIndex, setPlainParticles } from '../state/constants.js';
 import { easeVal } from '../script/easing.js';
 import { scriptMatMul, scriptRotX, scriptRotY, scriptRotZ, scriptRotAxis } from '../script/script-lang.js';
 import { rotateVector } from '../viewport/interaction.js';
@@ -66,13 +66,7 @@ export let groupSetCache = null;          // Map: gname -> Set<id>
 export let groupMemberIndexCache = null;  // Map: particleId -> Set<gname>
 export let groupCentroidPosCache = null;  // Map: gname -> [x,y,z]
 export let groupOpDeltaCache = null;      // Map: gname -> Map(pr -> delta)：op 增量预计算（per 组）
-export let fxOpDeltaCache = null;         // Map: fxId -> Map(pr -> delta)：op 增量预计算（per 函数对象）
-// 「该帧该函数对象有没有自转/公转」的预计算表（per 帧，见 buildOpDeltaCache）。只有 T 对得上才用，
-// 免得鼠标事件之类拿另一个时间的 T 来查表得出错的结果。
-let fxOrientCache = null;                 // Map: fxId -> { spin, rot }（只含有自转/公转的那些）
-let fxOrientCacheT = null;
 export let groupXformCache = null;        // Map: gname -> { rotTr, setTr, op, pivot }：组变换预计算（组-only 粒子快路径）
-export let fxSclTrackCache = null;        // Map: fxId -> scl 轨道（函数对象整体缩放，pr='scl'）
 
 // 10 个分量轨道 pr 顺序（组变换预计算用，与 positions/colors 写入一致）
 export const TRACK_COMP_ORDER = ['pos.x', 'pos.y', 'pos.z', 'col.r', 'col.g', 'col.b', 'col.a', 'scl.x', 'scl.y', 'scl.z'];
@@ -90,13 +84,10 @@ export function buildParticleIndex() {
   const plain = [];
   for (const p of state.particles) {
     map.set(p.id, p);
-    if (!p.fx) plain.push(p);
+    plain.push(p);
   }
   setParticleIndex(map);
   setPlainParticles(plain);
-  const fm = new Map();
-  for (const f of state.functions) fm.set(f.id, f);
-  setFunctionIndex(fm);
   trVersion++;
 }
 
@@ -110,8 +101,8 @@ export function buildTrackIndex() {
     if (tr.ids.length === 1) {
       const id = tr.ids[0];
       const c0 = id.charCodeAt(0);
-      // 排除 'g:' 组 / 't:' 文字 / 'f:' 函数 / 'c:' 摄像机 / 'a:' 音频轨道（普通/派生粒子轨道）
-      if (c0 !== 103 && c0 !== 116 && c0 !== 102 && c0 !== 99 && c0 !== 97) {
+      // 排除 'g:' 组 / 't:' 文字 / 'c:' 摄像机 / 'a:' 音频轨道（粒子轨道）
+      if (c0 !== 103 && c0 !== 116 && c0 !== 99 && c0 !== 97) {
         let idx = tr._idx;
         if (idx === undefined) { idx = PR_TO_IDX[tr.pr]; tr._idx = (idx === undefined) ? -1 : idx; }
         if (idx >= 0) {
@@ -221,33 +212,27 @@ export function ownerMemberIds(okey) {
   return [];
 }
 
-// 某 id 在某分量的 set 轨道（优先级：自身 > 所属 owner（组/文字） > 函数对象）
+// 某 id 在某分量的 set 轨道（优先级：自身 > 所属 owner（组/文字））
 export function findSetTrackFor(id, prop, comp) {
   const pr = compPr(prop, comp);
   const own = findTrackByPr(pr, id);
   if (own && own.m !== 'op') return own;
   const gs = groupMemberIndexCache && groupMemberIndexCache.get(id);
   if (gs && prop !== 'scl' && prop !== 'rot' && prop !== 'spin' && prop !== 'center') {
-    // owner scl 只做成员位置的整体缩放，不覆盖粒子大小（粒子 scl 仍可取函数对象/自身轨道）；
-    // 旋转类（rot/spin/center）不继承 owner/函数对象轨道，粒子行只显示自身值。
+    // owner scl 只做成员位置的整体缩放，不覆盖粒子大小；
+    // 旋转类（rot/spin/center）不继承 owner 轨道，粒子行只显示自身值。
     for (const okey of gs) {
       const tr = findTrackByPr(pr, okey);
       if (tr && tr.m !== 'op') return tr;
     }
   }
-  const p = getParticle(id);
-  if (p && p.fx && prop !== 'rot' && prop !== 'spin' && prop !== 'center') {
-    const tr = findTrackByPr(pr, 'f:' + p.fx);
-    if (tr && tr.m !== 'op') return tr;
-  }
   return null;
 }
 
-// 预计算 op 轨道在时间 T 的增量（按 owner/函数对象聚合到分量 pr），给 compOpDelta 直接查表用，
+// 预计算 op 轨道在时间 T 的增量（按 owner 聚合到分量 pr），给 compOpDelta 直接查表用，
 // 避免每个粒子重复遍历 opTracksCache 与 trackValueAt。
 export function buildOpDeltaCache(T) {
   const gMap = new Map();
-  const fMap = new Map();
   for (const tr of opTracksCache) {
     if (tr.kf.length === 0) continue;
     const v = trackValueAt(tr, T, 0);
@@ -256,26 +241,10 @@ export function buildOpDeltaCache(T) {
         let m = gMap.get(id);
         if (!m) { m = new Map(); gMap.set(id, m); }
         m.set(tr.pr, (m.get(tr.pr) || 0) + v);
-      } else if (id.startsWith('f:')) {
-        const fid = id.slice(2);
-        let m = fMap.get(fid);
-        if (!m) { m = new Map(); fMap.set(fid, m); }
-        m.set(tr.pr, (m.get(tr.pr) || 0) + v);
       }
     }
   }
   groupOpDeltaCache = gMap;
-  fxOpDeltaCache = fMap;
-  // 「这个函数对象在这一帧有没有自转/公转」也按帧预计算：currentVisualDerived 每帧每颗粒子都要问一次，
-  // 直算要拼字符串 + 建数组（每颗粒子 4 个短命对象）。只记非零的那些，没轨道就不进表。
-  const oMap = new Map();
-  for (const fx of state.functions) {
-    const spin = trackVec3At('spin', 'f:' + fx.id, T).some(v => v !== 0);
-    const rot = trackVec3At('rot', 'f:' + fx.id, T).some(v => v !== 0);
-    if (spin || rot) oMap.set(fx.id, { spin, rot });
-  }
-  fxOrientCache = oMap;
-  fxOrientCacheT = T;
 }
 
 // 3x3 行主序矩阵 → 扁平 9 元素数组（自转/公转矩阵共用）。
@@ -350,23 +319,7 @@ export function buildGroupXforms(T) {
   groupXformCache = xforms;
 }
 
-// 预计算函数对象的整体 scl 轨道（pr 为 scl.x/scl.y/scl.z），给 currentVisualDerived 快速路径查询用
-export function buildFxSclTrackCache() {
-  const map = new Map();
-  for (const tr of state.tracks) {
-    if (tr.ids.length === 1 && tr.ids[0].charCodeAt(0) === 102 && tr.m !== 'op' && tr.kf.length) {
-      const fid = tr.ids[0].slice(2);
-      let arr = map.get(fid);
-      if (!arr) { arr = [null, null, null]; map.set(fid, arr); }
-      if (tr.pr === 'scl.x') arr[0] = tr;
-      else if (tr.pr === 'scl.y') arr[1] = tr;
-      else if (tr.pr === 'scl.z') arr[2] = tr;
-    }
-  }
-  fxSclTrackCache = map;
-}
-
-// 组/文字/函数对象在某分量的 op 增量（标量累加）
+// 组/文字在某分量的 op 增量（标量累加）
 export function compOpDelta(p, prop, comp, T) {
   const pr = compPr(prop, comp);
   let delta = 0;
@@ -378,10 +331,6 @@ export function compOpDelta(p, prop, comp, T) {
         if (m) { const v = m.get(pr); if (v) delta += v; }
       }
     }
-    if (p.fx) {
-      const m = fxOpDeltaCache.get(p.fx);
-      if (m) { const v = m.get(pr); if (v) delta += v; }
-    }
     return delta;
   }
   for (const tr of opTracksCache) {
@@ -390,8 +339,6 @@ export function compOpDelta(p, prop, comp, T) {
       if (id.startsWith('g:') || id.startsWith('t:')) {
         const members = groupSetCache.get(id);
         if (members && members.has(p.id)) delta += trackValueAt(tr, T, 0);
-      } else if (id.startsWith('f:') && p.fx === id.slice(2)) {
-        delta += trackValueAt(tr, T, 0);
       }
     }
   }
@@ -423,26 +370,7 @@ export function compGroupOpDelta(p, prop, comp, T) {
   return delta;
 }
 
-// 仅函数对象 op 增量（标量累加；与 compOpDelta 的 fx 部分一致）
-export function compFxOpDelta(p, prop, comp, T) {
-  const pr = compPr(prop, comp);
-  if (!p.fx) return 0;
-  let delta = 0;
-  if (fxOpDeltaCache) {
-    const m = fxOpDeltaCache.get(p.fx);
-    if (m) { const v = m.get(pr); if (v) delta += v; }
-    return delta;
-  }
-  for (const tr of opTracksCache) {
-    if (tr.pr !== pr || tr.kf.length === 0) continue;
-    for (const id of tr.ids) {
-      if (id.startsWith('f:') && p.fx === id.slice(2)) delta += trackValueAt(tr, T, 0);
-    }
-  }
-  return delta;
-}
-
-// 某 id（'g:name' | 'f:fxId' | 'c:camId'）某三分量属性在 T 时刻的向量（无轨道分量取 0）。
+// 某 id（'g:name' | 'c:camId'）某三分量属性在 T 时刻的向量（无轨道分量取 0）。
 function trackVec3At(prop, id, T) {
   return ['x', 'y', 'z'].map(c => {
     const tr = findTrackByPr(prop + '.' + c, id);
@@ -600,24 +528,15 @@ export function ownerCentroidValueFallback(okey) {
   return [sum[0] / members.length, sum[1] / members.length, sum[2] / members.length];
 }
 
-// 普通粒子的自身公转（只有 rot，无自转）：绕粒子自己的 center 轨道旋转。
+// 粒子自身的公转（只有 rot，无自转）：绕粒子自己的 center 轨道旋转。
 export function applyParticleOrbit(p, value, T) {
-  if (p.fx) return value; // 派生粒子没有独立公转轨道
   const rot = rotVectorAt(p.id, T);
   if (rot[0] === 0 && rot[1] === 0 && rot[2] === 0) return value;
   return rotatePointAround(value, orbitCenterAt(p.id, T), rot);
 }
 
-// 粒子四边形朝向（自转，度，仅非广告牌时可见）：
-// 非派生粒子读自身 spin 轨道；派生粒子读脚本写入的 p.rotation / p.billboard / p.spinSpace。
+// 粒子四边形朝向（自转，度，仅非广告牌时可见）：读自身 spin 轨道。
 export function particleOrientAt(p, T) {
-  if (p.fx) {
-    return {
-      rot: Array.isArray(p.rotation) ? p.rotation.slice(0, 3) : [0, 0, 0],
-      space: p.spinSpace === 'world' ? 'world' : 'local',
-      billboard: p.billboard == null ? true : !!p.billboard,
-    };
-  }
   return {
     rot: spinVectorAt(p.id, T),
     space: p.spinSpace === 'world' ? 'world' : 'local',
@@ -625,7 +544,7 @@ export function particleOrientAt(p, T) {
   };
 }
 
-// 自转：组/文字绕自身质心、函数对象绕自身 center 旋转（spin 轨道）。
+// 自转：组/文字绕自身质心旋转（spin 轨道）。
 // 粒子自身 spin 是四边形朝向（仅非广告牌可见），不改位置，由渲染端 particleOrientAt 读取。
 // 空间：'world'（世界轴）或 'local'（局部轴，intrinsic XYZ）。
 export function applySelfRotation(p, value, T) {
@@ -638,17 +557,10 @@ export function applySelfRotation(p, value, T) {
       return rotatePointByMatrix(value, groupPivot(okey), spinMatrix(spin, space));
     }
   }
-  if (p.fx) {
-    const spin = spinVectorAt('f:' + p.fx, T);
-    if (spin[0] === 0 && spin[1] === 0 && spin[2] === 0) return value;
-    const fx = getFunction(p.fx);
-    const space = (fx && fx.spinSpace === 'world') ? 'world' : 'local';
-    return rotatePointByMatrix(value, fx ? fx.center.slice() : [0, 0, 0], spinMatrix(spin, space));
-  }
   return value;
 }
 
-// 公转：组/文字/函数对象绕各自 center 轨道旋转（rot 轨道）。
+// 公转：组/文字绕各自 center 轨道旋转（rot 轨道）。
 export function applyOrbitRotation(p, value, T) {
   const gs = groupMemberIndexCache && groupMemberIndexCache.get(p.id);
   if (gs) {
@@ -664,19 +576,6 @@ export function applyOrbitRotation(p, value, T) {
       }
       return rotatePointAround(value, pivot, rot);
     }
-  }
-  if (p.fx) {
-    const rot = rotVectorAt('f:' + p.fx, T);
-    if (rot[0] === 0 && rot[1] === 0 && rot[2] === 0) return value;
-    const fx = getFunction(p.fx);
-    const pivot = orbitCenterAt('f:' + p.fx, T);
-    const space = (fx && fx.rotSpace === 'world') ? 'world' : 'local';
-    if (space === 'local') {
-      const spin = spinVectorAt('f:' + p.fx, T);
-      const spinSpace = (fx && fx.spinSpace === 'world') ? 'world' : 'local';
-      return rotatePointByMatrix(value, pivot, orbitLocalMatrix(rot, spin, spinSpace));
-    }
-    return rotatePointAround(value, pivot, rot);
   }
   return value;
 }
@@ -747,7 +646,6 @@ export function particleValueAt(p, prop, T) {
 }
 
 export function currentVisual(p) {
-  if (p.fx) return currentVisualDerived(p, state.time);
   return {
     pos: particleValueAt(p, 'pos', state.time),
     color: particleValueAt(p, 'col', state.time),
@@ -755,94 +653,7 @@ export function currentVisual(p) {
   };
 }
 
-// 派生粒子的视觉分量：渲染主循环每帧每颗粒子都要取一次（5000 粒子 = 每帧 5000 次），返回的对象与
-// 三个数组统一复用同一份 scratch，省掉每帧几万个短命对象。
-// **约定**：消费方要么当帧读完（渲染主循环、框选判定），要么自己 slice；要跨帧存下来的地方（拖拽
-// 起点快照）必须 slice —— 下一次调用就会覆写这三个数组。
-const DERIVED_OUT = { pos: [0, 0, 0], color: [1, 1, 1, 1], scale: [1, 1, 1] };
-const XYZ = ['x', 'y', 'z'];
-
-// 派生粒子读取存储值（脚本在 tick/process 中已直接写入 p.pos/p.color/p.scale），
-// 再按「组缩放 → 自转 → 函数对象 pos op → 公转 → 组 op」顺序叠加整体变换。
-// 返回的 scale 为三分量数组 [sx,sy,sz]：粒子自己可按轴（脚本 p.scale 写向量），函数对象缩放轨道也能分轴。
-export function currentVisualDerived(p, T) {
-  const out = DERIVED_OUT;
-  const op = out.pos, oc = out.color, os = out.scale;
-  const fx = getFunction(p.fx);
-  if (!fx) {
-    op[0] = 0; op[1] = 0; op[2] = 0;
-    oc[0] = 1; oc[1] = 1; oc[2] = 1; oc[3] = 1;
-    os[0] = 1; os[1] = 1; os[2] = 1;
-    return out;
-  }
-  // 函数对象级视图变换（脚本 this.viewScale/this.viewOffset）：整条迹线的一次全局变换，套在粒子的
-  // 局部坐标上 —— 位置 = pos × scale + offset，尺寸同样 × scale（均匀，不分轴）。缺省 1 / 0 时无变化。
-  const view = (fx._runtime && fx._runtime.view) || null;
-  const vs = view && Number.isFinite(view.scale) ? view.scale : 1;
-  const vo = view && Array.isArray(view.offset) ? view.offset : null;
-  const vx = vo && Number.isFinite(vo[0]) ? vo[0] : 0;
-  const vy = vo && Number.isFinite(vo[1]) ? vo[1] : 0;
-  const vz = vo && Number.isFinite(vo[2]) ? vo[2] : 0;
-  // 粒子自己的按轴尺寸先留住：函数对象的缩放轨道只覆盖有轨道的那一轴。
-  const sc = Array.isArray(p.scale) ? p.scale : null;
-  const b0 = sc && Number.isFinite(sc[0]) ? sc[0] : 1;
-  const b1 = sc && Number.isFinite(sc[1]) ? sc[1] : b0;
-  const b2 = sc && Number.isFinite(sc[2]) ? sc[2] : 1;
-  const center = fx.center || [0, 0, 0];
-  const pp = p.pos || null;
-  op[0] = (pp ? pp[0] || 0 : 0) * vs + vx + center[0];
-  op[1] = (pp ? pp[1] || 0 : 0) * vs + vy + center[1];
-  op[2] = (pp ? pp[2] || 0 : 0) * vs + vz + center[2];
-  const pc = p.color;
-  if (pc) { oc[0] = pc[0]; oc[1] = pc[1]; oc[2] = pc[2]; oc[3] = pc[3]; }
-  else { oc[0] = 1; oc[1] = 1; oc[2] = 1; oc[3] = 1; }
-  const sclTrs = (fxSclTrackCache && fxSclTrackCache.get(p.fx)) || null;
-  os[0] = (sclTrs && sclTrs[0] ? trackValueAt(sclTrs[0], T, b0) : b0) * vs;
-  os[1] = (sclTrs && sclTrs[1] ? trackValueAt(sclTrs[1], T, b1) : b1) * vs;
-  os[2] = (sclTrs && sclTrs[2] ? trackValueAt(sclTrs[2], T, b2) : b2) * vs;
-  const gs = groupMemberIndexCache && groupMemberIndexCache.get(p.id);
-  const hasFxOp = fxOpDeltaCache && fxOpDeltaCache.has(p.fx);
-  // 自转/公转先查按帧预计算的表（每颗粒子问一次，直算要拼 key + 建数组）；T 对不上就退回直算。
-  let hasFxSpin;
-  let hasFxRot;
-  if (fxOrientCacheT === T) {
-    const o = fxOrientCache.get(p.fx);
-    hasFxSpin = o ? o.spin : false;
-    hasFxRot = o ? o.rot : false;
-  } else {
-    hasFxSpin = spinVectorAt('f:' + p.fx, T).some(v => v !== 0);
-    hasFxRot = rotVectorAt('f:' + p.fx, T).some(v => v !== 0);
-  }
-  if (!gs && !hasFxOp && !hasFxSpin && !hasFxRot) {
-    // 快速路径：无组关联、无函数 op / 自转 / 公转（这些 helper 无事可做时原样返回入参）
-    return out;
-  }
-  let pos = applyGroupScale(p, op, T);
-  pos = applySelfRotation(p, pos, T);
-  // 函数对象整体 pos op 位移必须在公转之前生效：对象实际世界位置应绕公转中心旋转。
-  // 组 op 位移仍保持公转之后（与组变换顺序一致）。
-  for (let ci = 0; ci < 3; ci++) pos[ci] += compFxOpDelta(p, 'pos', XYZ[ci], T);
-  pos = applyOrbitRotation(p, pos, T);
-  for (let ci = 0; ci < 3; ci++) pos[ci] += compGroupOpDelta(p, 'pos', XYZ[ci], T);
-  if (pos !== op) { op[0] = pos[0]; op[1] = pos[1]; op[2] = pos[2]; }
-  return out;
-}
-
-/**
- * 派生粒子可见性判断（编辑器与播放器用同一套规则）：
- * - `T < fx.st`：未出场，隐藏；
- * - 对象整体时长 `fx.duration`（毫秒）：`duration > 0` 且 `T - fx.st >= duration` 时隐藏；
- *   `duration <= 0` 视为无时长上限。
- * 逐粒子寿命由运行时按经过毫秒递减并移除到期粒子（spawn 模型），此处不再二次判定。
- */
-export function fxParticleVisible(fx, T) {
-  const st = (fx && fx.st) || 0;
-  if (T < st) return false;
-  const dur = (fx && fx.duration) || 0;
-  return !(dur > 0 && T - st >= dur);
-}
-
-// 结构变化（轨道/粒子/函数对象）时由 rebuildIndexes 失效；播放/拖动期间不失效。
+// 结构变化（轨道/粒子/效果）时由 rebuildIndexes 失效；播放/拖动期间不失效。
 let _maxMsCache = 0;
 let _maxMsValid = false;
 
@@ -854,20 +665,12 @@ export function maxMs() {
   if (_maxMsValid) return _maxMsCache;
   let m = 0;
   for (const tr of state.tracks) for (const k of tr.kf) m = Math.max(m, k[0]);
-  // 粒子起始时间与有限寿命计入时长；函数对象跨度 = st + extent（变量关键帧 或 依赖 t 时的 duration）
+  // 粒子起始时间与有限寿命计入时长
   for (const p of state.particles) {
-    if (p.fx) continue;
     const s = p.st || 0;
     if (s > m) m = s;
     const life = typeof p.life === 'number' ? p.life : -1;
     if (life >= 0 && s + life > m) m = s + life;
-  }
-  for (const fx of state.functions) {
-    // 函数对象跨度 = st + extent；extent = max(时长, 变量关键帧最大毫秒)（与图层区 rowSpan 一致）
-    let extent = fx.duration || 0;
-    for (const v of Object.values(fx.vars)) for (const k of (v.kf || [])) if (k[0] > extent) extent = k[0];
-    const end = (fx.st || 0) + extent;
-    if (end > m) m = end;
   }
   // 效果（效果线）：时间轴块 start + duration 计入动画总长
   for (const e of state.effects || []) {
@@ -944,10 +747,6 @@ export function trackIntegral(tr, time) {
 // 速度从 0 到 time 的位移积分（恒定速度解析，轨道分段线性近似）
 export function velOffsetAt(p, time) {
   if (time <= 0) return [0, 0, 0];
-  if (p.fx) {
-    // 派生粒子：活源初速（t=0 的 p.vel）恒定积分（散开等恒定速度效果精确）
-    return ['x', 'y', 'z'].map(c => baseComponent(p, 'vel', c) * time);
-  }
   return ['x', 'y', 'z'].map(c => {
     const tr = findSetTrackFor(p.id, 'vel', c);
     if (!tr || tr.kf.length === 0) return baseComponent(p, 'vel', c) * time;

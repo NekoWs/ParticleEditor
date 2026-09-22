@@ -4,10 +4,10 @@
 
 
 import * as THREE from 'three';
-import { state, SNAP_STEP, getFunction } from '../state/constants.js';
+import { state, SNAP_STEP } from '../state/constants.js';
 import { shiftHeld } from './input-state.js';
 import { camera, controls, renderer, raycaster, pointer, pointsPick, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoScaleHandles, gizmoScalePlanes, GIZMO_SCALE_PLANE_DEFS, gizmoAxisHint, AXIS_RING_COLORS, RING_NORMALS, RING_SEG_ARC, GIZMO_FACE_DEFS, setWorldAxisVisible, setWorldAxisGlow, resetWorldAxisState, setMatColor } from './scene.js';
-import { AXIS_COLORS, AXIS_VECTORS, modal, setGizmoHover, selectedOwnerId, selectedCameraForRotate, selectionHasDerived, derivedFxIdFromSelection, fxCurrentPos, hoverColor, currentSpinTarget, currentRotTarget, spinQuaternion } from './interaction.js';
+import { AXIS_COLORS, AXIS_VECTORS, modal, setGizmoHover, selectedOwnerId, selectedCameraForRotate, hoverColor, currentSpinTarget, currentRotTarget, spinQuaternion } from './interaction.js';
 import { currentVisual, orbitCenterAt, spinVectorAt } from '../objects/animation.js';
 import {
   GIZMO_SCREEN_SCALE as GIZMO_LAYOUT_SCREEN_SCALE, ARROW_HIT_LEN, arrowHeadAt,
@@ -45,12 +45,6 @@ export function orbitGizmoTarget() {
     return { objectCenter: pose.pos, orbitCenter: pose.target, camera: true };
   }
   if (state.rotMode !== 'orbit') return null;
-  const fx = getFunction(state.selectedFunction);
-  if (fx) {
-    const objectCenter = fxCurrentPos(fx.id, state.time);
-    const orbitCenter = orbitCenterAt('f:' + fx.id, state.time);
-    return { objectCenter, orbitCenter };
-  }
   const oid = selectedOwnerId();
   if (oid && (oid.startsWith('g:') || oid.startsWith('t:'))) {
     const objectCenter = ownerCurrentCentroid(oid, 'pos');
@@ -133,19 +127,9 @@ export function updateGizmo() {
       const pos = layer && layer.kind === 'emitter' && Array.isArray(layer.pos) ? layer.pos : [0, 0, 0];
       c = [center[0] + pos[0], center[1] + pos[1], center[2] + pos[2]];
     } else {
-      const fx = getFunction(state.selectedFunction);
-      if (fx) {
-        // 函数对象：gizmo 跟随整体位置（center + 当前 pos 增量），随拖动/时间轴移动
-        c = fxCurrentPos(fx.id, state.time);
-      } else {
-        const oid = selectedOwnerId();
-        if (oid && (oid.startsWith('g:') || oid.startsWith('t:'))) c = ownerCurrentCentroid(oid, 'pos');
-        else if (selectionHasDerived()) {
-          // 派生粒子选中：gizmo 显示在所属函数对象中心
-          const fxId = derivedFxIdFromSelection();
-          if (fxId) c = fxCurrentPos(fxId, state.time);
-        } else c = selectionCentroid();
-      }
+      const oid = selectedOwnerId();
+      if (oid && (oid.startsWith('g:') || oid.startsWith('t:'))) c = ownerCurrentCentroid(oid, 'pos');
+      else c = selectionCentroid();
     }
   }
   if (!c) { gizmoGroup.visible = false; return; }
@@ -232,14 +216,14 @@ export function updateGizmoFrame() {
   // 面移动器：固定朝向该面（构建时已设定），不做 billboard
 
   const m = modal;
-  const isGrab = m && (m.type === 'grab' || m.type === 'fx-grab' || m.type === 'camera-grab' || m.type === 'obj-grab');
-  const rotDragging = m && (m.type === 'rotate' || m.type === 'group-rotate' || m.type === 'fx-rotate'
-    || m.type === 'view-rotate' || m.type === 'group-view-rotate' || m.type === 'fx-view-rotate'
+  const isGrab = m && (m.type === 'grab' || m.type === 'camera-grab' || m.type === 'obj-grab');
+  const rotDragging = m && (m.type === 'rotate' || m.type === 'group-rotate'
+    || m.type === 'view-rotate' || m.type === 'group-view-rotate'
     || m.type === 'camera-rotate' || m.type === 'camera-view-rotate' || m.type === 'obj-rotate'
     || m.type === 'pt-rotate');
-  const scaleDragging = m && (m.type === 'scale' || m.type === 'fx-scale' || m.type === 'obj-scale' || m.type === 'pt-scale');
+  const scaleDragging = m && (m.type === 'scale' || m.type === 'obj-scale' || m.type === 'pt-scale');
   const viewDragging = rotDragging && (m.type === 'view-rotate' || m.type === 'group-view-rotate'
-    || m.type === 'fx-view-rotate' || m.type === 'camera-view-rotate');
+    || m.type === 'camera-view-rotate');
   const camDir = toGizmo.clone().negate().normalize(); // gizmo -> 相机方向（环可见性依据）
 
   // 三件控制器各按自己在哪些工具下可见（「变换」工具三件全开）

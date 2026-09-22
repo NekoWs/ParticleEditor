@@ -189,19 +189,25 @@ describe('导出骨架：表达不了的字段必须报错（绝不悄悄降级�
     expect(ok.functions[0].source).toBe('func setup() {\n}\n');
   });
 
-  it('脚本层 vars 映射进容器（只带暴露的、名字合法的；base 默认为 0，编辑在阶段 5）；发射器层恒为空对象', () => {
+  it('脚本层 vars 映射进容器（名字合法即进容器，不再有暴露开关；kf 来自层轨道）；发射器层恒为空对象', () => {
     const script = {
       ...defaultScriptLayer(),
       source: 'func setup() {\n}\n',
       vars: [
-        { name: 'speed', expose: true },
-        { name: 'hidden', expose: false },
-        { name: '1bad', expose: true },
+        { name: 'speed' },
+        { name: 'hidden' },
+        { name: '1bad' },
+        { name: 'bob', base: 2 },
       ],
+      tracks: { 'vars.bob': { kf: [[0, 2], [500, 4]] } },
     };
     const { functions, issues } = compileEffectLayers(effectWith(script));
     expect(issues).toEqual([]);
-    expect(functions[0].vars).toEqual({ speed: { base: 0, kf: [] } });
+    expect(functions[0].vars).toEqual({
+      speed: { base: 0, kf: [] },
+      hidden: { base: 0, kf: [] },
+      bob: { base: 2, kf: [[0, 2], [500, 4]] },
+    });
     const emitter = compileEffectLayers(effectWith(defaultEmitterLayer()));
     expect(emitter.functions[0].vars).toEqual({});
   });

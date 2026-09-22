@@ -135,12 +135,13 @@ describe('效果模型：补成合法结构', () => {
     expect(ly.uv.texture).toBe('a');
   });
 
-  it('脚本层保留 source/blend，vars 只留 {name, expose, base}（base 转成数字）', () => {
-    const ly = normalizeLayer({ kind: 'script', blend: 'additive', source: 'setup(){}', vars: [{ name: 'a', expose: true, base: '2.5' }, { nope: 1 }] });
+  it('脚本层保留 source/blend/tracks，vars 只留 {name, base}（旧 expose 字段丢弃）', () => {
+    const ly = normalizeLayer({ kind: 'script', blend: 'additive', source: 'setup(){}', vars: [{ name: 'a', expose: true, base: '2.5' }, { nope: 1 }], tracks: { 'vars.a': { kf: [[0, 1]] } } });
     expect(ly.kind).toBe('script');
     expect(ly.blend).toBe('additive');
     expect(ly.source).toBe('setup(){}');
-    expect(ly.vars).toEqual([{ name: 'a', expose: true, base: 2.5 }, { name: 'v', expose: false, base: 0 }]);
+    expect(ly.vars).toEqual([{ name: 'a', base: 2.5 }, { name: '', base: 0 }]);
+    expect(ly.tracks['vars.a'].kf).toEqual([[0, 1, undefined]]);
     expect(normalizeLayer({ kind: 'script', blend: '加法' }).blend).toBe('normal');
   });
 });

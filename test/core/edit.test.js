@@ -55,13 +55,13 @@ beforeEach(() => {
   state.groupSpinSpace = {};
   state.groupRotSpace = {};
   state.tlEnabled = {};
-  state.functions = [];
+
   state.cameras = [];
   state.texts = [];
   state.audios = [];
   state.selected = new Set();
   state.selectedGroup = null;
-  state.selectedFunction = null;
+
   state.selectedText = null;
   state.selectedCamera = null;
   state.expandedParticles = new Set();
@@ -112,13 +112,11 @@ describe('upsertKeyframe', () => {
 });
 
 describe('defaultTrackMode', () => {
-  it('组/文字/函数对象的 pos 为 op，其余全为 set', () => {
+  it('组/文字的 pos 为 op，其余全为 set', () => {
     expect(defaultTrackMode('g:g1', 'pos')).toBe('op');
     expect(defaultTrackMode('t:txt1', 'pos')).toBe('op');
-    expect(defaultTrackMode('f:fx0', 'pos')).toBe('op');
     expect(defaultTrackMode('g:g1', 'scl')).toBe('set');
     expect(defaultTrackMode('t:txt1', 'rot')).toBe('set');
-    expect(defaultTrackMode('f:fx0', 'scl')).toBe('set');
     expect(defaultTrackMode('p0', 'pos')).toBe('set');
     expect(defaultTrackMode('c:cam1', 'pos')).toBe('set');
   });
@@ -217,12 +215,6 @@ describe('editComponentBase', () => {
     expect(tr).toMatchObject({ pr: 'rot.x', m: 'set', kf: [[0, 30, 3]] });
   });
 
-  it('派生粒子基础属性只读', () => {
-    const d = addParticle({ id: 'pD', fx: 'fx0', pos: [1, 2, 3] });
-    editComponentBase(d.id, 'pos', 'x', 9);
-    expect(d.pos).toEqual([1, 2, 3]);
-  });
-
   it('组 pos：按当前质心平移全部成员', () => {
     const a = addParticle({ id: 'p0', pos: [1, 2, 3] });
     const b = addParticle({ id: 'p1', pos: [5, 6, 7] });
@@ -253,27 +245,6 @@ describe('editComponentBase', () => {
     reindex();
     editComponentBase('t:txt1', 'pos', 'y', 6);
     expect(a.pos).toEqual([1, 7, 1]);
-  });
-
-  it('函数对象 pos：写 center；有 op 轨道时减当前增量', () => {
-    state.functions = [{ id: 'fx0', center: [3, 3, 3] }];
-    reindex();
-    editComponentBase('f:fx0', 'pos', 'x', 9);
-    expect(state.functions[0].center).toEqual([9, 3, 3]);
-
-    state.tracks.push({ pr: 'pos.x', m: 'op', ids: ['f:fx0'], kf: [[0, 0, 3], [500, 5, 3]] });
-    state.time = 500;
-    reindex();
-    editComponentBase('f:fx0', 'pos', 'x', 9);
-    expect(state.functions[0].center).toEqual([4, 3, 3]); // 9 − 5
-  });
-
-  it('函数对象 scl：无基础存储走 kf0', () => {
-    state.functions = [{ id: 'fx0', center: [0, 0, 0] }];
-    reindex();
-    editComponentBase('f:fx0', 'scl', 'x', 2);
-    reindex();
-    expect(findTrackByPr('scl.x', 'f:fx0').kf[0][1]).toBe(2);
   });
 
   it('摄像机：pos/target/fov 写基础存储，rot 走 kf0', () => {

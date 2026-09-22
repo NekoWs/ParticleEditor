@@ -3,11 +3,10 @@
 import { t, tf } from '../i18n/i18n.js';
 import { hasCoarsePointer, isNarrowLayout } from '../app/device.js';
 import { state, setDirty, DEFAULT_EASING, UV_MODES, isKnownTrackPr, nextId, clearObjectState, MAX_PROJECT_NAME_LEN } from '../state/constants.js';
-import { pushUndo, cloneVars } from '../state/undo.js';
+import { pushUndo } from '../state/undo.js';
 import { rebuildPoints } from '../objects/animation.js';
-import { updateLoopIndicator, refreshFunctionPanel } from '../ui/fx-panel.js';
+import { updateLoopIndicator } from '../ui/fx-panel.js';
 import { updateTimeUI, refreshCameraTabs } from '../main.js';
-import { rebuildFunctionObject, createFunctionObject } from '../objects/generators.js';
 import { rotToTarget } from '../objects/cam-math.js';
 import { refreshLoadedTextures, refreshTexturePanel } from '../ui/texture-editor.js';
 import { buildModal, modalPrompt, modalAlert } from '../ui/ui.js';
@@ -16,8 +15,8 @@ import { buildPdrawc } from '../export/pdrawc.js';
 import { LIB_VERSION, parseLibrary, serializeLibrary, mergeLibrary, checkRequirements, libraryIndex } from './asset-library.js';
 import { exportEffectAsPdrawc, collectExportIssues } from '../effects/effect-export.js';
 import { buildEffectPack, importEffectPack } from '../effects/effect-pack.js';
-import { selectEffect } from '../effects/effect-actions.js';
-import { PROJECT_VERSION, normalizeEffect, defaultTimeline } from '../effects/effect-model.js';
+import { selectEffect, insertEffectFromTemplate, nextEffectId } from '../effects/effect-actions.js';
+import { PROJECT_VERSION, normalizeEffect, defaultTimeline, blockingIssues } from '../effects/effect-model.js';
 import { checkProjectVersion, parseProjectDoc } from './project-format.js';
 import { encodePNG } from '../export/png.js';
 import { audioPropBase, normalizeAudioProps } from '../objects/audio-props.js';
@@ -169,63 +168,6 @@ export function serializeParticle(pt) {
   return o;
 }
 
-// 与 undo.cloneVars 结构相同：导出用 'b' 键（.pdraw 线格式），克隆用 'base' 键。
-export function serializeVars(vars) {
-  return cloneVars(vars, 'b');
-}
-export function parseVars(vars) {
-  const o = {};
-  for (const [name, v] of Object.entries(vars || {})) {
-    if (typeof v === 'string') { o[name] = { base: Number(v) || 0, kf: [] }; continue; } // 旧格式纯字符串
-    const legacy = (v.expr != null && v.expr !== '') ? Number(v.expr) : NaN;
-    o[name] = {
-      base: Number.isFinite(v.b) ? v.b : (Number.isFinite(v.base) ? v.base : (Number.isFinite(legacy) ? legacy : 0)),
-      kf: (v.kf || []).map(k => [k[0], k[1], Array.isArray(k[2]) ? k[2].slice() : (Number.isInteger(k[2]) ? k[2] : DEFAULT_EASING)]),
-    };
-  }
-  return o;
-}
-export function serializeFunction(fx) {
-  const o = {
-    id: fx.id, name: fx.name, center: fx.center.slice(),
-    source: fx.source || '',
-    seed: Number.isInteger(fx.seed) ? fx.seed : 0,
-    vars: serializeVars(fx.vars),
-    duration: fx.duration,
-  };
-  if (fx.st) o.st = fx.st;
-  if (fx.ent) o.ent = { p: fx.ent.p, d: fx.ent.d != null ? fx.ent.d : 5 };
-  if (fx.preset) o.preset = fx.preset;
-  if (fx.params) o.params = { ...fx.params };
-  if (fx.ui) o.ui = JSON.parse(JSON.stringify(fx.ui));
-  if (fx.uv && fx.uv.texture) o.uv = serializeUV(fx.uv);
-  if (fx.fastMath) o.fm = 1;
-  if (fx.frameSync) o.fs = 1;
-  if (fx.spinSpace === 'local') o.ss = 1;
-  if (fx.rotSpace === 'local') o.rs = 1;
-  // 由物体编译出的生成程序：导出进 functions 供播放端用；编辑器打开时按 `of` 丢弃，避免出现在函数列表并防止重复导出。
-  //noinspection JSUnresolvedVariable  （标记只在本模块导出/导入的一对函数里往返，不是数据模型字段）
-  if (fx._fromObject) o.of = 1;
-  return o;
-}
-export function parseFunction(o) {
-  return {
-    id: o.id, name: o.name || '函数对象', center: (o.center || [0, 0, 0]).slice(0, 3),
-    source: o.source != null ? String(o.source) : '',
-    seed: Number.isInteger(o.seed) ? Math.max(0, o.seed) : 0,   // 容器里的 seed 是无符号 varint：负种子导出去会变 0，预览却按负值跑，两边结果对不上
-    vars: parseVars(o.vars),
-    duration: o.duration || 0,
-    st: o.st || 0,
-    ent: o.ent && o.ent.p ? { p: String(o.ent.p), d: o.ent.d != null ? o.ent.d : 5 } : null,
-    preset: o.preset || null, params: o.params ? { ...o.params } : null,
-    ui: o.ui || null,
-    uv: parseUV(o.uv),
-    fastMath: !!o.fm,
-    frameSync: !!o.fs,
-    spinSpace: o.ss === 1 ? 'local' : 'world',
-    rotSpace: o.rs === 1 ? 'local' : 'world',
-  };
-}
 
 // 文字对象写出：生成器源记录；粒子本体走 p/t，对象级轨道归 't:id'。
 export function serializeText(tx) {
@@ -337,23 +279,19 @@ export function parseAudioAsset(o) {
   });
 }
 
-// 导出工程（.pdraw）：独立粒子 + 函数对象以外的轨道 + 函数对象定义
+// 导出工程（.pdraw）：独立粒子与轨道（函数对象已合并进效果线，不再有 f[] 段）
 export function exportProject() {
-  const p = state.particles.filter(pt => !pt.fx).map(serializeParticle);
-  const t = state.tracks.filter(tr => !tr.fx).map(tr => {
+  const p = state.particles.map(serializeParticle);
+  const t = state.tracks.map(tr => {
     const o = { pr: tr.pr, ids: tr.ids.slice(), kf: tr.kf.map(k => [k[0], r3(k[1]), encodeEasing(k[2])]) };
     if (tr.m === 'op') o.m = 'op';
     return o;
   });
-  // 组：剔除函数对象生成的粒子成员（id 形如 fxId:p<i>，由客户端播放时实时生成，不写进工程文件）
-  const fxPrefixes = state.functions.map(fx => fx.id + ':p');
-  const isDerived = id => fxPrefixes.some(pre => id.startsWith(pre));
+  // 组：粒子全部来自手动放置，没有派生粒子，成员原样写
   const g = {};
   for (const [name, members] of Object.entries(state.groups)) {
-    const kept = members.filter(id => !isDerived(id));
-    if (kept.length) g[name] = kept;
+    if (members.length) g[name] = members;
   }
-  const f = state.functions.map(serializeFunction);
   const tex = Object.keys(state.textures);
   // 内嵌贴图数据（base64 PNG）；使用预计算缓存（同步可用）
   const texData = {};
@@ -366,7 +304,7 @@ export function exportProject() {
   for (const [name, space] of Object.entries(state.groupSpinSpace || {})) if (space === 'local') gss[name] = 1;
   const grs = {};
   for (const [name, space] of Object.entries(state.groupRotSpace || {})) if (space === 'local') grs[name] = 1;
-  const result = { v: PROJECT_VERSION, loop: state.loop, g, p, t, f, tex, guv };
+  const result = { v: PROJECT_VERSION, loop: state.loop, g, p, t, tex, guv };
   // 效果模型（v19）：一个工程 = 若干效果，一个效果 = 若干层；效果在时间轴上的位置就是 start/duration。
   // 空数组也要写：让 v19 的工程结构明确存在，读的时候不用靠「有没有这个键」猜格式。
   result.effects = (state.effects || []).map((fx, i) => normalizeEffect(fx, i));
@@ -466,6 +404,54 @@ export function parseParticlesTracks(obj) {
   }).filter(c => c.id);
 }
 
+/**
+ * 旧「函数对象」（.pdraw 的 f[] 段）合并成效果脚本层。v19 起没有独立函数对象实体，
+ * 打开旧工程时把每个函数对象转成「一条效果 + 一个脚本层」，轨道跟着搬家：
+ * pos.* → 效果 center 轨道；rot.* → 脚本层 rot 轨道；变量 kf → vars.<name> 轨道。
+ * 其余对象级轨道（贴图等）脚本层表达不了，丢弃并告警（不悄悄降级）。
+ */
+export function migrateLegacyFunctions(fs, effects, tracks) {
+  const legacyIds = new Set();
+  for (const o of (Array.isArray(fs) ? fs : [])) {
+    if (!o || !o.id) continue;
+    const legacyId = String(o.id);
+    legacyIds.add(legacyId);
+    const name = String(o.name || '函数对象');
+    const vars = Object.entries(o.vars || {});
+    const layer = {
+      kind: 'script', name, enabled: true, blend: 'normal',
+      source: o.source != null ? String(o.source) : '',
+      vars: vars.map(([k, v]) => ({ name: k, base: v && Number.isFinite(Number(v.base)) ? Number(v.base) : 0 })),
+      tracks: {},
+      rot: [0, 0, 0],
+    };
+    for (const [k, v] of vars) {
+      if (v && Array.isArray(v.kf) && v.kf.length) {
+        layer.tracks['vars.' + k] = { kf: v.kf.filter(x => Array.isArray(x) && x.length >= 2).map(x => [Number(x[0]), x[1], x[2]]) };
+      }
+    }
+    const effect = {
+      id: nextEffectId(effects), name,
+      start: o.st || 0,
+      duration: Number(o.duration) > 0 ? Number(o.duration) : 5000,
+      center: (o.center || [0, 0, 0]).slice(0, 3).map(Number),
+      tracks: {},
+      layers: [layer],
+    };
+    effects.push(normalizeEffect(effect));
+    // 对象级轨道：pos.* → center.*；rot.* → 脚本层 rot.*
+    const remaining = [];
+    for (const tr of tracks) {
+      if (!tr || tr.ids.length !== 1 || !legacyIds.has(String(tr.ids[0]))) { remaining.push(tr); continue; }
+      const m = /^(pos|rot)\.(x|y|z)$/.exec(String(tr.pr || ''));
+      if (m && m[1] === 'pos') effect.tracks['center.' + m[2]] = { kf: tr.kf.map(k => [k[0], k[1], k[2]]) };
+      else if (m && m[1] === 'rot') layer.tracks['rot.' + m[2]] = { kf: tr.kf.map(k => [k[0], k[1], k[2]]) };
+      else console.warn('函数对象轨道无法迁移到脚本层，已丢弃：' + tr.pr + '（' + name + '）');
+    }
+    tracks.splice(0, tracks.length, ...remaining);
+  }
+}
+
 /** @param {object} obj 工程 JSON；@param {Map<string,Uint8Array>|null} [audio] zip 容器里的音频条目（老格式为 null，音频在 obj.audioData 里） */
 export async function importProject(obj, audio = null) {
   // 版本检查：旧工程直接拒绝，不做迁移；检查放在 pushUndo 之前，被拒绝的文件不留撤销痕迹。
@@ -480,7 +466,6 @@ export async function importProject(obj, audio = null) {
   pushUndo();
   parseParticlesTracks(obj);
   await applyProjectKey(obj);
-  state.functions = (obj.f || []).map(parseFunction);
   // 资产库：随工程走（内容直接写在工程里）。缺字段时给空库，别让旧文件把 state 弄成 undefined。
   const libParsed = obj.lib ? parseLibrary(obj.lib) : { ok: true, lib: { v: LIB_VERSION, name: '资产库', author: '', items: [] } };
   if (libParsed.ok) state.assetLib = libParsed.lib;
@@ -488,9 +473,10 @@ export async function importProject(obj, audio = null) {
   // 效果模型（v19）：effects 已由 parseProjectDoc 整理成标准形式；旧工程不会走到这里（开头版本检查已拒）。
   state.effects = parsed.project.effects;
   state.timeline = parsed.project.timeline;
+  // 旧「函数对象」（f[] 段）合并成效果脚本层（v19 起没有独立函数对象）
+  if (Array.isArray(obj.f) && obj.f.length > 0) migrateLegacyFunctions(obj.f, state.effects, state.tracks);
   state.textures = {};
   state.currentTexture = null;
-  state.selectedFunction = null;
   state.texts = (obj.texts || []).map(parseText).filter(tx => tx.id);
   state.selectedText = null;
   state.audios = (obj.audios || []).map(parseAudioAsset).filter(a => a.id);
@@ -542,9 +528,6 @@ export async function importProject(obj, audio = null) {
   state.selected.clear(); state.selectedGroup = null; state.selectedCamera = null; state.time = 0;
   state.expandedParticles.clear(); state.expandedProps.clear();
   state.activeCamera = null;
-  for (const fx of state.functions) {
-    try { rebuildFunctionObject(fx); } catch (e) { fx._error = e.message; console.warn('函数对象求值失败：' + fx.id + ' ' + e.message); }
-  }
   // 内嵌贴图（base64 PNG）
   if (obj.texData && typeof obj.texData === 'object') {
     const pending = [];
@@ -786,11 +769,21 @@ export async function exportAnimation() {
     await modalAlert(t('alert.exportFailed'), t('alert.cryptoUnsupported'));
     return;
   }
+  // 效果线经 collectExportIssues 编译成容器函数对象（v19 起没有独立函数对象实体）；
+  // 有 error 级问题直接报，不产出文件。
+  const project = { effects: state.effects || [], timeline: state.timeline || { blocks: [] }, textures: [], meshes: [] };
+  const compiled = collectExportIssues(project, { textures: state.textures });
+  const blocking = blockingIssues(compiled.issues);
+  if (blocking.length) {
+    const lines = blocking.map(i => '· ' + i.path + ' → ' + i.code + (i.detail ? '（' + i.detail + '）' : ''));
+    await modalAlert(t('alert.exportFailed'), lines.join('\n'));
+    return;
+  }
   await refreshTexBase64Cache();
   const bytes = await buildPdrawc(state, name => {
     const b64 = _texBase64Cache[name];
     return b64 ? base64ToBytes(b64) : null;
-  });
+  }, compiled.functions);
   await writeWithPicker(bytes, {
     suggestedName: (state.name || 'my_animation') + '.pdrawc',
     description: t('filePicker.playback'),
@@ -897,7 +890,6 @@ export async function importEffectPackFile(file) {
   await modalAlert(t('eff.pack.importedTitle'), t('eff.pack.importedMsg') + '\n' + sigText + renameNote);
   selectEffect(state, r.effect.id);
   setDirty(true);
-  if (typeof refreshFunctionPanel === 'function') refreshFunctionPanel();
   refreshTreePanels();
   return r;
 }
@@ -931,7 +923,6 @@ export async function createBlankProject(name) {
   await resetProjectState(name);
   updateTimeUI(); rebuildPoints();
   if (typeof refreshTexturePanel === 'function') refreshTexturePanel();
-  if (typeof refreshFunctionPanel === 'function') refreshFunctionPanel();
   try {
     const { refreshTimelineTree } = await import('../ui/timeline-tree.js');
     if (typeof refreshTimelineTree === 'function') refreshTimelineTree();
@@ -958,7 +949,7 @@ export async function newFile() {
   await createBlankProject(name);
 }
 
-// 以预设创建项目：清空后以给定名称新建，并加入一个该预设的函数对象。
+// 以模板创建项目：清空后以给定名称新建，并插入一条该模板的效果（v19 起函数对象预设 = 效果模板）。
 // 含内容的项目保持 dirty=true（未保存），与空白项目不同。
 export async function createProjectFromPreset(presetId, name) {
   await resetProjectState(name);
@@ -967,9 +958,12 @@ export async function createProjectFromPreset(presetId, name) {
     const { refreshTimelineTree } = await import('../ui/timeline-tree.js');
     if (typeof refreshTimelineTree === 'function') refreshTimelineTree();
   } catch (_) { /* 按需加载失败不影响新建流程 */ }
-  createFunctionObject(presetId); // 内部会重建粒子并把项目标为未保存
+  const r = insertEffectFromTemplate(state.effects, presetId, {});
+  if (!r.ok) throw new Error('没有这个预设：' + presetId);
+  selectEffect(state, r.effect.id);
+  setDirty(true);
   refreshTreePanels();
-  updateTimeUI(); // 在函数对象加入后刷新时长显示（createFunctionObject 内部已重建索引）
+  updateTimeUI();
 }
 
 // 有未保存更改时弹三键确认：取消 = 中止；不保存 = 丢弃继续；保存并<动作> = 保存后继续。

@@ -7,19 +7,27 @@ import { compileEffectLayers } from '../../src/effects/effect-export.js';
 import { LANGS } from '../../src/i18n/langs.js';
 
 const TPL_IDS = ['magic-circle', 'shield', 'converge-cast'];
+// 形状预设（旧函数对象预设合并进来）：单脚本层、参数少、名字走 fx.preset.* 文案键
+const SHAPE_IDS = EFFECT_TEMPLATES.map(t => t.id).filter(id => !TPL_IDS.includes(id));
 
 describe('模板：注册表', () => {
-  it('魔法阵与护盾都在，且 id 唯一', () => {
-    expect(EFFECT_TEMPLATES.map(t => t.id)).toEqual(TPL_IDS);
+  it('三大模板与形状预设都在，且 id 唯一', () => {
+    for (const id of TPL_IDS) expect(findTemplate(id), id).toBeTruthy();
+    expect(SHAPE_IDS.length).toBeGreaterThan(0);
     expect(new Set(EFFECT_TEMPLATES.map(t => t.id)).size).toBe(EFFECT_TEMPLATES.length);
   });
 
-  it('每个模板都有名字/说明的 i18n 键与 5–8 个参数（模板不是第二个参数面板）', () => {
+  it('完整模板有名字/说明的 i18n 键与 5–8 个参数（模板不是第二个参数面板）；形状预设是单脚本层片段，规则放宽', () => {
     for (const t of EFFECT_TEMPLATES) {
-      expect(t.nameKey).toMatch(/^tpl\./);
-      expect(t.descKey).toMatch(/^tpl\./);
-      expect(t.params.length, t.id + ' 参数个数').toBeGreaterThanOrEqual(5);
-      expect(t.params.length, t.id + ' 参数个数').toBeLessThanOrEqual(8);
+      if (TPL_IDS.includes(t.id)) {
+        expect(t.nameKey).toMatch(/^tpl\./);
+        expect(t.descKey).toMatch(/^tpl\./);
+        expect(t.params.length, t.id + ' 参数个数').toBeGreaterThanOrEqual(5);
+        expect(t.params.length, t.id + ' 参数个数').toBeLessThanOrEqual(8);
+      } else {
+        expect(t.nameKey).toMatch(/^fx\.preset\./);
+        expect(t.params.length, t.id + ' 参数个数').toBeGreaterThanOrEqual(1);
+      }
     }
   });
 
@@ -27,17 +35,20 @@ describe('模板：注册表', () => {
     for (const t of EFFECT_TEMPLATES) {
       for (const p of t.params) {
         expect(p.key, t.id).toBeTruthy();
-        expect(p.labelKey, t.id + '.' + p.key).toMatch(/^tpl\./);
+        expect(p.labelKey, t.id + '.' + p.key).toBeTruthy();
         expect(p.def, t.id + '.' + p.key).not.toBeUndefined();
         if (p.min != null && p.max != null) expect(p.min).toBeLessThan(p.max);
       }
     }
   });
 
-  it('模板的名字/说明/参数标签都有中英文案（少一个界面就会露出裸键名）', () => {
+  it('完整模板的名字/说明/参数标签都有中英文案；形状预设只要求名字有文案（参数不出面板）', () => {
     const missing = [];
     for (const t of EFFECT_TEMPLATES) {
-      for (const k of [t.nameKey, t.descKey, ...t.params.map(p => p.labelKey)]) {
+      const keys = TPL_IDS.includes(t.id)
+        ? [t.nameKey, t.descKey, ...t.params.map(p => p.labelKey)]
+        : [t.nameKey];
+      for (const k of keys) {
         if (!(k in LANGS.zh) || !(k in LANGS.en)) missing.push(k);
       }
     }
@@ -54,13 +65,26 @@ describe('模板：注册表', () => {
 });
 
 describe('模板：产物就是普通效果', () => {
-  it('每个模板造出来的效果都能被补成合法结构且校验无 error', () => {
-    for (const id of TPL_IDS) {
-      const fx = normalizeEffect(buildFromTemplate(id));
+  it('每个模板（含形状预设）造出来的效果都能被补成合法结构且校验无 error', () => {
+    for (const t of EFFECT_TEMPLATES) {
+      const fx = normalizeEffect(buildFromTemplate(t.id));
       const project = { effects: [fx], timeline: { blocks: [] }, textures: [], meshes: [] };
-      expect(blockingIssues(validateProject(project)), id).toEqual([]);
+      expect(blockingIssues(validateProject(project)), t.id).toEqual([]);
       expect(fx.layers.length).toBeGreaterThan(0);
       expect(fx.duration).toBeGreaterThan(0);
+    }
+  });
+
+  it('形状预设能编译（单脚本层，vars 映射进容器）', () => {
+    for (const id of SHAPE_IDS) {
+      const fx = normalizeEffect(buildFromTemplate(id));
+      expect(fx.layers[0].kind, id).toBe('script');
+      expect(fx.layers[0].source, id).toContain('this.spawn');
+      const { functions, issues } = compileEffectLayers(fx);
+      expect(issues, id).toEqual([]);
+      expect(functions.length, id).toBe(1);
+      const varNames = Object.keys(functions[0].vars);
+      expect(varNames.length, id).toBeGreaterThan(0);
     }
   });
 
@@ -162,38 +186,44 @@ describe('模板：必须能编译（不能只是数据结构好看）', () => {
 describe('模板：汇聚施法（脚本层）', () => {
   const cc = (params) => normalizeEffect(buildFromTemplate('converge-cast', params));
 
-  it('参数落到效果上：时长/点数/半径/引力/开火/光柱/大小都是脚本层暴露变量', () => {
+  it('参数落到各图层上：阶段拆三层（汇聚/引力球/光柱），变量按层注入', () => {
     const a = cc({ duration: 8000, count: 600, radius: 6, gravity: 60, fireMs: 4000, beamSpeed: 50, beamLen: 30, size: 0.9 });
     const b = cc({});
     expect(a.duration).toBe(8000);
     expect(b.duration).toBe(5200);
-    const baseOf = (fx) => Object.fromEntries(fx.layers[0].vars.map(v => [v.name, v.base]));
-    expect(baseOf(a)).toEqual({ mc: 600, rr: 6, gv: 60, fms: 4000, bs: 50, bl: 30, sz: 0.9 });
+    // 跨层汇总变量（各层只带自己用的变量）
+    const baseOf = (fx) => Object.fromEntries(fx.layers.flatMap(l => l.vars).map(v => [v.name, v.base]));
+    expect(baseOf(a)).toEqual({ mc: 600, rr: 6, gv: 60, fms: 4000, sz: 0.9, bs: 50, bl: 30 });
     // 缺省：开火 2860ms、时长 5200ms
     expect(baseOf(b).fms).toBe(2860);
     expect(baseOf(b).bs).toBe(42);
     expect(baseOf(b).sz).toBe(0.44);
-    expect(b.layers[0].blend).toBe('additive');
-    expect(b.layers[0].kind).toBe('script');
-    expect(b.layers[0].source.length).toBeGreaterThan(2000);
+    expect(b.layers).toHaveLength(3);
+    expect(b.layers.map(l => l.name)).toEqual(['汇聚粒子', '引力球', '开火光柱']);
+    for (const l of b.layers) {
+      expect(l.blend).toBe('additive');
+      expect(l.kind).toBe('script');
+      expect(l.source.length).toBeGreaterThan(500);
+    }
   });
 
   it('开火时刻夹在时长内（至少留 300ms 给光柱），非法参数回退不产生 NaN', () => {
     const early = cc({ duration: 1000, fireMs: 100 });
-    expect(early.layers[0].vars.find(v => v.name === 'fms').base).toBe(400);
+    expect(early.layers.flatMap(l => l.vars).find(v => v.name === 'fms').base).toBe(400);
     const late = cc({ duration: 1000, fireMs: 9999 });
-    expect(late.layers[0].vars.find(v => v.name === 'fms').base).toBe(700);
+    expect(late.layers.flatMap(l => l.vars).find(v => v.name === 'fms').base).toBe(700);
     const junk = cc({ radius: 'abc', gravity: NaN, size: NaN });
-    for (const v of junk.layers[0].vars) expect(Number.isFinite(v.base)).toBe(true);
+    for (const v of junk.layers.flatMap(l => l.vars)) expect(Number.isFinite(v.base)).toBe(true);
   });
 
-  it('能编译出带 vars 的 additive 函数对象（导出链无提示）', () => {
+  it('能编译出每层一个带 vars 的 additive 函数对象（导出链无提示）', () => {
     const fx = cc({});
     const { functions, issues } = compileEffectLayers(fx);
     expect(issues).toEqual([]);
-    expect(functions).toHaveLength(1);
-    expect(functions[0].blend).toBe('additive');
+    expect(functions).toHaveLength(3);
+    for (const f of functions) expect(f.blend).toBe('additive');
     expect(functions[0].vars.mc).toEqual({ base: 900, kf: [] });
+    expect(functions[2].vars.bs).toEqual({ base: 42, kf: [] });
     expect(functions[0].duration).toBe(fx.duration);
     // 校验层面：脚本层 blend 现在也是合法字段
     expect(blockingIssues(validateProject({ effects: [fx], timeline: { blocks: [] }, textures: [], meshes: [] }))).toEqual([]);

@@ -75,7 +75,8 @@ export function defaultEmitterLayer(name = '发射器') {
 
 export function defaultScriptLayer(name = '脚本') {
   // blend 与发射器层同款：脚本层导出的函数对象同样走容器 bit7 加法管线（播放端已支持）
-  return { kind: 'script', name: str(name, '脚本'), enabled: true, blend: 'normal', source: '', vars: [] };
+  // vars = [{ name, base }]：关键帧不在变量上，而是挂在层轨道 tracks['vars.<name>']（与发射器参数同规则）
+  return { kind: 'script', name: str(name, '脚本'), enabled: true, blend: 'normal', source: '', vars: [], tracks: {} };
 }
 
 // 效果：时间轴上就是一个块（start/duration，单位毫秒，与时间轴同一套）。
@@ -121,9 +122,12 @@ export function normalizeLayer(raw) {
     out.enabled = raw.enabled !== false;
     out.blend = oneOf(raw.blend, BLEND_MODES, 'normal');
     if (typeof raw.source === 'string') out.source = raw.source;
+    // 变量只有名字 + 初始值；旧工程的 expose 字段不再存在（进容器与否由「名字合法」决定）
     out.vars = Array.isArray(raw.vars)
-      ? raw.vars.filter(isObj).map(v => ({ name: str(v.name, 'v'), expose: v.expose === true, base: Number(v.base) || 0 }))
+      ? raw.vars.filter(isObj).map(v => ({ name: str(v.name, ''), base: Number(v.base) || 0 }))
       : [];
+    // 变量关键帧与发射器参数同规则：挂在层轨道 tracks['vars.<name>'] 上
+    out.tracks = normalizeTrackKfs(raw.tracks);
     return out;
   }
   const out = defaultEmitterLayer(raw.name);

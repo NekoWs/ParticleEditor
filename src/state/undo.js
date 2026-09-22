@@ -2,12 +2,12 @@
 
 import { state, setDirty } from './constants.js';
 import { rebuildPoints } from '../objects/animation.js';
-import { refreshFunctionPanel, updateLoopIndicator } from '../ui/fx-panel.js';
+import { updateLoopIndicator } from '../ui/fx-panel.js';
 import { refreshCameraTabs } from '../main.js';
 export const undoStack = [];
 export const redoStack = [];
 
-// keyName：'base'（编辑器内部快照）或 'b'（.pdraw 导出格式，由 io.serializeVars 复用）
+// keyName：'base'（编辑器内部快照）
 export function cloneVars(vars, keyName = 'base') {
   const o = {};
   for (const [name, v] of Object.entries(vars || {})) {
@@ -15,16 +15,6 @@ export function cloneVars(vars, keyName = 'base') {
   }
   return o;
 }
-export function cloneFunctions(fs) {
-  return (fs || []).map(f => ({
-    ...f,
-    center: f.center.slice(),
-    vars: cloneVars(f.vars),
-    params: f.params ? { ...f.params } : null,
-    ui: f.ui ? JSON.parse(JSON.stringify(f.ui)) : null,
-  }));
-}
-
 function cloneParticles(particles) {
   return particles.map(p => ({ ...p, color: p.color.slice(), pos: p.pos.slice(), vel: p.vel ? p.vel.slice() : [0, 0, 0] }));
 }
@@ -70,12 +60,10 @@ export function snapshot() {
     groupUV: { ...state.groupUV },
     groupSpinSpace: { ...state.groupSpinSpace },
     groupRotSpace: { ...state.groupRotSpace },
-    functions: cloneFunctions(state.functions),
     name: state.name,
     loop: state.loop,
     selected: [...state.selected],
     selectedGroup: state.selectedGroup,
-    selectedFunction: state.selectedFunction,
     selectedCamera: state.selectedCamera,
     cameras: state.cameras.map(c => ({ id: c.id, name: c.name, pos: c.pos.slice(), target: (c.target || [0, 0, 0]).slice(), roll: c.roll || 0, fov: c.fov, rotSpace: c.rotSpace || 'local' })),
     activeCamera: state.activeCamera,
@@ -104,12 +92,10 @@ export function restore(s) {
   state.groupUV = { ...(s.groupUV || {}) };
   state.groupSpinSpace = { ...(s.groupSpinSpace || {}) };
   state.groupRotSpace = { ...(s.groupRotSpace || {}) };
-  state.functions = cloneFunctions(s.functions);
   state.name = s.name;
   state.loop = s.loop;
   state.selected = new Set(s.selected);
   state.selectedGroup = s.selectedGroup;
-  state.selectedFunction = s.selectedFunction;
   state.selectedCamera = s.selectedCamera || null;
   state.cameras = (s.cameras || []).map(c => ({ id: c.id, name: c.name, pos: c.pos.slice(), target: (c.target || [0, 0, 0]).slice(), roll: c.roll || 0, fov: c.fov, rotSpace: c.rotSpace || 'local' }));
   state.activeCamera = s.activeCamera || null;
@@ -132,7 +118,6 @@ export function restore(s) {
   if (tlLoop) tlLoop.checked = state.loop;
   updateLoopIndicator();
   rebuildPoints();
-  if (typeof refreshFunctionPanel === 'function') refreshFunctionPanel();
   if (typeof refreshCameraTabs === 'function') refreshCameraTabs();
   // 效果线 UI 跟着快照恢复（动态加载，避免与 main/panel 循环引用）
   import('../ui/timeline-tree.js').then(m => { if (m.refreshTimelineTree) m.refreshTimelineTree(true); }).catch(() => {});

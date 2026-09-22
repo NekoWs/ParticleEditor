@@ -129,7 +129,7 @@ describe('工程格式：存盘再读回结果完全相同', () => {
     expect(fx2.start).toBe(3000);
     expect(fx2.duration).toBe(1500);
     expect(fx2.layers[0].source).toBe('func setup() {\n}\n');
-    expect(fx2.layers[0].vars).toEqual([{ name: 'intensity', expose: true, base: 0 }]);
+    expect(fx2.layers[0].vars).toEqual([{ name: 'intensity', base: 0 }]);
     expect(parsed.project.textures).toEqual(['rune', 'glow']);
     expect(parsed.project.meshes).toEqual([{ id: 'm1', name: '球', data: 'AAA' }]);
   });

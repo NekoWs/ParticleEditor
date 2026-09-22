@@ -3,15 +3,20 @@
 
 import * as THREE from 'three';
 import { t } from '../i18n/i18n.js';
-import { state, FUNCTION_PRESETS, PRESET_PREVIEW_OVERRIDES, PARTICLE_SIZE_FACTOR } from '../state/constants.js';
+import { state, PARTICLE_SIZE_FACTOR } from '../state/constants.js';
 import { LANGS } from '../i18n/langs.js';
 import { palette, paletteNum, onPaletteChange } from './palette.js';
 import { pointsMaterial, makeParticleQuadGeometry, writePreviewPoint, camera, controls } from '../viewport/scene.js';
-import { applyPreset, evaluateFxFrame } from '../objects/generators.js';
-import { invalidateMaxMsCache } from '../objects/animation.js';
+import { buildFromTemplate, findTemplate, EFFECT_TEMPLATES } from '../effects/effect-templates.js';
+import { normalizeEffect } from '../effects/effect-model.js';
+import { compileEffectLayers } from '../effects/effect-export.js';
+import { runProgramPreview } from '../script/preview-runtime.js';
 import { confirmDiscardChanges, createBlankProject, createProjectFromPreset, openFile, loadFile, promptProjectName } from '../project/io.js';
 
 const PREVIEW_SIZE = 256;
+
+// 模板页卡片清单：空白 + 全部效果模板（v19 起函数对象预设 = 效果模板）
+const PRESET_IDS = ['blank', ...EFFECT_TEMPLATES.map(tpl => tpl.id)];
 
 const previewCache = new Map();
 let welcomeEl = null;
@@ -134,46 +139,39 @@ function renderBlankPreview() {
   return c.toDataURL('image/png');
 }
 
-// 渲染单个预设的第一帧预览；空白预设返回纯背景占位图。
-// 计算期间临时隔离 state.particles/functions，结束后还原，不污染主工程。
-function renderPresetPreview(presetId) {
+// 渲染单个模板的指定帧预览；空白预设返回纯背景占位图。
+// 纯计算：模板 → 编译 → 运行时跑一帧，不碰 state，不污染主工程。
+function renderPresetPreview(presetId, frame = 0) {
   if (presetId === 'blank') return renderBlankPreview();
-  const ov = PRESET_PREVIEW_OVERRIDES[presetId] || {};
-  const pos = Array.isArray(ov.pos) && ov.pos.length === 3 ? ov.pos : [10, 10, 10];
-  const fov = Number.isFinite(ov.fov) ? ov.fov : 50;
-  const frame = Number.isFinite(ov.frame) ? ov.frame : 0;
-
-  const savedParticles = state.particles;
-  const savedFunctions = state.functions;
-  state.particles = [];
-  state.functions = [];
+  const pos = [10, 10, 10];
+  const fov = 50;
   let url = null;
   try {
-    const fx = {
-      id: '__welcome_' + presetId,
-      name: t('fx.preset.' + presetId),
-      center: [0, 0, 0],
-      source: '',
-      seed: 0,
-      vars: {},
-      duration: 5000,
-      preset: null,
-      params: null,
-      fastMath: false,
-      frameSync: false,
-      spinSpace: 'local',
-      rotSpace: 'local',
-    };
-    state.functions.push(fx);
-    applyPreset(fx, presetId);
-    try { evaluateFxFrame(fx, frame); } catch (e) { /* 脚本错误：只渲染空场景 */ }
-    url = renderParticlesToImage(state.particles, fx, pos, fov);
+    const built = buildFromTemplate(presetId, {});
+    if (!built) return renderBlankPreview();
+    const fx = normalizeEffect(built);
+    const center = Array.isArray(fx.center) ? fx.center : [0, 0, 0];
+    const { functions } = compileEffectLayers(fx, { textures: {} });
+    const parts = [];
+    for (const f of functions) {
+      if (!f || !f.source) continue;
+      let r;
+      try {
+        const vars = {};
+        for (const [k, v] of Object.entries(f.vars || {})) vars[k] = { base: v.base, kf: (v.kf || []).map(x => [x[0], x[1]]) };
+        r = runProgramPreview(f.source, { timeMs: frame, vars });
+      } catch (e) { continue; }   // 脚本错误：只渲染空场景
+      for (const w of r.particles) {
+        parts.push({
+          pos: [w.pos[0], w.pos[1], w.pos[2]],
+          color: (w.color || [1, 1, 1, 1]).slice(0, 4),
+          scale: typeof w.scale === 'number' ? [w.scale, w.scale, 1] : ((w.scale || [1, 1, 1]).slice(0, 3)),
+        });
+      }
+    }
+    url = renderParticlesToImage(parts, { center }, pos, fov);
   } catch (e) {
     url = null;
-  } finally {
-    state.particles = savedParticles;
-    state.functions = savedFunctions;
-    invalidateMaxMsCache();
   }
   return url || renderBlankPreview();
 }
@@ -230,8 +228,14 @@ async function onPresetClick(id) {
   await finishCreate();
 }
 
+// 模板显示名：效果模板用 nameKey（tpl.*），旧形状预设用 fx.preset.*，都没有就用 id。
+function templateName(id) {
+  const tpl = findTemplate(id);
+  return tpl && tpl.nameKey ? t(tpl.nameKey) : t('fx.preset.' + id);
+}
+
 async function startPreviewCompute(cards) {
-  for (const id of Object.keys(FUNCTION_PRESETS)) {
+  for (const id of PRESET_IDS) {
     if (!welcomeEl) return;
     let url = previewCache.get(id);
     if (!url) {
@@ -338,7 +342,7 @@ export function showWelcome() {
   const grid = document.createElement('div');
   grid.className = 'welcome-grid';
   const cards = {};
-  for (const id of Object.keys(FUNCTION_PRESETS)) {
+  for (const id of PRESET_IDS) {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'welcome-card';
@@ -346,10 +350,10 @@ export function showWelcome() {
     const preview = document.createElement('div');
     preview.className = 'welcome-card-preview';
     preview.setAttribute('role', 'img');
-    preview.setAttribute('aria-label', t('fx.preset.' + id));
+    preview.setAttribute('aria-label', templateName(id));
     const name = document.createElement('div');
     name.className = 'welcome-card-name';
-    name.textContent = t('fx.preset.' + id);
+    name.textContent = templateName(id);
     card.appendChild(preview);
     card.appendChild(name);
     card.addEventListener('click', () => onPresetClick(id));
