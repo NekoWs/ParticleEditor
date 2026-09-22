@@ -344,8 +344,8 @@ export const pointsMaterial = new THREE.ShaderMaterial({
     varying float vUVMode;
     varying float vCamDist;
     void main() {
-      // 四边形 uv 就是粒子内坐标（0..1），无需再按 vAspect 裁剪非正方形点精灵。
-      vec2 uvLocal = vUv;
+      // 四边形 V 从底向上，贴图像素与图集 V 从顶向下。
+      vec2 uvLocal = vec2(vUv.x, 1.0 - vUv.y);
       if (vUVMode < 0.5) {
         gl_FragColor = vec4(vColor.rgb, vColor.a) * uOpacity;
       } else {
@@ -510,7 +510,8 @@ export const selectedMaterial = new THREE.ShaderMaterial({
       if (vUVMode >= 0.5) {
         vec2 sp = vUVScale.xy / vUVTex;
         vec2 ep = sp + vUVScale.zw / vUVTex;
-        vec2 coef = clamp(mix(sp, ep, vUv), 0.0, 1.0);
+        vec2 uvLocal = vec2(vUv.x, 1.0 - vUv.y);
+        vec2 coef = clamp(mix(sp, ep, uvLocal), 0.0, 1.0);
         vec2 atlasCoord = mix(vUV.xy, vUV.zw, coef);
         shown = shown * texture2D(uAtlas, atlasCoord).rgb;
       }
