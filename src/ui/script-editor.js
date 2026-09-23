@@ -445,6 +445,19 @@ function inferExprType(node, env) {
       return 'unknown';
     }
     case 'comp': return 'num';
+    case 'index': {
+      // 下标访问：粒子列表取出来是 particle；数组字面量按下标元素推断（`[vec3(1,2,3)][0]` → vec3）；
+      // 其它数组没有元素类型信息（语言里数组不带类型），只能 unknown。
+      const targetT = inferExprType(node.target, env);
+      if (targetT === 'particleList') return 'particle';
+      if (node.target && node.target.type === 'array' && Array.isArray(node.target.items)) {
+        const idxNode = node.index;
+        const idx = idxNode && idxNode.type === 'num' ? idxNode.value : 0;
+        const item = node.target.items[Number.isInteger(idx) && idx >= 0 ? idx : 0];
+        return item ? inferExprType(item, env) : 'unknown';
+      }
+      return 'unknown';
+    }
     case 'member': {
       if (node.object && node.object.type === 'var' && node.object.name === 'this') {
         return THIS_FIELD_TYPES[node.field] || 'unknown';
@@ -460,22 +473,37 @@ function inferExprType(node, env) {
   }
 }
 
-/** 截掉光标所在的那条未完成语句，并补齐未闭合的 `}`，使剩余代码可被 parseProgram 解析。 */
+/** 截掉光标所在的那条未完成语句，并补齐未闭合的 `}`/`]`/`)`，使剩余代码可被 parseProgram 解析。
+ *  方括号/圆括号组内的逗号不是语句边界（`let a = [1, 2], b = a.` 这种要整段留下），
+ *  只有落在组外的 `, ; 换行 { }` 才截断；截到未闭合的开括号时把括号补齐；
+ *  末尾残留的逗号（`let a = 1,` 这种悬空逗号）去掉，否则前缀照样解析不了。 */
 function truncateIncomplete(code, pos) {
   const text = code == null ? '' : String(code);
   const upto = text.slice(0, Math.max(0, Math.min(pos, text.length)));
   let cut = '';
+  let depth = 0;   // 方括号 + 圆括号的嵌套深度（从光标往回数）
   for (let i = upto.length - 1; i >= 0; i--) {
     const ch = upto[i];
+    if (ch === ']' || ch === ')') { depth++; continue; }
+    if (ch === '[' || ch === '(') {
+      if (depth > 0) { depth--; continue; }
+      cut = text.slice(0, i + 1); break;   // 未闭合的开括号：截到它，下面补齐
+    }
+    if (depth > 0) continue;               // 组内的 , ; 换行 { } 一律不算边界
     if (ch === ';' || ch === '{' || ch === '}' || ch === '\n' || ch === ',') { cut = text.slice(0, i + 1); break; }
   }
   if (!cut) return '';
-  let depth = 0;
+  // 去掉悬空逗号（`let a = 1,` / `[1, 2],`）：留着会让前缀解析失败，补全就整个没了
+  cut = cut.replace(/,\s*$/, '');
+  // 补齐未闭合的 { [ ( ——按开括号出现顺序反向闭合
+  const stack = [];
   for (const ch of cut) {
-    if (ch === '{') depth++;
-    else if (ch === '}') depth--;
+    if (ch === '{' || ch === '[' || ch === '(') stack.push(ch);
+    else if (ch === '}' || ch === ']' || ch === ')') stack.pop();
   }
-  return cut + '}'.repeat(Math.max(0, depth));
+  let tail = '';
+  for (let i = stack.length - 1; i >= 0; i--) tail += stack[i] === '{' ? '}' : stack[i] === '[' ? ']' : ')';
+  return cut + tail;
 }
 
 // —— 作用域链与类型查找 ——
@@ -882,6 +910,32 @@ function memberOptionsForType(type) {
   return null;
 }
 
+/**
+ * 光标是否在数组**字面量**的方括号里（`p.position = [|]`、`p.position = [1,|]`）。
+ * 这里要写的是数值/向量字面量，弹补全只会让回车把补全的名字插进去（`= [abs]`）。
+ * 下标访问（`this.particles[|]`）不算：看未闭合 `[` 前面一个非空字符——
+ * 标识符/`]`/`)` 结尾是下标，其余（`=`、`,`、`(`、`[`、`:`…）是字面量。
+ */
+function inArrayLiteral(before) {
+  let depth = 0;
+  let openIdx = -1;
+  for (let i = before.length - 1; i >= 0; i--) {
+    const ch = before[i];
+    if (ch === ']') { depth++; continue; }
+    if (ch === '[') {
+      if (depth > 0) { depth--; continue; }
+      openIdx = i; break;
+    }
+    // 语句边界：不再往外找（`= [` 这种才是字面量，跨语句的旧 `[` 不算）
+    if (ch === '\n' || ch === ';' || ch === '{' || ch === '}') break;
+  }
+  if (openIdx < 0) return false;
+  let j = openIdx - 1;
+  while (j >= 0 && (before[j] === ' ' || before[j] === '\t')) j--;
+  const prev = j >= 0 ? before[j] : '';
+  return !/[A-Za-z0-9_\]\)]/.test(prev);
+}
+
 /** 自动补全：关键字 + 内置函数 + this 字段 + 粒子/向量/颜色/数组成员 + 代码中已出现的标识符。 */
 export function scriptCompletionSource(fx) {
   return (context) => {
@@ -889,6 +943,8 @@ export function scriptCompletionSource(fx) {
 
     const lastChar = before.slice(-1);
     if (lastChar === ';' || lastChar === '\n' || lastChar === '{' || lastChar === '}' || lastChar === ')' || lastChar === ' ') return null;
+
+    if (inArrayLiteral(before)) return null;
 
     // 成员访问：receiver.member 或 receiver. （含 this. / p.color. / vec3(...). 等链式）
     const memberM = /\.\s*([A-Za-z_][A-Za-z0-9_]*)?$/.exec(before);

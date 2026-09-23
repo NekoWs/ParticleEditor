@@ -164,6 +164,37 @@ describe('script-editor typed dot completion', () => {
     expect(completionLabels(completionContext(doc, doc.indexOf('num.') + 4), fx)).toBeNull();
   });
 
+  it('数组字面量里不弹补全（回车会把补全名插进 []，实测过）', () => {
+    // 光标夹在自动补出的空方括号中间
+    const d1 = 'func setup() {\np = this.spawn()\np.position = []\n}';
+    expect(completionLabels(completionContext(d1, d1.indexOf('[]') + 1), { source: d1 })).toBeNull();
+    // 字面量里的逗号后面
+    const d2 = 'func setup() {\np.position = [1,]\n}';
+    expect(completionLabels(completionContext(d2, d2.indexOf('[1,]') + 3), { source: d2 })).toBeNull();
+    // 嵌套字面量
+    const d3 = 'func setup() {\nlet a = [[]]\n}';
+    expect(completionLabels(completionContext(d3, d3.indexOf('[[]]') + 2), { source: d3 })).toBeNull();
+    // 对象字面量里的数组参数同理
+    const d4 = 'func setup() {\nthis.spawn({ position: [] })\n}';
+    expect(completionLabels(completionContext(d4, d4.indexOf('position: []') + 'position: ['.length), { source: d4 })).toBeNull();
+  });
+
+  it('下标访问的方括号里照常补全（this.particles[ ]、arr[ ] 不能被误伤）', () => {
+    const d1 = 'func setup() {\nlet n = this.particles[]\n}';
+    const l1 = completionLabels(completionContext(d1, d1.indexOf('particles[]') + 'particles['.length), { source: d1 });
+    expect(l1).not.toBeNull();
+    expect(l1).toContain('print');
+    const d2 = 'func setup() {\nlet z = [1, 2]\nlet n = z[]\n}';
+    const l2 = completionLabels(completionContext(d2, d2.lastIndexOf('z[]') + 2), { source: d2 });
+    expect(l2).not.toBeNull();
+    expect(l2).toContain('vec3');
+    // 函数调用的圆括号里也要照常补全
+    const d3 = 'func setup() {\nprint()\n}';
+    const l3 = completionLabels(completionContext(d3, d3.indexOf('print()') + 'print('.length), { source: d3 });
+    expect(l3).not.toBeNull();
+    expect(l3).toContain('vec3');
+  });
+
   it('process 中局部 let arr = [1,2] 后 arr. 补全数组方法', () => {
     const doc = 'func process() {\nlet arr = [1,2];\narr.\n}';
     const fx = { source: doc };
@@ -274,6 +305,41 @@ describe('script-editor typed dot completion', () => {
     const labels = completionLabels(completionContext(doc, doc.lastIndexOf('p.') + 2), fx);
     expect(labels).toContain('position');
     expect(labels).toContain('apply');
+  });
+
+  it('下标访问：this.particles[0]. 推断为 particle，补全粒子成员', () => {
+    const doc = 'func setup() {\nthis.particles[0].\n}';
+    const fx = { source: doc };
+    const labels = completionLabels(completionContext(doc, doc.indexOf('].') + 2), fx);
+    expect(labels).toContain('position');
+    expect(labels).toContain('color');
+    expect(labels).toContain('kill');
+    expect(labels).toContain('apply');
+  });
+
+  it('数组字面量的下标按下标元素推断：[vec3(1,2,3)][0]. 补全向量成员', () => {
+    const doc = 'func setup() {\nlet v = [vec3(1,2,3)][0].\n}';
+    const fx = { source: doc };
+    const labels = completionLabels(completionContext(doc, doc.indexOf('][0].') + '][0].'.length), fx);
+    expect(labels).toContain('rotateX');
+    expect(labels).toContain('x');
+    expect(labels).not.toContain('toRGB');
+  });
+
+  it('方括号组内的逗号不算语句边界：let arr = [1,2], b = arr. 仍补全数组方法', () => {
+    const doc = 'func setup() {\nlet arr = [1, 2], b = arr.\n}';
+    const fx = { source: doc };
+    const labels = completionLabels(completionContext(doc, doc.lastIndexOf('arr.') + 4), fx);
+    expect(labels).toContain('push');
+    expect(labels).toContain('size');
+  });
+
+  it('圆括号组内的逗号同理：print(1, arr. 仍补全数组方法', () => {
+    const doc = 'func setup() {\nlet arr = [1, 2]\nprint(1, arr.\n}';
+    const fx = { source: doc };
+    const labels = completionLabels(completionContext(doc, doc.lastIndexOf('arr.') + 4), fx);
+    expect(labels).toContain('push');
+    expect(labels).toContain('reverse');
   });
 
   it('apply 块内裸名补全粒子字段', () => {
