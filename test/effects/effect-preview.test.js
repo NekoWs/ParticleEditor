@@ -4,6 +4,7 @@ import {
   previewEffect, previewEffectGrouped, previewEffectGroupedCached, previewEffectKey, previewEffectCached, clearEffectPreviewCache, PREVIEW_LAYER_CAP,
 } from '../../src/effects/effect-preview.js';import { normalizeEffect, defaultEffect, defaultEmitterLayer } from '../../src/effects/effect-model.js';
 import { buildFromTemplate } from '../../src/effects/effect-templates.js';
+import { consoleKey, consoleLines, clearAllConsoles } from '../../src/effects/script-console.js';
 
 const circle = () => normalizeEffect(buildFromTemplate('magic-circle'));
 
@@ -408,5 +409,40 @@ describe('效果预览：点数上限与缓存', () => {
     clearEffectPreviewCache();
     const jump = previewEffectGroupedCached(circle(), 1964);
     expect(Array.from(jump.additive.positions)).toEqual(Array.from(base.additive.positions));
+  });
+});
+
+describe('脚本层控制台接线', () => {
+  it('脚本层 print 进该层控制台；语法/运行错误也进（key = 效果 id + 层下标）', () => {
+    clearAllConsoles();
+    const fx = normalizeEffect({
+      id: 'fxC', name: '控制台', duration: 1000, start: 0,
+      layers: [
+        { kind: 'script', name: '打点', source: 'func setup() {\n  print("hello", 2)\n}', vars: [] },
+        { kind: 'script', name: '语法坏', source: 'func setup() {\n', vars: [] },
+        { kind: 'script', name: '运行坏', source: 'func setup() {\n  boom(1)\n}', vars: [] },
+      ],
+    });
+    previewEffect(fx, { timeMs: 0 });
+
+    expect(consoleLines(consoleKey(fx.id, 0)).map(l => l.text)).toEqual(['hello 2']);
+    const syntax = consoleLines(consoleKey(fx.id, 1));
+    expect(syntax.length).toBe(1);
+    expect(syntax[0].kind).toBe('error');
+    expect(syntax[0].text).toContain('脚本');
+    const runtime = consoleLines(consoleKey(fx.id, 2));
+    expect(runtime.length).toBe(1);
+    expect(runtime[0].kind).toBe('error');
+  });
+
+  it('没打印的层控制台是空的（不会把别的层的输出算到自己头上）', () => {
+    clearAllConsoles();
+    const fx = normalizeEffect({
+      id: 'fxD', name: '静默', duration: 500, start: 0,
+      layers: [{ kind: 'script', name: '不打印', source: 'func setup() {\n  this.spawn({ position: [0, 0, 0] })\n}', vars: [] }],
+    });
+    const r = previewEffect(fx, { timeMs: 0 });
+    expect(r.errors).toEqual([]);
+    expect(consoleLines(consoleKey(fx.id, 0))).toEqual([]);
   });
 });

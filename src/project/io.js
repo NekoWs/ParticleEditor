@@ -14,6 +14,7 @@ import { generateKeyPair, KEY_ALG, base64ToBytes, bytesToBase64 } from '../expor
 import { buildPdrawc } from '../export/pdrawc.js';
 import { LIB_VERSION, parseLibrary, serializeLibrary, mergeLibrary, checkRequirements, libraryIndex } from './asset-library.js';
 import { exportEffectAsPdrawc, collectExportIssues } from '../effects/effect-export.js';
+import { clearAllConsoles } from '../effects/script-console.js';
 import { buildEffectPack, importEffectPack } from '../effects/effect-pack.js';
 import { selectEffect, insertEffectFromTemplate, nextEffectId } from '../effects/effect-actions.js';
 import { PROJECT_VERSION, normalizeEffect, defaultTimeline, blockingIssues } from '../effects/effect-model.js';
@@ -473,6 +474,7 @@ export async function importProject(obj, audio = null) {
   // 效果模型（v19）：effects 已由 parseProjectDoc 整理成标准形式；旧工程不会走到这里（开头版本检查已拒）。
   state.effects = parsed.project.effects;
   state.timeline = parsed.project.timeline;
+  clearAllConsoles();   // 控制台缓冲换工程即清（效果 id 会重复使用，留着会张冠李戴）
   // 旧「函数对象」（f[] 段）合并成效果脚本层（v19 起没有独立函数对象）
   if (Array.isArray(obj.f) && obj.f.length > 0) migrateLegacyFunctions(obj.f, state.effects, state.tracks);
   state.textures = {};
@@ -898,6 +900,7 @@ export async function importEffectPackFile(file) {
 async function resetProjectState(name) {
   pushUndo();
   clearObjectState();
+  clearAllConsoles();   // 控制台是会话内缓冲：换工程不带着上一条效果的输出
   state.name = (name || 'my_animation').trim().slice(0, MAX_PROJECT_NAME_LEN) || 'my_animation';
   state.fileHandle = null;
   tauriBridge.clearLastPath();

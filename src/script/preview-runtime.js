@@ -130,7 +130,7 @@ export function newPreviewParticle(index) {
  * 时间推进：先按 stepMs 步进跑 tick+process，最后在精确 timeMs 处补一帧 process（剩余步长），
  * 关键帧/曲线在非整 50ms 时刻也取得到值。
  * @param {string} source 生成程序源码
- * @param {{seed?:number, timeMs?:number, maxParticles?:number, stepMs?:number}} [opts]
+ * @param {{seed?:number, timeMs?:number, maxParticles?:number, stepMs?:number, vars?:Object, duration?:number, onPrint?:(line:string)=>void}} [opts]
  * @returns {{particles:Array, truncated:boolean}}
  */
 export function runProgramPreview(source, opts = {}) {
@@ -181,7 +181,10 @@ export function createPreviewRunner(source, opts = {}) {
   };
   const env = {
     t: 0, st: 0, dt: 0, delta: 0, duration, maxMs: 0, vars,
-    particles, spawn, get: () => null, print: () => {},
+    particles, spawn, get: () => null,
+    // print(...) 的落点：使用方（效果面板控制台）接 opts.onPrint；没人接就丢掉，
+    // 别 fallback 到 console.log——播放期每帧都会打，浏览器控制台会被冲爆。
+    print: (line) => { if (typeof opts.onPrint === 'function') opts.onPrint(String(line == null ? '' : line)); },
     // 函数对象级视图变换（脚本 this.viewScale/this.viewOffset 的落点）：使用方自己套到位置与尺寸上。
     view: { scale: 1, offset: [0, 0, 0] },
   };

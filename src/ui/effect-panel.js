@@ -19,6 +19,7 @@ import {
   effTrackWrite, effTrackSetKf, effLoopKeys, effBaseValue,
 } from '../effects/effect-kf.js';
 import { quantizePreviewTime } from '../script/emitter-preview.js';
+import { consoleKey, consoleLines, consoleRev, consolePush, consoleClear, consoleHasError } from '../effects/script-console.js';
 import { refreshPropPanel } from './prop-panel.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
 
@@ -344,7 +345,7 @@ function renderParams(box, fx, layerIndex) {
   }
   if (layer.kind !== 'emitter') {
     renderLayerFields(box, fx, layer);   // 脚本层同样可选混合模式（导出走同一容器 bit7）
-    renderScriptEditor(box, fx, layer);
+    renderScriptEditor(box, fx, layer, layerIndex);
     return;
   }
   const localT = () => Math.max(0, (state.time || 0) - (Number(fx.start) || 0));
@@ -450,7 +451,35 @@ function renderLifeRow(box, fx, layer) {
 }
 
 // —— 脚本层编辑器：CodeMirror 源码 + 语法校验 + 变量行（◆ 建轨，与发射器参数同规则） ——
-function renderScriptEditor(box, fx, layer) {
+
+// 编辑框高度：固定高度 + 下沿拖拽调整（内容超出在框内滚动，面板不会被源码撑长）。
+// 高度存 localStorage（全局一个值，所有脚本层共用），会话内即时生效。
+const SCRIPT_ED_H_KEY = 'pdraw-script-editor-h';
+const SCRIPT_ED_H_MIN = 120;
+const SCRIPT_ED_H_MAX = 900;
+function scriptEditorHeight() {
+  try {
+    const v = parseFloat(localStorage.getItem(SCRIPT_ED_H_KEY));
+    if (Number.isFinite(v)) return Math.min(SCRIPT_ED_H_MAX, Math.max(SCRIPT_ED_H_MIN, Math.round(v)));
+  } catch (_) { /* 存不了就用默认高度 */ }
+  return 220;
+}
+function saveScriptEditorHeight(px) {
+  const h = Math.min(SCRIPT_ED_H_MAX, Math.max(SCRIPT_ED_H_MIN, Math.round(px)));
+  try { localStorage.setItem(SCRIPT_ED_H_KEY, String(h)); } catch (_) { /* 忽略 */ }
+  return h;
+}
+
+// 控制台展开状态（全局一个值，与分区折叠同一个存法）
+const CONSOLE_OPEN_KEY = 'pdraw-eff-console-open';
+function consoleOpenDefault() {
+  try { return localStorage.getItem(CONSOLE_OPEN_KEY) === '1'; } catch (_) { return false; }
+}
+function saveConsoleOpen(open) {
+  try { localStorage.setItem(CONSOLE_OPEN_KEY, open ? '1' : '0'); } catch (_) { /* 忽略 */ }
+}
+
+function renderScriptEditor(box, fx, layer, layerIndex) {
   const srcBody = effSection(box, 'script', 'eff.layer.source', { open: true });
   // 补全/诊断闭包按需读 fx.source / fx.vars：给一个随层同步的包装对象
   const editorFx = { source: layer.source || '', vars: {} };
@@ -463,10 +492,12 @@ function renderScriptEditor(box, fx, layer) {
   };
   const host = document.createElement('div');
   host.className = 'eff-script-editor';
+  host.style.height = scriptEditorHeight() + 'px';
   srcBody.appendChild(host);
   const view = createScriptEditor(host, {
     fx: editorFx,
     rows: 8,
+    height: scriptEditorHeight(),   // 固定高度（下沿可拖），内容超出在框内滚动
     onChange: (text) => {
       view._contTok = beginContinuous(view._contTok);
       layer.source = text;
@@ -475,9 +506,58 @@ function renderScriptEditor(box, fx, layer) {
       changed();   // 预览实时刷新：脚本有错时预览会如实报错误条目
     },
   });
+  // 拖下沿改高度：CodeMirror 要重测，高度顺便记住；宿主被换掉时自动停观察
+  try {
+    const ro = new ResizeObserver(() => {
+      if (!host.isConnected) { ro.disconnect(); return; }
+      try { view.requestMeasure(); } catch (_) { /* 已销毁 */ }
+      const h = host.getBoundingClientRect().height;
+      if (h >= SCRIPT_ED_H_MIN) saveScriptEditorHeight(h);
+    });
+    ro.observe(host);
+  } catch (_) { /* 老浏览器没有 ResizeObserver：只是不记忆高度 */ }
   view.contentDOM.addEventListener('blur', () => endContinuous(view._contTok));
   setErr(validateScriptSource(layer.source || ''));
   srcBody.appendChild(err);
+
+  // 控制台：代码块底部可展开收起；print(...) 输出与脚本错误都在这里
+  const conKey = consoleKey(fx.id, layerIndex);
+  const con = document.createElement('div');
+  con.className = 'eff-script-console' + (consoleOpenDefault() ? ' open' : '');
+  con.dataset.consoleKey = conKey;
+  const conHead = document.createElement('button');
+  conHead.type = 'button';
+  conHead.className = 'eff-console-head';
+  const caret = document.createElement('span');
+  caret.className = 'eff-console-caret';
+  const conTitle = document.createElement('span');
+  conTitle.className = 'eff-console-title';
+  conTitle.textContent = t('eff.layer.console');
+  const badge = document.createElement('span');
+  badge.className = 'eff-console-badge';
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'eff-console-clear';
+  clearBtn.textContent = t('eff.layer.consoleClear');
+  clearBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    consoleClear(conKey);
+    con._rev = -1;          // 强制重画
+    syncScriptConsole();
+  });
+  conHead.append(caret, conTitle, badge, clearBtn);
+  const conBody = document.createElement('div');
+  conBody.className = 'eff-console-body';
+  con.append(conHead, conBody);
+  conHead.addEventListener('click', () => {
+    const open = !con.classList.contains('open');
+    con.classList.toggle('open', open);
+    saveConsoleOpen(open);
+    if (open) conBody.scrollTop = conBody.scrollHeight;
+    con._rev = -1;          // 展开后立刻把最新的行画出来
+    syncScriptConsole();
+  });
+  srcBody.appendChild(con);
 
   const varsBody = effSection(box, 'vars', 'eff.layer.vars', { open: true });
   const varsBox = document.createElement('div');
@@ -906,6 +986,40 @@ function renderColorPoints(box, layer) {
 
 // 模板已从面板移除：新建效果走视口/时间轴左轨右键的「新建」菜单（add-menu.js → createBlankEffect）。
 
+/** 控制台重画：只在有新输出（rev 变了）时动 DOM——播放期每帧调用也不怕。 */
+export function syncScriptConsole() {
+  const nodes = document.querySelectorAll('.eff-script-console');
+  for (const node of nodes) {
+    const key = node.dataset.consoleKey;
+    const rev = consoleRev(key);
+    if (node._rev === rev) continue;
+    node._rev = rev;
+    const lines = consoleLines(key);
+    const head = node.querySelector('.eff-console-head');
+    const badge = node.querySelector('.eff-console-badge');
+    const body = node.querySelector('.eff-console-body');
+    if (badge) badge.textContent = lines.length ? String(lines.length) : '';
+    if (head) head.classList.toggle('has-error', consoleHasError(key));
+    if (!body) continue;
+    body.textContent = '';
+    if (lines.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'eff-console-empty';
+      empty.textContent = t('eff.layer.consoleEmpty');
+      body.appendChild(empty);
+    } else {
+      for (const l of lines) {
+        const row = document.createElement('div');
+        row.className = 'eff-console-line' + (l.kind === 'error' ? ' err' : '');
+        row.textContent = l.text + (l.count > 1 ? ' (x' + l.count + ')' : '');
+        body.appendChild(row);
+      }
+    }
+    // 展开状态下有新输出就跟到最新一行（收起时不动 DOM 尺寸）
+    if (node.classList.contains('open')) body.scrollTop = body.scrollHeight;
+  }
+}
+
 /** 记下宿主链上的滚动位置（重绘后接回，避免跳顶） */
 function scrollSnapshot() {
   const anchors = [];
@@ -962,4 +1076,5 @@ export function refreshEffectPanel() {
   host.appendChild(wrap);
   if (savedTop > 0) wrap.scrollTop = savedTop;   // 新 .eff-panel 接回原滚动位置
   scrollRestore(saved);
+  syncScriptConsole();   // 重绘后立刻把已有输出画上（控制台不空着）
 }

@@ -473,16 +473,101 @@
   font-size: var(--fs-xs);
   padding: 0 var(--sp-1);
 }
-/* CodeMirror 脚本编辑器：占满分区宽度，下沿与错误行留一点空隙 */
+/* CodeMirror 脚本编辑器：固定高度，下沿可拖拽调整；内容超出在框内滚动，面板不被源码撑长 */
 .eff-script-editor {
   margin-bottom: var(--sp-1);
+  overflow: hidden;          /* resize 生效要求非 visible */
+  resize: vertical;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  min-height: 120px;
 }
 .eff-script-editor .cm-editor {
   width: 100%;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--r-sm);
+  height: 100%;
 }
 .eff-script-editor .cm-scroller { overflow: auto; }
+/* 滚动条要看得见：只露几行时用户得知道下面还有内容（窄条 + 项目统一的滑块色）。
+   注意要显式写 border/background-clip：base.css 的全局滑块用 content-box 内缩，宽度小的槽里会看不见。 */
+.eff-script-editor .cm-scroller::-webkit-scrollbar,
+.eff-console-body::-webkit-scrollbar { width: 9px; height: 9px; }
+.eff-script-editor .cm-scroller::-webkit-scrollbar-track,
+.eff-console-body::-webkit-scrollbar-track { background: transparent; }
+.eff-script-editor .cm-scroller::-webkit-scrollbar-thumb,
+.eff-console-body::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  background-clip: border-box;
+  border: none;
+  border-radius: var(--r-pill);
+}
+.eff-script-editor .cm-scroller::-webkit-scrollbar-thumb:hover,
+.eff-console-body::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
+
+/* —— 脚本层控制台（代码块底部，可展开收起） —— */
+.eff-script-console {
+  margin-bottom: var(--sp-1);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--terminal-bg);
+  overflow: hidden;
+}
+.eff-console-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: 0 var(--sp-2);
+  height: var(--h-input-sm);
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  text-align: left;
+}
+.eff-console-head:hover { color: var(--text); }
+.eff-console-head.has-error .eff-console-title { color: var(--danger); }
+.eff-console-caret {
+  flex: 0 0 auto;
+  width: 1em;
+  font-size: 11px;
+  line-height: 1;
+  text-align: center;
+}
+.eff-console-caret::before { content: '▸'; }
+.eff-script-console.open .eff-console-caret::before { content: '▾'; }
+.eff-console-title { flex: 0 0 auto; }
+.eff-console-badge {
+  flex: 0 0 auto;
+  min-width: 1.2em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.eff-console-clear {
+  margin-left: auto;
+  padding: 0 var(--sp-1);
+  background: none;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.eff-console-clear:hover { color: var(--text); border-color: var(--accent); }
+.eff-console-body { display: none; }
+.eff-script-console.open .eff-console-body {
+  display: block;
+  max-height: 160px;
+  overflow: auto;
+  padding: var(--sp-2);
+  border-top: 1px solid var(--border-soft);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--fs-xs);
+  line-height: var(--lh);
+}
+.eff-console-line { white-space: pre-wrap; word-break: break-word; color: var(--text); }
+.eff-console-line.err { color: var(--danger); }
+.eff-console-empty { color: var(--muted); }
 
 /* —— 导出条 —— */
 .eff-export-bar {

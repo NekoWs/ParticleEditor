@@ -237,3 +237,28 @@ func process() {
     }
   });
 });
+describe('print 输出', () => {
+  it('setup 与 process 里的 print 都送到 opts.onPrint', () => {
+    const lines = [];
+    const runner = createPreviewRunner(
+      'func setup() {\n  print("setup", 1)\n}\nfunc process() {\n  print("tick")\n}',
+      { onPrint: (l) => lines.push(l) },
+    );
+    runner.advanceTo(100);
+    expect(lines[0]).toBe('setup 1');
+    expect(lines).toContain('tick');
+  });
+
+  it('跑两遍同一段（重建运行器）会再打一遍——由控制台做相邻合并', () => {
+    const lines = [];
+    const src = 'func setup() {\n  print("hi")\n}';
+    createPreviewRunner(src, { onPrint: (l) => lines.push(l) }).advanceTo(0);
+    createPreviewRunner(src, { onPrint: (l) => lines.push(l) }).advanceTo(0);
+    expect(lines).toEqual(['hi', 'hi']);
+  });
+
+  it('没人接 onPrint 时静默（不往浏览器控制台打）', () => {
+    const runner = createPreviewRunner('func setup() {\n  print("x")\n}', {});
+    expect(() => runner.advanceTo(0)).not.toThrow();
+  });
+});

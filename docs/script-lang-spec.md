@@ -389,7 +389,7 @@ color(1, 0, 0, 1).red(0.25).alpha(0.5)
 
 ### debug
 
-- `print(...)`：输出到编辑器终端；`assert(cond, "msg")`
+- `print(...)`：输出到脚本层控制台（代码块底部，可展开收起）；`assert(cond, "msg")`
 
 ## 9. 数组方法
 

@@ -7,6 +7,7 @@ import { createPreviewRunner } from '../script/preview-runtime.js';
 import { EMITTER_COUNT_MAX } from '../script/emitters.js';
 import { flatEmitterOf } from './effect-export.js';
 import { validateScriptSource, varsToPreview } from './script-layer.js';
+import { consoleKey, consolePush } from './script-console.js';
 import { PARTICLE_SIZE_FACTOR } from '../state/constants.js';
 
 // 每层预览点数上限 = 发射器参数上限（所有排布的 count/网格/点阵都钳到这里，见 emitters.js）：
@@ -104,27 +105,40 @@ function structKey(fx) {
 }
 
 /** 一层的编译产物：runner 逐帧推进；编译/解析失败时给 error（预览如实报，不悄悄没点）。 */
-function buildLayerEntry(fx, layer, cap) {
+function buildLayerEntry(fx, layer, cap, layerIndex) {
   const name = layer.name || '层';
   const bucket = layer.blend === 'additive' ? 'additive' : 'normal';
+  // 脚本层带控制台归属键：print 输出与脚本错误都进这条层自己的控制台缓冲
+  const conKey = consoleKey(fx.id, layerIndex);
   if (layer.kind === 'script') {
     const src = String(layer.source || '').trim();
-    if (!src) return { name, bucket, kind: 'script', error: name + '：脚本为空' };
+    if (!src) {
+      const msg = name + '：脚本为空';
+      consolePush(conKey, '[error] ' + msg, 'error');
+      return { name, bucket, kind: 'script', conKey, error: msg };
+    }
     const check = validateScriptSource(src);
-    if (!check.ok) return { name, bucket, kind: 'script', error: name + '：脚本错误 ' + (check.error || '') };
+    if (!check.ok) {
+      const msg = name + '：脚本错误 ' + (check.error || '');
+      consolePush(conKey, '[error] ' + msg, 'error');
+      return { name, bucket, kind: 'script', conKey, error: msg };
+    }
     try {
       // vars 注入暴露变量的 base 值、duration 传效果块时长：预览与导出/播放端读同一组数，
       // 否则脚本层读变量会「未声明变量」报错、this.duration 恒为 0。
       return {
-        name, bucket, kind: 'script',
+        name, bucket, kind: 'script', conKey,
         runner: createPreviewRunner(src, {
           seed: 0, maxParticles: cap,
           vars: varsToPreview(layer),
           duration: Number(fx.duration) > 0 ? Number(fx.duration) : 0,
+          onPrint: (line) => consolePush(conKey, line, 'info'),
         }),
       };
     } catch (e) {
-      return { name, bucket, kind: 'script', error: name + '：脚本运行错误 ' + String(e && e.message ? e.message : e) };
+      const msg = name + '：脚本运行错误 ' + String(e && e.message ? e.message : e);
+      consolePush(conKey, '[error] ' + msg, 'error');
+      return { name, bucket, kind: 'script', conKey, error: msg };
     }
   }
   // mesh 排布还没实现：**必须在预览里显式报错**，不能交给 compileEmitter——
@@ -166,11 +180,11 @@ function buildSlot(fx, layerCap) {
   const cap = Math.max(1, layerCap == null ? PREVIEW_LAYER_CAP : layerCap | 0);
   const entries = [];
   let layers = 0;
-  for (const layer of fx.layers || []) {
-    if (!layer || layer.enabled === false) continue;
+  (fx.layers || []).forEach((layer, li) => {
+    if (!layer || layer.enabled === false) return;
     layers++;
-    entries.push(buildLayerEntry(fx, layer, cap));
-  }
+    entries.push(buildLayerEntry(fx, layer, cap, li));
+  });
   return { key: structKey(fx), layers, entries, time: -1, value: null, merged: null, mergedTime: -1 };
 }
 
@@ -194,7 +208,10 @@ function evalSlotAt(slot, fx, timeMs) {
     let r;
     try { r = entry.runner.advanceTo(local); }
     catch (e) {
-      out.errors.push(entry.name + '：' + String(e && e.message ? e.message : e));
+      const msg = entry.name + '：' + String(e && e.message ? e.message : e);
+      // 运行期错误进该层控制台（相邻同文本合并计数，不会每帧堆一条）
+      if (entry.conKey) consolePush(entry.conKey, '[error] ' + msg, 'error');
+      out.errors.push(msg);
       continue;
     }
     if (r.truncated) { out.truncated = true; out.errors.push(entry.name + '：点数超过预览上限，已截断'); }

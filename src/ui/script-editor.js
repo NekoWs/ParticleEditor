@@ -1105,11 +1105,12 @@ export function scriptLintSource(fx) {
 /**
  * 创建脚本代码编辑器并挂到父元素。
  * @param parent 父 DOM 节点
- * @param opts {{ fx: Object, rows: number, onChange: Function }} 配置；onChange 在每次文档更新时调用（传入新文本）
+ * @param opts {{ fx: Object, rows?: number, height?: number, onChange: Function }} 配置；onChange 在每次文档更新时调用（传入新文本）
+ *   height 给像素值时编辑器填满宿主高度（宿主自己负责固定高度/拖拽调整），不给则按 rows 撑最小高度。
  * @returns {EditorView}
  */
 export function createScriptEditor(parent, opts) {
-  const { fx, rows = 10, onChange } = opts;
+  const { fx, rows = 10, onChange, height } = opts;
   const state = EditorState.create({
     doc: (fx && fx.source) || '',
     extensions: [
@@ -1142,9 +1143,9 @@ export function createScriptEditor(parent, opts) {
         ...historyKeymap,
       ]),
       scriptLintSource(fx),
-      EditorView.theme({
-        '&': { minHeight: `${rows * 1.4 + 0.7}em` },
-      }),
+      // height 给了就填满宿主（固定高度 + 下沿拖拽，内容在框内滚动）；
+      // 没给才按 rows 撑最小高度（老调用方行为不变）。
+      EditorView.theme(height ? { '&': { height: '100%' } } : { '&': { minHeight: `${rows * 1.4 + 0.7}em` } }),
     ],
   });
 

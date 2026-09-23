@@ -30,7 +30,7 @@ import { initGuide, maybeAutoStartTour } from './ui/guide.js';
 import { initModalHud } from './ui/hud-dom.js';
 import { initToolList, refreshToolButton, toolDef } from './viewport/tool-list.js';
 import { refreshAssetPanel } from './ui/asset-panel.js';
-import { initEffectPanel, refreshEffectPanel, setEffectPanelChangeHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
+import { initEffectPanel, refreshEffectPanel, syncScriptConsole, setEffectPanelChangeHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
 import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './effects/effect-pack.js';
 import { updateAngleDialFrame } from './viewport/angle-dial.js';
 import { setPreviewGrouped, clearPreview, pointsNeedRebuild, markPointsDrawn, computeParticleUVFrom, UV_EVAL, UVOUT } from './viewport/render.js';
@@ -193,6 +193,8 @@ export function updateTimeUI() {
     timeEl.size = Math.max(1, s.length);
   }
   document.getElementById('tl-max').textContent = (maxMs() / 1000).toFixed(3);
+  // 脚本层控制台随预览推进刷新：内部按输出版本号短路，没新输出不碰 DOM
+  syncScriptConsole();
 }
 
 export function syncPlayButton() {
