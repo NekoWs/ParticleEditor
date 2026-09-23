@@ -25,7 +25,7 @@
 - `this.delta`：距**上一次执行 `process`/`tick`** 的毫秒数；首次执行前为 `0`。
   上限 100ms（卡顿或跳帧时按 100ms 算，避免物理积分被一帧甩飞）。
   速度积分、重力、阻尼这类按帧累积的写法用它，**不要用 `this.time` 当帧间隔**。
-- `this.particles`：当前函数对象的粒子列表（`particleList`，可 `for...of`、`[i]` 下标、`.size()`）。
+- `this.particles`：当前函数对象的粒子列表（`particleList`，可 `for...of`、`[i]` 下标、`.size` 或 `.size()`——两种写法等价）。
 - `this.spawn(config)`：创建并返回一个新 `particle`，立即加入列表（§3）。
 - `this.get(资产名)`：按名称取工程级资产句柄（**文字对象**返回 `text`、**音频资产**返回 `audio`，均见 §4）。
   资产不存在或名称不是字符串时抛错；句柄只读，不含在 UV 单行表达式中（expr 阶段无此方法）。
@@ -397,7 +397,7 @@ color(1, 0, 0, 1).red(0.25).alpha(0.5)
 `arr.size()`、`arr.find(v)`（返回下标或 -1）、`arr.includes(v)`、
 `arr.sort([cmpFunc])`、`arr.unique()`、`arr.reverse()`。
 
-`particleList` 只有 `.size()`、`for...of`、`[i]` 下标。
+`particleList` 只有 `.size`（属性，等同 `.size()`）、`for...of`、`[i]` 下标；数量只读，写它会报错。数组同理：`arr.size` 与 `arr.size()` 都认。
 
 `find`/`includes`/`unique` 的相等判定按 1e-6 容差（数值/向量/矩阵/颜色分量）。
 

@@ -451,6 +451,41 @@ _p.a = this.viewScale`);
     runProcessFrame(program, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
     expect(rt.particles[1].scale).toBe(3);
   });
+
+  it('this.particles.size 属性写法与 .size() 等价（setup=AST、process=VM 都认）', () => {
+    const rt = makeRuntime();
+    for (let i = 0; i < 3; i++) rt.spawn();
+    const program = parseProgram(
+      'func setup() { for (const _p of this.particles) { _p.scale = this.particles.size; } }\n' +
+      'func process() { for (const _p of this.particles) { _p.light = this.particles.size; } }',
+    );
+    const obj = createObjectState(0);
+    const ctx = { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 };
+    runSetup(program, obj, ctx);
+    expect(rt.particles.map(p => p.scale)).toEqual([3, 3, 3]);
+    runProcessFrame(program, obj, ctx);
+    expect(rt.particles.map(p => p.light)).toEqual([3, 3, 3]);
+  });
+
+  it('数组的 .size 属性同样认；列表/数组数量只读，未知成员报错并提示写法', () => {
+    const rt = makeRuntime();
+    rt.spawn();
+    const ok = parseProgram('func process() { let _a = [1, 2, 3]; for (const _p of this.particles) { _p.scale = _a.size + this.particles.size; } }');
+    runProcessFrame(ok, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 });
+    expect(rt.particles[0].scale).toBe(4);   // 3 + 1
+
+    const writeList = parseProgram('func process() { this.particles.size = 2; }');
+    expect(() => runProcessFrame(writeList, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 }))
+      .toThrow(/read-only/);
+
+    const writeArr = parseProgram('func process() { let _a = [1]; _a.size = 2; }');
+    expect(() => runProcessFrame(writeArr, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 }))
+      .toThrow(/array '\.size' is read-only/);
+
+    const unknown = parseProgram('func process() { let _n = this.particles.count; }');
+    expect(() => runProcessFrame(unknown, createObjectState(0), { t: 0, duration: 100, vars: {}, particles: rt.particles, spawn: rt.spawn, deltaMs: 0 }))
+      .toThrow(/particle list has no member '\.count'/);
+  });
 });
 
 describe('tick / process 帧调度（script-lang 层）', () => {

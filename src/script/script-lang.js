@@ -38,6 +38,14 @@ const EQ_TOLERANCE = 1e-6;          // 数组 find/includes/unique 相等容差
 const particleValue = (w) => (w._pv || (w._pv = { t: 'particle', w }));
 const particleList = (list) => ({ t: 'particleList', list });
 
+// 列表/数组的成员读取：只提供只读数量，`.size` 与 `.size()` 都认（少踩一次「忘了括号」的坑）。
+// 其它成员一律报错并提示正确写法——不悄悄回退成 undefined。isArr 只为报错时说清是哪种容器。
+function listSizeGetField(list, field, node, isArr) {
+  if (field === 'size') return list.length;
+  throw runtimeError(`${isArr ? 'array' : 'particle list'} has no member '.${field}'（要数量写 .size 或 .size()）`, node);
+}
+function isReadOnlyList(obj) { return Array.isArray(obj) || isParticleList(obj); }
+
 // 资产句柄（文字对象 / 字符 / 音频）。由宿主经 ctx.get 注入，只读。
 export const textValue = (w) => ({ t: 'text', w });
 export const textCharValue = (w) => ({ t: 'textChar', w });
@@ -522,6 +530,9 @@ class Runtime {
         particleSetField(obj, target.field, value, node);
         return;
       }
+      if (isReadOnlyList(obj)) {
+        throw runtimeError(`${Array.isArray(obj) ? 'array' : 'particle list'} '.${target.field}' is read-only（数量用 .size 读）`, node);
+      }
       if (isObj(obj)) {
         obj.fields.set(target.field, value);
         return;
@@ -926,6 +937,8 @@ class Runtime {
     }
     const obj = this.evalExpr(node.object);
     if (isParticle(obj)) return particleGetField(obj, field);
+    if (isParticleList(obj)) return listSizeGetField(obj.list, field, node, false);
+    if (Array.isArray(obj)) return listSizeGetField(obj, field, node, true);
     if (isObj(obj)) return obj.fields.get(field);
     if (isText(obj)) return textGetField(obj, field, node);
     if (isTextChar(obj)) return textCharGetField(obj, field, node);
@@ -3484,6 +3497,8 @@ class Vm {
           if (isText(obj)) { stack.push(textGetField(obj, field, node)); break; }
           if (isTextChar(obj)) { stack.push(textCharGetField(obj, field, node)); break; }
           if (isAudio(obj)) { stack.push(audioGetField(obj, field, node)); break; }
+          if (isParticleList(obj)) { stack.push(listSizeGetField(obj.list, field, node, false)); break; }
+          if (Array.isArray(obj)) { stack.push(listSizeGetField(obj, field, node, true)); break; }
           if (!isParticle(obj)) throw runtimeError(`member '.${field}' requires a particle or object, got ${typeName(obj)}`, node);
           stack.push(particleGetField(obj, field, node));
           break;
@@ -3493,6 +3508,7 @@ class Vm {
           const obj = stack.pop();
           const value = stack.pop();
           if (isObj(obj)) { obj.fields.set(field, value); break; }
+          if (isReadOnlyList(obj)) throw runtimeError(`${Array.isArray(obj) ? 'array' : 'particle list'} '.${field}' is read-only（数量用 .size 读）`, node);
           if (!isParticle(obj)) throw runtimeError(`member '.${field}' requires a particle or object, got ${typeName(obj)}`, node);
           particleSetField(obj, field, value, node);
           break;
@@ -3517,6 +3533,7 @@ class Vm {
             obj.fields.set(field, setVecComp(old, comp, expectNum(nv, 'component value', node)));
             break;
           }
+          if (isReadOnlyList(obj)) throw runtimeError(`${Array.isArray(obj) ? 'array' : 'particle list'} '.${field}' is read-only（数量用 .size 读）`, node);
           if (!isParticle(obj)) throw runtimeError(`member '.${field}' requires a particle or object, got ${typeName(obj)}`, node);
           if (isColor(old)) {
             particleSetField(obj, field, colorCompWrite(old, raw, expectNum(nv, 'component value', node), node), node);

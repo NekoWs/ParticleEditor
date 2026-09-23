@@ -451,6 +451,8 @@ function inferExprType(node, env) {
       }
       const objT = inferExprType(node.object, env);
       if (objT === 'particle') return PARTICLE_FIELD_TYPES[node.field] || 'unknown';
+      // 列表/数组的数量两种写法都认：`.size`（属性）与 `.size()`（方法）
+      if (objT === 'particleList' || objT === 'array') return node.field === 'size' ? 'num' : 'unknown';
       return 'unknown';
     }
     case 'preinc': case 'postinc': return 'num';
