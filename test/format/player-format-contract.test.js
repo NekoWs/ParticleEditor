@@ -56,8 +56,9 @@ describe.skipIf(!havePlayer)('与播放端保持一致', () => {
   });
 
   it('内建函数名单逐个相同（「只用现有内建」这条硬约束的真凭据）', () => {
-    const m = runtime.match(/BUILTINS\s*=\s*setOf\(([\s\S]*?)\r?\n\s*\)/);
-    expect(m, '播放端应当有 BUILTINS 名单').toBeTruthy();
+    const m = runtime.match(/object BuiltinRegistry\s*\{\s*val names:\s*Set<String>\s*=\s*setOf\(([\s\S]*?)\r?\n\s*\)/);
+    expect(m, '播放端应当有 BuiltinRegistry.names 名单').toBeTruthy();
+    expect(runtime, '运行时必须消费同一份内建名单').toMatch(/BUILTINS\s*=\s*BuiltinRegistry\.names/);
     const names = [...m[1].matchAll(/"([^"]+)"/g)].map(x => x[1]);
     expect(names.length).toBeGreaterThan(0);
     const editor = [...SCRIPT_FUNCTION_NAMES];
@@ -76,7 +77,7 @@ describe.skipIf(!havePlayer)('与播放端保持一致', () => {
 
   // 播放端 ScriptRuntime.kt 的 ctxRead（表达式分支 + spawn 模型分支）；anchor 就是源码里的那句分支注释。
   function readPlayerCtxRead() {
-    const fn = runtime.match(/private fun ctxRead\(field: String, n: Node\): Any\? \{([\s\S]*?)\r?\n {8}\}/);
+    const fn = runtime.match(/private fun ctxRead\(field: String, n: Node\): Any\?? \{([\s\S]*?)\r?\n {8}\}/);
     expect(fn, '播放端应当有 ctxRead(field, n)（读 this.<字段> 的唯一入口），否则本契约失效').toBeTruthy();
     const marker = fn[1].indexOf(SPAWN_MARKER);
     expect(marker, `播放端 ctxRead 里应当有分支注释「${SPAWN_MARKER}」`).toBeGreaterThan(-1);
@@ -145,7 +146,7 @@ describe.skipIf(!havePlayer)('与播放端保持一致', () => {
   /* —— 句柄成员（文字对象 / 字符 / 音频 / 粒子）：两边都是枚举式的 when/switch，逐个比 —— */
 
   function kotlinHandleFields(fnName) {
-    const m = runtime.match(new RegExp(`private fun ${fnName}\\(v: \\w+, field: String, n: Node\\): Any\\? = when \\(field\\) \\{([\\s\\S]*?)\\r?\\n {8}\\}`));
+    const m = runtime.match(new RegExp(`private fun ${fnName}\\(v: \\w+, field: String, n: Node\\): Any\\?? = when \\(field\\) \\{([\\s\\S]*?)\\r?\\n {8}\\}`));
     expect(m, `播放端应当有 ${fnName}（句柄字段读取）`).toBeTruthy();
     return [...m[1].matchAll(/^\s+"([A-Za-z]+)"\s*->/gm)].map(x => x[1]);
   }
@@ -170,7 +171,7 @@ describe.skipIf(!havePlayer)('与播放端保持一致', () => {
     expect(kotlinHandleFields('textGetField'), 'text 字段两边不一致').toEqual(jsHandleFields('textGetField'));
     expect(kotlinHandleFields('textCharGetField'), 'textChar 字段两边不一致').toEqual(jsHandleFields('textCharGetField'));
 
-    const playerParticle = runtime.match(/private fun particleGetField\(pv: ParticleValue, field: String, n: Node\): Any\? \{([\s\S]*?)\r?\n {8}\}/);
+    const playerParticle = runtime.match(/private fun particleGetField\(pv: ParticleValue, field: String(?:, n: Node)?\): Any\?? \{([\s\S]*?)\r?\n {8}\}/);
     expect(playerParticle, '播放端应当有 particleGetField').toBeTruthy();
     const playerFields = [...playerParticle[1].matchAll(/^\s+"([A-Za-z]+)"\s*->/gm)].map(x => x[1]);
     const editorParticle = lang.match(/function particleGetField\(pv, field\) \{([\s\S]*?)\r?\n\}/);
