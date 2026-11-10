@@ -26,7 +26,18 @@ export function playerRepoPath() {
 export function playerFile(...segments) {
   const repo = playerRepoPath();
   if (!repo) return null;
-  return path.join(repo, ...segments);
+  const original = path.join(repo, ...segments);
+  if (fs.existsSync(original)) return original;
+  const relative = segments.join('/').replaceAll('\\', '/');
+  const roots = ['shared/core', 'platforms/neoforge-common', 'platforms/neoforge-26.3', 'platforms/neoforge-26.2'];
+  for (const root of roots) {
+    const candidate = path.join(repo, root, relative);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  if (relative.startsWith('src/test/resources')) {
+    return path.join(repo, 'shared/core/src/testFixtures/resources', relative.slice('src/test/resources'.length));
+  }
+  return original;
 }
 
 /** 播放端仓库内的测试夹具目录（.pdrawc / 程序对照文本都放这里）。 */
