@@ -2,10 +2,10 @@
 // 另外核对：两个脚本都编成了字节码（没回退 AST —— 回退会慢一个量级），面板变量都被脚本读到。
 //
 // 用法：node tools/verify-two-sided-example.mjs [工程路径] [播放端仓库路径]
-// 前置：① 仓库里有 cases/示波器示例.pdraw（cases/ 在 .gitignore 里，先用
-//         .case-tmp/scope/build-example.mjs 生成）；
-//       ② 本机有播放端仓库（默认 D:\Backup\IDEA Projects\ParticleDrawing，见 docs/work/formats.md）。
-// 缺任一项时打印一句提示并正常退出（不报错崩栈）。
+// 前置：① 仓库里有 cases/示波器示例.pdraw（cases/ 在 .gitignore 里，素材要本地准备）；
+//       ② 本机有播放端仓库（默认取 docs/work/formats.md 里记的路径）。
+// 缺工程或缺播放端仓库时打印一句提示并正常退出；**仓库在但核心源码找不到时直接失败**，
+// 避免目录搬家后这道闸门悄悄变成「永远通过」。
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -14,19 +14,32 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => pathToFileURL(path.join(root, 'src', p)).href;
 
-const PLAYER = process.argv[3] || 'D:\\Backup\\IDEA Projects\\ParticleDrawing';
-const RUNTIME = path.join(PLAYER, 'src', 'main', 'kotlin', 'work', 'nekow', 'particledrawing', 'animation', 'script', 'ScriptRuntime.kt');
-const PROJECT = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, 'cases', '示波器示例.pdraw');
+/** 播放端仓库里 ScriptRuntime.kt 的位置：新版核心在 shared/core，旧布局在仓库根。 */
+function runtimeFile(repo) {
+  const rel = ['src', 'main', 'kotlin', 'work', 'nekow', 'particledrawing', 'animation', 'script', 'ScriptRuntime.kt'];
+  const candidates = [path.join(repo, 'shared', 'core', ...rel), path.join(repo, ...rel)];
+  return candidates.find((f) => fs.existsSync(f)) || null;
+}
 
+const PROJECT = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, 'cases', '示波器示例.pdraw');
 if (!fs.existsSync(PROJECT)) {
   console.log(`没有找到工程文件：${PROJECT}`);
-  console.log('先跑 node .case-tmp/scope/build-example.mjs 生成 cases/示波器示例.pdraw（需要 .case-tmp/scope/primer.flac 素材）。');
+  console.log('cases/ 不进库，示例工程要本地准备；也可以用参数指定别的工程路径。');
   process.exit(0);
 }
-if (!fs.existsSync(RUNTIME)) {
-  console.log(`没有找到播放端仓库（找不到 ${RUNTIME}）。`);
+
+const { playerRepoPath } = await import('../test/format/player-path.js');
+const PLAYER = process.argv[3] || playerRepoPath();
+if (!PLAYER || !fs.existsSync(PLAYER)) {
+  console.log(`没有找到播放端仓库（${PLAYER || 'docs/work/formats.md 里没记路径'}）。`);
   console.log('本机没克隆播放端时这条核对跳过：它是「编辑器能用、播放端不认」的闸门，建议在有播放端的机器上跑。');
   process.exit(0);
+}
+const RUNTIME = runtimeFile(PLAYER);
+if (!RUNTIME) {
+  console.error(`播放端仓库在，但找不到 ScriptRuntime.kt：${PLAYER}`);
+  console.error('核心源码目录改过名？先更新本工具的 runtimeFile() 候选路径，别让这道核对空跑。');
+  process.exit(1);
 }
 
 const { parseProgram, SCRIPT_FUNCTION_NAMES } = await import(src('script/script-lang.js'));
@@ -36,24 +49,29 @@ const kt = fs.readFileSync(RUNTIME, 'utf8');
 const doc = unpackProject(new Uint8Array(fs.readFileSync(PROJECT))).doc;
 
 // —— 播放端名单 ——
-const fieldsOf = (fnName, kind) => {
-  const re = kind === 'when'
-    ? new RegExp(`private fun ${fnName}\\(v: \\w+, field: String, n: Node\\): Any\\? = when \\(field\\) \\{([\\s\\S]*?)\\r?\\n {8}\\}`)
-    : new RegExp(`private fun ${fnName}\\(pv: ParticleValue, field: String, n: Node\\): Any\\? \\{([\\s\\S]*?)\\r?\\n {8}\\}`);
+// 抠函数体时只认「函数名 + 花括号」：参数名和返回类型改过几次，把整条签名写进正则就会悄悄失效。
+function bodyOf(fnName) {
+  const re = new RegExp(`private fun ${fnName}\\([^)]*\\)[^{\\n]*\\{([\\s\\S]*?)\\r?\\n {8}\\}`);
   const m = kt.match(re);
-  if (!m) throw new Error('播放端没有 ' + fnName + '（名单抠不出来 = 这道核对失效）');
-  return new Set([...m[1].matchAll(/^\s+"([A-Za-z]+)"\s*->/gm)].map((x) => x[1]));
-};
-const ctxFn = kt.match(/private fun ctxRead\(field: String, n: Node\): Any\? \{([\s\S]*?)\r?\n {8}}/);
-if (!ctxFn) throw new Error('播放端没有 ctxRead');
-const marker = ctxFn[1].indexOf('// spawn 模型（setup/tick/process）');
-const playerCtx = new Set([...ctxFn[1].slice(marker).matchAll(/"([A-Za-z]+)"\s*->/g)].map((x) => x[1]));
-const playerAudio = fieldsOf('audioGetField', 'when');
+  if (!m) throw new Error(`播放端没有 ${fnName}（名单抠不出来 = 这道核对失效）`);
+  return m[1];
+}
+const namesIn = (text) => new Set([...text.matchAll(/"([A-Za-z]+)"\s*->/g)].map((x) => x[1]));
+
+const playerAudio = namesIn(bodyOf('audioGetField'));
+const ctxBody = bodyOf('ctxRead');
+const marker = ctxBody.indexOf('// spawn 模型（setup/tick/process）');
+if (marker < 0) throw new Error('播放端 ctxRead 里的 spawn 模型标记没了，this 字段名单会混进 expr 分支');
+const playerCtx = namesIn(ctxBody.slice(marker));
 const playerMethods = new Set([...kt.matchAll(/method == "(band|sampleAt|peakAt)"/g)].map((x) => x[1]));
-const builtins = new Set([...kt.match(/BUILTINS\s*=\s*setOf\(([\s\S]*?)\r?\n\s*\)/)[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]));
-const spawnCfgBlock = kt.match(/private val SPAWN_CONFIG_FIELDS\s*=\s*setOf\(([\s\S]*?)\r?\n\s*\)/);
-const spawnCfg = new Set([...(spawnCfgBlock ? spawnCfgBlock[1] : '')
-  .split(/\r?\n/).map((s) => (s.match(/^\s*"([A-Za-z]+)"/) || [])[1]).filter(Boolean)]);
+
+const builtinBlock = kt.match(/object BuiltinRegistry \{[\s\S]*?val names: Set<String> = setOf\(([\s\S]*?)\)/);
+if (!builtinBlock) throw new Error('播放端 BuiltinRegistry.names 抠不出来');
+const builtins = new Set([...builtinBlock[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]));
+
+const spawnCfgBlock = kt.match(/private val SPAWN_CONFIG_FIELDS = setOf\(([\s\S]*?)\)/);
+if (!spawnCfgBlock) throw new Error('播放端 SPAWN_CONFIG_FIELDS 抠不出来');
+const spawnCfg = new Set([...spawnCfgBlock[1].matchAll(/"([A-Za-z]+)"/g)].map((x) => x[1]));
 const playerCtxWrite = /"viewScale"\s*->[\s\S]{0,400}?"viewOffset"\s*->/.test(kt);
 
 // —— 从脚本 AST 里抠出用到的成员 ——

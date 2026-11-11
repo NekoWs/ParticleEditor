@@ -1,22 +1,20 @@
 // 工程自检：容器内容、函数对象字节码编译、段-槽几何不变式（查错位一格这类几何 bug）。
 //
 // 用法：node tools/selfcheck.mjs [工程路径]
-// 前置：仓库里有 cases/示波器示例.pdraw（cases/ 在 .gitignore 里，需要先用
-//       .case-tmp/scope/build-example.mjs 生成）。缺工程时打印一句提示并正常退出。
+// 前置：仓库里有 cases/示波器示例.pdraw（cases/ 在 .gitignore 里，素材要本地准备）。
+//       本工具只读 WAV 字节，不需要 Web Audio；缺工程时打印一句提示并正常退出。
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { AudioContext } from 'node-web-audio-api';
 
 // 仓库根 = 本文件往上一级（tools/ → 根）；不用 cwd，在哪儿调都一样
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => pathToFileURL(path.join(root, 'src', p)).href;
-globalThis.window = { AudioContext, webkitAudioContext: AudioContext };
 
 const FILE = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, 'cases', '示波器示例.pdraw');
 if (!fs.existsSync(FILE)) {
   console.log(`没有找到工程文件：${FILE}`);
-  console.log('先跑 node .case-tmp/scope/build-example.mjs 生成 cases/示波器示例.pdraw（需要 .case-tmp/scope/primer.flac 素材）。');
+  console.log('cases/ 不进库，示例工程要本地准备；也可以用参数指定别的工程路径。');
   process.exit(0);
 }
 
