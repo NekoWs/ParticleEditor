@@ -13,7 +13,7 @@ import { buildFromTemplate, EFFECT_TEMPLATES } from '../../src/effects/effect-te
 
 const ROOT = process.cwd();
 /** 已核对过的播放端允许名单（`ScriptRuntime.kt` 的 SPAWN_CONFIG_FIELDS） */
-const PLAYER_FIELDS_SNAPSHOT = ['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv'];
+const PLAYER_FIELDS_SNAPSHOT = ['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv', 'lightShape', 'lightIntensity'];
 
 function playerSpawnFields() {
   const md = fs.readFileSync(path.join(ROOT, 'docs/work/formats.md'), 'utf8');

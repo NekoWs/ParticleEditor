@@ -103,7 +103,7 @@ describe.skipIf(!havePlayer)('与播放端保持一致', () => {
     return { all: fieldOf(body), expr: fieldOf(body.slice(0, exprMarker)) };
   }
 
-  const EDITOR_CTX_DECL = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace', 'viewScale', 'viewOffset'];
+  const EDITOR_CTX_DECL = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace', 'viewScale', 'viewOffset', 'lightShape', 'lightIntensity'];
 
   const playerCtx = readPlayerCtxRead();
   const editorCtx = readEditorCtxRead();

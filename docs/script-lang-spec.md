@@ -60,7 +60,7 @@
 
 `this.spawn()` 返回 `particle` 句柄：
 
-- 可写内建：`position`(vec3)、`color`(color)、`velocity`(vec3)、`scale`(num | vec2 | vec3)、`glow`(bool)、`light`(0..15)、`life`(num)、
+- 可写内建：`position`(vec3)、`color`(color)、`velocity`(vec3)、`scale`(num | vec2 | vec3)、`glow`(bool)、`light`(0..15)、`lightShape`(array)、`lightIntensity`(num)、`life`(num)、
   `rotation`(vec3，自转 XYZ 度，默认 `[0,0,0]`)、`billboard`(bool，默认 `true`)、`spinSpace`(`'local'` | `'world'`，默认 `'local'`)。
 - `billboard === true` 时粒子四边形始终朝向相机，`rotation` 被忽略；`billboard === false` 时四边形静止朝世界 +Z，再按 `rotation`（`spinSpace` 空间）旋转。
 - `scale` 是四边形**按轴**的世界尺寸因子：世界尺寸 = `scale[i] × 0.2`（编辑器与播放端同一常量）。写法与读法：
@@ -90,8 +90,17 @@
 | `scale` | num（三轴同值）/ vec2 / vec3 / `[l,w]` / `[l,w,t]` | `1` |
 | `glow` | bool 或 num（>0.5 为真） | `false` |
 | `light` | num（取整并钳制 0..15） | `0` |
+| `lightShape` | `[range, outer, inner, edge, yaw, pitch, falloff]` | `[]` |
+| `lightIntensity` | 非负有限数，光强乘数 | `1` |
 | `life` | num（取整，负值视为 -1 无限） | `-1` |
 | `uv` | vec2 或 `[u,v]`，写入自定义字段 `p.uv` | 无 |
+
+射灯设置也可写到已生成的句柄，例如 `p.lightShape = [16, 35, 20, 1, 0, -90, "smooth"]`。
+设 `light > 0` 即可向外照明，`glow` 独立控制粒子本身全亮。
+半径单位为格（0 用客户端默认值，最大 64）；内外锥为半角，外锥 0 表示点光，内锥 0 使用外锥的 60%。
+边缘锐度至少为 1，内外锥相等为硬边。偏航 0 朝 +Z，俯仰 -90 朝下。
+衰减可选 `constant`、`linear`、`smooth`、`inverse`、`inverse_square`；用 `[]` 恢复原有点光行为。
+在 `process` 中修改 `p.lightIntensity` 可连续调光。编辑器预览执行同样的字段读写，地形受光在游戏中查看。
 
 config 必须是对象；未知字段报错。
 

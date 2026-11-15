@@ -99,6 +99,25 @@ describe('runProgramPreview', () => {
     expect(runProgramPreview(null)).toEqual({ particles: [], truncated: false });
   });
 
+  it('射灯配置可读回并在 process 调光或清除', () => {
+    const result = runProgramPreview(`
+func setup() {
+  this.spawn({ light: 15, lightShape: [12, 45, 25, 1, 0, -90, "smooth"] })
+}
+func process() {
+  let p = this.particles[0]
+  p.position.x = p.lightShape[1]
+  p.lightIntensity = 0.5
+  p.position.y = p.lightIntensity
+  p.lightShape = []
+  p.position.z = p.lightShape.size
+}`)
+    expect(result.particles[0].pos).toEqual([45, 0.5, 0]);
+    expect(() => applySpawnConfig(newPreviewParticle(0), obj({
+      lightShape: [65, 45, 25, 1, 0, -90, 'smooth'],
+    }))).toThrow(/out of bounds/);
+  });
+
   it('timeMs 前进：process 最后一帧在精确时刻', () => {
     const src = `func setup() {
   this.spawn()

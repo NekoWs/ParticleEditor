@@ -18,7 +18,7 @@ import { getAssetPcm, pcmSampleAt, pcmPeakAt } from '../objects/audio-pcm.js';
 export { parseProgram, parseExpression };
 
 // this 字段 → 字节码编号（只读 + 输出共用）。新字段追加在尾部，旧编号保持不变。
-const CTX_FIELD_NAMES = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace', 'viewScale', 'viewOffset'];
+const CTX_FIELD_NAMES = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace', 'viewScale', 'viewOffset', 'lightShape', 'lightIntensity'];
 const CTX_FIELD_CODE = {};
 CTX_FIELD_NAMES.forEach((n, i) => { CTX_FIELD_CODE[n] = i; });
 const CTX_FIELD_BY_CODE = CTX_FIELD_NAMES;
@@ -1344,6 +1344,31 @@ function vecFieldValues(value, len, what, node) {
   throw runtimeError(`${what} requires a vec${len} or array of ${len} numbers, got ${typeName(value)}`, node);
 }
 
+export function parseLightShape(value) {
+  if (!Array.isArray(value)) throw new Error('lightShape requires an array');
+  if (!value.length) return Object.freeze([]);
+  if (value.length !== 7) throw new Error('lightShape requires [range, outer, inner, edge, yaw, pitch, falloff]');
+  const [range, outer, inner, edge, yaw, pitch, falloff] = value;
+  if (![range, outer, inner, edge, yaw, pitch].every(Number.isFinite)) {
+    throw new Error('lightShape requires six finite numbers');
+  }
+  if (range < 0 || range > 64 || outer < 0 || outer > 179 || inner < 0 || inner > outer
+      || edge < 1 || pitch < -90 || pitch > 90) {
+    throw new Error('lightShape range, cone angles, edge or pitch is out of bounds');
+  }
+  if (!['constant', 'linear', 'smooth', 'inverse', 'inverse_square'].includes(falloff)) {
+    throw new Error('lightShape falloff must be constant, linear, smooth, inverse or inverse_square');
+  }
+  return Object.freeze(value.slice());
+}
+
+export function parseLightIntensity(value) {
+  if (!Number.isFinite(value) || value < 0 || value > 3.4028234663852886e38) {
+    throw new Error('lightIntensity requires a finite nonnegative num');
+  }
+  return value;
+}
+
 function writeParticleColor(w, value, node) {
   if (isColor(value)) {
     w.color[0] = clamp01(value.r);
@@ -1413,6 +1438,8 @@ function particleGetField(pv, field) {
     case 'scale': return Array.isArray(w.scale) ? vec3(w.scale[0], w.scale[1], w.scale[2]) : w.scale;
     case 'glow': return w.glow;
     case 'light': return w.light;
+    case 'lightShape': return w.lightShape ?? [];
+    case 'lightIntensity': return w.lightIntensity ?? 1;
     case 'life': return w.life;
     case 'index': return w.index;
     case 'rotation': return vec3(w.rotation[0], w.rotation[1], w.rotation[2]);
@@ -1460,6 +1487,8 @@ function particleSetField(pv, field, value, node) {
     case 'light':
       w.light = Math.max(0, Math.min(15, Math.round(expectNum(value, 'particle.light', node))));
       return;
+    case 'lightShape': w.lightShape = parseLightShape(value); break;
+    case 'lightIntensity': w.lightIntensity = parseLightIntensity(value); break;
     case 'life': {
       const v = Math.round(expectNum(value, 'particle.life', node));
       w.life = Number.isFinite(v) ? (v < 0 ? -1 : v) : -1;
@@ -1595,7 +1624,7 @@ function audioBand(v, idx, node) {
 }
 
 // apply 块的接收者作用域：裸名按粒子字段读写，粒子无该字段时回退外层作用域。
-const PARTICLE_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'index', 'rotation', 'billboard', 'spinSpace']);
+const PARTICLE_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'index', 'rotation', 'billboard', 'spinSpace', 'lightShape', 'lightIntensity']);
 
 function particleHasField(pv, name) {
   if (PARTICLE_FIELDS.has(name)) return true;

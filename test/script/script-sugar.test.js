@@ -10,7 +10,7 @@ import {
 } from '../../src/script/script-lang.js';
 
 // 照 generators.js 的 spawn(config) 行为写的最小宿主实现：应用已知字段，拒绝未知字段。
-const SPAWN_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv']);
+const SPAWN_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv', 'lightShape', 'lightIntensity']);
 
 function cfgNum(v, field) {
   if (typeof v !== 'number') throw new Error(`spawn config '${field}' requires a num`);

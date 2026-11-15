@@ -42,7 +42,7 @@ const THIS_METHOD_SET = new Set(['spawn', 'get']);
 
 const PARTICLE_FIELD_TYPES = {
   position: 'vec3', color: 'color', velocity: 'vec3', scale: 'num',
-  glow: 'bool', light: 'num', life: 'num', index: 'num',
+  glow: 'bool', light: 'num', life: 'num', index: 'num', lightShape: 'array', lightIntensity: 'num',
 };
 const PARTICLE_FIELD_SET = new Set(Object.keys(PARTICLE_FIELD_TYPES));
 const PARTICLE_METHODS = ['kill', 'apply'];

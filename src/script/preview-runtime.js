@@ -2,13 +2,13 @@
 // 与 generators.js 的 validateFunctionScript 共用 applySpawnConfig，两边 spawn 的含义不漂。
 
 import {
-  parseProgram, createObjectState, runSetup, runTick, runProcessFrame, runTopLevel,
+  parseProgram, createObjectState, runSetup, runTick, runProcessFrame, runTopLevel, parseLightShape, parseLightIntensity,
 } from './script-lang.js';
 import { varKfValue } from './easing.js';
 import { EMITTER_COUNT_MAX } from './emitters.js';
 
 // this.spawn(config) 的可选配置字段与校验。config 是脚本层对象值 { t:'obj', fields }。
-const SPAWN_CONFIG_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv']);
+const SPAWN_CONFIG_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv', 'lightShape', 'lightIntensity']);
 
 function cfgNum(v, field) {
   if (typeof v !== 'number') throw new Error(`spawn config '${field}' requires a num`);
@@ -97,6 +97,8 @@ export function applySpawnConfig(w, config, opts = {}) {
       // glow >0.5 为真、light 取整钳 0..15、life 取整且负值统一记成 -1（无限）。
       case 'glow': w.glow = v > 0.5; break;
       case 'light': w.light = Math.max(0, Math.min(15, Math.round(cfgNum(v, 'light')))); break;
+      case 'lightShape': w.lightShape = parseLightShape(v); break;
+      case 'lightIntensity': w.lightIntensity = parseLightIntensity(v); break;
       case 'life': {
         const lv = Math.round(cfgNum(v, 'life'));
         w.life = Number.isFinite(lv) ? (lv < 0 ? -1 : lv) : -1;
