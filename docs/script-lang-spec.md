@@ -389,6 +389,38 @@ color(1, 0, 0, 1).red(0.25).alpha(0.5)
 - `repeat(count, fn)`：count 截断为整数，按下标 i 调用 fn（0..count-1），返回 0
 - `unique(arr)`（返回新数组）、`reverse(arr)`（原地并返回）、`sort(arr [, cmpFunc])`
 
+### 编队形变
+
+`morph(slots [, options])` 把当前脚本层的存活粒子分配到目标槽位并返回 `0`。
+槽位为非空向量数组，`vec2` 的 Z 取 0，`vec4` 取前三分量。多余粒子留在原位，空槽保持空置。
+在 `setup`、`tick` 或 `process` 发起形变。用 `tick` 或 `process` 发起时，在要切换目标的那一帧调用一次。
+再次调用会从该时刻的粒子位置重新分配。后续新生粒子在下一次调用时参与分配。
+
+| 选项 | 默认值与含义 |
+| --- | --- |
+| `ticks` | 40，基础时长，每刻 50ms |
+| `stagger` | 0，错峰间隔总长度，较远的粒子先动 |
+| `allocation` | `nearest` 按距离分配，也可选 `index` 按顺序或 `angle` 按 XZ 极角 |
+| `path` | `straight`，也可选 `quadratic` 或 `cubic` |
+| `easing` | `linear`，也可选 `in_quad`、`out_quad`、`in_out_quad`、`out_cubic`、`in_out_cubic`、`out_back` |
+| `max_speed`、`max_accel` | 0 关闭；分别用格/刻、格/刻² 延长基础时长，速度另有单刻位移上限 |
+| `wobble`、`strength`、`peaks` | 扰动模式默认 `none`，也可选 `bell`、`noise`、`vortex`，强度默认 0，峰数默认 1 |
+| `eps` | 0.05，判定抵达槽位的容差，单位为格 |
+| `loop` | 0，正数表示反向次数，-1 无限往返 |
+| `keep_velocity` | `false`，设为 `true` 时抵达后沿末段方向继续移动 |
+| `attributes` | 布尔兼容选项。脚本槽位只有位置 |
+
+形变用动画时钟累计，每 50ms 求值一次，渲染帧在两次求值之间插值。`tick` 和 `process` 读到该时刻的形变位置。
+形变只写 `p.position`，保留脚本粒子的 `p.velocity` 字段。
+
+```js
+func setup() {
+  this.spawn({ position: [-2, 0, 0] })
+  this.spawn({ position: [2, 0, 0] })
+  morph([vec3(0, 2, -1), vec3(0, 2, 1)], { ticks: 20, easing: "in_out_quad" })
+}
+```
+
 ### color
 
 - `color(r,g,b,a)`

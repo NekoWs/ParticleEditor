@@ -182,13 +182,14 @@ func tick() {
   p.when = this.time
 }`;
     const runner = createPreviewRunner(src);
-    expect(runner.advanceTo(0).particles.length).toBe(1);
+    expect(runner.advanceTo(0).particles.length).toBe(2);
     const r = runner.advanceTo(120);
-    expect(r.particles.length).toBe(3);
+    expect(r.particles.length).toBe(4);
     //noinspection JSUnresolvedVariable —— cf.when 是脚本写的自定义字段
     const whenAt = (i) => r.particles[i].cf.when;
-    expect(whenAt(1)).toBe(50);
-    expect(whenAt(2)).toBe(100);
+    expect(whenAt(1)).toBe(0);
+    expect(whenAt(2)).toBe(50);
+    expect(whenAt(3)).toBe(100);
   });
 
   it('寿命到期 pruneExpired：life>=0 的粒子在 spawn 时刻 + life 移除', () => {

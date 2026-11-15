@@ -117,22 +117,26 @@ export function applySpawnConfig(w, config, opts = {}) {
 }
 
 /** 运行时粒子记录的初始形状（generators 与预览共用，避免两边字段名不一致） */
-export function newPreviewParticle(index) {
+/** @param {number} index @param {(particle: object) => void} [remove] */
+export function newPreviewParticle(index, remove) {
   return {
     pos: [0, 0, 0], color: [1, 1, 1, 1], vel: [0, 0, 0],
     scale: 1, glow: false, light: 0, life: -1,
     rotation: [0, 0, 0], billboard: true, spinSpace: 'local',
-    index, cf: Object.create(null), alive: true, _spawnMs: 0,
-    kill() { this.alive = false; },
+    index, cf: Object.create(null), alive: true,
+    kill() {
+      if (!this.alive) return;
+      this.alive = false;
+      remove?.(this);
+    },
   };
 }
 
 /**
  * 跑一段生成程序并把 spawn 的粒子收下来（不碰 state）。
- * 时间推进：先按 stepMs 步进跑 tick+process，最后在精确 timeMs 处补一帧 process（剩余步长），
- * 关键帧/曲线在非整 50ms 时刻也取得到值。
+ * timeMs 是对象本地时间。按播放端时钟顺序跑 tick 和 process，在目标时刻补一帧 process。
  * @param {string} source 生成程序源码
- * @param {{seed?:number, timeMs?:number, maxParticles?:number, stepMs?:number, vars?:Object, duration?:number, onPrint?:(line:string)=>void}} [opts]
+ * @param {{seed?:number, timeMs?:number, maxParticles?:number, stepMs?:number, vars?:Object, duration?:number, st?:number, onPrint?:(line:string)=>void}} [opts]
  * @returns {{particles:Array, truncated:boolean}}
  */
 export function runProgramPreview(source, opts = {}) {
@@ -156,6 +160,8 @@ export function createPreviewRunner(source, opts = {}) {
   const cap = Math.max(1, opts.maxParticles == null ? EMITTER_COUNT_MAX : opts.maxParticles | 0);
   const stepMs = Math.max(1, opts.stepMs == null ? 50 : opts.stepMs | 0);
   const particles = [];
+  const start = Number.isFinite(opts.st) ? Math.max(0, Math.trunc(opts.st)) : 0;
+  let serial = 0;
   let truncated = false;
   let objState = null;
   // 外部变量按「求值后的数值」注入：数值直接返回；{base,kf} 每次读取按当前 env.t 插值
@@ -172,17 +178,19 @@ export function createPreviewRunner(source, opts = {}) {
   // this.duration：效果层传效果块时长；缺省 0（单发射器预览/一次性求值不给也无妨）。
   const duration = Number.isFinite(Number(opts.duration)) ? Number(opts.duration) : 0;
   const spawn = (config) => {
-    const w = newPreviewParticle(particles.length);
+    const w = newPreviewParticle(serial++, (particle) => {
+      const at = particles.indexOf(particle);
+      if (at >= 0) particles.splice(at, 1);
+    });
     // 生成的发射器程序带自定义字段（dx/dy/dz/ix），预览这条路要放行
     if (config != null) applySpawnConfig(w, config, { allowCustom: true });
-    w._spawnMs = env.t;   // 寿命从 spawn 时刻起算（规范 §3：setup 里的粒子即 0 时刻）
     // 超上限丢粒子并记截断（不给预览把内存吃光）
     if (particles.length >= cap) { truncated = true; return w; }
     particles.push(w);
     return w;
   };
   const env = {
-    t: 0, st: 0, dt: 0, delta: 0, duration, maxMs: 0, vars,
+    t: start, st: start, dt: 0, delta: 0, duration, maxMs: 0, vars,
     particles, spawn, get: () => null,
     // print(...) 的落点：使用方（效果面板控制台）接 opts.onPrint；没人接就丢掉，
     // 别 fallback 到 console.log——播放期每帧都会打，浏览器控制台会被冲爆。
@@ -190,58 +198,78 @@ export function createPreviewRunner(source, opts = {}) {
     // 函数对象级视图变换（脚本 this.viewScale/this.viewOffset 的落点）：使用方自己套到位置与尺寸上。
     view: { scale: 1, offset: [0, 0, 0] },
   };
-  let lastTick = 0;
-  let lastProcessT = -1;
-  let lastT = 0;
-  // 寿命到期移除（规范 §3）：life >= 0 的粒子在 spawn 时刻 + life 处消失。
-  const pruneExpired = (T) => {
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const w = particles[i];
-      if (w.life >= 0 && T - (w._spawnMs || 0) >= w.life) particles.splice(i, 1);
+  let nextTick;
+  let nextProcess;
+  let lastProcess;
+  let lastPhase;
+  let now;
+  const moveTo = (time) => {
+    const elapsed = time - now;
+    if (elapsed > 0) {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const w = particles[i];
+        if (w.life < 0) continue;
+        if (w.life <= elapsed) {
+          w.alive = false;
+          particles.splice(i, 1);
+        } else {
+          w.life -= elapsed;
+        }
+      }
     }
+    now = env.t = time;
+    objState.morph?.apply(time, particles);
+    env.delta = Math.min(100, time - lastPhase);
+  };
+  const tick = (time) => {
+    moveTo(time);
+    runTick(program, objState, env);
+    lastPhase = time;
+  };
+  const process = (time) => {
+    moveTo(time);
+    if (program.process) {
+      runProcessFrame(program, objState, env);
+      lastPhase = time;
+    }
+    lastProcess = time;
   };
   const reset = () => {
     particles.length = 0;
+    serial = 0;
     truncated = false;
-    // 顶层可变全局（__fxLastT/__rotPrevX…）会被推进改掉，重建必须换新对象级状态，
-    // runTopLevel 对已存在的全局名会报 duplicate global。
     objState = createObjectState(opts.seed | 0);
+    now = env.t = lastPhase = start;
+    env.delta = 0;
+    env.view.scale = 1;
+    env.view.offset.fill(0);
     runTopLevel(program, objState, env);
     runSetup(program, objState, env);
-    // 播放端每个渲染帧都跑一次 process、t=0 就有一帧：照搬过来（delta 记 0，与播放端
-    // 首帧一致；编译出来的发射器程序自己按 __fxLastT 的初值把首帧 dt 记成 50ms）。
-    env.t = 0; env.delta = 0;
-    if (program.process) runProcessFrame(program, objState, env);
-    lastTick = 0; lastProcessT = 0; lastT = 0;
+    nextTick = program.tick ? Math.ceil(start / 50) * 50 : Infinity;
+    if (nextTick === start) {
+      tick(start);
+      nextTick += 50;
+    }
+    process(start);
+    nextProcess = program.process ? start + stepMs : Infinity;
   };
   reset();
   return {
-    /** 推进到 timeMs；≥ 上次时刻增量推进，倒退则重建。返回 { particles, truncated }。 */
+    /** 按局部时间推进，倒退时使用同一初始状态重算。 */
     advanceTo(timeMs) {
-      const T = Math.max(0, Number(timeMs) || 0);
-      if (T < lastT) reset();
-      // tick 走 20Hz 网格（与播放端一致）
-      while (lastTick + stepMs <= T) {
-        lastTick += stepMs;
-        env.t = lastTick; env.delta = stepMs;
-        if (program.tick) runTick(program, objState, env);
+      const local = Number(timeMs);
+      const target = start + (Number.isFinite(local) ? Math.max(0, local) : 0);
+      if (target < now) reset();
+      while (Math.min(nextTick, nextProcess) <= target) {
+        if (nextTick <= nextProcess) {
+          tick(nextTick);
+          nextTick += 50;
+        } else {
+          process(nextProcess);
+          nextProcess += stepMs;
+        }
       }
-      // process 也按 stepMs 网格逐段跑（向前大跳 / 倒退重建后同样逐段，不能一步跨到位）：
-      // spray/drag 这类按 dt 积分的行为对大步长敏感，一次性 dt=T 的位移与逐帧积分差
-      // (b−a)·T²/(2·dur)，倒退拖动时会看到粒子先向外跳一段再回收。
-      while (lastProcessT + stepMs <= T) {
-        lastProcessT += stepMs;
-        env.t = lastProcessT; env.delta = stepMs;
-        if (program.process) runProcessFrame(program, objState, env);
-      }
-      // process 在**精确时刻**补一帧（剩余步长），关键帧插值不落在 50ms 桶下界
-      if (T !== lastProcessT) {
-        env.t = T; env.delta = T - lastProcessT;
-        if (program.process) runProcessFrame(program, objState, env);
-        lastProcessT = T;
-      }
-      pruneExpired(T);
-      lastT = T;
+      if (lastProcess !== target) process(target);
       return { particles, truncated };
     },
   };

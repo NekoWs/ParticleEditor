@@ -131,6 +131,7 @@ function buildLayerEntry(fx, layer, cap, layerIndex) {
         runner: createPreviewRunner(src, {
           seed: 0, maxParticles: cap,
           vars: varsToPreview(layer),
+          st: fx.start,
           duration: Number(fx.duration) > 0 ? Number(fx.duration) : 0,
           onPrint: (line) => consolePush(conKey, line, 'info'),
         }),

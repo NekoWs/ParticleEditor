@@ -2,13 +2,26 @@
 import { describe, it, expect } from 'vitest';
 import {
   previewEffect, previewEffectGrouped, previewEffectGroupedCached, previewEffectKey, previewEffectCached, clearEffectPreviewCache, PREVIEW_LAYER_CAP,
-} from '../../src/effects/effect-preview.js';import { normalizeEffect, defaultEffect, defaultEmitterLayer } from '../../src/effects/effect-model.js';
+} from '../../src/effects/effect-preview.js';
+import { normalizeEffect, defaultEffect, defaultEmitterLayer } from '../../src/effects/effect-model.js';
 import { buildFromTemplate } from '../../src/effects/effect-templates.js';
 import { consoleKey, consoleLines, clearAllConsoles } from '../../src/effects/script-console.js';
 
 const circle = () => normalizeEffect(buildFromTemplate('magic-circle'));
 
 describe('效果预览：形状与可复现性', () => {
+  it('非零起始时间的脚本层在视口缓冲区插值形变位置', () => {
+    const fx = defaultEffect('形变', 'morph-preview');
+    fx.start = 75;
+    fx.layers = [{
+      kind: 'script', name: '形变', enabled: true, vars: [],
+      source: 'func setup() { this.spawn(); morph([vec3(8, 0, 0)], {ticks: 4}); }',
+    }];
+    expect(previewEffect(fx, { timeMs: 74 }).count).toBe(0);
+    expect([...previewEffect(fx, { timeMs: 100 }).positions]).toEqual([1, 0, 0]);
+    expect([...previewEffect(fx, { timeMs: 275 }).positions]).toEqual([8, 0, 0]);
+  });
+
   it('魔法阵模板在 t=0 之后能算出粒子（不是空预览）', () => {
     const r = previewEffect(circle(), { timeMs: 900 });
     expect(r.errors).toEqual([]);

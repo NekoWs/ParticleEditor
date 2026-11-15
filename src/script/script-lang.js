@@ -1,6 +1,7 @@
 // 脚本语言运行时（setup / tick / process）+ process 字节码编译器与 VM；纯逻辑 ESM，错误一律抛英文 Error（含行列号）。
 // 跨端保持一致（Kotlin 端照着这份实现，算法必须保证两边结果完全相同）：PRNG=mulberry32、3D Simplex=标准 Gustavson（种子 Fisher-Yates 排列表）、fbm lacunarity=2.0/gain=0.5、值形态 vec/mat={t,…}。
 
+import { createScriptMorph } from './morph.js';
 import { FAST_MATH } from './fastmath.js';
 import { CTX_NAME, CONSTANTS, COMP_ALIAS, BUILTIN_FUNCTIONS, parseError } from './lexical.js';
 import { parseProgram, parseExpression } from './parser.js';
@@ -2035,6 +2036,18 @@ const BUILTIN_TABLE = new Map([
     return 0;
   }),
 
+  builtin('morph', 1, 2, (args, rt, node) => {
+    const ctx = rt.phase === 'setup' ? rt.env : rt.ctx;
+    if (rt.phase === 'expr' || !ctx?.particles) throw runtimeError('morph requires a particle context', node);
+    try {
+      if (args.length === 2 && args[1] === undefined) throw new Error('morph options must be an object');
+      rt.objState.morph = createScriptMorph(ctx.t, ctx.particles, args[0], args[1]);
+    } catch (error) {
+      throw runtimeError(error.message, node);
+    }
+    return 0;
+  }),
+
   // —— 构造 / 变换 ——
   builtin('vec2', 2, 2, (args, rt, node) => vec2(expectNum(args[0], 'vec2', node), expectNum(args[1], 'vec2', node))),
   builtin('vec3', 3, 3, (args, rt, node) => vec3(expectNum(args[0], 'vec3', node), expectNum(args[1], 'vec3', node), expectNum(args[2], 'vec3', node))),
@@ -2391,7 +2404,7 @@ const COMP_BY_CODE = ['x', 'y', 'z', 'w', 'r', 'g', 'b', 'a', 'alpha'];
 // 可安全提升为 uniform 的纯内建（无 PRNG/随机、无数组变异、无回调）。
 const PURE_BUILTINS = new Set();
 for (const name of BUILTIN_TABLE.keys()) {
-  if (!['rand', 'random', 'print', 'assert', 'unique', 'reverse', 'sort', 'repeat'].includes(name)) {
+  if (!['rand', 'random', 'print', 'assert', 'unique', 'reverse', 'sort', 'repeat', 'morph'].includes(name)) {
     PURE_BUILTINS.add(name);
   }
 }
@@ -3695,7 +3708,7 @@ class Vm {
 // 创建对象级状态：{ globals: Map, constGlobals: Set, rand: prngState }。
 export function createObjectState(seed) {
   const s = seed | 0;
-  return { globals: new Map(), constGlobals: new Set(), rand: mulberry32(s), seed: s };
+  return { globals: new Map(), constGlobals: new Set(), rand: mulberry32(s), seed: s, morph: null };
 }
 
 // 执行顶层 let/const 声明（对象级，每次重建运行时先于 setup 执行一次）。

@@ -43,7 +43,7 @@ export const BUILTIN_FUNCTION_NAMES = [
   'ease_linear', 'ease_in_out', 'ease_out_back', 'ease_in_elastic',
   'hash', 'phases', 'repeat',
   'color',
-  'unique', 'reverse', 'sort',
+  'unique', 'reverse', 'sort', 'morph',
 ];
 export const BUILTIN_FUNCTIONS = new Set(BUILTIN_FUNCTION_NAMES);
 

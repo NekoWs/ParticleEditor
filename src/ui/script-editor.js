@@ -56,7 +56,7 @@ export const SCRIPT_BUILTINS = [
   'noise', 'fbm', 'rand', 'random',
   'ease_linear', 'ease_in_out', 'ease_out_back', 'ease_in_elastic',
   'color',
-  'unique', 'reverse', 'sort', 'print', 'assert',
+  'unique', 'reverse', 'sort', 'morph', 'print', 'assert',
 ];
 
 const KEYWORD_SET = new Set(SCRIPT_KEYWORDS);
