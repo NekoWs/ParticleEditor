@@ -321,6 +321,9 @@ function renderLayerFields(box, layer) {
     { value: 'off', label: t('eff.panel.alignVelocity.off') },
     { value: 'on', label: t('eff.panel.alignVelocity.on') },
   ], look.alignVelocity ? 'on' : 'off', (value) => set('alignVelocity', value === 'on')));
+  const sides = Array.from({ length: 10 }, (_, i) => ({ value: String(i + 3), label: String(i + 3) }));
+  box.appendChild(mkSel('eff.panel.trailSides', [{ value: '0', label: t('eff.panel.trailSides.flat') }, ...sides],
+    String(look.trailSides), (value) => set('trailSides', Number(value))));
   for (const [key, { min, max, step }] of Object.entries(RENDER_OPTION_LIMITS)) {
     const input = document.createElement('input');
     input.type = 'number';

@@ -23,6 +23,12 @@ it('逐刻绘制丝带和速度拉丝，回退时清掉前一段历史', () => {
   expect(moving.sizes[2]).toBe(0);
   expect(moving.ribbonChunks[0].widths).toHaveLength(6);
   expect(previewEffectGroupedCached(fx, 0).normal.ribbonChunks).toHaveLength(0);
+
+  fx.layers[0].renderOptions.trailSides = 6;
+  previewEffectGroupedCached(fx, 0);
+  const tube = previewEffectGroupedCached(fx, 50).normal.ribbonChunks[0];
+  expect(tube.widths).toHaveLength(36);
+  expect(new Set(tube.positions.filter((_, i) => i % 3 === 1)).size).toBeGreaterThan(2);
 });
 
 describe('效果预览：形状与可复现性', () => {

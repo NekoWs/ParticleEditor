@@ -4,6 +4,7 @@ export const DEFAULT_RENDER_OPTIONS = Object.freeze({
   stretch: 0.6,
   softFade: 0,
   trailTicks: 0,
+  trailSides: 0,
 });
 
 export const RENDER_OPTION_LIMITS = Object.freeze({
@@ -22,7 +23,8 @@ export function validRenderOptions(raw) {
     if (!Number.isFinite(value) || value < def.min || value > def.max) return false;
     if (key === 'trailTicks' && !Number.isInteger(value)) return false;
   }
-  return true;
+  const sides = raw.trailSides;
+  return sides === undefined || sides === 0 || (Number.isInteger(sides) && sides >= 3 && sides <= 12);
 }
 
 export function enabledRenderOptions(raw) {

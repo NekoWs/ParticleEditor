@@ -59,7 +59,7 @@ function makeProject() {
 describe('.pdrawc 二进制', () => {
   it('编码 → 解码回路', async () => {
     const project = makeProject();
-    const renderOptions = { alignVelocity: true, stretch: 1.25, softFade: 0.5, trailTicks: 12 };
+    const renderOptions = { alignVelocity: true, stretch: 1.25, softFade: 0.5, trailTicks: 12, trailSides: 6 };
     project.particles[0].renderOptions = renderOptions;
     project.functions[0].renderOptions = renderOptions;
     const key = await generateKeyPair();

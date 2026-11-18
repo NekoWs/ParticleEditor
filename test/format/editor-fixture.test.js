@@ -18,7 +18,7 @@ import { playerRepoPath, editorFixtureDir } from './player-path.js';
 
 const REPO = playerRepoPath();
 const FIXTURE = editorFixtureDir() ? path.join(editorFixtureDir(), 'effect-additive.pdrawc') : null;
-const renderOptions = { alignVelocity: true, stretch: 1.25, softFade: 0.5, trailTicks: 12 };
+const renderOptions = { alignVelocity: true, stretch: 1.25, softFade: 0.5, trailTicks: 12, trailSides: 6 };
 const havePlayer = !!(FIXTURE && fs.existsSync(path.dirname(FIXTURE)));
 
 // .pdrawc 头 = magic(4) + version(varint，当前值 < 128 所以是 1 字节)

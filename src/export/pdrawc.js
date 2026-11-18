@@ -8,7 +8,7 @@ import { EASING_NONE } from '../script/easing-constants.js';
 import { audioPropBase } from '../objects/audio-props.js';
 
 export const PDRAWC_MAGIC = new Uint8Array([0x50, 0x44, 0x43, 0x31]); // "PDC1"
-export const PDRAWC_VERSION = 19;
+export const PDRAWC_VERSION = 20;
 
 /**
  * 能读的最低版本。body 各段是多次追加出来的，decodePdrawc 按当前布局读全部段、没有按版本分支的解析路径，
@@ -200,22 +200,24 @@ function writeRef(w, kind, index) {
 function writeRenderOptions(w, raw) {
   const options = enabledRenderOptions(raw);
   if (!options) { w.u8(0); return; }
-  const bits = (options.alignVelocity ? 1 : 0) | (options.softFade > 0 ? 2 : 0) | (options.trailTicks > 0 ? 4 : 0);
+  const bits = (options.alignVelocity ? 1 : 0) | (options.softFade > 0 ? 2 : 0) | (options.trailTicks > 0 ? 4 : 0) | (options.trailSides > 0 ? 8 : 0);
   w.u8(bits);
   if (bits & 1) w.f32(options.stretch);
   if (bits & 2) w.f32(options.softFade);
   if (bits & 4) w.u8(options.trailTicks);
+  if (bits & 8) w.u8(options.trailSides);
 }
 
-function readRenderOptions(r) {
+function readRenderOptions(r, version) {
   const bits = r.u8();
-  if (bits > 7) throw new Error('pdrawc: invalid particle render option flags');
+  if (bits > (version >= 20 ? 15 : 7)) throw new Error('pdrawc: invalid particle render option flags');
   if (bits === 0) return undefined;
   return enabledRenderOptions({
     alignVelocity: !!(bits & 1),
     stretch: bits & 1 ? r.f32() : DEFAULT_RENDER_OPTIONS.stretch,
     softFade: bits & 2 ? r.f32() : 0,
     trailTicks: bits & 4 ? r.u8() : 0,
+    trailSides: bits & 8 ? r.u8() : 0,
   });
 }
 
@@ -614,7 +616,7 @@ export async function decodePdrawc(bytes) {
       color, scale, glow: !!(flags & 1), lightLevel, pos, vel, st, life, ent, uv,
       billboard: !(flags & 16), spinSpace: (flags & 32) ? 'world' : 'local',
     });
-    const renderOptions = version >= 19 ? readRenderOptions(br) : undefined;
+    const renderOptions = version >= 19 ? readRenderOptions(br, version) : undefined;
     if (renderOptions) particles[i].renderOptions = renderOptions;
   }
 
@@ -666,7 +668,7 @@ export async function decodePdrawc(bytes) {
       vars.push({ name, base, kf });
     }
     functions.push({ center, source, funcs, seed, duration, st, ent, uv, vars, fastMath, spinLocal, rotLocal, frameSync, blend });
-    const renderOptions = version >= 19 ? readRenderOptions(br) : undefined;
+    const renderOptions = version >= 19 ? readRenderOptions(br, version) : undefined;
     if (renderOptions) functions[i].renderOptions = renderOptions;
   }
 

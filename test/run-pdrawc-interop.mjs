@@ -15,7 +15,7 @@ if (!existsSync(javaSrc)) {
 }
 mkdirSync(outDir, { recursive: true });
 
-// 固定样例数据按**当前容器布局**（v19）造：粒子/组/组 UV/函数对象/摄像机/文字/音频/轨道各占一段，
+// 固定样例数据按**当前容器布局**（v20）造：粒子/组/组 UV/函数对象/摄像机/文字/音频/轨道各占一段，
 // Java 侧独立解析后逐项比较。函数对象是 spawn 模型（source 脚本 + seed），不再有 count/code。
 const project = {
   loop: true,
@@ -25,7 +25,7 @@ const project = {
       id: 'p0', color: [1, 0.5, 0, 1], scale: [2, 1, 1], glow: true, lightLevel: 10,
       pos: [1, 2, 3], vel: [0.1, 0.2, 0.3], st: 5, life: 20,
       ent: { p: 'fade', d: 5 },
-      renderOptions: { alignVelocity: true, stretch: 1.25, softFade: 0.5, trailTicks: 12 },
+      renderOptions: { alignVelocity: true, stretch: 1.25, softFade: 0.5, trailTicks: 12, trailSides: 6 },
       uv: { texture: 'tex1', mode: 'static', texSize: [16, 16], uvStart: [0, 0], uvSize: [8, 8], uvStep: [0, 0], fps: 1, maxFrame: 1, loop: true },
     },
     {
@@ -77,8 +77,8 @@ const expected = [
   'tex0Name=tex1',
   'tex0PngLen=4',
   'particleCount=2',
-  'particle0render=7:1.25:0.5:12',
-  'particle1render=0:0.0:0.0:0',
+  'particle0render=15:1.25:0.5:12:6',
+  'particle1render=0:0.0:0.0:0:0',
   'groupCount=1',
   'group0flags=3',
   'group0members=0',
@@ -87,7 +87,7 @@ const expected = [
   'fx0source=func setup() {\n}\nfunc process() {\n}',
   'fx0seed=3',
   'fx0blend=128',
-  'fx0render=4:0.0:0.0:18',
+  'fx0render=4:0.0:0.0:18:0',
   'fx0varCount=1',
   'fx0var0name=amp',
   'fx0var0kfCount=2',

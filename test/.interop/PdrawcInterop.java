@@ -21,7 +21,7 @@ import java.util.zip.InflaterInputStream;
 /** 独立验证 Node(WebCrypto) 生成的 .pdrawc：签名验签 + 二进制布局解析。 */
 public class PdrawcInterop {
     private static final byte[] MAGIC = {0x50, 0x44, 0x43, 0x31};
-    private static final int VERSION = 19;
+    private static final int VERSION = 20;
 
     public static void main(String[] args) throws Exception {
         Path bin = Paths.get(args[0]);
@@ -82,7 +82,7 @@ public class PdrawcInterop {
             if ((flags & 8) != 0) r.varint();
             if ((flags & 4) != 0) { r.str(); r.varint(); }
             if ((flags & 2) != 0) readUV(r);
-            if (version >= 19) actual.put("particle" + i + "render", readRenderOptions(r));
+            if (version >= 19) actual.put("particle" + i + "render", readRenderOptions(r, version));
         }
 
         int groupCount = r.varint();
@@ -124,7 +124,7 @@ public class PdrawcInterop {
                 int kfCount = readKfCount(r);
                 if (i == 0 && j == 0) { fx0var0name = name; fx0var0kfCount = kfCount; }
             }
-            if (version >= 19) actual.put("fx" + i + "render", readRenderOptions(r));
+            if (version >= 19) actual.put("fx" + i + "render", readRenderOptions(r, version));
             if (i == 0) { fx0source = source; fx0seed = seed; fx0blend = flags; fx0varCount = varCount; }
         }
         actual.put("fx0source", fx0source);
@@ -315,13 +315,14 @@ public class PdrawcInterop {
         }
     }
 
-    private static String readRenderOptions(ByteReader r) {
+    private static String readRenderOptions(ByteReader r, int version) {
         int flags = r.u8();
-        if (flags > 7) throw new IllegalArgumentException("invalid render option flags");
+        if (flags > (version >= 20 ? 15 : 7)) throw new IllegalArgumentException("invalid render option flags");
         float stretch = (flags & 1) == 0 ? 0 : r.f32();
         float soft = (flags & 2) == 0 ? 0 : r.f32();
         int trail = (flags & 4) == 0 ? 0 : r.u8();
-        return flags + ":" + stretch + ":" + soft + ":" + trail;
+        int sides = (flags & 8) == 0 ? 0 : r.u8();
+        return flags + ":" + stretch + ":" + soft + ":" + trail + ":" + sides;
     }
 
     private static void readUV(ByteReader r) {
