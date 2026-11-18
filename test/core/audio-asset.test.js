@@ -200,7 +200,7 @@ describe('.pdraw / .pdrawc 音频序列化', () => {
     expect(decoded.tracks[0].kf.map(k => k[0])).toEqual([0, 500]);
   });
 
-  it('PDRAWC_VERSION = 18（音频播放属性一版；播放端同步升级）', () => {
-    expect(PDRAWC_VERSION).toBe(18);
+  it('保留 v18 音频播放属性', () => {
+    expect(PDRAWC_VERSION).toBeGreaterThanOrEqual(18);
   });
 });

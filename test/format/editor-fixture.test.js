@@ -2,7 +2,7 @@
  * `src/test/resources/editor-fixture/effect-additive.pdrawc` 由这里产出。
  *
  * 为什么要有这个文件：.pdrawc 是签名二进制，格式升版后旧夹具会让播放端读失败
- * （PdrawcReader 的版本是硬相等）。夹具不该手工维护——这里按需重新生成，
+ * （夹具始终用当前写入格式）。夹具不该手工维护——这里按需重新生成，
  * 生成内容与播放端断言的事实（一条 additive 函数对象 + 有效签名）当场自验。
  * 播放端不在本机时跳过，绝不制造误报失败。
  */
@@ -18,6 +18,7 @@ import { playerRepoPath, editorFixtureDir } from './player-path.js';
 
 const REPO = playerRepoPath();
 const FIXTURE = editorFixtureDir() ? path.join(editorFixtureDir(), 'effect-additive.pdrawc') : null;
+const renderOptions = { alignVelocity: true, stretch: 1.25, softFade: 0.5, trailTicks: 12 };
 const havePlayer = !!(FIXTURE && fs.existsSync(path.dirname(FIXTURE)));
 
 // .pdrawc 头 = magic(4) + version(varint，当前值 < 128 所以是 1 字节)
@@ -32,8 +33,9 @@ describe('formats.md 里记着播放端路径', () => {
 describe.skipIf(!havePlayer)('编辑器侧夹具与播放端读取端对得上', () => {
   it('夹具存在且是当前格式版本（过期就重新生成）', async () => {
     const stale = !fs.existsSync(FIXTURE) || versionOf(fs.readFileSync(FIXTURE)) !== PDRAWC_VERSION;
-    if (stale) {
-      const effect = normalizeEffect({ ...defaultEffect('契约', 'fx1'), layers: [{ ...defaultEmitterLayer('加'), blend: 'additive' }] });
+    const previous = stale ? null : await decodePdrawc(fs.readFileSync(FIXTURE));
+    if (stale || !previous.functions[0]?.renderOptions) {
+      const effect = normalizeEffect({ ...defaultEffect('契约', 'fx1'), layers: [{ ...defaultEmitterLayer('加'), blend: 'additive', renderOptions }] });
       const bytes = await exportEffectAsPdrawc(effect, { key: await generateKeyPair() });
       fs.writeFileSync(FIXTURE, bytes);
       console.log(`[fixture] 已重新生成 ${FIXTURE}（v${PDRAWC_VERSION}）`);
@@ -47,6 +49,7 @@ describe.skipIf(!havePlayer)('编辑器侧夹具与播放端读取端对得上',
     const d = await decodePdrawc(bytes);
     expect(d.functions).toHaveLength(1);
     expect(d.functions[0].blend).toBe('additive');
+    expect(d.functions[0].renderOptions).toEqual(renderOptions);
     expect(bytes.length).toBeGreaterThan(0);
   });
 });

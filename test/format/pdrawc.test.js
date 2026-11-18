@@ -59,6 +59,9 @@ function makeProject() {
 describe('.pdrawc 二进制', () => {
   it('编码 → 解码回路', async () => {
     const project = makeProject();
+    const renderOptions = { alignVelocity: true, stretch: 1.25, softFade: 0.5, trailTicks: 12 };
+    project.particles[0].renderOptions = renderOptions;
+    project.functions[0].renderOptions = renderOptions;
     const key = await generateKeyPair();
     const st = { ...project, key };
     const png = new Uint8Array([1, 2, 3, 4]);
@@ -72,6 +75,9 @@ describe('.pdrawc 二进制', () => {
 
     expect(decoded.particles).toHaveLength(2);
     const [a, b] = decoded.particles;
+    expect(a.renderOptions).toEqual(renderOptions);
+    expect(b.renderOptions).toBeUndefined();
+    expect(decoded.functions[0].renderOptions).toEqual(renderOptions);
     expect(a.color[0]).toBeCloseTo(1);
     expect(a.color[1]).toBeCloseTo(0.5);
     expect(a.scale[0]).toBeCloseTo(2);

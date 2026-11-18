@@ -9,6 +9,22 @@ import { consoleKey, consoleLines, clearAllConsoles } from '../../src/effects/sc
 
 const circle = () => normalizeEffect(buildFromTemplate('magic-circle'));
 
+it('逐刻绘制丝带和速度拉丝，回退时清掉前一段历史', () => {
+  const fx = defaultEffect('轨迹', 'motion-preview');
+  fx.layers = [{
+    kind: 'script', name: '轨迹', enabled: true, vars: [],
+    renderOptions: { alignVelocity: true, stretch: 2, trailTicks: 4 },
+    source: 'func setup() { this.spawn(); } func process() { for (const p of this.particles) { p.position = [this.time / 50, 0, 0]; } }',
+  }];
+  const initial = previewEffectGroupedCached(fx, 0).normal;
+  expect(initial.ribbonChunks).toHaveLength(0);
+  const moving = previewEffectGroupedCached(fx, 50).normal;
+  expect(moving.sizes[0]).toBeCloseTo(initial.sizes[0] * 3, 6);
+  expect(moving.sizes[2]).toBe(0);
+  expect(moving.ribbonChunks[0].widths).toHaveLength(6);
+  expect(previewEffectGroupedCached(fx, 0).normal.ribbonChunks).toHaveLength(0);
+});
+
 describe('效果预览：形状与可复现性', () => {
   it('非零起始时间的脚本层在视口缓冲区插值形变位置', () => {
     const fx = defaultEffect('形变', 'morph-preview');

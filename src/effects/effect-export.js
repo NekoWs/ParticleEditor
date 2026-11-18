@@ -1,3 +1,4 @@
+import { enabledRenderOptions, validRenderOptions } from '../state/particle-render-options.js';
 // 效果 → .pdrawc 导出：每层编译成一个函数对象（发射器层走 emit-compile；脚本层 source 原样进容器）。
 // 表达不了的一律报错、不产出文件（绝不允许悄悄降级，硬规则 7）。
 
@@ -102,6 +103,10 @@ export function compileEffectLayers(effect, ctx = {}) {
     const path = 'effects[' + effect.id + '].' + LAYER_LABEL(layer, i);
     if (layer.enabled === false) return;   // 关掉的层不导出（这是用户明确关掉的，不是悄悄降级）
     const errorsBefore = errorsOf(issues);
+    if (!validRenderOptions(layer.renderOptions)) {
+      issues.push({ path, code: 'render-options-invalid', level: 'error' });
+      return;
+    }
     if (layer.kind === 'script') {
       const source = String(layer.source || '');
       if (!source.trim()) {
@@ -164,6 +169,8 @@ function functionObjectOf(effect, layer, i, source, tex) {
     st: effect.start || 0,
     blend: layer.blend === 'additive' ? 'additive' : 'normal',
   };
+  const renderOptions = enabledRenderOptions(layer.renderOptions);
+  if (renderOptions) out.renderOptions = renderOptions;
   if (tex) out.uv = containerUv(layer.uv, tex);
   return out;
 }

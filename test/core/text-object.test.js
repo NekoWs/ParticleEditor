@@ -212,8 +212,8 @@ describe('.pdrawc texts section', () => {
     expect(decoded.tracks[0].ids).toEqual([{ kind: 4, index: 0 }]);
   });
 
-  it('PDRAWC_VERSION 已升到 18（音频播放属性一版）', () => {
-    expect(PDRAWC_VERSION).toBe(18);
+  it('当前容器兼容文字对象段', () => {
+    expect(PDRAWC_VERSION).toBeGreaterThanOrEqual(18);
   });
 });
 

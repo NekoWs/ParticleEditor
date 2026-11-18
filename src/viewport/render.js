@@ -1,8 +1,9 @@
 // 渲染缓冲组装：把 animation-eval.js 算出的分量值写进 THREE BufferAttribute，
 // 并在 rebuildPoints 里统一安排索引重建、UV 计算、gizmo/面板/树刷新。
 
+import { updatePreviewRibbon } from './ribbon-preview.js';
 import { PARTICLE_SIZE_FACTOR, DEG2RAD, state } from '../state/constants.js';
-import { points, selectedPoints, previewPoints, previewAdditivePoints, previewAdditiveMaterial, previewNormalMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
+import { points, selectedPoints, previewPoints, previewAdditivePoints, previewRibbon, previewAdditiveRibbon, previewAdditiveMaterial, previewNormalMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
 import { cameraPoseAt } from '../objects/cameras.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from './gizmo.js';
@@ -584,6 +585,8 @@ export function setPreview(positions) {
 export const NEAR_FADE_RANGE = [0.35, 1.2];   // [开始衰减的距离, 完全透明的距离]，世界单位
 
 export function clearPreview() {
+  updatePreviewRibbon(previewRibbon);
+  updatePreviewRibbon(previewAdditiveRibbon);
   setPointsGeometry(previewPoints, new Float32Array(0), new Float32Array(0), new Float32Array(0));
   setPointsGeometry(previewAdditivePoints, new Float32Array(0), new Float32Array(0), new Float32Array(0));
   // 预览没了就把材质与淡出恢复成默认（uCamFade [0,0] = 关闭；关闭时必须明确跳过乘法，
@@ -640,6 +643,8 @@ export function setPreviewGrouped(groups) {
   };
   write(previewPoints, previewNormalMaterial, groups.normal);
   write(previewAdditivePoints, previewAdditiveMaterial, groups.additive);
+  updatePreviewRibbon(previewRibbon, groups.normal?.ribbonChunks);
+  updatePreviewRibbon(previewAdditiveRibbon, groups.additive?.ribbonChunks);
 }
 
 // —— 摄像机可视化更新（每帧） ——

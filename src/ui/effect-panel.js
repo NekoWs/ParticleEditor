@@ -1,3 +1,4 @@
+import { DEFAULT_RENDER_OPTIONS, RENDER_OPTION_LIMITS } from '../state/particle-render-options.js';
 // 效果面板：当前效果的层/参数/轨道/上色点编辑。
 // 约定：常用区 ≤ MAX_COMMON_PARAMS（有测试断言）；参数写 state.effects 后通知 main.js 刷预览；模型改动走撤销栈；效果列表唯一入口在时间轴左轨。
 
@@ -294,7 +295,7 @@ function writerFor(layer, def) {
 }
 
 // —— 层字段：贴图 / 混合（位置/旋转已统一到属性面板） ——
-function renderLayerFields(box, fx, layer) {
+function renderLayerFields(box, layer) {
   const mkSel = (labelKey, options, current, write) => {
     const sel = document.createElement('select');
     for (const o of options) {
@@ -313,6 +314,33 @@ function renderLayerFields(box, fx, layer) {
     { value: 'normal', label: t('eff.blend.normal') },
     { value: 'additive', label: t('eff.blend.additive') },
   ], layer.blend || 'normal', (v) => { layer.blend = v; }));
+
+  const look = { ...DEFAULT_RENDER_OPTIONS, ...layer.renderOptions };
+  const set = (key, value) => { layer.renderOptions = { ...DEFAULT_RENDER_OPTIONS, ...layer.renderOptions, [key]: value }; };
+  box.appendChild(mkSel('eff.panel.alignVelocity', [
+    { value: 'off', label: t('eff.panel.alignVelocity.off') },
+    { value: 'on', label: t('eff.panel.alignVelocity.on') },
+  ], look.alignVelocity ? 'on' : 'off', (value) => set('alignVelocity', value === 'on')));
+  for (const [key, { min, max, step }] of Object.entries(RENDER_OPTION_LIMITS)) {
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.className = 'eff-num';
+    input.required = true;
+    input.min = String(min);
+    input.max = String(max);
+    input.step = String(step);
+    input.value = String(look[key]);
+    input.addEventListener('change', () => {
+      if (!input.reportValidity()) {
+        input.value = String(layer.renderOptions?.[key] ?? DEFAULT_RENDER_OPTIONS[key]);
+        return;
+      }
+      pushUndo();
+      set(key, input.valueAsNumber);
+      changed();
+    });
+    box.appendChild(effRow(t('eff.renderOption.' + key), input, null));
+  }
 }
 
 // —— 效果块字段：起始/时长（位置/旋转已统一到属性面板） ——
@@ -344,12 +372,12 @@ function renderParams(box, fx, layerIndex) {
     return;
   }
   if (layer.kind !== 'emitter') {
-    renderLayerFields(box, fx, layer);   // 脚本层同样可选混合模式（导出走同一容器 bit7）
+    renderLayerFields(box, layer);   // 脚本层同样可选混合模式（导出走同一容器 bit7）
     renderScriptEditor(box, fx, layer, layerIndex);
     return;
   }
   const localT = () => Math.max(0, (state.time || 0) - (Number(fx.start) || 0));
-  renderLayerFields(box, fx, layer);
+  renderLayerFields(box, layer);
   renderPlacementPicker(box, layer);
   const { common, advanced } = layerParamGroups(layer);
   const cur = (def) => (def.group === 'placement' ? layer.placement.params[def.key] : layer.emit[def.key]);

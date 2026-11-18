@@ -1,6 +1,7 @@
 // 效果创作模型（v19）：工程 = effects[]；效果 = layers[]；层 = 参数化发射器或脚本层。
 // 纯数据层：缺省值/规整/校验，不碰 DOM/state/编译；旧版工程（<19）一律拒绝，不做迁移。
 
+import { validRenderOptions } from '../state/particle-render-options.js';
 import { EMITTER_PARAMS, PLACEMENTS as BASE_PLACEMENTS, PLACEMENT_PARAMS } from '../script/emitters.js';
 
 // 工程格式版本：19 起使用 effects/layers 模型。读旧版（<19）一律拒绝，不做迁移。
@@ -121,6 +122,7 @@ export function normalizeLayer(raw) {
     const out = defaultScriptLayer(raw.name);
     out.enabled = raw.enabled !== false;
     out.blend = oneOf(raw.blend, BLEND_MODES, 'normal');
+    if (raw.renderOptions != null) out.renderOptions = isObj(raw.renderOptions) ? { ...raw.renderOptions } : raw.renderOptions;
     if (typeof raw.source === 'string') out.source = raw.source;
     // 变量只有名字 + 初始值；旧工程的 expose 字段不再存在（进容器与否由「名字合法」决定）
     out.vars = Array.isArray(raw.vars)
@@ -133,6 +135,7 @@ export function normalizeLayer(raw) {
   const out = defaultEmitterLayer(raw.name);
   out.enabled = raw.enabled !== false;
   out.blend = oneOf(raw.blend, BLEND_MODES, 'normal');
+  if (raw.renderOptions != null) out.renderOptions = isObj(raw.renderOptions) ? { ...raw.renderOptions } : raw.renderOptions;
   const pl = isObj(raw.placement) ? raw.placement : {};
   out.placement = defaultPlacement(pl.type);
   if (isObj(pl.params)) {
@@ -257,6 +260,9 @@ export function validateProject(project) {
       if (!LAYER_KINDS.includes(ly.kind)) {
         issues.push({ path: lat + '.kind', code: 'layer-kind-unknown', level: 'error' });
         return;
+      }
+      if (!validRenderOptions(ly.renderOptions)) {
+        issues.push({ path: lat + '.renderOptions', code: 'render-options-invalid', level: 'error' });
       }
       if (ly.kind === 'emitter') {
         if (!PLACEMENT_TYPES.includes(ly.placement && ly.placement.type)) {

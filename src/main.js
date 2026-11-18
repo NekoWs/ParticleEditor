@@ -180,7 +180,8 @@ function concatPreviewGroup(dst, src) {
   uvAnim.set(src.uvAnim, n0 * 4);
   uvTex.set(src.uvTex, n0 * 2);
   uvMode.set(src.uvMode, n0);
-  return { positions, colors, sizes, quats, uv, uvScale, uvAnim, uvTex, uvMode, count: n0 + n1 };
+  const ribbonChunks = [...(dst.ribbonChunks || []), ...(src.ribbonChunks || [])];
+  return { positions, colors, sizes, quats, uv, uvScale, uvAnim, uvTex, uvMode, ribbonChunks, count: n0 + n1 };
 }
 
 export function updateTimeUI() {

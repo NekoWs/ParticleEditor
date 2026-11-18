@@ -1,6 +1,7 @@
 // Three.js 场景：建渲染器、相机、轨道控制、粒子材质、gizmo 与摄像机可视化这些共用对象。
 
 
+import { makePreviewRibbon } from './ribbon-preview.js';
 import * as THREE from 'three';
 import { OrbitControls, state } from '../state/constants.js';
 import { paletteNum, onPaletteChange } from '../ui/palette.js';
@@ -559,6 +560,9 @@ previewPoints.renderOrder = 0;
 previewAdditivePoints.renderOrder = 0;
 scene.add(points);
 scene.add(selectedPoints);
+export const previewRibbon = makePreviewRibbon(THREE.NormalBlending);
+export const previewAdditiveRibbon = makePreviewRibbon(THREE.AdditiveBlending);
+scene.add(previewRibbon, previewAdditiveRibbon);
 scene.add(previewPoints);
 scene.add(previewAdditivePoints);
 

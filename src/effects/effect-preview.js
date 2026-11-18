@@ -1,6 +1,9 @@
 // 效果预览：逐层还原成编译用扁平结构，跑与导出同一套 compileEmitter + 常驻运行器（不重实现排布/行为）。
 // 时刻为精确毫秒；局部时间 t−start 开关控制；effect.center 映射成函数对象 center，层旋转由脚本算（勿重复加）。
 
+import { validRenderOptions, enabledRenderOptions } from '../state/particle-render-options.js';
+import { createMotionPreview } from './particle-motion-preview.js';
+import { t } from '../i18n/i18n.js';
 import { compileEmitter } from '../script/emit-compile.js';
 import { emitterParticlesChunk, particleColorInto } from '../script/emitter-preview.js';
 import { createPreviewRunner } from '../script/preview-runtime.js';
@@ -41,6 +44,7 @@ function emptyGroup() {
     positions: new Float32Array(0), colors: new Float32Array(0), sizes: new Float32Array(0), quats: new Float32Array(0),
     count: 0,
     uvChunks: [],
+    ribbonChunks: [],
   };
 }
 function emptyAt(time) {
@@ -110,6 +114,8 @@ function buildLayerEntry(fx, layer, cap, layerIndex) {
   const bucket = layer.blend === 'additive' ? 'additive' : 'normal';
   // 脚本层带控制台归属键：print 输出与脚本错误都进这条层自己的控制台缓冲
   const conKey = consoleKey(fx.id, layerIndex);
+  if (!validRenderOptions(layer.renderOptions)) return { name, bucket, error: name + ' · ' + t('eff.preview.renderOptionsInvalid') };
+  const motion = createMotionPreview(enabledRenderOptions(layer.renderOptions));
   if (layer.kind === 'script') {
     const src = String(layer.source || '').trim();
     if (!src) {
@@ -127,7 +133,7 @@ function buildLayerEntry(fx, layer, cap, layerIndex) {
       // vars 注入暴露变量的 base 值、duration 传效果块时长：预览与导出/播放端读同一组数，
       // 否则脚本层读变量会「未声明变量」报错、this.duration 恒为 0。
       return {
-        name, bucket, kind: 'script', conKey,
+        name, bucket, kind: 'script', conKey, motion,
         runner: createPreviewRunner(src, {
           seed: 0, maxParticles: cap,
           vars: varsToPreview(layer),
@@ -168,7 +174,7 @@ function buildLayerEntry(fx, layer, cap, layerIndex) {
   }
   try {
     return {
-      name, bucket, kind: 'emitter',
+      name, bucket, kind: 'emitter', motion,
       uv: layer.uv || null,
       runner: createPreviewRunner(built.source, { seed: 0, maxParticles: cap }),
     };
@@ -202,6 +208,7 @@ function evalSlotAt(slot, fx, timeMs) {
   const center = Array.isArray(fx.center) ? fx.center : [0, 0, 0];
   const chunks = { normal: [], additive: [] };
   const uvChunks = { normal: [], additive: [] };
+  const ribbonChunks = { normal: [], additive: [] };
   const out = emptyAt(time);
   out.layers = slot.layers;
   for (const entry of slot.entries) {
@@ -217,6 +224,14 @@ function evalSlotAt(slot, fx, timeMs) {
     }
     if (r.truncated) { out.truncated = true; out.errors.push(entry.name + '：点数超过预览上限，已截断'); }
     const chunk = entry.kind === 'script' ? scriptChunk(r.particles) : emitterParticlesChunk(r.particles);
+    const ribbon = entry.motion?.(r.particles, chunk, local, center);
+    if (ribbon) {
+      ribbonChunks[entry.bucket].push(ribbon);
+      if (ribbon.truncated) {
+        out.truncated = true;
+        out.errors.push(entry.name + ' · ' + t('eff.preview.ribbonLimit'));
+      }
+    }
     if (chunk.count > 0) {
       chunks[entry.bucket].push(chunk);
       uvChunks[entry.bucket].push({ count: chunk.count, uv: entry.uv || null });
@@ -229,6 +244,7 @@ function evalSlotAt(slot, fx, timeMs) {
     const g = emptyGroup();
     g.count = total;
     g.uvChunks = uvChunks[bucket];
+    g.ribbonChunks = ribbonChunks[bucket];
     if (total > 0) {
       g.positions = new Float32Array(total * 3);
       g.colors = new Float32Array(total * 4);

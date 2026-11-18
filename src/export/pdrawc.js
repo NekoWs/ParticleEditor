@@ -1,3 +1,4 @@
+import { DEFAULT_RENDER_OPTIONS, enabledRenderOptions } from '../state/particle-render-options.js';
 // .pdrawc 二进制播放格式：编码/解码/签名/验签（纯逻辑）。规范见 docs/pdrawc-format.md。
 // body 用 raw DEFLATE 压缩，签名覆盖压缩后的完整字节。
 // noinspection JSBitwiseOperatorUsage  （二进制位标志解析，按位运算是有意为之）
@@ -7,7 +8,7 @@ import { EASING_NONE } from '../script/easing-constants.js';
 import { audioPropBase } from '../objects/audio-props.js';
 
 export const PDRAWC_MAGIC = new Uint8Array([0x50, 0x44, 0x43, 0x31]); // "PDC1"
-export const PDRAWC_VERSION = 18;
+export const PDRAWC_VERSION = 19;
 
 /**
  * 能读的最低版本。body 各段是多次追加出来的，decodePdrawc 按当前布局读全部段、没有按版本分支的解析路径，
@@ -196,6 +197,28 @@ function writeRef(w, kind, index) {
   w.varint(index);
 }
 
+function writeRenderOptions(w, raw) {
+  const options = enabledRenderOptions(raw);
+  if (!options) { w.u8(0); return; }
+  const bits = (options.alignVelocity ? 1 : 0) | (options.softFade > 0 ? 2 : 0) | (options.trailTicks > 0 ? 4 : 0);
+  w.u8(bits);
+  if (bits & 1) w.f32(options.stretch);
+  if (bits & 2) w.f32(options.softFade);
+  if (bits & 4) w.u8(options.trailTicks);
+}
+
+function readRenderOptions(r) {
+  const bits = r.u8();
+  if (bits > 7) throw new Error('pdrawc: invalid particle render option flags');
+  if (bits === 0) return undefined;
+  return enabledRenderOptions({
+    alignVelocity: !!(bits & 1),
+    stretch: bits & 1 ? r.f32() : DEFAULT_RENDER_OPTIONS.stretch,
+    softFade: bits & 2 ? r.f32() : 0,
+    trailTicks: bits & 4 ? r.u8() : 0,
+  });
+}
+
 // —— body 编码 ——
 
 function encodeBody(state, texPngOf, functionsArg) {
@@ -242,6 +265,7 @@ function encodeBody(state, texPngOf, functionsArg) {
     if (hasLife) w.varint(p.life);
     if (hasEnt) writeEnt(w, p.ent);
     if (hasUV) writeUV(w, p.uv, texIndex.get(p.uv.texture));
+    writeRenderOptions(w, p.renderOptions);
   }
 
   // 组：只保留含非派生成员的组；成员用粒子索引。
@@ -309,6 +333,7 @@ function encodeBody(state, texPngOf, functionsArg) {
       w.f32(Number.isFinite(v.base) ? v.base : 0);
       writeKf(w, v.kf || []);
     }
+    writeRenderOptions(w, fx.renderOptions);
   }
 
   // 摄像机对象（朝向 = target + roll；flags 含 rotSpace）
@@ -589,6 +614,8 @@ export async function decodePdrawc(bytes) {
       color, scale, glow: !!(flags & 1), lightLevel, pos, vel, st, life, ent, uv,
       billboard: !(flags & 16), spinSpace: (flags & 32) ? 'world' : 'local',
     });
+    const renderOptions = version >= 19 ? readRenderOptions(br) : undefined;
+    if (renderOptions) particles[i].renderOptions = renderOptions;
   }
 
   const groupCount = br.varint();
@@ -639,6 +666,8 @@ export async function decodePdrawc(bytes) {
       vars.push({ name, base, kf });
     }
     functions.push({ center, source, funcs, seed, duration, st, ent, uv, vars, fastMath, spinLocal, rotLocal, frameSync, blend });
+    const renderOptions = version >= 19 ? readRenderOptions(br) : undefined;
+    if (renderOptions) functions[i].renderOptions = renderOptions;
   }
 
   const camCount = br.varint();

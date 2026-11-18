@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { PDRAWC_MAGIC, PDRAWC_VERSION } from '../../src/export/pdrawc.js';
+import { PDRAWC_MAGIC, PDRAWC_MIN_VERSION, PDRAWC_VERSION } from '../../src/export/pdrawc.js';
 import { SCRIPT_FUNCTION_NAMES } from '../../src/script/script-lang.js';
 import { playerRepoPath, playerFile, editorRoot } from './player-path.js';
 
@@ -35,18 +35,10 @@ describe.skipIf(!havePlayer)('与播放端保持一致', () => {
     expect(bytes).toEqual([...PDRAWC_MAGIC]);
   });
 
-  it('可接受的版本范围比播放端宽：播放端还是严格相等（A3 未做的那半，这里记着）', () => {
-    // 编辑器已按版本范围（高于当前照读、低于下限报错）；播放端仍是严格相等，于是新包在旧播放端整包失败。
-    // 直接读源码判定；播放端改成范围后这条会失败，提示改成两边都要一致的检查。
-    const strictEquality = /if \(version != VERSION\)/.test(reader);
-    expect(
-      strictEquality,
-      '播放端的版本检查看起来已经不再是硬相等了——很好，但那意味着这条测试该改成「两端窗口一致」的双向断言，请更新它',
-    ).toBe(true);
-    // 顺带把两端的常量摆在一起，改任何一个都能从失败信息里直接看到
-    const playerVersion = Number((reader.match(/const val VERSION\s*=\s*(\d+)/) || [])[1]);
-    expect(playerVersion).toBe(PDRAWC_VERSION);
-    expect(PDRAWC_VERSION).toBeGreaterThan(0);
+  it('播放器支持当前版本及兼容旧版', () => {
+    const minimum = Number((reader.match(/const val MIN_VERSION\s*=\s*(\d+)/) || [])[1]);
+    expect(minimum).toBe(PDRAWC_MIN_VERSION);
+    expect(reader).toMatch(/if \(version !in MIN_VERSION\.\.VERSION\)/);
   });
 
   it('格式版本一致（改一个必须改另一个）', () => {
