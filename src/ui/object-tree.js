@@ -2,7 +2,7 @@
 // 左侧粒子树 UI 与 .comp-timeline 分量时间轴已移除（由 timeline-layers.js 承担）。
 
 import { t, tf } from '../i18n/i18n.js';
-import { state, COMP_LABELS, compPr, splitCompPr, getParticle, nextGroupName } from '../state/constants.js';
+import { state, COMP_LABELS, compPr, splitCompPr, getParticle, nextGroupName, trackInputValue, trackStoredValue } from '../state/constants.js';
 import { modalAlert } from './ui.js';
 import { baseValue, componentValueAt, particleValueAt, trackValueAt, findTrackByPr, zeroArray, rebuildPoints } from '../objects/animation.js';
 import { removeGroupAndTracks, baseValueFor } from '../objects/edit.js';
@@ -279,7 +279,7 @@ export function openKeyframeEditor(canvas, id, pr, ms, clientX, clientY) {
   closeKeyframeEditor(true);
   openKeyframeEditorCommon({
     title: tf('tree.editKf', t('prop.' + prop), COMP_LABELS[comp]),
-    kfArr: tr.kf, kf, clientX, clientY,
+    prop, kfArr: tr.kf, kf, clientX, clientY,
     onCommit: () => rebuildPoints(),
     onCancel: () => rebuildPoints(),
     positionFallback: (box) => {
@@ -295,7 +295,7 @@ export function openKeyframeEditor(canvas, id, pr, ms, clientX, clientY) {
 
 // 关键帧编辑弹窗的共用 DOM 构建（openKeyframeEditor / openEffKeyframeEditor 复用）。
 // 差异点：标题、提交/取消后的动作、无 clientX/clientY 时的悬浮定位（positionFallback，可省略）。
-function openKeyframeEditorCommon({ title, kfArr, kf, clientX, clientY, onCommit, onCancel, positionFallback }) {
+function openKeyframeEditorCommon({ title, prop, kfArr, kf, clientX, clientY, onCommit, onCancel, positionFallback }) {
   const orig = [kf[0], kf[1], kf[2]];
 
   const box = document.createElement('div');
@@ -320,7 +320,8 @@ function openKeyframeEditorCommon({ title, kfArr, kf, clientX, clientY, onCommit
   vRow.className = 'row';
   vRow.appendChild(mkLabel(t('tree.value')));
   const vIn = document.createElement('input');
-  vIn.type = 'number'; vIn.step = '0.01'; vIn.value = r3(kf[1]);
+  vIn.type = 'number'; vIn.step = '0.01'; vIn.value = prop === 'vel' ? trackInputValue(prop, kf[1]) : r3(kf[1]);
+  const initialValue = vIn.value;
   vRow.appendChild(vIn);
   box.appendChild(vRow);
 
@@ -338,7 +339,7 @@ function openKeyframeEditorCommon({ title, kfArr, kf, clientX, clientY, onCommit
   okBtn.onclick = () => {
     pushUndo();
     kf[0] = Math.max(0, parseInt(tIn.value) || 0);
-    kf[1] = parseFloat(vIn.value) || 0;
+    if (vIn.value !== initialValue) kf[1] = trackStoredValue(prop, parseFloat(vIn.value) || 0);
     kfArr.sort((a, b) => a[0] - b[0]);
     closeKeyframeEditor();
     onCommit();

@@ -1,16 +1,19 @@
 // 渲染缓冲组装：把 animation-eval.js 算出的分量值写进 THREE BufferAttribute，
 // 并在 rebuildPoints 里统一安排索引重建、UV 计算、gizmo/面板/树刷新。
 
-import { updatePreviewRibbon } from './ribbon-preview.js';
+import { advanceRibbonTextures, updatePreviewRibbon } from './ribbon-preview.js';
+import { MAX_TRAIL_VERTICES, previewTrackedMotion, lastTrailSample } from '../effects/particle-motion-preview.js';
+import { uvSceneCountAt } from '../effects/effect-preview.js';
+import { trailLifetimeMs } from '../state/particle-render-options.js';
 import { PARTICLE_SIZE_FACTOR, DEG2RAD, state } from '../state/constants.js';
-import { points, selectedPoints, previewPoints, previewAdditivePoints, previewRibbon, previewAdditiveRibbon, previewAdditiveMaterial, previewNormalMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
+import { points, selectedPoints, previewPoints, previewAdditivePoints, previewRibbon, previewAdditiveRibbon, particleRibbon, previewAdditiveMaterial, previewNormalMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
 import { cameraPoseAt } from '../objects/cameras.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from './gizmo.js';
 import { drawTimeline, updatePropPanel } from '../ui/fx-panel.js';
-import { evalUVInto, hasUvExpressions, evaledAutoFrames, evaledEffMaxFrame } from '../objects/uv-eval.js';
+import { evalUVInto, hasUvExpressions, evaledAutoFrames, evaledEffMaxFrame, textureSizeFactor } from '../objects/uv-eval.js';
 
-import { buildParticleIndex, buildTrackIndex, buildGroupIndex, buildOpDeltaCache, buildGroupXforms, currentVisual, velOffsetAt, trackValueAt, trackIntegral, trVersion, groupMemberIndexCache, groupXformCache, invalidateMaxMsCache, maxMs, particleValueAt, particleOrientAt } from '../objects/animation-eval.js';
+import { buildParticleIndex, buildTrackIndex, buildGroupIndex, buildOpDeltaCache, buildGroupXforms, currentVisual, velOffsetAt, trackValueAt, trVersion, groupMemberIndexCache, groupXformCache, invalidateMaxMsCache, maxMs, particleValueAt, particleOrientAt } from '../objects/animation-eval.js';
 import * as THREE from "three";
 
 // 行主序 3x3 矩阵作用于「相对 pivot 的偏移」：M·(p - pivot) + pivot。
@@ -151,17 +154,37 @@ export function computeParticleUVFrom(uv, tex, evaled, out) {
     const off = animatedUVOffsetAt(evaled.uvStart, evaled.uvStep, evaled.fps, maxF, uv.loop, tex.w, tex.h);
     out.sx = off[0]; out.sy = off[1];
     // uvSize 为 0 时使用贴图大小（铺满整张贴图）
-    out.sw = evaled.uvSize[0] || tex.w; out.sh = evaled.uvSize[1] || tex.h;
+    out.sw = evaled.uvSize[0] > 0 ? evaled.uvSize[0] : tex.w; out.sh = evaled.uvSize[1] > 0 ? evaled.uvSize[1] : tex.h;
     out.stepx = 0; out.stepy = 0;   // 帧已计入偏移，shader 不再动画
     out.fps = evaled.fps;
     out.maxFrame = maxF;
     out.mode = 1;                    // 按静态矩形采样（偏移已含帧）
   } else {
     out.sx = evaled.uvStart[0]; out.sy = evaled.uvStart[1];
-    out.sw = evaled.uvSize[0] || tex.w; out.sh = evaled.uvSize[1] || tex.h;
+    out.sw = evaled.uvSize[0] > 0 ? evaled.uvSize[0] : tex.w; out.sh = evaled.uvSize[1] > 0 ? evaled.uvSize[1] : tex.h;
     out.mode = 1;
   }
   return uv;
+}
+
+// 表达式在采样时求一次；图集翻页时仅重算归一化后的四条边。
+export function ribbonTextureSampler(uv, tex, ctx) {
+  const values = { uvStart: [0, 0], uvStep: [0, 0], uvSize: [0, 0] };
+  evalUVInto(uv, ctx, values);
+  const bounds = [0, 0, 0, 0], sample = {};
+  const clamp = value => Math.max(0, Math.min(1, value));
+  return {
+    animated: uv.mode === 'animated',
+    rect() {
+      computeParticleUVFrom(uv, tex, values, sample);
+      const w = tex.u1 - tex.u0, h = tex.v1 - tex.v0;
+      bounds[0] = tex.u0 + w * clamp(sample.sx / tex.w);
+      bounds[1] = tex.v0 + h * clamp(sample.sy / tex.h);
+      bounds[2] = tex.u0 + w * clamp((sample.sx + sample.sw) / tex.w);
+      bounds[3] = tex.v0 + h * clamp((sample.sy + sample.sh) / tex.h);
+      return bounds;
+    },
+  };
 }
 
 // 动画贴图 UV 帧的时间来源（秒）。播放或拖动时间轴时，帧由当前时间轴刻度决定（所有粒子同步到
@@ -178,7 +201,7 @@ export function uvDriveSeconds() {
  * start/step/fps/maxFrame 用已算好的字段（有表达式用表达式，没有用数值）。
  */
 export function animatedUVOffsetAt(start, step, fps, maxFrame, loop, texW) {
-  const raw = Math.floor(uvDriveSeconds() * (fps || 1));
+  const raw = Math.floor(uvDriveSeconds() * Math.max(0.001, fps));
   const frame = loop ? ((raw % maxFrame) + maxFrame) % maxFrame : Math.min(raw, maxFrame - 1);
   const stepx = step[0] || 0, stepy = step[1] || 0;
   const cols = (stepx > 0 && start[0] < texW) ? Math.floor((texW - 1 - start[0]) / stepx) + 1 : 1;
@@ -190,6 +213,7 @@ export let hasAnimatedTex = false;
 
 /** 每帧只推进动画贴图粒子的 sx/sy（很轻，不重建位置/颜色/整段缓冲区）。 */
 export function updateAnimatedUV() {
+  advanceRibbonTextures(particleRibbon);
   if (!hasAnimatedTex) return;
   if (typeof resolveUV !== 'function') return;
   const attr = points.geometry.getAttribute('aUVScale');
@@ -247,11 +271,10 @@ function rebuildIndexes() {
   buildGroupIndex();
 }
 
-// 完整求值保底：位置（含速度位移）+ 颜色 + 缩放，写进返回值数组。
-function readVisualFallback(p, T) {
+// 多属主或带自身轨道的粒子使用完整变换，速度位移由各路径统一叠加。
+function readVisualFallback(p) {
   const v = currentVisual(p);
-  const off = velOffsetAt(p, T);
-  return [v.pos[0] + off[0], v.pos[1] + off[1], v.pos[2] + off[2],
+  return [v.pos[0], v.pos[1], v.pos[2],
           v.color[0], v.color[1], v.color[2], v.color[3],
           v.scale[0], v.scale[1]];
 }
@@ -274,6 +297,10 @@ function writePointBuffers(full) {
   const mainGeo = ensurePointsGeometry(points, n);
   const positions = mainGeo.positions, colors = mainGeo.colors, sizes = mainGeo.sizes;
   const quats = mainGeo.quats || rpQuat;
+  const motionChunk = { positions, colors, sizes, quats };
+  const trails = [];
+  let trailBudget = MAX_TRAIL_VERTICES;
+  let trailsTruncated = false;
   rpPos = positions; rpCol = colors; rpSize = sizes;
   const hasAnyTexture = Object.keys(texAtlasMap).length > 0;
   const memberIdx = groupMemberIndexCache;
@@ -283,7 +310,12 @@ function writePointBuffers(full) {
   hasAnimatedTex = false; // 主循环顺带统计动画贴图粒子，避免额外整表扫描
   // UV 表达式求值复用的 this 上下文（只对有表达式的粒子填，避免每粒子分配）。
   const uvCtxOut = { pos: [0, 0, 0], color: [1, 1, 1, 1], vel: [0, 0, 0], scale: 1, glow: false, light: 0, life: -1 };
-  const uvCtx = { i: 0, n, t: T, dt: 0, duration: maxMs(), life: -1, uv_x: 0, uv_y: 0, vars: {}, out: uvCtxOut };
+  const uvCounts = new Map();
+  function countAt(time) {
+    if (!uvCounts.has(time)) uvCounts.set(time, uvSceneCountAt(state, time));
+    return uvCounts.get(time);
+  }
+  const uvCtx = { i: 0, get n() { return countAt(this.t); }, t: T, dt: 0, duration: maxMs(), life: -1, uv_x: 0, uv_y: 0, vars: {}, out: uvCtxOut };
   // 顺带收集选中粒子（含其在 state.particles 里的下标，供选中描边的 UV 求值复用）
   const selEntries = [];
   // aQuat 这一帧要不要重传。值只有两种情况：广告牌粒子的恒定单位四元数 (0,0,0,1)、非广告牌粒子的
@@ -291,12 +323,11 @@ function writePointBuffers(full) {
   // 还有非单位值，这一帧全变广告牌时必须传一次把它们刷回单位值。_quatHasSpin 就是「缓冲里现在还
   // 有没有非单位值」，用它决定要不要上传，也决定要不要刷新它。
   let quatDirty = false;
+  const velocityOffset = [0, 0, 0];
   for (let i = 0; i < n; i++) {
     const p = state.particles[i];
     if (state.selected.size > 0 && state.selected.has(p.id)) selEntries.push({ p, i });
     let px, py, pz, cr, cg, cb, ca, ssx, ssy;
-    let gate = p;
-    let plife = -1;
     const inGroup = hasGroups && memberIdx.has(p.id);
     const tr = (p._trVersion === trVersion) ? p._tr : null;
     if (tr && !inGroup) {
@@ -310,9 +341,6 @@ function writePointBuffers(full) {
       ca = tr[6] ? trackValueAt(tr[6], T, p.color[3]) : p.color[3];
       ssx = tr[7] ? trackValueAt(tr[7], T, p.scale[0]) : p.scale[0];
       ssy = tr[8] ? trackValueAt(tr[8], T, p.scale[1]) : p.scale[1];
-      px += tr[10] ? trackIntegral(tr[10], T) : p.vel[0] * T;
-      py += tr[11] ? trackIntegral(tr[11], T) : p.vel[1] * T;
-      pz += tr[12] ? trackIntegral(tr[12], T) : p.vel[2] * T;
     } else if (!tr && inGroup) {
       const gs = memberIdx.get(p.id);
       let xf = null;
@@ -351,39 +379,33 @@ function writePointBuffers(full) {
           cr += xf.op[3]; cg += xf.op[4]; cb += xf.op[5]; ca += xf.op[6];
           // scl op 已并入 xf.scale（位置级缩放），不再叠加粒子大小
         }
-        if (xf.hasVel) {
-          px += xf.velTr[0] ? trackIntegral(xf.velTr[0], T) : p.vel[0] * T;
-          py += xf.velTr[1] ? trackIntegral(xf.velTr[1], T) : p.vel[1] * T;
-          pz += xf.velTr[2] ? trackIntegral(xf.velTr[2], T) : p.vel[2] * T;
-        } else {
-          px += p.vel[0] * T; py += p.vel[1] * T; pz += p.vel[2] * T;
-        }
       } else {
-        [px, py, pz, cr, cg, cb, ca, ssx, ssy] = readVisualFallback(p, T);
+        [px, py, pz, cr, cg, cb, ca, ssx, ssy] = readVisualFallback(p);
       }
     } else if (!tr && !inGroup) {
-      const vel = p.vel;
-      px = p.pos[0] + vel[0] * T; py = p.pos[1] + vel[1] * T; pz = p.pos[2] + vel[2] * T;
+      [px, py, pz] = p.pos;
       [cr, cg, cb, ca] = p.color;
       ssx = p.scale[0]; ssy = p.scale[1];
     } else {
       // 自身轨道 + 组：走完整求值
-      [px, py, pz, cr, cg, cb, ca, ssx, ssy] = readVisualFallback(p, T);
+      [px, py, pz, cr, cg, cb, ca, ssx, ssy] = readVisualFallback(p);
     }
+    velOffsetAt(p, T, velocityOffset);
+    px += velocityOffset[0]; py += velocityOffset[1]; pz += velocityOffset[2];
     // 入场/寿命开关控制：t<st 隐藏、有限 life 到期隐藏；fade 预设做入场 alpha 渐显。
-    const gst = gate.st || 0;
+    const gst = p.st || 0;
     let vis;
-    plife = typeof gate.life === 'number' ? gate.life : -1;
+    const plife = typeof p.life === 'number' ? p.life : -1;
     vis = T >= gst ? 1 : 0;
     if (vis > 0 && plife >= 0 && T - gst >= plife) vis = 0;
-    if (vis > 0 && gate.ent && gate.ent.p === 'fade') {
-      const fd = gate.ent.d || 5;
+    if (vis > 0 && p.ent && p.ent.p === 'fade') {
+      const fd = p.ent.d || 5;
       if (T - gst < fd) vis *= Math.max(0, (T - gst) / fd);
     }
     ca *= vis;
     positions[i * 3] = px; positions[i * 3 + 1] = py; positions[i * 3 + 2] = pz;
     colors[i * 4] = cr; colors[i * 4 + 1] = cg; colors[i * 4 + 2] = cb; colors[i * 4 + 3] = ca;
-    let texScaleX = 1, texScaleY = 1;
+    let texScale = 1;
     if (hasAnyTexture) {
       UVOUT.mode = 0;
       const uv = resolveUV(p).uv;
@@ -419,10 +441,7 @@ function writePointBuffers(full) {
           rpAnimMax[i] = UVOUT.maxFrame;
         }
         // 贴图大小缩放：使用用户设置的 texSize（控制粒子显示大小），基准 16px
-        const texW = uv.texSize ? (uv.texSize[0] || 16) : 16;
-        const texH = uv.texSize ? (uv.texSize[1] || 16) : 16;
-        texScaleX = Math.max(1, texW) / 16;
-        texScaleY = Math.max(1, texH) / 16;
+        texScale = textureSizeFactor(uv, tex.w, tex.h);
       }
       const i4 = i * 4, i2 = i * 2;
       rpUV[i4] = UVOUT.au0; rpUV[i4 + 1] = UVOUT.av0; rpUV[i4 + 2] = UVOUT.au1; rpUV[i4 + 3] = UVOUT.av1;
@@ -431,7 +450,7 @@ function writePointBuffers(full) {
       rpUVTex[i2] = UVOUT.tw; rpUVTex[i2 + 1] = UVOUT.th;
       rpUVMode[i] = UVOUT.mode;
     }
-    let sx = ssx * SZF * texScaleX, sy = ssy * SZF * texScaleY;
+    const sx = ssx * SZF * texScale, sy = ssy * SZF * texScale;
     if (vis === 0) {
       sizes[i * 3] = 0; sizes[i * 3 + 1] = 0;   // 尺寸归零 → 没有像素可画，预览层完全隐藏
     } else {
@@ -456,7 +475,47 @@ function writePointBuffers(full) {
       quats[i * 4] = _orientQ.x; quats[i * 4 + 1] = _orientQ.y;
       quats[i * 4 + 2] = _orientQ.z; quats[i * 4 + 3] = _orientQ.w;
     }
+    const end = plife >= 0 ? gst + plife : Infinity;
+    const linger = trailLifetimeMs(p.renderOptions);
+    if (T >= gst && T < end + linger && (p.renderOptions?.alignVelocity || p.renderOptions?.trailTicks)) {
+      const positionAt = time => {
+        const pos = !tr && !inGroup ? p.pos : particleValueAt(p, 'pos', time);
+        const offset = velOffsetAt(p, time);
+        return pos.map((v, axis) => v + offset[axis]);
+      };
+      const at = T >= end ? lastTrailSample(end, gst) : T;
+      let frozen = null;
+      if (T >= end) {
+        const color = particleValueAt(p, 'col', at);
+        if (p.ent?.p === 'fade') color[3] *= Math.min(1, (at - gst) / (p.ent.d || 5));
+        const scaleY = particleValueAt(p, 'scl', at)[1];
+        frozen = { color, halfWidth: Math.max(0.02, scaleY * SZF * texScale) * 0.5, opacity: 1 - (T - end) / linger };
+      }
+      const { aligned, trail } = previewTrackedMotion(p.renderOptions, motionChunk, i, at, gst, positionAt, trailBudget, frozen);
+      if (aligned) quatDirty = true;
+      if (trail) {
+        if (trail.widths.length) {
+          const uv = hasAnyTexture && resolveUV(p).uv;
+          const tex = uv?.texture && texAtlasMap[uv.texture];
+          if (tex) {
+            let ctx = uvCtx;
+            if (frozen && hasUvExpressions(uv)) {
+              ctx = Object.assign(Object.create(uvCtx), { t: at, out: { ...uvCtxOut, pos: positionAt(at), color: frozen.color,
+                vel: particleValueAt(p, 'vel', at), scale: particleValueAt(p, 'scl', at)[0] } });
+            }
+            const sampler = ribbonTextureSampler(uv, tex, ctx);
+            trail.textureFor = () => sampler;
+          }
+          trails.push(trail);
+        }
+        trailBudget -= trail.widths.length;
+        if (trail.truncated) trailsTruncated = true;
+      }
+    }
   }
+  updatePreviewRibbon(particleRibbon, trails);
+  const trailStatus = document.getElementById('particle-trail-limit');
+  if (trailStatus) trailStatus.hidden = !trailsTruncated;
   // 全广告牌且上一帧也全广告牌 → 缓冲里本来就只有单位值，不必重传（省掉整条 aQuat 的每帧上传）。
   const attrQ = points.geometry.getAttribute('aQuat');
   if (attrQ && (quatDirty || quatHadSpin)) attrQ.needsUpdate = true;
@@ -482,37 +541,23 @@ function writePointBuffers(full) {
   for (let j = 0; j < sel.length; j++) {
     const p = sel[j].p, pi = sel[j].i;
     const v = currentVisual(p);
-    const off = velOffsetAt(p, state.time);
-    spos[j * 3] = v.pos[0] + off[0]; spos[j * 3 + 1] = v.pos[1] + off[1]; spos[j * 3 + 2] = v.pos[2] + off[2];
+    spos[j * 3] = positions[pi * 3]; spos[j * 3 + 1] = positions[pi * 3 + 1]; spos[j * 3 + 2] = positions[pi * 3 + 2];
     // 描边着色器按粒子显示颜色（实例色 × 贴图）的亮度选白/黑边，颜色和主渲染同一套数据
     rpSelCol[j * 4] = v.color[0]; rpSelCol[j * 4 + 1] = v.color[1]; rpSelCol[j * 4 + 2] = v.color[2]; rpSelCol[j * 4 + 3] = v.color[3];
     // 与主循环一致：使用用户设置的 texSize 计算粒子尺寸
-    const suv = resolveUV(p).uv;
-    const texW = (suv && suv.texSize) ? (suv.texSize[0] || 16) : 16;
-    const texH = (suv && suv.texSize) ? (suv.texSize[1] || 16) : 16;
-    const texScaleX = Math.max(1, texW) / 16;
-    const texScaleY = Math.max(1, texH) / 16;
-    const sx = v.scale[0] * PARTICLE_SIZE_FACTOR * texScaleX, sy = v.scale[1] * PARTICLE_SIZE_FACTOR * texScaleY;
-    ssiz[j * 3] = Math.max(0.02, sx);
-    ssiz[j * 3 + 1] = Math.max(0.02, sy);
-    const orient = particleOrientAt(p, state.time);
-    if (orient.billboard) {
-      ssiz[j * 3 + 2] = 1;
-      rpSelQuat[j * 4] = 0; rpSelQuat[j * 4 + 1] = 0; rpSelQuat[j * 4 + 2] = 0; rpSelQuat[j * 4 + 3] = 1;
-    } else {
-      ssiz[j * 3 + 2] = 0;
-      _orientEuler.set(orient.rot[0] * DEG2RAD, orient.rot[1] * DEG2RAD, orient.rot[2] * DEG2RAD, orient.space === 'local' ? 'XYZ' : 'ZYX');
-      _orientQ.setFromEuler(_orientEuler);
-      rpSelQuat[j * 4] = _orientQ.x; rpSelQuat[j * 4 + 1] = _orientQ.y;
-      rpSelQuat[j * 4 + 2] = _orientQ.z; rpSelQuat[j * 4 + 3] = _orientQ.w;
-    }
-    // 选中描边的贴图采样参数（和主循环同一套）：贴图黑时描边转白
     const uv = resolveUV(p).uv;
     const tex = (uv && uv.texture) ? texAtlasMap[uv.texture] : null;
+    const texScale = textureSizeFactor(uv, tex?.w, tex?.h);
+    // 隐藏粒子的描边仍可用于编辑。可见粒子直接沿用主渲染的拉伸与朝向。
+    ssiz[j * 3] = sizes[pi * 3] || Math.max(0.02, v.scale[0] * PARTICLE_SIZE_FACTOR * texScale);
+    ssiz[j * 3 + 1] = sizes[pi * 3 + 1] || Math.max(0.02, v.scale[1] * PARTICLE_SIZE_FACTOR * texScale);
+    ssiz[j * 3 + 2] = sizes[pi * 3 + 2];
+    rpSelQuat.set(quats.subarray(pi * 4, pi * 4 + 4), j * 4);
+    // 选中描边的贴图采样参数（和主循环同一套）：贴图黑时描边转白
     if (uv && tex) {
       if (hasUvExpressions(uv)) {
-        const ctxOut = { pos: v.pos.slice(), color: v.color.slice(), vel: particleValueAt(p, 'vel', T), scale: v.scale[0], glow: !!p.glow, light: p.lightLevel || 0, life: -1 };
-        const ctx = { i: pi, n, t: T, dt: 0, duration: maxMs(), life: -1, uv_x: 0, uv_y: 0, vars: {}, out: ctxOut };
+        const ctxOut = { pos: [spos[j * 3], spos[j * 3 + 1], spos[j * 3 + 2]], color: v.color.slice(), vel: particleValueAt(p, 'vel', T), scale: v.scale[0], glow: !!p.glow, light: p.lightLevel || 0, life: -1 };
+        const ctx = { i: pi, get n() { return countAt(T); }, t: T, dt: 0, duration: maxMs(), life: -1, uv_x: 0, uv_y: 0, vars: {}, out: ctxOut };
         evalUVInto(uv, ctx, UV_EVAL);
       } else {
         evalUVInto(uv, null, UV_EVAL);

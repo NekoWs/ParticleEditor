@@ -77,10 +77,11 @@ describe('模板：产物就是普通效果', () => {
 
   it('形状预设能编译（单脚本层，vars 映射进容器）', () => {
     for (const id of SHAPE_IDS) {
-      const fx = normalizeEffect(buildFromTemplate(id));
+      const textures = {};
+      const fx = normalizeEffect(buildFromTemplate(id, {}, textures));
       expect(fx.layers[0].kind, id).toBe('script');
       expect(fx.layers[0].source, id).toContain('this.spawn');
-      const { functions, issues } = compileEffectLayers(fx);
+      const { functions, issues } = compileEffectLayers(fx, { textures });
       expect(issues, id).toEqual([]);
       expect(functions.length, id).toBe(1);
       const varNames = Object.keys(functions[0].vars);
@@ -233,7 +234,7 @@ describe('模板：汇聚施法（脚本层）', () => {
     const { previewEffectGroupedCached, clearEffectPreviewCache } = await import('../../src/effects/effect-preview.js');
     clearEffectPreviewCache();
     const fx = cc({});
-    const shots = [300, 1500, 2860, 2900, 3300, 5200];
+    const shots = [300, 1500, 2860, 2900, 3300, fx.duration - 1];
     for (const t of shots) {
       const r = previewEffectGroupedCached(fx, t);   // 常驻槽增量推进：只在首帧从 0 重跑
       expect(r.errors, 't=' + t + ' ' + r.errors.join(';')).toEqual([]);
@@ -244,6 +245,7 @@ describe('模板：汇聚施法（脚本层）', () => {
       positions.set(r.additive.positions.subarray(0, r.additive.count * 3), r.normal.count * 3);
       for (let i = 0; i < positions.length; i++) expect(Number.isFinite(positions[i]), 'pos t=' + t).toBe(true);
     }
+    expect(previewEffectGroupedCached(fx, fx.duration).count).toBe(0);
     const early = previewEffectGroupedCached(fx, 300);
     const orbit = previewEffectGroupedCached(fx, 2200);
     const fire = previewEffectGroupedCached(fx, 3200);

@@ -1,9 +1,13 @@
 // 发射器 → 生成程序：把「形状 + 发射器 + 行为 + 关键帧轨道 + 上色点」编译成 pdraw 脚本。
-// setup 按排布 spawn 全部粒子，process 逐粒子改位置/颜色/缩放。只用播放端内建，逐粒子随机一律 hash(seed, i*8+lane)；`__fxLastT` 初值 -50，首帧 dt=50ms（行为 0 时刻生效）。
+// setup 初始化排布，错峰时按刻继续生成；process 逐粒子改位置/颜色/缩放。逐粒子随机使用 hash(seed, i*8+lane)。
 
-import { coerceEmitter, emitterCount, coerceBehavior, AXIS_INDEX } from './emitters.js';
+import { coerceEmitter, emitterCount, coerceBehavior, AXIS_INDEX, EMITTER_PARAMS } from './emitters.js';
 import { isCurve, compileCurve } from './curves.js';
 import { HASH_LANE_COUNT } from './rand.js';
+import { pointListSource } from '../project/point-sets.js';
+import { checkMorphOptions } from './morph.js';
+import { parseLightShape, parseLightIntensity, activeLightFields, LIGHT_SHAPE_FIELDS, lightSegment } from './particle-light.js';
+import { EASINGS } from '../state/constants.js';
 
 const F = (v) => {
   if (!Number.isFinite(v)) return '0';
@@ -47,6 +51,14 @@ function placementSpan(em) {
   const r = Number(em.radius) || 0;
   const size = Number(em.size) || 0;
   switch (em.placement) {
+    case 'pointset': {
+      const points = em.pointSet.points;
+      const span = d => {
+        const coords = points.map(p => p[d]);
+        return Math.max(...coords) - Math.min(...coords);
+      };
+      return { x: span(0), y: span(1), z: span(2) };
+    }
     case 'grid': return { x: Number(em.spanX) || 0, y: 0, z: Number(em.spanZ) || 0 };
     case 'line': return { x: Number(em.length) || 0, y: 0, z: 0 };
     // 环/球：位置在半径 r 的圆/球面上，直径 2r 才是「宽度」
@@ -64,12 +76,12 @@ function placementSpan(em) {
 
 // 数值参数：字面量或时序曲线。与粒子无关的一律在循环外求值一次，循环内只引用变量。
 // 返回 { pre: 循环外语句, expr: 循环内表达式 }。
-function resolveNum(raw, ctx) {
+function resolveNum(raw, ctx, segment = null) {
   if (!isCurve(raw)) return { pre: [], expr: F(Number(raw) || 0) };
   const v = ctx.name('cv');
   // tVar 传 null = 时间表达式内联：这里要「循环外求一次、循环内引用变量」，内联进 let v = … 一次即可。
   // 曲线自带的查表 pre（缓动 LUT）一并透传。
-  const { pre, expr } = compileCurve(raw, 'this.time', null, (base) => ctx.name(base));
+  const { pre, expr } = compileCurve(raw, 'this.time', null, (base) => ctx.name(base), segment);
   return { pre: [...pre, `let ${v} = ${expr}`], expr: v };
 }
 
@@ -138,6 +150,9 @@ function emitPlacement(em, n) {
     };
   }
 
+  if (em.placement === 'pointset') {
+    return { lines: ['let sample = samples[i]'], pos: () => ['sample.x', 'sample.y', 'sample.z'] };
+  }
   if (em.placement === 'point') {
     return { lines, u: '0', v: '0', w: '0', pos: () => ['0', '0', '0'], rawPos: () => ['0', '0', '0'] };
   }
@@ -282,8 +297,8 @@ function emitBehavior(bhv, ctx) {
   const ai = AXIS_INDEX[p.axis] ?? 1;
   const AX = ['x', 'y', 'z'][ai];
   // 参数可以是曲线：在循环外求一次，循环内只引用变量
-  const num = (key) => {
-    const r = resolveNum(p[key], ctx);
+  const num = (key, segment) => {
+    const r = resolveNum(p[key], ctx, segment);
     for (const s of r.pre) pre.push('  ' + s);
     return r.expr;
   };
@@ -383,6 +398,36 @@ function emitBehavior(bhv, ctx) {
     put(`p.color = [p.color.r, p.color.g, p.color.b, clamp(${a}, 0, 1)]`);
     return { pre, body };
   }
+  if (bhv.type === '__lightIntensity') {
+    put(`p.lightIntensity = max(0, ${num('v')})`);
+    return { pre, body };
+  }
+  if (bhv.type === '__lightShape') {
+    const values = LIGHT_SHAPE_FIELDS.map(({ key }) => num(key, lightSegment(key, p.shape, p.tracks)));
+    values[2] = `min(${values[2]}, ${values[1]})`;
+    const shape = name('shape');
+    pre.push(`  let ${shape} = [${values.join(', ')}, ${JSON.stringify(p.shape[6])}]`);
+    put(`p.lightShape = ${shape}`);
+    return { pre, body };
+  }
+  if (bhv.type === '__lifeEnvelope') {
+    if (p.enterStyle !== 'none') {
+      const age = name('ageMs');
+      put(`let ${age} = this.time - p.birthMs`);
+      const curve = { type: 'keys', keys: [[0, 0], [p.enterTicks * 50, 1, p.ease]] };
+      const { pre: table, expr } = compileCurve(curve, age, null, name);
+      for (const line of table) pre.push('  ' + line);
+      put(`let entry = max(0, ${expr})`);
+      if (p.enterStyle !== 'fade') put('p.scale = p.scale * entry');
+      if (p.enterStyle !== 'grow') put('p.color.a = p.color.a * entry');
+    }
+    if (p.exitTicks > 0) {
+      put(`let leftMs = this.duration > 0 ? max(0, this.duration - this.time) : ${p.exitTicks * 50}`);
+      put('if (p.life >= 0) { leftMs = min(leftMs, p.life) }');
+      put(`p.color.a = p.color.a * clamp(leftMs / ${p.exitTicks * 50}, 0, 1)`);
+    }
+    return { pre, body };
+  }
   if (bhv.type === '__color') {
     const r = num('r'), g = num('g'), b = num('b');
     put(`p.color = [clamp(${r}, 0, 1), clamp(${g}, 0, 1), clamp(${b}, 0, 1), p.color.a]`);
@@ -399,7 +444,8 @@ function emitBehavior(bhv, ctx) {
     pre.push('  __posPrevX = ' + x);
     pre.push('  __posPrevY = ' + y);
     pre.push('  __posPrevZ = ' + z);
-    put(`p.position = [p.position.x + ${dx}, p.position.y + ${dy}, p.position.z + ${dz}]`);
+    const delta = (value, offset) => ctx.staggered ? `(p.firstFrame ? (${value}) : ${offset})` : offset;
+    put(`p.position = [p.position.x + ${delta(x, dx)}, p.position.y + ${delta(y, dy)}, p.position.z + ${delta(z, dz)}]`);
     return { pre, body };
   }
   if (bhv.type === '__colorPoints') {
@@ -468,7 +514,8 @@ function emitBehavior(bhv, ctx) {
       const dct = name('rct');
       pre.push(`  let ${dct} = 1 / ${ctf} - 1 / __ringPrevC`);
       pre.push(`  __ringPrevC = ${ctf}`);
-      put(`let ${ang} = 6.2831853 * ${ix} * ${dct}`);
+      const step = ctx.staggered ? `(p.firstFrame ? 1 / ${ctf} - ${F(1 / total)} : ${dct})` : dct;
+      put(`let ${ang} = 6.2831853 * ${ix} * ${step}`);
     }
     put(`let ${cs} = cos(${ang})`);
     put(`let ${sn} = sin(${ang})`);
@@ -511,6 +558,10 @@ function emitBehavior(bhv, ctx) {
       pre.push(`  ${prev} = ${rn}`);
       pre.push(`  let ${sn} = sin(${dn})`);
       pre.push(`  let ${cn} = cos(${dn})`);
+      if (ctx.staggered) {
+        s[a] = `(p.firstFrame ? sin(${rn}) : ${sn})`;
+        c[a] = `(p.firstFrame ? cos(${rn}) : ${cn})`;
+      }
     }
     const oc = {};
     for (const a of axes) {
@@ -553,10 +604,53 @@ function emitBehavior(bhv, ctx) {
  * @returns {{ok:boolean, source?:string, reason?:string, stats?:object}}
  */
 export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
-  const em = coerceEmitter(rawShape);
+  const usesPointSet = rawShape?.placement === 'pointset';
+  const em = coerceEmitter(usesPointSet ? { ...rawShape, placement: 'point' } : rawShape);
   // on:false 的行为不编译：导出侧会过滤，这里再拦一道，让预览等直接传行为数组的调用方也走同一套规则。
   const behaviors = rawBehaviors.filter(b => b && b.on !== false).map(coerceBehavior).filter(Boolean);
   const tracks = opts.tracks || {};
+  let lightShape;
+  let samples, morphCall;
+  try {
+    for (const key of ['enterStyle', 'enterEase', 'staggerTicks', 'enterTicks', 'exitTicks']) {
+      const value = rawShape[key];
+      if (value === undefined) continue;
+      const spec = EMITTER_PARAMS[key];
+      const valid = spec.options ? spec.options.includes(value) : Number.isInteger(value) && value >= spec.min && value <= spec.max;
+      if (!valid) throw new Error('Invalid emitter ' + key);
+    }
+    if (usesPointSet) {
+      em.placement = 'pointset';
+      em.pointSet = rawShape.pointSet;
+      samples = pointListSource(em.pointSet?.points);
+      em.count = em.pointSet.points.length;
+    }
+    if (rawShape?.formation !== undefined) {
+      const formation = rawShape.formation;
+      checkMorphOptions(formation?.options);
+      const options = Object.entries(formation.options).map(([k, v]) => k + ': ' + JSON.stringify(v));
+      morphCall = '  morph(' + pointListSource(formation.target?.points) + ', {' + options.join(', ') + '})';
+    }
+    lightShape = parseLightShape(rawShape.lightShape === undefined ? [] : rawShape.lightShape);
+    for (const [target, track] of Object.entries(tracks)) {
+      if (!target.startsWith('lightShape.')) continue;
+      const field = LIGHT_SHAPE_FIELDS.find(f => target === 'lightShape.' + f.key);
+      if (!field || !Array.isArray(track?.kf)) throw new Error('Invalid lightShape track: ' + target);
+      for (const frame of track.kf) {
+        const value = frame?.[1];
+        if (!Number.isFinite(value) || value < (field.min ?? -Infinity) || value > (field.max ?? Infinity)) {
+          throw new Error('Invalid ' + target + ' keyframe');
+        }
+      }
+    }
+    parseLightIntensity(rawShape.lightIntensity === undefined ? 1 : rawShape.lightIntensity);
+    for (const frame of tracks['emit.lightIntensity']?.kf || []) parseLightIntensity(frame[1]);
+    for (const frame of tracks['emit.life']?.kf || []) {
+      if (!Number.isFinite(frame[1]) || frame[1] < -1) throw new Error('Invalid emitter life keyframe');
+    }
+  } catch (error) {
+    return { ok: false, reason: error.message };
+  }
 
   // 行为参数轨道（bhv.<type>.<param>）：写进行为参数（曲线由 resolveNum 展开）。
   for (const [target, track] of Object.entries(tracks)) {
@@ -587,7 +681,10 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
     }
   }
   const scaleCurve = kfOf('emit.scale');
-  if (scaleCurve != null || countCurve != null) {
+  if (usesPointSet && n > em.count) return { ok: false, reason: 'Count track exceeds point set size (' + em.count + ')' };
+  const growIn = em.enterStyle === 'grow' || em.enterStyle === 'fade_grow';
+  const staggered = em.staggerTicks > 0 && n > 1;
+  if (scaleCurve != null || countCurve != null || growIn) {
     pseudo.push({
       type: '__gate',
       params: {
@@ -599,9 +696,25 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
   }
   // 透明度：有轨道按轨道，否则基础值 ≠ 1 时编译成常量伪行为（面板改了 opacity 必须真生效）
   const opacityCurve = kfOf('emit.opacity');
+  const lightCurve = kfOf('emit.lightIntensity');
+  const lifeCurve = kfOf('emit.life');
+  const spawnLife = lifeCurve == null ? null : compileCurve(isCurve(lifeCurve) ? lifeCurve : { type: 'const', v: lifeCurve }, 'this.time', null);
+  if (lightCurve != null) pseudo.push({ type: '__lightIntensity', params: { v: lightCurve } });
+  const activeFields = activeLightFields(lightShape);
+  if (activeFields.some(({ key }) => tracks['lightShape.' + key]?.kf?.length)) {
+    const params = { shape: lightShape, tracks };
+    for (const [index, field] of LIGHT_SHAPE_FIELDS.entries()) {
+      params[field.key] = (activeFields.includes(field) ? kfOf('lightShape.' + field.key) : null) ?? lightShape[index];
+    }
+    pseudo.push({ type: '__lightShape', params });
+  }
   if (opacityCurve != null) pseudo.push({ type: '__opacity', params: { v: opacityCurve } });
-  else if (Number.isFinite(Number(rawShape.opacity)) && Number(rawShape.opacity) !== 1) {
-    pseudo.push({ type: '__opacity', params: { v: Number(rawShape.opacity) } });
+  else if (em.enterStyle !== 'none' || em.exitTicks > 0 || countCurve != null || (Number.isFinite(Number(rawShape.opacity)) && Number(rawShape.opacity) !== 1)) {
+    pseudo.push({ type: '__opacity', params: { v: Number(rawShape.opacity ?? 1) } });
+  }
+  if (em.enterStyle !== 'none' || em.exitTicks > 0) {
+    const ease = EASINGS.findIndex(([name]) => name.toLowerCase() === em.enterEase);
+    pseudo.push({ type: '__lifeEnvelope', params: { enterStyle: em.enterStyle, enterTicks: em.enterTicks, exitTicks: em.exitTicks, ease } });
   }
   // 颜色：有轨道按通道曲线，否则面板设的基础色也要真生效。
   const colorTrack = tracks['emit.color'];
@@ -748,6 +861,8 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       out.push(`${p}  dx: ${dir[0]}, dy: ${dir[1]}, dz: ${dir[2]},`);
     }
     out.push(`${p}  ix: i,`);
+    if (em.enterStyle !== 'none') out.push(`${p}  birthMs: this.time,`);
+    if (staggered) out.push(`${p}  firstFrame: true,`);
     // 数量轨道用（环除外）：i 的黄金分割小数是「均匀登场顺序」，控制显隐时取 sr 最小的前 count 个，
     // 任意 count 下可见粒子均匀铺满（按 ix 前缀会从一角沿生成顺序露出来）。环不靠 sr（见 __evenRing）。
     out.push(`${p}  sr: fract(i * 0.618033988749895),`);
@@ -758,9 +873,13 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
     out.push(`${p}  sx: ${baseScaleExpr},`);
     out.push(`${p}  glow: ${em.glow ? 'true' : 'false'},`);
     out.push(`${p}  light: ${em.light},`);
+    if (lightShape.length) out.push(`${p}  lightShape: ${JSON.stringify(lightShape)},`);
+    if (em.lightIntensity !== 1) out.push(`${p}  lightIntensity: ${em.lightIntensity},`);
     // 寿命抖动只作用于有限寿命：life=-1（无限）被抖动会变成 -1.5..-0.5 的假数值，
     // 面板显示的 -1 与字段值对不上（有限寿命抖动后仍 ≥0，不会误成无限）。
-    const lifeExpr = Number(em.life) >= 0
+    const lifeExpr = spawnLife
+      ? `__spawnLife < 0 ? -1 : ${randomizeExpr('__spawnLife', jitLife, hashAt(em.seed, LANE.life))}`
+      : Number(em.life) >= 0
       ? randomizeExpr(String(em.life), jitLife, hashAt(em.seed, LANE.life))
       : '-1';
     out.push(`${p}  life: ${lifeExpr}`);
@@ -790,13 +909,33 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
     }
   }
 
-  lines.push('func setup() {');
-  lines.push('  let i = 0');
-  lines.push(`  while (i < ${n}) {`);
+  if (staggered) {
+    if (samples) lines.push('const samples = ' + samples);
+    lines.push('let __nextSpawn = 0');
+    lines.push('func spawnUntil(limit) {');
+    lines.push('  let i = __nextSpawn');
+  } else {
+    lines.push('func setup() {');
+    if (samples) lines.push('  const samples = ' + samples);
+    lines.push('  let i = 0');
+  }
+  if (spawnLife) {
+    for (const line of spawnLife.pre) lines.push('  ' + line);
+    lines.push('  let __spawnLife = ' + spawnLife.expr);
+  }
+  lines.push(`  while (i < ${n}${staggered ? ' && i < limit' : ''}) {`);
   for (const l of pl.lines) lines.push('    ' + l);
   for (const l of spawnBlock(4)) lines.push(l);
   lines.push('    i = i + 1');
   lines.push('  }');
+  if (staggered) {
+    if (morphCall) lines.push(`  if (i == ${n} && __nextSpawn < i) { ${morphCall.trim()} }`);
+    lines.push('  __nextSpawn = i');
+    lines.push('}');
+    lines.push('func setup() { spawnUntil(1) }');
+    lines.push('func tick() {');
+    lines.push(`  if (__nextSpawn < ${n}) { spawnUntil(1 + floor(this.time / ${em.staggerTicks * 50})) }`);
+  } else if (morphCall) lines.push(morphCall);
   lines.push('}');
 
   if (allBehaviors.length > 0) {
@@ -812,6 +951,7 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
     const ctx = {
       uv: pl,
       placement: em.placement,
+      staggered,
       seed: em.seed | 0,
       // 各轴的排布尺寸：行为用它把 p.position 换算成「以排布中心为零点」的坐标
       span: placementSpan(em),
@@ -840,6 +980,9 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
     for (const s of preLines) lines.push(s);
     lines.push('  for (const p of this.particles) {');
     for (const s of bodyLines) lines.push(s);
+    // 播放端会把渲染尺寸至少钳到 0.01。隐藏的粒子同时清零透明度，下一帧由透明度轨道恢复。
+    if (countCurve != null || growIn) lines.push('    if (p.scale == 0) { p.color.a = 0 }');
+    if (staggered) lines.push('    p.firstFrame = false');
     lines.push('  }');
     lines.push('}');
   }

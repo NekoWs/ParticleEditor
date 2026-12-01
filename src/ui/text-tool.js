@@ -1,6 +1,7 @@
 // 文字工具：视口点按立即创建文字对象（默认文本、3s）并生成粒子；样式编辑在属性面板，改动即时重新生成粒子。
 // 重新生成保留对象级 't:' 轨道动画，广告牌设置沿用。
 
+import { showContextMenu } from './object-tree.js';
 import { t, tf } from '../i18n/i18n.js';
 import { state } from '../state/constants.js';
 import { modalPrompt, modalConfirm, modalAlert } from './ui.js';
@@ -158,11 +159,9 @@ export async function deleteTextObjectUI(tx) {
 
 // 时间轴文字行右键菜单
 export function showTextContextMenu(x, y, tx) {
-  import('./object-tree.js').then(({ showContextMenu }) => {
-    showContextMenu(x, y, [
-      { label: t('textObj.editStyle'), action: () => { selectTextObject(tx.id); rebuildPoints(); refreshTimelineTree(); ensurePanelOpen('props'); } },
-      { label: t('common.rename'), action: () => renameTextObject(tx) },
-      { label: t('common.delete'), danger: true, action: () => deleteTextObjectUI(tx) },
-    ]);
-  });
+  showContextMenu(x, y, [
+    { label: t('textObj.editStyle'), action: () => { selectTextObject(tx.id); rebuildPoints(); refreshTimelineTree(); ensurePanelOpen('props'); } },
+    { label: t('common.rename'), action: () => renameTextObject(tx) },
+    { label: t('common.delete'), danger: true, action: () => deleteTextObjectUI(tx) },
+  ]);
 }

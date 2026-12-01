@@ -1,10 +1,13 @@
 // 资产库面板（工作区独立选项卡）：全工程共用的货架——签名状态 + 条目列表（名字/版本/规模标签/删除）。
 // 样式复用属性面板的行类（.prow）。
 
+import { refreshEffectPanel } from './effect-panel.js';
+import { modalAlert } from './ui.js';
 import { t, tf } from '../i18n/i18n.js';
 import { state } from '../state/constants.js';
 import { pushUndo } from '../state/undo.js';
 import { compareVersions, itemStats } from '../project/asset-library.js';
+import { renderPointSets } from './point-sets.js';
 
 function el(tag, cls) {
   const n = document.createElement(tag);
@@ -19,6 +22,10 @@ export function refreshAssetPanel() {
   const lib = state.assetLib || { items: [] };
   const items = Array.isArray(lib.items) ? lib.items : [];
   const body = host;
+  renderPointSets(body, () => {
+    refreshAssetPanel();
+    refreshEffectPanel();
+  });
 
   const head = el('p', 'hint');
   head.textContent = tf('lib.summary', items.length);
@@ -48,8 +55,7 @@ export function refreshAssetPanel() {
       state.assetLib = await libMod.signLibrary(cur, state.key, { by: cur.author || '' });
       refreshAssetPanel();
     } catch (e) {
-      const ui = await import('./ui.js');
-      await ui.modalAlert(e && e.message ? e.message : String(e));
+      await modalAlert(e && e.message ? e.message : String(e));
     }
   });
   sigRow.appendChild(signBtn);

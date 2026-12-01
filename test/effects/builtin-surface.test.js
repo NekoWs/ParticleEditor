@@ -8,7 +8,7 @@ import { compileEmitter } from '../../src/script/emit-compile.js';
 import { compileEffectLayers } from '../../src/effects/effect-export.js';
 import { normalizeEffect } from '../../src/effects/effect-model.js';
 import { buildFromTemplate, EFFECT_TEMPLATES } from '../../src/effects/effect-templates.js';
-import { SCRIPT_FUNCTION_NAMES } from '../../src/script/script-lang.js';
+import { parseProgram, SCRIPT_FUNCTION_NAMES } from '../../src/script/script-lang.js';
 
 const ALLOWED = new Set(SCRIPT_FUNCTION_NAMES);
 // 语法关键字不是函数，但会被 `名字(` 这个正则捞到（`if (`/`while (`/`func x(`）
@@ -26,8 +26,9 @@ function calledNames(src) {
 
 function checkProgram(label, source) {
   const bad = [];
+  const declared = parseProgram(source).functions;
   for (const name of calledNames(source)) {
-    if (KEYWORDS.has(name)) continue;
+    if (KEYWORDS.has(name) || declared.has(name)) continue;
     if (!ALLOWED.has(name)) bad.push(name);
   }
   expect(bad, `${label} 用了播放端没有的内建: ${bad.join(', ')}`).toEqual([]);
@@ -87,9 +88,10 @@ describe('发射器生成的程序：每种行为都过一遍', () => {
 describe('内置模板产出的程序', () => {
   for (const t of EFFECT_TEMPLATES) {
     it(`模板 ${t.id}`, () => {
-      const fx = normalizeEffect(buildFromTemplate(t.id));
+      const textures = {};
+      const fx = normalizeEffect(buildFromTemplate(t.id, {}, textures));
       for (const layer of fx.layers) layer.blend = 'normal';   // 混合方式不影响程序本体
-      const { functions, issues } = compileEffectLayers(fx);
+      const { functions, issues } = compileEffectLayers(fx, { textures });
       expect(issues.filter(i => i.level === 'error')).toEqual([]);
       expect(functions.length).toBeGreaterThan(0);
       for (const f of functions) checkProgram('template/' + t.id, f.source);

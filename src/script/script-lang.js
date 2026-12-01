@@ -2,6 +2,7 @@
 // 跨端保持一致（Kotlin 端照着这份实现，算法必须保证两边结果完全相同）：PRNG=mulberry32、3D Simplex=标准 Gustavson（种子 Fisher-Yates 排列表）、fbm lacunarity=2.0/gain=0.5、值形态 vec/mat={t,…}。
 
 import { createScriptMorph } from './morph.js';
+import { parseLightShape, parseLightIntensity } from './particle-light.js';
 import { FAST_MATH } from './fastmath.js';
 import { CTX_NAME, CONSTANTS, COMP_ALIAS, BUILTIN_FUNCTIONS, parseError } from './lexical.js';
 import { parseProgram, parseExpression } from './parser.js';
@@ -16,7 +17,7 @@ import {
 } from './color.js';
 import { audioValueAt, AUDIO_BANDS } from '../objects/audio-assets.js';
 import { getAssetPcm, pcmSampleAt, pcmPeakAt } from '../objects/audio-pcm.js';
-export { parseProgram, parseExpression };
+export { parseProgram, parseExpression, parseLightShape, parseLightIntensity };
 
 // this 字段 → 字节码编号（只读 + 输出共用）。新字段追加在尾部，旧编号保持不变。
 const CTX_FIELD_NAMES = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace', 'viewScale', 'viewOffset', 'lightShape', 'lightIntensity'];
@@ -1343,31 +1344,6 @@ function vecFieldValues(value, len, what, node) {
     return value.map((x, i) => expectNum(x, `${what}[${i}]`, node));
   }
   throw runtimeError(`${what} requires a vec${len} or array of ${len} numbers, got ${typeName(value)}`, node);
-}
-
-export function parseLightShape(value) {
-  if (!Array.isArray(value)) throw new Error('lightShape requires an array');
-  if (!value.length) return Object.freeze([]);
-  if (value.length !== 7) throw new Error('lightShape requires [range, outer, inner, edge, yaw, pitch, falloff]');
-  const [range, outer, inner, edge, yaw, pitch, falloff] = value;
-  if (![range, outer, inner, edge, yaw, pitch].every(Number.isFinite)) {
-    throw new Error('lightShape requires six finite numbers');
-  }
-  if (range < 0 || range > 64 || outer < 0 || outer > 179 || inner < 0 || inner > outer
-      || edge < 1 || pitch < -90 || pitch > 90) {
-    throw new Error('lightShape range, cone angles, edge or pitch is out of bounds');
-  }
-  if (!['constant', 'linear', 'smooth', 'inverse', 'inverse_square'].includes(falloff)) {
-    throw new Error('lightShape falloff must be constant, linear, smooth, inverse or inverse_square');
-  }
-  return Object.freeze(value.slice());
-}
-
-export function parseLightIntensity(value) {
-  if (!Number.isFinite(value) || value < 0 || value > 3.4028234663852886e38) {
-    throw new Error('lightIntensity requires a finite nonnegative num');
-  }
-  return value;
 }
 
 function writeParticleColor(w, value, node) {
@@ -3869,15 +3845,17 @@ export function createExpressionRunner(expr) {
   const objState = createObjectState(0);
   const rt = new Runtime('expr', program, objState, null, null, null);
   rt.pushScope(new Map());
+  const evalValue = (ctx) => {
+    rt.ctx = ctx || null;
+    rt.varsMap.clear();
+    const vars = rt.ctx?.vars;
+    if (vars) for (const k of Object.keys(vars)) rt.varsMap.set(k, vars[k]);
+    return rt.evalExpr(node);
+  };
   return {
+    evalValue,
     eval(ctx) {
-      rt.ctx = ctx || null;
-      rt.varsMap.clear();
-      const varsObj = rt.ctx && rt.ctx.vars;
-      if (varsObj) {
-        for (const k of Object.keys(varsObj)) rt.varsMap.set(k, varsObj[k]);
-      }
-      const v = rt.evalExpr(node);
+      const v = evalValue(ctx);
       if (!isNum(v)) {
         throw runtimeError(`expression must evaluate to a number, got ${typeName(v)}`, node);
       }

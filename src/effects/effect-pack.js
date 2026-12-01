@@ -7,6 +7,7 @@ import { exportEffectAsPdrawc } from './effect-export.js';
 import { readPubKeyBase64 } from '../export/pdrawc.js';
 import { signData, verifyData, bytesToBase64, base64ToBytes } from '../export/crypto.js';
 import { nextEffectId } from './effect-actions.js';
+import { mergeEffectTextures } from './effect-textures.js';
 
 export const PACK_FORMAT = 'pdpack';
 export const PACK_VERSION = 1;
@@ -124,15 +125,6 @@ function packTextures(entries) {
   }
 }
 
-/** 把效果里引用的贴图名按重命名表重写。 */
-function remapEffectTextures(effect, rename) {
-  for (const layer of effect.layers || []) {
-    if (layer.kind === 'emitter' && layer.uv && layer.uv.texture && rename[layer.uv.texture]) {
-      layer.uv.texture = rename[layer.uv.texture];
-    }
-  }
-}
-
 /**
  * 导入效果包：解析 + 验签 + 插入一条效果（新 id）+ 合并贴图（同名不同内容就重命名并改写引用）。
  * @param {{effects:Array, textures:Object}} state
@@ -146,43 +138,11 @@ export async function importEffectPack(state, bytes) {
   const entries = parseZip(bytes);
   const texResult = packTextures(entries);
   if (!texResult.ok) return texResult;
-  const packedTex = texResult.textures;
-
-  // 贴图合并：同名同内容复用；同名不同内容重命名（name-2、name-3…）并改写效果里的引用
-  const rename = {};
-  const merged = [];
-  let renamedCount = 0;
-  const stateTex = state.textures || {};
-  for (const [name, t] of Object.entries(packedTex)) {
-    const existing = stateTex[name];
-    if (existing && existing.width === t.width && existing.height === t.height
-      && existing.data.length === t.data.length && bytesSame(existing.data, t.data)) {
-      merged.push(name);
-      continue;
-    }
-    if (!existing) {
-      stateTex[name] = t;
-      merged.push(name);
-      continue;
-    }
-    let n = 2;
-    while (stateTex[name + '-' + n]) n++;
-    const newName = name + '-' + n;
-    stateTex[newName] = t;
-    rename[name] = newName;
-    renamedCount++;
-    merged.push(newName);
-  }
-  remapEffectTextures(parsed.effect, rename);
+  const textures = mergeEffectTextures(parsed.effect, state.textures ??= {}, texResult.textures);
 
   const effect = { ...parsed.effect, id: nextEffectId(state.effects || []) };
   (state.effects || []).push(effect);
-  return { ok: true, effect, verify: parsed.verify, by: parsed.by, merged, renamed: renamedCount, renames: rename };
-}
-
-function bytesSame(a, b) {
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
+  return { ok: true, effect, verify: parsed.verify, by: parsed.by, ...textures };
 }
 
 // 测试/调试用：包里的条目名

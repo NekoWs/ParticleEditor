@@ -76,6 +76,11 @@ function parseOptions(optionValue) {
   return { path, wobble, allocation, ease, ticks, stagger, maxSpeed, maxAccel, strength, peaks, eps, loop, keepVelocity };
 }
 
+export function checkMorphOptions(options) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) throw new Error('Expected morph options');
+  parseOptions({ t: 'obj', fields: new Map(Object.entries(options)) });
+}
+
 function angleOrder(rows) {
   const centerX = rows.reduce((sum, { pos }) => sum + pos[0], 0) / rows.length;
   const centerZ = rows.reduce((sum, { pos }) => sum + pos[2], 0) / rows.length;
@@ -89,6 +94,74 @@ function crosses(a, b, c, d) {
   return orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0;
 }
 
+// 小组按空闲表逐个找，选中后用末项补位。等距时表内顺序决定选哪个槽。
+function nearestExact(ordered, slots, assigned) {
+  const free = slots.map((_, i) => i);
+  for (const p of ordered) {
+    if (!free.length) break;
+    let best = 0, bestDist = Number.MAX_VALUE;
+    for (let j = 0; j < free.length; j++) {
+      const dist = distanceSq(p.pos, slots[free[j]]);
+      if (dist < bestDist) { bestDist = dist; best = j; }
+    }
+    assigned.set(p.index, free[best]);
+    free[best] = free[free.length - 1];
+    free.pop();
+  }
+}
+
+// 大组按播放端的 X、Y、Z 顺序扫描网格外壳；等距槽保留先访问的那个。
+function nearestGrid(ordered, slots, assigned) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const pos of slots) {
+    for (let d = 0; d < 3; d++) {
+      lo[d] = Math.min(lo[d], pos[d]);
+      hi[d] = Math.max(hi[d], pos[d]);
+    }
+  }
+  const cells = Math.min(128, Math.max(1, Math.trunc(Math.cbrt(slots.length))));
+  const width = Math.max(1e-6, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / cells;
+  const coord = (pos, axis) => Math.max(0, Math.min(cells - 1, Math.trunc((pos[axis] - lo[axis]) / width) || 0));
+  const cellId = (x, y, z) => x + cells * (y + cells * z);
+  const buckets = new Array(cells ** 3);
+  const used = new Uint8Array(slots.length);
+  slots.forEach((pos, i) => {
+    const cell = cellId(coord(pos, 0), coord(pos, 1), coord(pos, 2));
+    (buckets[cell] ??= []).push(i);
+  });
+  for (const particle of ordered) {
+    if (assigned.size === slots.length) break;
+    const pos = particle.pos;
+    const cx = coord(pos, 0), cy = coord(pos, 1), cz = coord(pos, 2);
+    let best = -1, bestDist = Number.MAX_VALUE;
+    const scan = (x, y, z) => {
+      const bucket = buckets[cellId(x, y, z)];
+      if (!bucket) return;
+      for (const slot of bucket) {
+        if (used[slot]) continue;
+        const dist = distanceSq(pos, slots[slot]);
+        if (dist < bestDist) { bestDist = dist; best = slot; }
+      }
+    };
+    for (let ring = 0; ring < cells; ring++) {
+      for (let x = Math.max(0, cx - ring); x <= Math.min(cells - 1, cx + ring); x++) {
+        for (let y = Math.max(0, cy - ring); y <= Math.min(cells - 1, cy + ring); y++) {
+          if (Math.abs(x - cx) === ring || Math.abs(y - cy) === ring) {
+            for (let z = Math.max(0, cz - ring); z <= Math.min(cells - 1, cz + ring); z++) scan(x, y, z);
+          } else {
+            if (cz - ring >= 0) scan(x, y, cz - ring);
+            if (cz + ring < cells) scan(x, y, cz + ring);
+          }
+        }
+      }
+      if (best >= 0 && bestDist <= (ring * width) ** 2) break;
+    }
+    if (best < 0) break;
+    assigned.set(particle.index, best);
+    used[best] = 1;
+  }
+}
+
 function allocate(particles, slots, mode) {
   const assigned = new Map();
   if (mode === 'index' || mode === 'angle') {
@@ -100,30 +173,27 @@ function allocate(particles, slots, mode) {
     }
     return assigned;
   }
-  const ordered = [...particles].sort((a, b) => a.index - b.index);
-  const free = slots.map((_, i) => i);
-  for (const p of ordered) {
-    if (!free.length) break;
-    let best = 0, bestDist = Number.MAX_VALUE;
-    for (let j = 0; j < free.length; j++) {
-      const dist = distanceSq(p.pos, slots[free[j]]);
-      if (dist < bestDist) { bestDist = dist; best = j; }
-    }
-    assigned.set(p.index, free.splice(best, 1)[0]);
-  }
+  let ordered = [...particles].sort((a, b) => a.index - b.index);
+  const exact = particles.length * slots.length <= 65536;
+  if (exact) nearestExact(ordered, slots, assigned);
+  else nearestGrid(ordered, slots, assigned);
   if (assigned.size < 4) return assigned;
-  // 对已分配的槽位消除交叉，与播放端使用同样的遍历顺序和交换条件。
-  for (let pass = 0; pass < 8; pass++) {
+  ordered = ordered.slice(0, assigned.size);
+  if (!exact) ordered.sort((a, b) => a.pos[0] - b.pos[0] || a.pos[2] - b.pos[2] || a.pos[1] - b.pos[1]);
+  // 小组最多解交叉 8 轮。大组按空间顺序做 2 轮，每次只与后面 16 个起点比较。
+  const passes = exact ? 8 : 2;
+  for (let pass = 0; pass < passes; pass++) {
     let improved = false;
     for (let i = 0; i < assigned.size; i++) {
       const a = ordered[i];
       const targetA = slots[assigned.get(a.index)];
-      for (let j = i + 1; j < assigned.size; j++) {
+      const end = exact ? assigned.size : Math.min(assigned.size, i + 17);
+      for (let j = i + 1; j < end; j++) {
         const b = ordered[j];
         const targetB = slots[assigned.get(b.index)];
         const current = distanceSq(a.pos, targetA) + distanceSq(b.pos, targetB);
         const swapped = distanceSq(a.pos, targetB) + distanceSq(b.pos, targetA);
-        if (swapped + 1e-12 < current && crosses(a.pos, targetA, b.pos, targetB)) {
+        if (swapped + 1e-12 < current && (!exact || crosses(a.pos, targetA, b.pos, targetB))) {
           const old = assigned.get(a.index);
           assigned.set(a.index, assigned.get(b.index));
           assigned.set(b.index, old);
@@ -190,9 +260,30 @@ function durationFor(distance, options) {
   return Math.max(ticks, 1e-6);
 }
 
+// 新插入的效果块留出到达终点的一刻。限速遇到弯曲路径时，给落后的粒子留出追赶时间。
+export function formationDurationMs(points, slots, rawOptions) {
+  const options = parseOptions({ t: 'obj', fields: new Map(Object.entries(rawOptions)) });
+  let ticks = options.ticks;
+  if (options.maxSpeed > 0 || options.maxAccel > 0) {
+    const hosts = points.map((pos, index) => ({ pos, index }));
+    const assigned = allocate(hosts, slots, options.allocation);
+    let distance = 0;
+    for (const p of hosts) {
+      const target = slots[assigned.get(p.index)];
+      if (target) distance = Math.max(distance, Math.sqrt(distanceSq(p.pos, target)));
+    }
+    ticks = durationFor(distance, options);
+    if (options.maxSpeed > 0 && (rawOptions.easing !== 'linear' || options.wobble !== 'none' || options.path !== 'straight')) {
+      ticks += (2 * distance + 4 * options.strength) / options.maxSpeed;
+    }
+  }
+  const legs = options.loop === -1 ? 2 : options.loop + 1;
+  return Math.max(200, (Math.ceil(ticks + options.stagger) * legs + 1) * 50);
+}
+
 function advanceTrack(track, options) {
-  if (track.arrived && options.keepVelocity) {
-    track.pos = track.pos.map((x, i) => x + track.vel[i]);
+  if (track.arrived) {
+    if (options.keepVelocity) track.pos = track.pos.map((x, i) => x + track.vel[i]);
     return;
   }
   track.elapsed++;
@@ -220,11 +311,11 @@ function advanceTrack(track, options) {
   if (!options.keepVelocity) {
     track.vel = [0, 0, 0];
   } else {
-    // 与播放端一样，离开槽位时采用原始槽位方向。
-    const len = Math.sqrt(distanceSq(track.originalTarget, track.start));
+    // 往返后继续沿本轮的末段方向飞。
+    const len = Math.sqrt(distanceSq(track.target, track.start));
     if (len > 1e-9) {
       const speed = options.maxSpeed > 0 ? options.maxSpeed : len / track.duration;
-      track.vel = track.start.map((x, i) => (track.originalTarget[i] - x) / len * speed);
+      track.vel = track.start.map((x, i) => (track.target[i] - x) / len * speed);
     }
   }
 }
@@ -247,7 +338,7 @@ export function createScriptMorph(timeMs, particles, slotValue, optionValue) {
     const target = slots[assigned.get(p.index)];
     const distance = target ? Math.sqrt(distanceSq(start, target)) : 0;
     return [p.index, {
-      index: p.index, start, target, originalTarget: target, distance,
+      index: p.index, start, target, distance,
       pos: start, prev: start, vel: [...p.vel], elapsed: 0, arrived: false,
       duration: durationFor(distance, options), delay: 0,
     }];
@@ -261,8 +352,12 @@ export function createScriptMorph(timeMs, particles, slotValue, optionValue) {
   let whole = 0;
   let lastMs = timeMs;
   const tick = () => {
-    for (const track of moving) advanceTrack(track, options);
-    if (!moving.every((track) => track.arrived)) return;
+    let allArrived = true;
+    for (const track of moving) {
+      advanceTrack(track, options);
+      if (!track.arrived) allArrived = false;
+    }
+    if (!allArrived || done) return;
     if (loopsLeft === 0) { done = true; return; }
     if (loopsLeft > 0) loopsLeft--;
     for (const track of moving) {

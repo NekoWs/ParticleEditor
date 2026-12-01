@@ -270,7 +270,7 @@ export function createPreviewRunner(source, opts = {}) {
         }
       }
       if (lastProcess !== target) process(target);
-      return { particles, truncated };
+      return { particles, truncated, view: env.view };
     },
   };
 }

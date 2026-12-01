@@ -2,6 +2,17 @@
 // 曲线只许挂在行为参数上（发射器/排布参数塞曲线会被悄悄编译成 0）。标签键 eff.param.<key> / eff.opt.<group>.<key>.<value>。
 
 import { EMITTER_PARAMS, PLACEMENT_PARAMS, BEHAVIORS } from '../script/emitters.js';
+import { LIGHT_FALLOFFS, activeLightFields } from '../script/particle-light.js';
+
+// 形状数组与脚本 lightShape 使用同一顺序。点光只需要半径和衰减。
+export function lightShapeParams(shape) {
+  const fields = activeLightFields(shape).map((field, index) => ({
+    ...field, index, type: 'number', numberOnly: true, labelKey: 'eff.light.' + field.key,
+  }));
+  fields.push({ key: 'falloff', index: 6, labelKey: 'eff.light.falloff', type: 'enum',
+    options: LIGHT_FALLOFFS.map(value => ({ value, labelKey: 'eff.light.falloff.' + value })) });
+  return fields;
+}
 
 // 常用区上限：模板/层面板的「常用」折叠区不能超过这个数
 export const MAX_COMMON_PARAMS = 12;
@@ -90,7 +101,7 @@ export function layerParamGroups(layer) {
   // 网格/格点数量由 cols×rows / n³ 决定，count 滑块无效不显示；数量动画走 emit.count 轨道。
   // mode 只留「一次铺满」一种，单选下拉无信息量，不显示。
   taken.add('mode');
-  if (type === 'grid' || type === 'lattice') taken.add('count');
+  if (type === 'grid' || type === 'lattice' || type === 'pointset') taken.add('count');
   for (const p of placement) (COMMON_PLACEMENT.has(p.key) ? common : advanced).push(p);
   for (const p of emit) {
     if (taken.has(p.key)) continue;

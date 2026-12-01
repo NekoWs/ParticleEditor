@@ -1,6 +1,9 @@
 // 交互：Blender 式操作。视口点选/框选、移动/旋转/缩放拖拽、绘制工具、剪贴板、
 // 快捷键与绘制数量编辑。
 
+import { refreshEffectPanel } from '../ui/effect-panel.js';
+import { deleteTextObjectUI, openTextCreate } from '../ui/text-tool.js';
+import { ensurePanelOpen } from '../ui/workspace.js';
 import * as THREE from 'three';
 import { state, getParticle, getCamera, RAD2DEG, DEG2RAD, nextGroupName, DEFAULT_CAMERA_ID } from '../state/constants.js';
 import { shiftHeld } from './input-state.js';
@@ -22,7 +25,7 @@ import { paletteNum } from '../ui/palette.js';
 import { createCameraAt, camOrientationQuaternion, cameraPoseAt } from '../objects/cameras.js';
 import { buildTextObject } from '../objects/text-objects.js';
 import { snapHeld } from './input-state.js';
-import { effTrackWrite, effTrackValueAt } from '../effects/effect-kf.js';
+import { effTrackWrite, effTrackValueAt, effVectorAt } from '../effects/effect-kf.js';
 import { selectEffect } from '../effects/effect-actions.js';
 import { hudSpec, snapScale } from './hud-math.js';
 import { showModalHud, updateModalHud, hideModalHud } from '../ui/hud-dom.js';
@@ -191,16 +194,7 @@ function snapshotSelection(getValue) {
   return origins;
 }
 
-// 向量绕单位轴 axis 转 angle（弧度）。
-export function rotateVector(v, axis, angle) {
-  const c = Math.cos(angle), s = Math.sin(angle);
-  const dot = v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
-  return [
-    v[0] * c + (axis[1] * v[2] - axis[2] * v[1]) * s + axis[0] * dot * (1 - c),
-    v[1] * c + (axis[2] * v[0] - axis[0] * v[2]) * s + axis[1] * dot * (1 - c),
-    v[2] * c + (axis[0] * v[1] - axis[1] * v[0]) * s + axis[2] * dot * (1 - c),
-  ];
-}
+export { rotateVector } from '../objects/animation-eval.js';
 
 export function enterGrab(clientX, clientY, axis, face) {
   // 仅选中摄像机：移动 gizmo 定位在摄像机当前位置，拖动写 pos 关键帧
@@ -222,8 +216,9 @@ export function enterGrab(clientX, clientY, axis, face) {
     pushUndo();
     const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
     const layer = li >= 0 ? (efx.layers || [])[li] : null;
-    const center = Array.isArray(efx.center) ? efx.center : [0, 0, 0];
-    const pos = layer && layer.kind === 'emitter' && Array.isArray(layer.pos) ? layer.pos : [0, 0, 0];
+    const local = effectToolTime(efx);
+    const center = effVectorAt(efx, 'center', local);
+    const pos = layer?.kind === 'emitter' ? effVectorAt(layer, 'pos', local) : [0, 0, 0];
     const useLayer = !!(layer && layer.kind === 'emitter');
     modal = {
       type: 'eff-grab',
@@ -267,7 +262,7 @@ export function enterScale(clientX, clientY, axisKey, faceKey, opts = {}) {
   const elayer = effectToolLayer(efx);
   if (efx && elayer) {
     pushUndo();
-    const T = Math.round(state.time);
+    const T = effectToolTime(efx);
     modal = {
       type: 'eff-scale',
       effectId: efx.id,
@@ -546,23 +541,29 @@ function activeEffectFx() {
   return list[0] || null;
 }
 
-// 工具作用层：面板选中的发射器层，否则第一条开着的发射器层（旋转/缩放/移动必须有一个层）
-export function effectToolLayer(fx) {
+function effectToolTime(fx) {
+  return Math.max(0, Math.round(state.time - (Number(fx.start) || 0)));
+}
+
+// 旋转适用于两种层，发射倍率只属于发射器。
+function effectToolLayer(fx, rotate = false) {
   const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
   const layers = fx && Array.isArray(fx.layers) ? fx.layers : [];
   if (li >= 0) {
     const l = layers[li];
-    if (l && l.kind === 'emitter') return l;
+    return l && (rotate || l.kind === 'emitter') ? l : null;
   }
-  return layers.find(l => l && l.kind === 'emitter' && l.enabled !== false) || layers.find(l => l && l.kind === 'emitter') || null;
+  const candidates = rotate ? layers.filter(Boolean) : layers.filter(l => l?.kind === 'emitter');
+  return candidates.find(l => l.enabled !== false) || candidates[0] || null;
 }
 
 // gizmo 位置（世界坐标）：选中层 = 效果中心 + 层位移；否则效果中心
-function effectToolPoint(fx) {
-  const center = Array.isArray(fx.center) ? fx.center : [0, 0, 0];
+export function effectToolPoint(fx) {
+  const local = effectToolTime(fx);
+  const center = effVectorAt(fx, 'center', local);
   const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
   const layer = li >= 0 ? (fx.layers || [])[li] : null;
-  const pos = layer && layer.kind === 'emitter' && Array.isArray(layer.pos) ? layer.pos : [0, 0, 0];
+  const pos = layer?.kind === 'emitter' ? effVectorAt(layer, 'pos', local) : [0, 0, 0];
   return [center[0] + pos[0], center[1] + pos[1], center[2] + pos[2]];
 }
 
@@ -572,7 +573,7 @@ function refreshEffectsUI(light) {
   updateGizmo();
   if (light) return;
   refreshTimelineTree(true);
-  import('../ui/effect-panel.js').then(m => { if (m.refreshEffectPanel) m.refreshEffectPanel(); }).catch(() => {});
+  refreshEffectPanel();
 }
 
 // 上色点屏幕近邻点选（12px 容差）：球标记没有可点选网格，按投影距离选最近
@@ -637,16 +638,12 @@ export function enterRotate(clientX, clientY, axis) {
   }
   // 效果线：旋转 = 改作用层的 rot（度，有轨道时打帧）。绕 gizmo 点（层位移点）公转式旋转。
   const efx = activeEffectFx();
-  const elayer = effectToolLayer(efx);
+  const elayer = effectToolLayer(efx, true);
   if (efx && elayer) {
     pushUndo();
-    const T = Math.round(state.time);
+    const T = effectToolTime(efx);
     const c = effectToolPoint(efx);
-    const startRot = [
-      Number(effTrackValueAt(elayer, 'rot.x', T)) || 0,
-      Number(effTrackValueAt(elayer, 'rot.y', T)) || 0,
-      Number(effTrackValueAt(elayer, 'rot.z', T)) || 0,
-    ];
+    const startRot = effVectorAt(elayer, 'rot', T);
     const { axArr, u, v } = rotationBasis(axis);
     const p0 = rayOnAxisPlane(clientX, clientY, axArr, c);
     const startAngle = p0 ? angleInBasis(p0, c, u, v) : 0;
@@ -943,7 +940,7 @@ export function updateGrab(clientX, clientY) {
     const fx = state.effects.find(e => e.id === m.effectId);
     const owner = m.layerIndex >= 0 && fx ? (fx.layers || [])[m.layerIndex] : fx;
     if (!owner) return;
-    const T = Math.round(state.time);
+    const T = effectToolTime(fx);
     for (let i = 0; i < 3; i++) {
       effTrackWrite(owner, m.targets[i], m.startBase[i] + d[i], T);
     }
@@ -1011,7 +1008,7 @@ export function updateScale(clientX, clientY) {
     const fx = state.effects.find(e => e.id === m.effectId);
     const layer = fx && (fx.layers || [])[m.layerIndex];
     if (!layer) return;
-    const T = Math.round(state.time);
+    const T = effectToolTime(fx);
     const s = Math.max(0.02, m.startScale * k[0]);
     effTrackWrite(layer, 'emit.scale', s, T);
     refreshEffectsUI(true);
@@ -1069,7 +1066,7 @@ export function updateRotate(clientX, clientY) {
     const fx = state.effects.find(e => e.id === m.effectId);
     const layer = fx && (fx.layers || [])[m.layerIndex];
     if (!layer) return;
-    const T = Math.round(state.time);
+    const T = effectToolTime(fx);
     const newRot = m.startRot.slice();
     newRot[m.axisIndex] += angle * RAD2DEG;
     for (const [i, ax] of ['x', 'y', 'z'].entries()) {
@@ -1093,7 +1090,7 @@ export function deleteSelected() {
   }
   if (state.selectedText) {
     const tx = state.texts.find(x => x.id === state.selectedText);
-    if (tx) import('../ui/text-tool.js').then(({ deleteTextObjectUI }) => deleteTextObjectUI(tx));
+    if (tx) void deleteTextObjectUI(tx);
     return;
   }
   if (state.selected.size === 0) return;
@@ -1130,6 +1127,22 @@ export function selectAll() {
 }
 
 export let clipboard = null;
+function copyParticle(p) {
+  return {
+    id: p.id, color: p.color.slice(), scale: (p.scale || [1, 1, 1]).slice(), glow: p.glow,
+    lightLevel: p.lightLevel, pos: currentVisual(p).pos.slice(), vel: (p.vel || [0, 0, 0]).slice(),
+    st: p.st, life: p.life, billboard: p.billboard !== false, spinSpace: p.spinSpace || 'local',
+    ...(p.renderOptions && { renderOptions: structuredClone(p.renderOptions) }),
+    ...(p.ent && { ent: { ...p.ent } }), ...(p.uv && { uv: structuredClone(p.uv) }),
+  };
+}
+function pasteParticle(item) {
+  const fields = structuredClone(item);
+  delete fields.id;
+  fields.pos[0] += 1;
+  fields.pos[2] += 1;
+  return addParticle(fields);
+}
 export function copySelected() {
   const txtId = state.selectedText;
   if (txtId) {
@@ -1141,11 +1154,7 @@ export function copySelected() {
       if (p) members.push(p);
     }
     const memberIds = new Set(members.map(m => m.id));
-    const items = members.map(p => ({
-      id: p.id, color: p.color.slice(), scale: (p.scale || [1, 1, 1]).slice(), glow: p.glow,
-      lightLevel: p.lightLevel, pos: currentVisual(p).pos.slice(), vel: (p.vel || [0, 0, 0]).slice(),
-      st: p.st, life: p.life, billboard: p.billboard == null ? true : !!p.billboard, spinSpace: p.spinSpace || 'local',
-    }));
+    const items = members.map(copyParticle);
     const tracks = state.tracks
       .filter(tr => tr.ids.some(id => id === 't:' + txtId || memberIds.has(id)))
       .map(tr => ({ pr: tr.pr, m: tr.m, ids: tr.ids.slice(), kf: tr.kf.map(k => [k[0], k[1], k[2]]) }));
@@ -1172,10 +1181,7 @@ export function copySelected() {
     const members = (state.groups[gname] || []).map(getParticle).filter(Boolean);
     if (members.length === 0) return;
     const memberIds = new Set(members.map(m => m.id));
-    const items = members.map(p => ({
-      id: p.id, color: p.color.slice(), scale: (p.scale || [1, 1, 1]).slice(), glow: p.glow,
-      lightLevel: p.lightLevel, pos: currentVisual(p).pos.slice(), vel: (p.vel || [0, 0, 0]).slice(),
-    }));
+    const items = members.map(copyParticle);
     const tracks = state.tracks
       .filter(tr => tr.ids.some(id => id === 'g:' + gname || memberIds.has(id)))
       .map(tr => ({ pr: tr.pr, m: tr.m, ids: tr.ids.slice(), kf: tr.kf.map(k => [k[0], k[1], k[2]]) }));
@@ -1186,10 +1192,7 @@ export function copySelected() {
   if (sel.length === 0) return;
   clipboard = {
     type: 'particles',
-    items: sel.map(p => ({
-      id: p.id, color: p.color.slice(), scale: (p.scale || [1, 1, 1]).slice(), glow: p.glow,
-      lightLevel: p.lightLevel, pos: currentVisual(p).pos.slice(), vel: (p.vel || [0, 0, 0]).slice(),
-    })),
+    items: sel.map(copyParticle),
   };
 }
 export function pasteClipboard() {
@@ -1212,11 +1215,7 @@ export function pasteClipboard() {
   if (clipboard.type === 'text') {
     const idMap = {};
     for (const item of clipboard.items) {
-      const p = addParticle({
-        color: item.color.slice(), scale: item.scale.slice(), glow: item.glow,
-        lightLevel: item.lightLevel, pos: [item.pos[0] + 1, item.pos[1], item.pos[2] + 1], vel: item.vel.slice(),
-        st: item.st, life: item.life, billboard: item.billboard, spinSpace: item.spinSpace,
-      });
+      const p = pasteParticle(item);
       idMap[item.id] = p.id;
     }
     const tx = buildTextObject({ ...clipboard.style, st: clipboard.st, life: clipboard.life });
@@ -1244,10 +1243,7 @@ export function pasteClipboard() {
   const idMap = {};
   const newIds = [];
   for (const item of clipboard.items) {
-    const p = addParticle({
-      color: item.color.slice(), scale: item.scale.slice(), glow: item.glow,
-      lightLevel: item.lightLevel, pos: [item.pos[0] + 1, item.pos[1], item.pos[2] + 1], vel: item.vel.slice(),
-    });
+    const p = pasteParticle(item);
     idMap[item.id] = p.id;
     newIds.push(p.id);
   }
@@ -1457,7 +1453,7 @@ export function addCameraAtViewCenter() {
 export function addTextAtViewCenter() {
   const pt = viewToWorld(0, 0);
   // 动态 import：text-tool 反过来静态引了本模块的 selectTextObject，静态互引会成环
-  void import('../ui/text-tool.js').then(({ openTextCreate }) => openTextCreate(pt)).catch(() => {});
+  void openTextCreate(pt);
 }
 
 
@@ -1572,7 +1568,7 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
           if (txtId) {
             // 文字粒子：选中整个文字对象并切到属性页
             selectTextObject(txtId);
-            import('../ui/workspace.js').then((m) => m.ensurePanelOpen('props')).catch(() => {});
+            ensurePanelOpen('props');
             rebuildPoints();
             syncSelectionClasses();
           } else {

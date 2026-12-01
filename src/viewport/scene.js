@@ -2,6 +2,7 @@
 
 
 import { makePreviewRibbon } from './ribbon-preview.js';
+import { createLightGuide } from './light-guide.js';
 import * as THREE from 'three';
 import { OrbitControls, state } from '../state/constants.js';
 import { paletteNum, onPaletteChange } from '../ui/palette.js';
@@ -39,6 +40,8 @@ export function updateRenderScale() {
 }
 
 export const scene = new THREE.Scene();
+export const selectedLightGuide = createLightGuide(paletteNum('orange'));
+scene.add(selectedLightGuide.object);
 
 // —— 场景上色点标记：彩色小球标出「按位置上色」的点 ——
 const cpMarkerGroup = new THREE.Group();
@@ -122,23 +125,6 @@ export function setMatColor(material, color) {
   material.color.set(color);
 }
 
-// 把 RGBA 颜色写入实例颜色缓冲的第 i 个粒子（欢迎页/预设预览与主渲染共用）。
-export function fillColor4(out, i, c) {
-  out[i * 4] = c[0]; out[i * 4 + 1] = c[1]; out[i * 4 + 2] = c[2]; out[i * 4 + 3] = c[3];
-}
-
-// 预览点集里写一个粒子：位置 + 偏移、颜色、固定广告牌尺寸（欢迎页/预设窗口预览共用）。
-export function writePreviewPoint(positions, colors, sizes, i, p, ox, oy, oz, SZF) {
-  positions[i * 3] = p.pos[0] + ox;
-  positions[i * 3 + 1] = p.pos[1] + oy;
-  positions[i * 3 + 2] = p.pos[2] + oz;
-  fillColor4(colors, i, p.color);
-  let sx = p.scale[0] * SZF, sy = p.scale[1] * SZF;
-  if (sx < 0.02) sx = 0.02;
-  if (sy < 0.02) sy = 0.02;
-  sizes[i * 3] = sx; sizes[i * 3 + 1] = sy; sizes[i * 3 + 2] = 1; // 预览始终广告牌
-}
-
 // 底部平面网格：距离无限（视觉上延伸至地平线），移除与世界轴重合的 x=0 / z=0 中心线
 export const grid = (function makeGrid() {
   const half = 500, step = 1;
@@ -158,6 +144,7 @@ scene.add(grid);
 
 // 主题切换时更新场景底色、地面网格与轴线配色：材质颜色是创建时定的，这里统一重新读调色板。
 export function applySceneTheme() {
+  selectedLightGuide.material.color.setHex(paletteNum('orange'));
   renderer.setClearColor(paletteNum('stageClear'), 1);
   setMatColor(grid.material, paletteNum('gridColor'));
   for (const key of Object.keys(WORLD_AXIS_DEFS)) {
@@ -560,9 +547,10 @@ previewPoints.renderOrder = 0;
 previewAdditivePoints.renderOrder = 0;
 scene.add(points);
 scene.add(selectedPoints);
-export const previewRibbon = makePreviewRibbon(THREE.NormalBlending);
-export const previewAdditiveRibbon = makePreviewRibbon(THREE.AdditiveBlending);
-scene.add(previewRibbon, previewAdditiveRibbon);
+export const previewRibbon = makePreviewRibbon(THREE.NormalBlending, pointsMaterial.uniforms.uMap);
+export const previewAdditiveRibbon = makePreviewRibbon(THREE.AdditiveBlending, pointsMaterial.uniforms.uMap);
+export const particleRibbon = makePreviewRibbon(THREE.NormalBlending, pointsMaterial.uniforms.uMap);
+scene.add(previewRibbon, previewAdditiveRibbon, particleRibbon);
 scene.add(previewPoints);
 scene.add(previewAdditivePoints);
 

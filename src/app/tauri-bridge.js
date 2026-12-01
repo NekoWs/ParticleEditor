@@ -3,16 +3,15 @@
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { readFile, writeTextFile, writeFile } from '@tauri-apps/plugin-fs';
 
-let _lastPath = null;
+import { state } from '../state/constants.js';
 
 export function isTauri() {
   // noinspection JSUnresolvedVariable
   return typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
 }
 
-export function lastPath() { return _lastPath; }
-export function setLastPath(path) { _lastPath = path; }
-export function clearLastPath() { _lastPath = null; }
+export function lastPath() { return state.projectFile.path; }
+export function setLastPath(path) { state.projectFile.path = path; }
 
 // 弹出系统文件选择器，按二进制读工程（容器可能是 zip）。取消返回 null。
 export async function openProjectPicker() {
@@ -23,9 +22,8 @@ export async function openProjectPicker() {
   const path = Array.isArray(picked) ? picked[0] : picked;
   if (!path) return null;
   const bytes = await readFile(path);
-  setLastPath(path); // 记住路径：Ctrl+S 直接覆盖保存，而不是每次都弹「另存为」
   const name = path.split(/[\\/]/).pop() || 'project.pdraw';
-  return { name, bytes };
+  return { name, bytes, path };
 }
 
 // 弹出系统保存对话框并写入 data（字符串或 Uint8Array）。取消返回 null。
@@ -47,18 +45,15 @@ export async function writeProjectBytes(path, bytes) {
 }
 
 // 桌面端原生关窗不触发 beforeunload，所以在这里拦截做未保存确认；无此 API 时悄悄跳过。
-export async function installCloseGuard() {
+export async function installCloseGuard(confirmClose) {
   if (!isTauri()) return;
   try {
     const { getCurrentWindow } = await import('@tauri-apps/api/window');
     const appWindow = getCurrentWindow();
     await appWindow.onCloseRequested(async (event) => {
-      const { state } = await import('../state/constants.js');
       if (!state.dirty) return;
       event.preventDefault();
-      const { confirmDiscardChanges } = await import('../project/io.js');
-      const { t } = await import('../i18n/i18n.js');
-      const r = await confirmDiscardChanges(t('common.close'));
+      const r = await confirmClose();
       if (r === 'cancel') return;
       await appWindow.destroy();
     });

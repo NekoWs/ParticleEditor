@@ -1,7 +1,8 @@
-// 工程文件格式检查与写出（v19）。⚠️ 保存/另存为走 io.exportProject()；serializeProjectDoc 只写五段，是供存盘再读回测试用的最小写出，不是存盘入口。
+// 工程文件格式检查与写出（v19）。保存与另存为走 io.exportProject()，这里另提供最小工程序列化。
 // 硬规则：v<19 报 version-too-old、v>19 报 version-too-new（一律拒绝，不做迁移，UI 如实显示版本号）；写出的结果要稳定（键序固定、数组顺序保留）。
 
 import { PROJECT_VERSION, normalizeProject } from '../effects/effect-model.js';
+import { readPointSets } from './point-sets.js';
 
 export { PROJECT_VERSION };
 
@@ -28,18 +29,23 @@ export function checkProjectVersion(raw) {
 export function parseProjectDoc(raw) {
   const gate = checkProjectVersion(raw);
   if (!gate.ok) return gate;
-  return { ok: true, version: gate.version, project: normalizeProject(raw) };
+  let pointSets;
+  try { pointSets = readPointSets(raw.pointSets); }
+  catch (e) { return { ok: false, code: 'point-sets-invalid', reason: e.message }; }
+  return { ok: true, version: gate.version, project: { ...normalizeProject(raw), pointSets } };
 }
 
 // 写：整理成标准形式 + 版本号。返回可直接 JSON.stringify 的普通对象。
 export function serializeProjectDoc(project) {
   const p = normalizeProject(project);
+  const pointSets = readPointSets(project?.pointSets);
   return {
     v: PROJECT_VERSION,
     effects: p.effects,
     timeline: p.timeline,
     textures: p.textures,
     meshes: p.meshes,
+    ...(pointSets.length ? { pointSets } : {}),
   };
 }
 

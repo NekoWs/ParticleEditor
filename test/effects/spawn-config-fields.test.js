@@ -3,7 +3,7 @@
  * 播放端允许名单从它源码里读；不在本机时用已核对过的清单并跳过比对（不制造误报失败）。 */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import path from 'node:path';
+import { playerFile } from '../format/player-path.js';
 
 import { coerceEmitter, EMIT_MODES, PLACEMENTS, BEHAVIORS, defaultBehavior } from '../../src/script/emitters.js';
 import { compileEmitter } from '../../src/script/emit-compile.js';
@@ -11,31 +11,24 @@ import { compileEffectLayers } from '../../src/effects/effect-export.js';
 import { normalizeEffect } from '../../src/effects/effect-model.js';
 import { buildFromTemplate, EFFECT_TEMPLATES } from '../../src/effects/effect-templates.js';
 
-const ROOT = process.cwd();
-/** 已核对过的播放端允许名单（`ScriptRuntime.kt` 的 SPAWN_CONFIG_FIELDS） */
+/** 已核对过的播放端允许名单。 */
 const PLAYER_FIELDS_SNAPSHOT = ['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv', 'lightShape', 'lightIntensity'];
 
 function playerSpawnFields() {
-  const md = fs.readFileSync(path.join(ROOT, 'docs/work/formats.md'), 'utf8');
-  let dir = null;
-  for (const line of md.split(/\r?\n/)) {
-    const m = line.match(/`([^`\r\n]*ParticleDrawing[^`\r\n]*)`/);
-    if (m) { dir = m[1]; break; }
+  for (const file of ['ScriptCoercion.kt', 'ScriptRuntime.kt']) {
+    const f = playerFile('src/main/kotlin/work/nekow/particledrawing/animation/script', file);
+    if (!f || !fs.existsSync(f)) continue;
+    const m = fs.readFileSync(f, 'utf8').match(/SPAWN_CONFIG_FIELDS\s*=\s*setOf\(([^)]*)\)/);
+    if (m) return [...m[1].matchAll(/"([^"]+)"/g)].map(x => x[1]);
   }
-  if (!dir) return null;
-  const f = path.join(dir, 'src', 'main', 'kotlin', 'work', 'nekow', 'particledrawing', 'animation', 'script', 'ScriptRuntime.kt');
-  if (!fs.existsSync(f)) return null;
-  const src = fs.readFileSync(f, 'utf8');
-  const m = src.match(/SPAWN_CONFIG_FIELDS\s*=\s*setOf\(([^)]*)\)/);
-  if (!m) return null;
-  return [...m[1].matchAll(/"([^"]+)"/g)].map(x => x[1]);
+  return null;
 }
 
 const PLAYER_FIELDS = playerSpawnFields();
 const ALLOWED = new Set(PLAYER_FIELDS || PLAYER_FIELDS_SNAPSHOT);
 
 /** **有意为之**的自定义字段名（发射器给它塞方向/序号/基础缩放/均匀揭示序） */
-const INTENTIONAL_CUSTOM = new Set(['dx', 'dy', 'dz', 'ix', 'sx', 'sr']);
+const INTENTIONAL_CUSTOM = new Set(['dx', 'dy', 'dz', 'ix', 'sx', 'sr', 'birthMs', 'firstFrame']);
 
 /** 取出对象字面量的**顶层**键（嵌套对象里的键不算 spawn 配置字段） */
 function topLevelKeys(body) {
@@ -91,6 +84,8 @@ function allSources() {
     }
   }
   // 每种行为单独跑一遍（spray/gravity/spectrum 这些会写额外字段）
+  const timed = compileEmitter({ placement: 'line', count: 3, staggerTicks: 1, enterStyle: 'fade_grow' });
+  push('emitter/stagger', timed.source);
   for (const type of Object.keys(BEHAVIORS)) {
     const em = coerceEmitter({ enabled: true, placement: 'sphere', mode: 'spawn', count: 16, radius: 2, intervalMs: 50 });
     const r = compileEmitter(em, [defaultBehavior(type)]);
@@ -98,9 +93,10 @@ function allSources() {
   }
   // 内置模板产出的层程序（用户真正会导出的东西）
   for (const t of EFFECT_TEMPLATES) {
-    const fx = normalizeEffect(buildFromTemplate(t.id));
+    const textures = {};
+    const fx = normalizeEffect(buildFromTemplate(t.id, {}, textures));
     for (const layer of fx.layers) layer.blend = 'normal';
-    for (const f of compileEffectLayers(fx).functions) push(`template/${t.id}`, f.source);
+    for (const f of compileEffectLayers(fx, { textures }).functions) push(`template/${t.id}`, f.source);
   }
   return out;
 }

@@ -1,10 +1,14 @@
 // 动态属性面板：按当前选中对象渲染可调属性。行首菱形 = 属性轨道开关（点亮进入时间轴，熄灭移除，有帧时弹确认）。
 // 约定：有关键帧时改播放头之前的那一帧，没有关键帧则改基础值（改值永不建帧）；结构变化时重建面板，其余仅轻量回显。
 
+import { ensureExpanded, refreshTimelineTree } from './timeline-tree.js';
+import { refreshAllPanelsLight, drawTimelineLayers } from './timeline-layers.js';
+import { applyTextStyle, endTextStyleEdit } from './text-tool.js';
+import { refreshEffectPanel } from './effect-panel.js';
 import { t, LANG } from '../i18n/i18n.js';
-import { state, setDirty, getParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf } from '../state/constants.js';
+import { state, setDirty, getParticle, propComps, isPropEnabled, setPropEnabled, enabledPropsOf, trackInputValue, trackStoredValue } from '../state/constants.js';
 import { rotVectorAt, spinVectorAt, orbitCenterAt, componentValueAt, particleValueAt, rebuildPoints } from '../objects/animation.js';
-import { currentSelected, selectedGroupName, effectToolLayer } from '../viewport/interaction.js';
+import { currentSelected, selectedGroupName } from '../viewport/interaction.js';
 import { targetComponentValue } from './object-tree.js';
 import { modalConfirm, rgbaToHex, hexToRgba } from './ui.js';
 import { openColorPicker } from './color-picker.js';
@@ -16,6 +20,7 @@ import { AUDIO_PROPS, audioOwnerId, audioPropDef, isAudioProp } from '../objects
 import { audioBpmText, audioBeatCountText } from '../objects/audio-assets.js';
 import { effTrackExists, effTrackValueAt, effTrackWrite, effTrackSetKf, effTrackRemove } from '../effects/effect-kf.js';
 import { quantizePreviewTime } from '../script/emitter-preview.js';
+import { addRenderOptionControls } from './particle-render-controls.js';
 
 const FONT_CUSTOM = '__custom__';
 
@@ -76,8 +81,8 @@ function propPanelTarget() {
 }
 
 function refreshTlAfterToggle() {
-  import('./timeline-tree.js').then(m => m.refreshTimelineTree(true)).catch(() => {});
-  import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
+  refreshTimelineTree(true);
+  drawTimelineLayers();
   updatePropPanel();
 }
 // 菱形开关状态：多选粒子时全部点亮才算点亮
@@ -126,7 +131,7 @@ function bindNumInput(inp, kind, key, prop, comp) {
   inp.addEventListener('change', () => endContinuous(inp._contTok));
 }
 function applyNumInput(inp) {
-  const v = parseFloat(inp.value);
+  const v = trackStoredValue(inp.dataset.prop, parseFloat(inp.value));
   if (!isFinite(v)) return;
   const t = Math.round(state.time);
   const prop = inp.dataset.prop, comp = inp.dataset.comp, kind = inp.dataset.kind;
@@ -188,7 +193,7 @@ function numericRow(body, { kind, key, keys, prop, title, comps, withSpace, diam
   const adef = isAudioProp(prop) ? audioPropDef(prop) : null;
   const setRange = (inp) => {
     if (adef) { inp.step = adef.step; inp.min = String(adef.min); inp.max = String(adef.max); return; }
-    inp.step = prop === 'pos' || prop === 'center' || prop === 'target' ? '0.1' : '1';
+    inp.step = ['pos', 'center', 'target', 'vel'].includes(prop) ? '0.1' : '1';
   };
   const mk = (comp) => {
     const seg = vec3Seg(comp);
@@ -412,6 +417,7 @@ function buildParticleSection(body, target) {
     { keys: ids, diamondTitle: derivedHint });
 
   const lookBody = section(body, 'particle-look', 'obj.sec.look');
+  buildParticleRenderOptions(lookBody, currentSelected);
   const glowChk = el('input', 'pp-chk');
   glowChk.type = 'checkbox';
   glowChk.id = 'pp-glow';
@@ -453,7 +459,7 @@ function buildParticleSection(body, target) {
     const life = (isNaN(v) || v < 0) ? -1 : v;
     pushUndo();
     currentSelected().forEach(p => { p.life = life; });
-    import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
+    refreshAllPanelsLight();
   });
   lookBody.appendChild(lifeRow);
 
@@ -473,10 +479,16 @@ function buildParticleSection(body, target) {
   lookBody.appendChild(bbRow);
 }
 
+let syncRenderOptions;
+function buildParticleRenderOptions(body, targets) {
+  syncRenderOptions = addRenderOptionControls((label, input) => plainRow(body, label, input), targets, rebuildPoints, 'pp-num');
+}
+
 function buildOwnerSection(body, kind, key, withLife) {
   const tfBody = section(body, kind + '-transform', 'obj.sec.transform');
   buildTrackRows(tfBody, kind, key, ['pos', 'rot', 'spin', 'center', 'vel', 'col', 'scl']);
   const lookBody = section(body, kind + '-look', 'obj.sec.look');
+  if (kind === 'group') buildParticleRenderOptions(lookBody, () => (state.groups[key.slice(2)] || []).map(getParticle).filter(Boolean));
   if (withLife) {
     const { row: lifeRow, inp: lifeInp } = lifeRowEl();
     lifeInp.addEventListener('change', () => {
@@ -496,7 +508,7 @@ function buildOwnerSection(body, kind, key, withLife) {
         const members = state.groups[key.slice(2)] || [];
         for (const id of members) { const p = getParticle(id); if (p) p.life = life; }
       }
-      import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
+      refreshAllPanelsLight();
     });
     lookBody.appendChild(lifeRow);
   }
@@ -530,10 +542,10 @@ function buildOwnerSection(body, kind, key, withLife) {
 
 // 文字样式区（改动即时重生成粒子）
 function textStyleApply(tx, patch) {
-  import('./text-tool.js').then(({ applyTextStyle }) => applyTextStyle(tx, patch, true)).catch(() => {});
+  applyTextStyle(tx, patch, true);
 }
 function textStyleEnd() {
-  import('./text-tool.js').then(({ endTextStyleEdit }) => endTextStyleEdit()).catch(() => {});
+  endTextStyleEdit();
 }
 function buildTextSection(body, tx) {
   // 文字内容本身是大输入框，不做折叠，只借 .pp-sec 的边框/间距保持视觉一致
@@ -758,8 +770,8 @@ function effectCenterRow(body, fx, axis, i) {
     if (effTrackExists(fx, target)) effTrackRemove(fx, target);
     else effTrackSetKf(fx, target, quantizePreviewTime(localT()), fx.center[i]);
     // 轨道行在时间轴左轨效果行下面：刷新左轨与效果面板，预览由主循环每帧刷新
-    import('./timeline-tree.js').then(m => m.refreshTimelineTree(true)).catch(() => {});
-    import('./effect-panel.js').then(m => m.refreshEffectPanel()).catch(() => {});
+    refreshTimelineTree(true);
+    refreshEffectPanel();
     refreshPropPanel();
   });
   icons.appendChild(b);
@@ -780,7 +792,6 @@ function effectCenterRow(body, fx, axis, i) {
 
 // 效果对象：旋转 = 当前作用层的整体旋转（rot.x/y/z 是层轨道）。
 function effectRotRow(body, fx, layer, axis, i) {
-  if (!layer || layer.kind !== 'emitter') return;
   const target = 'rot.' + axis;
   const localT = () => Math.max(0, (state.time || 0) - (Number(fx.start) || 0));
   const hasKf = effTrackExists(layer, target);
@@ -815,11 +826,9 @@ function effectRotRow(body, fx, layer, axis, i) {
     setDirty(true);
     if (effTrackExists(layer, target)) effTrackRemove(layer, target);
     else effTrackSetKf(layer, target, quantizePreviewTime(localT()), layer.rot[i]);
-    import('./timeline-tree.js').then(m => {
-      if (m.ensureExpanded) m.ensureExpanded(`eff:${fx.id}:layer:${(fx.layers || []).indexOf(layer)}`);
-      m.refreshTimelineTree(true);
-    }).catch(() => {});
-    import('./effect-panel.js').then(m => m.refreshEffectPanel()).catch(() => {});
+    ensureExpanded(`eff:${fx.id}:layer:${(fx.layers || []).indexOf(layer)}`);
+    refreshTimelineTree(true);
+    refreshEffectPanel();
     refreshPropPanel();
   });
   icons.appendChild(b);
@@ -874,11 +883,9 @@ function effectLayerPosRow(body, fx, layer, axis, i) {
     setDirty(true);
     if (effTrackExists(layer, target)) effTrackRemove(layer, target);
     else effTrackSetKf(layer, target, quantizePreviewTime(localT()), layer.pos[i]);
-    import('./timeline-tree.js').then(m => {
-      if (m.ensureExpanded) m.ensureExpanded(`eff:${fx.id}:layer:${(fx.layers || []).indexOf(layer)}`);
-      m.refreshTimelineTree(true);
-    }).catch(() => {});
-    import('./effect-panel.js').then(m => m.refreshEffectPanel()).catch(() => {});
+    ensureExpanded(`eff:${fx.id}:layer:${(fx.layers || []).indexOf(layer)}`);
+    refreshTimelineTree(true);
+    refreshEffectPanel();
     refreshPropPanel();
   });
   icons.appendChild(b);
@@ -904,17 +911,19 @@ function buildEffectSection(body, fx) {
   const layer = li >= 0 ? (fx.layers || [])[li] : null;
   if (layer && layer.kind === 'emitter') {
     if (!Array.isArray(layer.pos)) layer.pos = [0, 0, 0];
-    if (!Array.isArray(layer.rot)) layer.rot = [0, 0, 0];
     effectLayerPosRow(tfBody, fx, layer, 'x', 0);
     effectLayerPosRow(tfBody, fx, layer, 'y', 1);
     effectLayerPosRow(tfBody, fx, layer, 'z', 2);
-    effectRotRow(tfBody, fx, layer, 'x', 0);
-    effectRotRow(tfBody, fx, layer, 'y', 1);
-    effectRotRow(tfBody, fx, layer, 'z', 2);
   } else {
     effectCenterRow(tfBody, fx, 'x', 0);
     effectCenterRow(tfBody, fx, 'y', 1);
     effectCenterRow(tfBody, fx, 'z', 2);
+  }
+  if (layer) {
+    if (!Array.isArray(layer.rot)) layer.rot = [0, 0, 0];
+    effectRotRow(tfBody, fx, layer, 'x', 0);
+    effectRotRow(tfBody, fx, layer, 'y', 1);
+    effectRotRow(tfBody, fx, layer, 'z', 2);
   }
 }
 
@@ -948,6 +957,7 @@ function buildAudioSection(body, a) {
 // —— 面板装配 ——
 
 function rebuildPropPanel(panel) {
+  syncRenderOptions = null;
   const o = propPanelTarget();
   panel.innerHTML = '';
   if (!o) {
@@ -1005,7 +1015,8 @@ function propPanelSig() {
     const fx = state.effects.find(e => e && e.id === o.key.slice(4));
     if (fx) {
       s += ';T:' + JSON.stringify(fx.tracks || {}) + ';C:' + JSON.stringify(fx.center || []);
-      const layer = effectToolLayer(fx);
+      s += ';L:' + state.selectedLayerIndex;
+      const layer = fx.layers?.[state.selectedLayerIndex];
       if (layer) s += ';LT:' + JSON.stringify(layer.tracks || {}) + ';LP:' + JSON.stringify(layer.pos || []) + ';LR:' + JSON.stringify(layer.rot || []);
     }
   }
@@ -1014,6 +1025,7 @@ function propPanelSig() {
 
 // 每帧数值回显（编辑中的输入不覆盖）
 function updatePropPanelValues(panel) {
+  syncRenderOptions?.(undefined, true);
   const T = state.time;
   const kind = panel.dataset.kind;
   const key = panel.dataset.key;
@@ -1047,7 +1059,7 @@ function updatePropPanelValues(panel) {
       v = targetComponentValue(key, prop, comp, T);
     }
     if (v == null) { inp.value = ''; inp.placeholder = '-'; }
-    else { inp.value = fmt(v); inp.placeholder = ''; }
+    else { inp.value = prop === 'vel' ? String(trackInputValue(prop, v)) : fmt(v); inp.placeholder = ''; }
   });
   // 粒子/组/文字非动画行回显
   if (kind === 'particle') {

@@ -4,6 +4,8 @@
 // 取整与插值在 audio-assets.js，与播放器 ScriptAudio 保持一致。
 
 import { AUDIO_SR, AUDIO_FFT, AUDIO_BANDS } from './audio-assets.js';
+import { PCM_DECODE_RATE } from './audio-pcm.js';
+export { PCM_DECODE_RATE };
 
 const TAU = Math.PI * 2;
 
@@ -73,12 +75,6 @@ function logBands(spec) {
   }
   return out;
 }
-
-// 采样级脚本 API（a.sampleAt/a.peakAt）看到的带宽直接决定「能不能画出细笔画」：
-// AudioContext 会按输出设备采样率（通常 48k）重采样，把 96k/192k 素材的一半带宽砍掉 ——
-// 示波器音乐那种「靠高频扫出来的笔画」会直接糊掉，所以解码走 OfflineAudioContext 指定采样率。
-// 本工程素材就是 192kHz（24bit FLAC），按 192k 解码才不会在这一步先把带宽砍掉。
-export const PCM_DECODE_RATE = 192000;
 
 // 解码原始音频字节 → 逐声道 PCM（不降混）。
 // 返回的 channels 是 AudioBuffer 声道数据的视图（零拷贝），buffer 一并带出去让调用方挂住防回收。

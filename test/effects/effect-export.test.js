@@ -7,6 +7,10 @@ import {
 import { defaultEffect, defaultEmitterLayer, defaultScriptLayer, normalizeEffect } from '../../src/effects/effect-model.js';
 import { decodePdrawc, verifyPdrawc, PDRAWC_VERSION } from '../../src/export/pdrawc.js';
 import { generateKeyPair } from '../../src/export/crypto.js';
+import { packProject, unpackProject } from '../../src/project/project-file.js';
+import { parseProjectDoc, serializeProjectDoc } from '../../src/project/project-format.js';
+import { createPreviewRunner } from '../../src/script/preview-runtime.js';
+import { layerTrackTargets, effTrackWrite, effTrackValueAt } from '../../src/effects/effect-kf.js';
 
 const KEY = await generateKeyPair();
 
@@ -19,6 +23,110 @@ function effectWith(layer, extra = {}) {
 }
 
 describe('导出骨架：发射器层 → 函数对象', () => {
+  it('射灯参数与光强关键帧经 .pdraw 重开和 .pdrawc 导出后可逐帧调光', async () => {
+    const layer = defaultEmitterLayer();
+    layer.placement = { type: 'point', params: { count: 1 } };
+    const shape = [12, 35, 20, 2, 95, -70, 'inverse_square'];
+    Object.assign(layer.emit, { light: 12, lightIntensity: 1.75, lightShape: shape });
+    layer.tracks['emit.lightIntensity'] = { kf: [[0, 0], [100, 2]] };
+    const doc = serializeProjectDoc({ effects: [effectWith(layer)] });
+    const { project } = parseProjectDoc(unpackProject(packProject(doc, [])).doc);
+    expect(project.effects[0].layers[0].emit).toMatchObject({ light: 12, lightIntensity: 1.75, lightShape: shape });
+    const container = await decodePdrawc(await exportProjectAsPdrawc(project, { key: KEY }));
+    const runner = createPreviewRunner(container.functions[0].source);
+    for (const [ms, lightIntensity] of [[0, 0], [50, 1], [100, 2], [25, 0.5]]) {
+      expect(runner.advanceTo(ms).particles[0]).toMatchObject({ glow: false, light: 12, lightShape: shape, lightIntensity });
+    }
+    delete project.effects[0].layers[0].tracks['emit.lightIntensity'];
+    const staticSource = compileEffectLayers(project.effects[0]).functions[0].source;
+    expect(createPreviewRunner(staticSource).advanceTo(0).particles[0].lightIntensity).toBe(1.75);
+  });
+
+  it('非法光锥、光强或光强关键帧返回明确错误', () => {
+    const layer = defaultEmitterLayer();
+    layer.emit.lightShape = [65, 0, 0, 1, 0, 0, 'linear'];
+    expect(compileEffectLayers(effectWith(layer))).toMatchObject({ functions: [], issues: [{ detail: expect.stringContaining('lightShape') }] });
+    delete layer.emit.lightShape;
+    layer.emit.lightIntensity = -1;
+    expect(compileEffectLayers(effectWith(layer))).toMatchObject({ functions: [], issues: [{ detail: expect.stringContaining('lightIntensity') }] });
+    layer.emit.lightIntensity = 1;
+    layer.tracks['emit.lightIntensity'] = { kf: [[0, 'bad']] };
+    expect(compileEffectLayers(effectWith(layer))).toMatchObject({ functions: [], issues: [{ detail: expect.stringContaining('lightIntensity') }] });
+  });
+
+  it('转向走短弧、聚焦使用软边角，跨帧内角不越过外角；.pdraw 重开及导出均可播放', async () => {
+    const layer = defaultEmitterLayer();
+    layer.placement = { type: 'point', params: { count: 1 } };
+    layer.emit.lightShape = [6, 50, 0, 2, 170, -90, 'smooth'];
+    const values = { range: [6, 10], outer: [50, 20], inner: [0, 40], edge: [2, 4], yaw: [170, -170], pitch: [-90, -30] };
+    for (const [key, [a, b]] of Object.entries(values)) {
+      const target = 'lightShape.' + key;
+      expect(layerTrackTargets(layer).map(f => f.target)).toContain(target);
+      layer.tracks[target] = { kf: [[0, a]] };
+      effTrackWrite(layer, target, b, 100);
+    }
+    const { project } = parseProjectDoc(unpackProject(packProject(serializeProjectDoc({ effects: [effectWith(layer)] }), [])).doc);
+    const { functions } = await decodePdrawc(await exportProjectAsPdrawc(project, { key: KEY }));
+    const runner = createPreviewRunner(functions[0].source, functions[0]);
+    for (const [ms, shape] of [
+      [0, [6, 50, 0, 2, 170, -90]], [25, [7, 42.5, 32.5, 2.5, 175, -75]],
+      [50, [8, 35, 35, 3, 180, -60]], [75, [9, 27.5, 27.5, 3.5, 185, -45]],
+      [100, [10, 20, 20, 4, -170, -30]],
+    ]) {
+      const sampled = runner.advanceTo(ms).particles[0].lightShape;
+      shape.forEach((v, i) => expect(sampled[i]).toBeCloseTo(v, 10));
+      expect(sampled[6]).toBe('smooth');
+      expect(Object.keys(values).map(key => effTrackValueAt(layer, 'lightShape.' + key, ms))).toEqual(shape);
+    }
+  });
+
+  it('形状关键帧的过冲停在端点，点光只用半径，未启用形状轨道时只在出生处写入', () => {
+    const layer = defaultEmitterLayer();
+    layer.emit.lightShape = [6, 35, 0, 1, 0, 0, 'linear'];
+    const source = () => compileEffectLayers(effectWith(layer)).functions[0].source;
+    expect(source()).not.toContain('func process');
+    layer.tracks['lightShape.pitch'] = { kf: [[0, 0], [100, 60, [0.2, 2, 0.8, 2]]] };
+    expect(createPreviewRunner(source()).advanceTo(50).particles[0].lightShape[5]).toBe(60);
+    expect(effTrackValueAt(layer, 'lightShape.pitch', 50)).toBe(60);
+    layer.emit.lightShape[1] = 0;
+    expect(layerTrackTargets(layer).filter(f => f.kind === 'lightShape').map(f => f.target)).toEqual(['lightShape.range']);
+    expect(source()).not.toContain('func process');
+    layer.tracks['lightShape.range'] = { kf: [[0, 6], [100, 4]] };
+    expect(createPreviewRunner(source()).advanceTo(50).particles[0].lightShape).toEqual([5, 0, 0, 1, 0, 0, 'linear']);
+    delete layer.emit.lightShape;
+    expect(source()).not.toContain('func process');
+    layer.tracks['lightShape.range'].kf[0][1] = 65;
+    expect(compileEffectLayers(effectWith(layer)).issues[0].detail).toContain('lightShape.range');
+  });
+
+  it('错峰真实出生，在出生时采样寿命，并叠加入场、淡出和数量/大小/透明度轨道', async () => {
+    const layer = defaultEmitterLayer();
+    layer.placement = { type: 'line', params: { count: 3, length: 4 } };
+    Object.assign(layer.emit, { scale: 2, staggerTicks: 1, enterStyle: 'fade_grow', enterTicks: 2, enterEase: 'linear', exitTicks: 1 });
+    layer.pos = [3, 0, 0];
+    layer.tracks = {
+      'emit.life': { kf: [[0, 100], [100, 300]] },
+      'emit.opacity': { kf: [[0, 0.8]] },
+      'emit.scale': { kf: [[0, 3]] },
+      'emit.count': { kf: [[0, 0], [50, 3, -1]] },
+    };
+    const fx = effectWith(layer, { duration: 220 });
+    const { project } = parseProjectDoc(unpackProject(packProject(serializeProjectDoc({ effects: [fx] }), [])).doc);
+    const { functions } = await decodePdrawc(await exportProjectAsPdrawc(project, { key: KEY }));
+    const fn = functions[0];
+    const runner = createPreviewRunner(fn.source, fn);
+    const at = t => runner.advanceTo(t).particles.map(p => [p.index, p.scale, p.color[3], p.life, p.pos[0]]);
+    expect(at(0)).toEqual([[0, 0, 0, 100, 1]]);
+    expect(at(25)[0][1]).toBe(0);  // 数量轨道隐藏已出生的粒子。
+    expect(at(50)).toEqual([[0, 3, 0.4, 50, 1], [1, 0, 0, 200, 3]]);
+    const mid = at(75);
+    expect(mid[0][1]).toBeCloseTo(4.5);
+    expect(mid[0][2]).toBeCloseTo(0.8 * 0.75 * 0.5);
+    expect(mid[1][2]).toBeCloseTo(0.8 * 0.25);
+    expect(at(100)).toEqual([[1, 3, 0.4, 150, 3], [2, 0, 0, 300, 5]]);
+    expect(at(195)[1][2]).toBeCloseTo(0.8 * 0.95 * 0.5);  // 效果块先于该粒子的寿命结束。
+    expect(at(0)).toEqual([[0, 0, 0, 100, 1]]);
+  });
   it('一层编译出一个函数对象，时间轴块映射成 st/duration', () => {
     const fx = effectWith({ ...defaultEmitterLayer('外环'), placement: { type: 'ring', params: { count: 64, radius: 2, y: 0 } } }, { start: 1500, duration: 3000 });
     const { functions, issues } = compileEffectLayers(fx);
@@ -131,9 +239,9 @@ describe('导出骨架：表达不了的字段必须报错（绝不悄悄降级�
     const { functions, issues } = compileEffectLayers(fx, { textures: TEX });
     expect(issues.filter(i => i.level === 'error')).toEqual([]);
     expect(functions).toHaveLength(1);
-    // 按 constants.defaultUV 的约定：uvSize 0 = 铺满整张；动画模式用 uvStep 给每帧格子；maxFrame 1 = 自动帧数
+    // 旧行列图集的每帧尺寸与步长相同；maxFrame 1 = 自动帧数。
     expect(functions[0].uv).toEqual({
-      texture: 'rune', mode: 'animated', texSize: [64, 32], uvStart: [0, 0], uvSize: [0, 0],
+      texture: 'rune', mode: 'animated', texSize: [64, 32], uvStart: [0, 0], uvSize: [16, 16],
       uvStep: [16, 16], fps: 20, maxFrame: 1, loop: true,
     });
     const bytes = await exportEffectAsPdrawc(fx, { key: KEY, textures: TEX });
@@ -153,6 +261,19 @@ describe('导出骨架：表达不了的字段必须报错（绝不悄悄降级�
     const { functions } = compileEffectLayers(effectWith(l), { textures: TEX });
     expect(functions[0].uv.uvStep).toEqual([0, 0]);
     expect(functions[0].uv.fps).toBe(1);
+  });
+
+  it.each(['emitter', 'script'])('%s 层的 UV 面板设置经过工程归一化后逐字段导出', async kind => {
+    const uv = { texture: 'rune', mode: 'animated', texSize: [24, 12], uvStart: [2, 3], uvSize: [8, 12],
+      uvStep: [0, 0], fps: 6, maxFrame: 4, loop: false, uvStartExpr: ['this.index * 2', null],
+      uvSizeExpr: [null, '12'], uvStepExpr: ['8', null], fpsExpr: '6', maxFrameExpr: '4' };
+    const fx = effectWith({ ...defaultEmitterLayer(), kind, source: 'func setup() { this.spawn(); }', uv });
+    expect(fx.layers[0].uv).toMatchObject(uv);
+    const bytes = await exportEffectAsPdrawc(fx, { key: KEY, textures: TEX });
+    const decoded = await decodePdrawc(bytes);
+    const { texture, ...fields } = uv;
+    expect(decoded.textures[0].name).toBe(texture);
+    expect(decoded.functions[0].uv).toEqual({ ...fields, textureIndex: 0 });
   });
 
   it('引用了没提供的贴图 → texture-missing（不许悄悄变成「无贴图」）', () => {

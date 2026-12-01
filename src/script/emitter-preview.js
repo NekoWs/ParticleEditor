@@ -12,14 +12,19 @@ export function quantizePreviewTime(ms) {
   return Math.floor(v / PREVIEW_TIME_STEP_MS) * PREVIEW_TIME_STEP_MS;
 }
 
-// 欧拉角（度，内旋 XYZ）→ 四元数（预览粒子自转的朝向；billboard 分支在着色器里
-// 拿它转相机右/上轴，于是自转行为在广告牌上也看得见）。
-export function eulerQuat(xDeg, yDeg, zDeg) {
+// 局部轴依次右乘，世界轴依次左乘，与播放端自转顺序一致。
+export function eulerQuat(xDeg, yDeg, zDeg, space = 'world') {
   const d = Math.PI / 360;
   const x = xDeg * d, y = yDeg * d, z = zDeg * d;
   const cx = Math.cos(x), sx = Math.sin(x);
   const cy = Math.cos(y), sy = Math.sin(y);
   const cz = Math.cos(z), sz = Math.sin(z);
+  if (space === 'local') return [
+    sx * cy * cz + cx * sy * sz,
+    cx * sy * cz - sx * cy * sz,
+    cx * cy * sz + sx * sy * cz,
+    cx * cy * cz - sx * sy * sz,
+  ];
   return [
     sx * cy * cz - cx * sy * sz,
     cx * sy * cz + sx * cy * sz,
@@ -35,8 +40,8 @@ export function particleColorInto(colors, i, p) {
   colors[i * 4 + 3] = c.length > 3 ? c[3] : 1;
 }
 
-// 运行时粒子 → 视口缓冲区换算（发射器层专用；字段约定与 render.setPointsGeometry 一致，防两处换算漂移）。
-export function emitterParticlesChunk(particles) {
+// 发射器和脚本层的运行时粒子共用这套视口缓冲。
+export function emitterParticlesChunk(particles, scriptLayer = false) {
   const n = particles.length;
   const positions = new Float32Array(n * 3);
   const colors = new Float32Array(n * 4);
@@ -47,13 +52,17 @@ export function emitterParticlesChunk(particles) {
     positions[i * 3] = p.pos[0]; positions[i * 3 + 1] = p.pos[1]; positions[i * 3 + 2] = p.pos[2];
     particleColorInto(colors, i, p);
     // sizes 三分量 = (四边形世界宽, 高, 广告牌标志)——与 render.setPointsGeometry 的约定一致。
-    const s = (p.scale == null ? 1 : Number(p.scale)) * PARTICLE_SIZE_FACTOR;
-    sizes[i * 3] = s;
-    sizes[i * 3 + 1] = s;
+    const scale = p.scale ?? 1;
+    sizes[i * 3] = (Array.isArray(scale) ? scale[0] : scale) * PARTICLE_SIZE_FACTOR;
+    sizes[i * 3 + 1] = (Array.isArray(scale) ? scale[1] : scale) * PARTICLE_SIZE_FACTOR;
     sizes[i * 3 + 2] = p.billboard === false ? 0 : 1;   // 脚本可关广告牌（p.billboard=false），不要写死 1
-    // 自转行为写 p.rotation（度）：四元数给着色器的 billboard 分支转相机平面
+    // 播放端脚本的广告牌由相机定向；固定朝向粒子才读三轴自转。
+    if (scriptLayer && p.billboard !== false) {
+      quats[i * 4 + 3] = 1;
+      continue;
+    }
     const rot = Array.isArray(p.rotation) ? p.rotation : [0, 0, 0];
-    const q = eulerQuat(Number(rot[0]) || 0, Number(rot[1]) || 0, Number(rot[2]) || 0);
+    const q = eulerQuat(Number(rot[0]) || 0, Number(rot[1]) || 0, Number(rot[2]) || 0, p.spinSpace);
     quats[i * 4] = q[0]; quats[i * 4 + 1] = q[1]; quats[i * 4 + 2] = q[2]; quats[i * 4 + 3] = q[3];
   }
   return { positions, colors, sizes, quats, count: n };

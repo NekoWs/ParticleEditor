@@ -14,6 +14,7 @@ import {
 } from '../state/constants.js';
 import {groupMemberIndexCache, rebuildPoints} from '../objects/animation.js';
 import {validateUvExpression} from '../objects/uv-eval.js';
+import { legacyAtlasCell } from '../effects/effect-model.js';
 import {rebuildAtlas} from '../viewport/scene.js';
 import {selectedGroupName} from '../viewport/interaction.js';
 import {pushUndo} from '../state/undo.js';
@@ -81,6 +82,7 @@ export function normalizeUV(uv) {
   const w = t ? t.width : ((uv.texSize && uv.texSize[0]) || 16);
   const h = t ? t.height : ((uv.texSize && uv.texSize[1]) || 16);
   const d = defaultUV(w, h);
+  const cell = legacyAtlasCell(uv, w, h);
   const exprArr = (v) => Array.isArray(v) ? [v[0] == null ? null : String(v[0]), v[1] == null ? null : String(v[1])] : [null, null];
   const exprStr = (v) => (v == null || v === '') ? null : String(v);
   return {
@@ -88,8 +90,8 @@ export function normalizeUV(uv) {
     mode: UV_MODES[uv.mode] ? uv.mode : d.mode,
     texSize: (uv.texSize || d.texSize).slice(0, 2),
     uvStart: (uv.uvStart || d.uvStart).slice(0, 2),
-    uvSize: (uv.uvSize || d.uvSize).slice(0, 2),
-    uvStep: (uv.uvStep || d.uvStep).slice(0, 2),
+    uvSize: (uv.uvSize || cell || d.uvSize).slice(0, 2),
+    uvStep: (uv.uvStep || cell || d.uvStep).slice(0, 2),
     fps: uv.fps != null ? uv.fps : d.fps,
     maxFrame: uv.maxFrame != null ? uv.maxFrame : d.maxFrame,
     loop: uv.loop != null ? !!uv.loop : d.loop,
@@ -125,7 +127,7 @@ export function currentUVTarget() {
     const fx = (state.effects || []).find(e => e && e.id === state.selectedEffectId);
     const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
     const layer = fx && li >= 0 ? (fx.layers || [])[li] : null;
-    if (layer && layer.kind === 'emitter') return { kind: 'effect-layer', key: { effectId: fx.id, layerIndex: li } };
+    if (layer) return { kind: 'effect-layer', key: { effectId: fx.id, layerIndex: li } };
   }
   return null;
 }
@@ -1064,19 +1066,13 @@ export function resizeTexture(name, w, h) {
 
 // 把全部对象 UV 里对 oldName 的贴图引用改为 newName（newName 为 null = 清空为无贴图）
 export function replaceTextureRef(oldName, newName) {
-  const set = uv => {
-    if (uv && uv.texture === oldName) {
-      uv.texture = newName;
-      // 清除贴图时重置 uvSize/texSize，避免残留被删除贴图的尺寸导致渲染异常
-      if (!newName) {
-        uv.uvSize = [0, 0];
-        uv.uvStart = [0, 0];
-        uv.texSize = [16, 16];
-      }
-    }
-  };
-  for (const p of state.particles) set(p.uv);
-  for (const gname of Object.keys(state.groupUV)) set(state.groupUV[gname]);
+  const replace = uv => newName ? { ...uv, texture: newName }
+    : { ...uv, texture: null, uvSize: [0, 0], uvStart: [0, 0], texSize: [16, 16] };
+  for (const p of state.particles) if (p.uv?.texture === oldName) p.uv = replace(p.uv);
+  for (const [name, uv] of Object.entries(state.groupUV)) if (uv?.texture === oldName) state.groupUV[name] = replace(uv);
+  for (const fx of state.effects || []) {
+    for (const layer of fx.layers) if (layer.uv?.texture === oldName) layer.uv = replace(layer.uv);
+  }
   if (state.currentTexture === oldName) state.currentTexture = newName;
 }
 

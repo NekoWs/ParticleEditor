@@ -14,10 +14,10 @@ const PLACEMENT_WITH_RADIUS = ['ring', 'sphere', 'disc'];
 const PLACEMENT_WITHOUT_RADIUS = ['grid', 'line', 'cube'];
 
 describe('layerTrackTargets', () => {
-  it('默认发射器层返回固定清单：emit 四项 + radius + pos/rot 各三条', () => {
+  it('默认发射器层列出能编译的发射、半径和变换轨道', () => {
     const targets = layerTrackTargets(defaultEmitterLayer());
     expect(targets.map(x => x.target)).toEqual([
-      'emit.count', 'emit.scale', 'emit.opacity', 'emit.color',
+      'emit.count', 'emit.scale', 'emit.opacity', 'emit.color', 'emit.lightIntensity', 'emit.life',
       'placement.radius',
       'pos.x', 'pos.y', 'pos.z',
       'rot.x', 'rot.y', 'rot.z',
@@ -26,7 +26,9 @@ describe('layerTrackTargets', () => {
     expect(targets[1]).toEqual({ target: 'emit.scale', labelKey: 'eff.param.scale', kind: 'scale' });
     expect(targets[2]).toEqual({ target: 'emit.opacity', labelKey: 'eff.param.opacity', kind: 'opacity' });
     expect(targets[3]).toEqual({ target: 'emit.color', labelKey: 'eff.param.color', kind: 'color' });
-    expect(targets[4]).toEqual({ target: 'placement.radius', labelKey: 'eff.param.radius', kind: 'radius' });
+    expect(targets[4]).toEqual({ target: 'emit.lightIntensity', labelKey: 'eff.param.lightIntensity', kind: 'lightIntensity' });
+    expect(targets[5]).toEqual({ target: 'emit.life', labelKey: 'eff.param.life', kind: 'life' });
+    expect(targets[6]).toEqual({ target: 'placement.radius', labelKey: 'eff.param.radius', kind: 'radius' });
   });
 
   it('带 radius 的排布（ring/sphere/disc）多出 placement.radius', () => {

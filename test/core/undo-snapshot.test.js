@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('../../src/objects/animation.js', () => ({ rebuildPoints: vi.fn() }));
 vi.mock('../../src/ui/fx-panel.js', () => ({ updateLoopIndicator: vi.fn() }));
-vi.mock('../../src/main.js', () => ({ refreshCameraTabs: vi.fn() }));
+vi.mock('../../src/main.js', () => ({ refreshUndoViews: vi.fn() }));
 
 import { state } from '../../src/state/constants.js';
 import {
@@ -23,6 +23,19 @@ const blank = () => {
 };
 
 describe('撤销留底覆盖', () => {
+  it('撤销可还原普通粒子与效果层各自的拖尾透明度', () => {
+    blank();
+    const renderOptions = { trailTicks: 12, trailStyle: { headColor: [0, 1, 0, 0.5] } };
+    state.particles = [{ id: 'p', pos: [0, 0, 0], color: [1, 1, 1, 1], renderOptions }];
+    state.effects = [{ id: 'fx', layers: [{ kind: 'script', renderOptions: structuredClone(renderOptions) }] }];
+    const saved = snapshot();
+    state.particles[0].renderOptions.trailStyle.headColor[3] = 0;
+    state.effects[0].layers[0].renderOptions.trailStyle.headColor[3] = 1;
+    restore(saved);
+    expect(state.particles[0].renderOptions.trailStyle.headColor[3]).toBe(0.5);
+    expect(state.effects[0].layers[0].renderOptions.trailStyle.headColor[3]).toBe(0.5);
+  });
+
   it('贴图 / 音频 / 资产库 / 密钥都进留底，restore 原样还原', () => {
     blank();
     state.textures = { a: { name: 'a', width: 2, height: 2, data: new Uint8ClampedArray(16) } };

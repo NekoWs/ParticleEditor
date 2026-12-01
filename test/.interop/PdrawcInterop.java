@@ -21,7 +21,7 @@ import java.util.zip.InflaterInputStream;
 /** 独立验证 Node(WebCrypto) 生成的 .pdrawc：签名验签 + 二进制布局解析。 */
 public class PdrawcInterop {
     private static final byte[] MAGIC = {0x50, 0x44, 0x43, 0x31};
-    private static final int VERSION = 20;
+    private static final int VERSION = 21;
 
     public static void main(String[] args) throws Exception {
         Path bin = Paths.get(args[0]);
@@ -317,12 +317,34 @@ public class PdrawcInterop {
 
     private static String readRenderOptions(ByteReader r, int version) {
         int flags = r.u8();
-        if (flags > (version >= 20 ? 15 : 7)) throw new IllegalArgumentException("invalid render option flags");
+        if (flags > (version >= 21 ? 31 : version >= 20 ? 15 : 7)) throw new IllegalArgumentException("invalid render option flags");
         float stretch = (flags & 1) == 0 ? 0 : r.f32();
         float soft = (flags & 2) == 0 ? 0 : r.f32();
         int trail = (flags & 4) == 0 ? 0 : r.u8();
         int sides = (flags & 8) == 0 ? 0 : r.u8();
-        return flags + ":" + stretch + ":" + soft + ":" + trail + ":" + sides;
+        String result = flags + ":" + stretch + ":" + soft + ":" + trail + ":" + sides;
+        if ((flags & 16) == 0) return result;
+        int style = r.u8();
+        if (style > 31) throw new IllegalArgumentException("unknown trail style flags");
+        int linger = (style & 1) == 0 ? 0 : r.varint();
+        if (linger < 0 || linger > 200) throw new IllegalArgumentException("invalid trail lifetime");
+        float tail = (style & 2) == 0 ? 0 : boundedFloat(r, 8);
+        float head = (style & 4) == 0 ? 1 : boundedFloat(r, 8);
+        String tailColor = (style & 8) == 0 ? "-" : readTrailColor(r);
+        String headColor = (style & 16) == 0 ? "-" : readTrailColor(r);
+        return result + ":" + style + ":" + linger + ":" + tail + ":" + head + ":" + tailColor + ":" + headColor;
+    }
+
+    private static float boundedFloat(ByteReader r, float max) {
+        float value = r.f32();
+        if (!Float.isFinite(value) || value < 0 || value > max) throw new IllegalArgumentException("invalid trail value");
+        return value;
+    }
+
+    private static String readTrailColor(ByteReader r) {
+        float[] rgba = new float[4];
+        for (int i = 0; i < rgba.length; i++) rgba[i] = boundedFloat(r, 1);
+        return Arrays.toString(rgba);
     }
 
     private static void readUV(ByteReader r) {

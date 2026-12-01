@@ -4,6 +4,7 @@
 import { t, tf, applyI18nDom } from '../i18n/i18n.js';
 import { state } from '../state/constants.js';
 import { onRowScaleChange } from './row-scale.js';
+import { onPaletteChange } from './palette.js';
 import { modalAlert, modalConfirm } from './ui.js';
 import { ensurePanelOpen } from './workspace.js';
 import { TOUR_STEPS, tourTick } from './guide-steps.js';
@@ -575,7 +576,7 @@ export function initGuide() {
   if (!themeHooked) {
     themeHooked = true;
     // 示意图随主题/行高取色，变更时重画
-    import('./palette.js').then((m) => m.onPaletteChange(() => renderPanel())).catch(() => {});
+    onPaletteChange(renderPanel);
     onRowScaleChange(() => renderPanel());
   }
 }

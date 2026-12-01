@@ -2,11 +2,10 @@
 
 import { t, tf } from '../i18n/i18n.js';
 import { hasCoarsePointer, isNarrowLayout } from '../app/device.js';
-import { state, setDirty, DEFAULT_EASING, UV_MODES, isKnownTrackPr, nextId, clearObjectState, MAX_PROJECT_NAME_LEN } from '../state/constants.js';
+import { state, setDirty, projectEditRevision, DEFAULT_EASING, UV_MODES, isKnownTrackPr, nextId, clearObjectState, MAX_PROJECT_NAME_LEN } from '../state/constants.js';
 import { pushUndo } from '../state/undo.js';
-import { rebuildPoints } from '../objects/animation.js';
 import { updateLoopIndicator } from '../ui/fx-panel.js';
-import { updateTimeUI, refreshCameraTabs } from '../main.js';
+import { updateTimeUI, refreshProjectPanels } from '../main.js';
 import { rotToTarget } from '../objects/cam-math.js';
 import { refreshLoadedTextures, refreshTexturePanel } from '../ui/texture-editor.js';
 import { buildModal, modalPrompt, modalAlert } from '../ui/ui.js';
@@ -19,10 +18,14 @@ import { buildEffectPack, importEffectPack } from '../effects/effect-pack.js';
 import { selectEffect, insertEffectFromTemplate, nextEffectId } from '../effects/effect-actions.js';
 import { PROJECT_VERSION, normalizeEffect, defaultTimeline, blockingIssues } from '../effects/effect-model.js';
 import { checkProjectVersion, parseProjectDoc } from './project-format.js';
+import { readPointSets } from './point-sets.js';
+import { sampleProjectMesh } from '../effects/point-sampling.js';
 import { encodePNG } from '../export/png.js';
 import { audioPropBase, normalizeAudioProps } from '../objects/audio-props.js';
+import { clearAudioCache, stopAudio, decodeAsset } from '../objects/audio-playback.js';
 import { parseWav } from '../objects/wav-pcm.js';
 import { packProject, unpackProject } from './project-file.js';
+import { validRenderOptions } from '../state/particle-render-options.js';
 import { getAssetPcm, setAssetWavPcm } from '../objects/audio-pcm.js';
 import * as tauriBridge from '../app/tauri-bridge.js';
 
@@ -41,11 +44,14 @@ export function parseProjectKey(k) {
 }
 
 // state.key 缺失时补一个：已有有效密钥直接返回 true；否则生成，失败返回 false。
-export async function ensureProjectKey() {
-  if (state.key && state.key.alg === KEY_ALG && state.key.private && state.key.public) return true;
+export async function ensureProjectKey(project = state) {
+  if (project.key && project.key.alg === KEY_ALG && project.key.private && project.key.public) return true;
+  const projectFile = project.projectFile;
   try {
     const pair = await generateKeyPair();
-    state.key = { alg: KEY_ALG, private: pair.private, public: pair.public };
+    if (project.projectFile !== projectFile) return false;
+    if (parseProjectKey(project.key)) return true;
+    project.key = { alg: KEY_ALG, private: pair.private, public: pair.public };
     return true;
   } catch (_) {
     return false; // 浏览器不支持：保持无密钥，保存仍可进行，导出时再提示
@@ -53,11 +59,10 @@ export async function ensureProjectKey() {
 }
 
 // 应用工程密钥：有则采用；无则自动生成。返回是否生成了新密钥。
-export async function applyProjectKey(obj) {
+export async function applyProjectKey(obj, project = state) {
   const existing = parseProjectKey(obj.key);
-  if (existing) { state.key = existing; return false; }
-  state.key = null;
-  return ensureProjectKey();
+  project.key = existing;
+  return existing ? false : ensureProjectKey(project);
 }
 
 // 贴图 → base64 PNG（同步导出用；贴图变化时 refreshTexBase64Cache 预计算）。
@@ -73,22 +78,22 @@ export function bitmapPixels(bmp) {
   return { w, h, data: new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data) };
 }
 
-export function base64ToTexture(name, b64) {
-  return new Promise((resolve, reject) => {
-    const bytes = base64ToBytes(b64);
-    const blob = new Blob([bytes], { type: 'image/png' });
-    createImageBitmap(blob).then(async bmp => {
-      const { w, h, data } = bitmapPixels(bmp);
-      resolve({ name, width: w, height: h, data });
-    }).catch(reject);
-  });
+export async function base64ToTexture(name, b64) {
+  const bytes = base64ToBytes(b64);
+  const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+  try {
+    const { w, h, data } = bitmapPixels(bmp);
+    return { name, width: w, height: h, data };
+  } finally {
+    bmp.close();
+  }
 }
 // 预计算缓存：exportProject 同步读取（异步刷新；贴图新建/编辑/删除/重命名后调用）
 export let _texBase64Cache = {};
 export async function refreshTexBase64Cache() {
   const c = {};
   for (const [name, t] of Object.entries(state.textures)) {
-    try { c[name] = textureToBase64(t); } catch (e) { /* skip */ }
+    c[name] = textureToBase64(t);
   }
   _texBase64Cache = c;
 }
@@ -158,7 +163,7 @@ export function serializeParticle(pt) {
   if (pt.glow) o.g = 1;
   if (pt.lightLevel) o.l = pt.lightLevel;
   const v = pt.vel || [0, 0, 0];
-  if (v[0] || v[1] || v[2]) o.vel = roundArr(v);
+  if (v[0] || v[1] || v[2]) o.vel = v.slice();
   if (pt.uv && pt.uv.texture) o.uv = serializeUV(pt.uv);
   if (pt.st) o.st = pt.st;
   if (pt.ent) o.ent = { p: pt.ent.p, d: pt.ent.d != null ? pt.ent.d : 5 };
@@ -166,6 +171,7 @@ export function serializeParticle(pt) {
   // 广告牌默认开；自转空间默认 local（v17 新增字段）
   if (pt.billboard === false) o.bb = 0;
   if (pt.spinSpace === 'world') o.ssp = 1;
+  if (pt.renderOptions != null) o.renderOptions = structuredClone(pt.renderOptions);
   return o;
 }
 
@@ -284,7 +290,8 @@ export function parseAudioAsset(o) {
 export function exportProject() {
   const p = state.particles.map(serializeParticle);
   const t = state.tracks.map(tr => {
-    const o = { pr: tr.pr, ids: tr.ids.slice(), kf: tr.kf.map(k => [k[0], r3(k[1]), encodeEasing(k[2])]) };
+    const velocity = tr.pr.startsWith('vel.');
+    const o = { pr: tr.pr, ids: tr.ids.slice(), kf: tr.kf.map(k => [k[0], velocity ? k[1] : r3(k[1]), encodeEasing(k[2])]) };
     if (tr.m === 'op') o.m = 'op';
     return o;
   });
@@ -310,6 +317,8 @@ export function exportProject() {
   // 空数组也要写：让 v19 的工程结构明确存在，读的时候不用靠「有没有这个键」猜格式。
   result.effects = (state.effects || []).map((fx, i) => normalizeEffect(fx, i));
   result.timeline = state.timeline || defaultTimeline();
+  if (state.pointSets.length) result.pointSets = readPointSets(state.pointSets);
+  if (state.meshes.length) result.meshes = structuredClone(state.meshes);
   if (Object.keys(gss).length > 0) result.gss = gss;
   if (Object.keys(grs).length > 0) result.grs = grs;
   // 默认摄像机不写进文件，只存用户新建的摄像机
@@ -347,8 +356,8 @@ export function exportProject() {
   return result;
 }
 
-export function parseParticlesTracks(obj) {
-  state.particles = (obj.p || []).map(pt => {
+export function parseParticlesTracks(obj, project = state) {
+  project.particles = (obj.p || []).map(pt => {
     let sc;
     if (Array.isArray(pt.sc)) sc = pt.sc.slice(0, 3);
     else { const v = pt.sc != null ? pt.sc : 1; sc = [v, v, v]; }
@@ -363,17 +372,14 @@ export function parseParticlesTracks(obj) {
       life: (pt.life != null && pt.life >= 0) ? pt.life : -1,
       billboard: pt.bb !== 0,
       spinSpace: pt.ssp === 1 ? 'world' : 'local',
+      ...(pt.renderOptions != null && { renderOptions: structuredClone(pt.renderOptions) }),
     };
   });
-  state.groups = {};
-  for (const [name, members] of Object.entries(obj.g || {})) state.groups[name] = members.slice();
-  state.groupUV = {};
-  for (const [name, uv] of Object.entries(obj.guv || {})) state.groupUV[name] = parseUV(uv);
-  state.groupSpinSpace = {};
-  for (const [name, v] of Object.entries(obj.gss || {})) state.groupSpinSpace[name] = v === 1 ? 'local' : 'world';
-  state.groupRotSpace = {};
-  for (const [name, v] of Object.entries(obj.grs || {})) state.groupRotSpace[name] = v === 1 ? 'local' : 'world';
-  state.tracks = (obj.t || []).map(tr => {
+  project.groups = Object.fromEntries(Object.entries(obj.g || {}).map(([name, members]) => [name, members.slice()]));
+  project.groupUV = Object.fromEntries(Object.entries(obj.guv || {}).map(([name, uv]) => [name, parseUV(uv)]));
+  project.groupSpinSpace = Object.fromEntries(Object.entries(obj.gss || {}).map(([name, v]) => [name, v === 1 ? 'local' : 'world']));
+  project.groupRotSpace = Object.fromEntries(Object.entries(obj.grs || {}).map(([name, v]) => [name, v === 1 ? 'local' : 'world']));
+  project.tracks = (obj.t || []).map(tr => {
     return {
       pr: tr.pr,
       m: tr.m === 'op' ? 'op' : 'set',
@@ -381,8 +387,8 @@ export function parseParticlesTracks(obj) {
       kf: (tr.kf || []).map(k => [k[0], k[1], Array.isArray(k[2]) ? k[2].slice() : (Number.isInteger(k[2]) ? k[2] : DEFAULT_EASING)]),
     };
   }).filter(tr => isKnownTrackPr(tr.pr));   // 属性名不认识的轨道丢掉，不改成假轨道
-  state.loop = !!obj.loop;
-  state.cameras = (obj.cam || []).map(c => {
+  project.loop = !!obj.loop;
+  project.cameras = (obj.cam || []).map(c => {
     const pos = (c.pos || [0, 0, 0]).map(Number).slice(0, 3);
     // 新格式存 target + roll；旧格式存 rot 欧拉角时反推 target（roll = 旧 rot[2]）
     let target = (c.target || null);
@@ -408,27 +414,31 @@ export function parseParticlesTracks(obj) {
 /**
  * 旧「函数对象」（.pdraw 的 f[] 段）合并成效果脚本层。v19 起没有独立函数对象实体，
  * 打开旧工程时把每个函数对象转成「一条效果 + 一个脚本层」，轨道跟着搬家：
- * pos.* → 效果 center 轨道；rot.* → 脚本层 rot 轨道；变量 kf → vars.<name> 轨道。
- * 其余对象级轨道（贴图等）脚本层表达不了，丢弃并告警（不悄悄降级）。
+ * 位移和自转转成面板可编辑的轨道，其余原生轨道保留原值并指向新函数。
  */
 export function migrateLegacyFunctions(fs, effects, tracks) {
-  const legacyIds = new Set();
   for (const o of (Array.isArray(fs) ? fs : [])) {
     if (!o || !o.id) continue;
     const legacyId = String(o.id);
-    legacyIds.add(legacyId);
     const name = String(o.name || '函数对象');
     const vars = Object.entries(o.vars || {});
     const layer = {
-      kind: 'script', name, enabled: true, blend: 'normal',
+      kind: 'script', name, enabled: true, blend: o.blend === 'additive' ? 'additive' : 'normal',
       source: o.source != null ? String(o.source) : '',
-      vars: vars.map(([k, v]) => ({ name: k, base: v && Number.isFinite(Number(v.base)) ? Number(v.base) : 0 })),
+      vars: vars.map(([k, v]) => ({ name: k, base: Number(v?.b ?? v?.base ?? v) || 0 })),
       tracks: {},
-      rot: [0, 0, 0],
     };
+    if (Number.isInteger(o.seed)) layer.seed = o.seed;
+    layer.spinSpace = o.ss === 1 ? 'local' : 'world';
+    if (o.uv?.texture) layer.uv = parseUV(o.uv);
+    if (o.renderOptions != null) {
+      if (!validRenderOptions(o.renderOptions)) throw new Error(name + ' · ' + t('eff.preview.renderOptionsInvalid'));
+      layer.renderOptions = structuredClone(o.renderOptions);
+    }
     for (const [k, v] of vars) {
       if (v && Array.isArray(v.kf) && v.kf.length) {
-        layer.tracks['vars.' + k] = { kf: v.kf.filter(x => Array.isArray(x) && x.length >= 2).map(x => [Number(x[0]), x[1], x[2]]) };
+        layer.tracks['vars.' + k] = { kf: v.kf.filter(x => Array.isArray(x) && x.length >= 2)
+          .map(x => [Number(x[0]) - (Number(o.st) || 0), x[1], x[2] ?? 3]) };
       }
     }
     const effect = {
@@ -439,22 +449,31 @@ export function migrateLegacyFunctions(fs, effects, tracks) {
       tracks: {},
       layers: [layer],
     };
-    effects.push(normalizeEffect(effect));
-    // 对象级轨道：pos.* → center.*；rot.* → 脚本层 rot.*
     const remaining = [];
+    const owns = id => id === legacyId || id === 'f:' + legacyId;
     for (const tr of tracks) {
-      if (!tr || tr.ids.length !== 1 || !legacyIds.has(String(tr.ids[0]))) { remaining.push(tr); continue; }
-      const m = /^(pos|rot)\.(x|y|z)$/.exec(String(tr.pr || ''));
-      if (m && m[1] === 'pos') effect.tracks['center.' + m[2]] = { kf: tr.kf.map(k => [k[0], k[1], k[2]]) };
-      else if (m && m[1] === 'rot') layer.tracks['rot.' + m[2]] = { kf: tr.kf.map(k => [k[0], k[1], k[2]]) };
-      else console.warn('函数对象轨道无法迁移到脚本层，已丢弃：' + tr.pr + '（' + name + '）');
+      if (!tr.ids.some(owns)) { remaining.push(tr); continue; }
+      const match = /^(pos|spin)\.([xyz])$/.exec(tr.pr);
+      const position = match?.[1] === 'pos';
+      const owner = position ? effect : layer;
+      const target = match && (position ? 'center.' : 'rot.') + match[2];
+      if (!target || owner.tracks[target] || (!position && tr.m === 'op')) {
+        remaining.push({ ...tr, ids: tr.ids.map(id => owns(id) ? 'f:' + effect.id + ':0' : id) });
+        continue;
+      }
+      const offset = position && tr.m === 'op' ? effect.center['xyz'.indexOf(match[2])] : 0;
+      owner.tracks[target] = { kf: tr.kf.map(([ms, v, ease]) => [ms - effect.start, v + offset, ease]) };
+      const ids = tr.ids.filter(id => !owns(id));
+      if (ids.length) remaining.push({ ...tr, ids });
     }
+    effects.push(normalizeEffect(effect));
     tracks.splice(0, tracks.length, ...remaining);
   }
 }
 
-/** @param {object} obj 工程 JSON；@param {Map<string,Uint8Array>|null} [audio] zip 容器里的音频条目（老格式为 null，音频在 obj.audioData 里） */
-export async function importProject(obj, audio = null) {
+// 后选的文件优先。慢文件的读取、图集解码或密钥生成完成时不能覆盖后打开的工程。
+let openSequence = 0;
+export async function importProject(obj, audio = null, request = ++openSequence) {
   // 版本检查：旧工程直接拒绝，不做迁移；检查放在 pushUndo 之前，被拒绝的文件不留撤销痕迹。
   const parsed = parseProjectDoc(obj);
   if (!parsed.ok) {
@@ -464,88 +483,98 @@ export async function importProject(obj, audio = null) {
     err.required = parsed.required;
     throw err;
   }
-  pushUndo();
-  parseParticlesTracks(obj);
-  await applyProjectKey(obj);
+  for (const [index, particle] of (obj.p || []).entries()) {
+    if (!validRenderOptions(particle.renderOptions)) {
+      throw new Error('p[' + index + '].renderOptions · ' + t('eff.preview.renderOptionsInvalid'));
+    }
+  }
+  const { effects, pointSets, timeline, meshes } = parsed.project;
+  for (const [i, effect] of effects.entries()) {
+    for (const [j, layer] of effect.layers.entries()) {
+      if (!validRenderOptions(layer.renderOptions)) {
+        throw new Error(`effects[${i}].layers[${j}].renderOptions · ` + t('eff.preview.renderOptionsInvalid'));
+      }
+    }
+  }
+  // 先解出内嵌图集再替换工程，保证打开完成后立即保存也有完整像素。
+  const textures = await Promise.all(Object.entries(obj.texData || {}).map(async ([name, b64]) => {
+    try { return await base64ToTexture(name, b64); }
+    catch (error) { throw new Error('texData[' + name + '] · ' + error.message); }
+  }));
+  const next = { effects, pointSets, timeline, meshes: structuredClone(meshes) };
+  // 将已有网格排布还原为有序点快照。缺少原资产的引用保留，供面板重新指定。
+  const meshById = new Map(meshes.filter(asset => asset?.id).map(asset => [asset.id, asset]));
+  for (const fx of effects) for (const layer of fx.layers) {
+    if (layer.placement?.type !== 'mesh') continue;
+    const { meshId, mode, count } = layer.placement.params;
+    const asset = meshById.get(meshId);
+    if (asset) {
+      const points = sampleProjectMesh(asset, mode, count, layer.emit.seed);
+      layer.placement = { type: 'pointset', params: {}, pointSet: { name: asset.name || asset.id, points } };
+    }
+  }
+  parseParticlesTracks(obj, next);
   // 资产库：随工程走（内容直接写在工程里）。缺字段时给空库，别让旧文件把 state 弄成 undefined。
   const libParsed = obj.lib ? parseLibrary(obj.lib) : { ok: true, lib: { v: LIB_VERSION, name: '资产库', author: '', items: [] } };
-  if (libParsed.ok) state.assetLib = libParsed.lib;
-  else console.warn('工程里的资产库无法解析，已置空：' + libParsed.reason);
-  // 效果模型（v19）：effects 已由 parseProjectDoc 整理成标准形式；旧工程不会走到这里（开头版本检查已拒）。
-  state.effects = parsed.project.effects;
-  state.timeline = parsed.project.timeline;
-  clearAllConsoles();   // 控制台缓冲换工程即清（效果 id 会重复使用，留着会张冠李戴）
+  if (!libParsed.ok) throw new Error('lib · ' + libParsed.reason);
+  next.assetLib = libParsed.lib;
   // 旧「函数对象」（f[] 段）合并成效果脚本层（v19 起没有独立函数对象）
-  if (Array.isArray(obj.f) && obj.f.length > 0) migrateLegacyFunctions(obj.f, state.effects, state.tracks);
-  state.textures = {};
-  state.currentTexture = null;
-  state.texts = (obj.texts || []).map(parseText).filter(tx => tx.id);
-  state.selectedText = null;
-  state.audios = (obj.audios || []).map(parseAudioAsset).filter(a => a.id);
-  state.selectedAudio = null;
+  if (Array.isArray(obj.f) && obj.f.length > 0) migrateLegacyFunctions(obj.f, next.effects, next.tracks);
+  next.textures = Object.fromEntries(textures.map(tex => [tex.name, tex]));
+  next.texts = (obj.texts || []).map(parseText).filter(tx => tx.id);
+  next.audios = (obj.audios || []).map(parseAudioAsset).filter(a => a.id);
   // 下拉时间轴启用集（v17）
-  state.tlEnabled = {};
+  next.tlEnabled = {};
   if (obj.tlen && typeof obj.tlen === 'object') {
     for (const [key, props] of Object.entries(obj.tlen)) {
       if (!key || !Array.isArray(props) || props.length === 0) continue; // 丢弃历史空键与空属性表
-      state.tlEnabled[key] = props.slice();
+      next.tlEnabled[key] = props.slice();
     }
   }
   // 原始音频字节：zip 容器里按 id 取条目（原字节），老格式从 audioData 的 base64 解回来
   if (audio) {
-    for (const a of state.audios) a.data = audio.get(a.id) || null;
+    for (const a of next.audios) a.data = audio.get(a.id) || null;
   } else if (obj.audioData && typeof obj.audioData === 'object') {
-    for (const a of state.audios) {
+    for (const a of next.audios) {
       const b64 = obj.audioData[a.name];
       if (typeof b64 === 'string') a.data = base64ToBytes(b64);
     }
   }
-  // 采样级 PCM 不在工程文件里，载入后要「有数据」脚本 a.sampleAt()/a.peakAt() 才能画。
-  // WAV 直接注册原始字节就能读（不解码、不建 Float32 数组）—— 96kHz 无损整曲上百 MB，
-  // 每次打开都解码一遍会白等几秒、白占几百 MB；OGG 没有直接寻址的性质，才在后台解码一遍。
+  await applyProjectKey(obj, next);
+  if (request !== openSequence) return false;
+  pushUndo();
+  Object.assign(state, next);
+  state.projectFile = { handle: null, path: null };
+  _texBase64Cache = { ...obj.texData };
+  state.selectedText = null;
+  state.selectedAudio = null;
+  state.selectedEffectId = null;
+  state.selectedLayerIndex = -1;
+  state.currentTexture = null;
+  clearAllConsoles();
+  // 不同工程的音频 id 可能相同，先停掉旧源并清 PCM，再用新工程的原始字节注册。
+  clearAudioCache();
+  stopAudio();
   for (const a of state.audios) {
-    if (!a.data || a.fmt !== 'wav') continue;
-    const wav = parseWav(a.data);
-    if (wav) setAssetWavPcm(a.id, a.data, wav);
+    if (!a.data) continue;
+    if (a.fmt === 'wav') {
+      const wav = parseWav(a.data);
+      if (wav) setAssetWavPcm(a.id, a.data, wav);
+    } else {
+      void decodeAsset(a).catch(() => {});
+    }
   }
-  // 换工程要先清掉上一个工程留下的解码缓冲、停掉正在放的那一路：
-  // 资产 id 在不同工程里会重名（都叫 aud1），不清就会命中旧工程的音频 —— 画的是新工程、听到的还是上一首。
-  import('../objects/audio-playback.js')
-    .then(m => {
-      m.clearAudioCache();
-      m.stopAudio();
-      for (const a of state.audios) {   // 清缓存会连 PCM 一起清掉，WAV 重新注册一遍
-        if (!a.data || a.fmt !== 'wav') continue;
-        const wav = parseWav(a.data);
-        if (wav) setAssetWavPcm(a.id, a.data, wav);
-      }
-      for (const a of state.audios) {
-        if (a.data && a.fmt !== 'wav') m.decodeAsset(a).catch(() => {});
-      }
-    })
-    .catch(() => {});
   const tlLoop = document.getElementById('tl-loop');
   if (tlLoop) tlLoop.checked = state.loop;
   updateLoopIndicator();
   state.selected.clear(); state.selectedGroup = null; state.selectedCamera = null; state.time = 0;
   state.expandedParticles.clear(); state.expandedProps.clear();
   state.activeCamera = null;
-  // 内嵌贴图（base64 PNG）
-  if (obj.texData && typeof obj.texData === 'object') {
-    const pending = [];
-    for (const [name, b64] of Object.entries(obj.texData)) {
-      if (typeof b64 === 'string') pending.push(base64ToTexture(name, b64));
-    }
-    Promise.all(pending).then(results => {
-      for (const t of results) state.textures[t.name] = t;
-      refreshTexBase64Cache();
-      refreshLoadedTextures(); refreshTexturePanel();
-    });
-  }
   state.hasProject = true;
-  updateTimeUI(); rebuildPoints();
-  refreshCameraTabs();
-  refreshTreePanels();
+  updateTimeUI();
+  refreshLoadedTextures();
+  refreshTexturePanel();
+  refreshProjectPanels();
   setDirty(false);
 }
 
@@ -602,23 +631,26 @@ export function importLibraryFile(text) {
   return { ok: true, merged, lib: parsed.lib, problems };
 }
 
-// 从 File 对象载入（文件选择与拖拽打开）
-export async function loadFile(file) {
+// 文件读完、工程成功替换后才切换覆盖保存的位置。拖入的文件没有可写句柄。
+export async function loadFile(file, { handle = null, path = null } = {}) {
+  const request = ++openSequence;
   let doc, audio = null;
   try {
     const unpacked = await readProjectDocFrom(file);
+    if (request !== openSequence) return false;
     doc = unpacked.doc;
     audio = unpacked.audio;
   } catch (e) {
     // 读不出内容或结构不对就是打不开，如实提示（悄悄失败会让用户以为「打开没反应」）
+    if (request !== openSequence) return false;
     await modalAlert(t('filePicker.importFailedTitle'), tf('filePicker.importFailedMsg', e && e.message ? e.message : String(e)));
-    return;
+    return false;
   }
-  const isProject = file.name.toLowerCase().endsWith('.pdraw') || doc.f || doc.v >= 2;
+  const isProject = file.name.toLowerCase().endsWith('.pdraw') || doc?.f || doc?.v >= 2;
   if (!isProject) {
     // 不是工程文件（既没有 .pdraw 后缀也没有工程特征字段）：沿用笼统提示
     await modalAlert(t('filePicker.oldVersionTitle'), t('filePicker.oldVersionMsg'));
-    return;
+    return false;
   }
   const gate = checkProjectVersion(doc);
   if (!gate.ok) {
@@ -629,16 +661,21 @@ export async function loadFile(file) {
       tf(tooNew ? 'filePicker.versionTooNewMsg' : 'filePicker.versionTooOldMsg',
         gate.version == null ? '?' : gate.version, PROJECT_VERSION),
     );
-    return;
+    return false;
   }
   try {
-    await importProject(doc, audio);
+    await importProject(doc, audio, request);
+    if (request !== openSequence) return false;
   } catch (e) {
+    if (request !== openSequence) return false;
     await modalAlert(t('filePicker.importFailedTitle'), tf('filePicker.importFailedMsg', e && e.message ? e.message : String(e)));
-    return;
+    return false;
   }
+  state.fileHandle = handle;
+  if (tauriBridge.isTauri()) tauriBridge.setLastPath(path);
   state.name = file.name.replace(/\.(json|pdraw)$/i, '').slice(0, MAX_PROJECT_NAME_LEN);
   setDirty(state.dirty); // 刷新标题（导入后无修改，标题不带未保存标记）
+  return true;
 }
 
 // 读文件 → { doc, audio }：容器是 zip（音频独立条目）时走解包，老格式（纯 JSON + audioData）走 JSON.parse。
@@ -658,7 +695,7 @@ export async function openFile() {
       const picked = await tauriBridge.openProjectPicker();
       if (!picked) return;
       const b = picked.bytes;
-      await loadFile({ name: picked.name, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) });
+      return await loadFile({ name: picked.name, arrayBuffer: async () => b }, { path: picked.path });
     } catch (e) {
       if (isUserCancel(e)) return;
       await modalAlert(t('filePicker.importFailedTitle'), tf('filePicker.importFailedMsg', e && e.message ? e.message : String(e)));
@@ -673,8 +710,7 @@ export async function openFile() {
         types: [{ description: t('filePicker.project'), accept: { 'application/json': ['.pdraw'] } }],
         multiple: false,
       });
-      state.fileHandle = h;
-      await loadFile(await h.getFile());
+      return await loadFile(await h.getFile(), { handle: h });
     } catch (e) {
       if (isUserCancel(e)) return;
       await modalAlert(t('filePicker.importFailedTitle'), tf('filePicker.importFailedMsg', e && e.message ? e.message : String(e)));
@@ -690,81 +726,107 @@ function projectBytes() {
   return packProject(exportProject(), state.audios);
 }
 
-export async function saveFile() {
-  if (tauriBridge.isTauri()) {
-    if (!tauriBridge.lastPath()) { await saveFileAs(); return; }
-    await ensureProjectKey();
-    await refreshTexBase64Cache();
-    await tauriBridge.writeProjectBytes(tauriBridge.lastPath(), projectBytes());
-    setDirty(false);
-    return;
-  }
-  if (!state.fileHandle || !state.fileHandle.createWritable) {
-    await saveFileAs();
-    return;
-  }
-  await ensureProjectKey();
-  await refreshTexBase64Cache();
-  await writeProjectBytes(state.fileHandle, projectBytes());
-}
-
-/** 写入工程字节（File System Access 的 handle）；失败（权限/占位文件等）退回「另存为」。 */
-export async function writeProjectBytes(handle, bytes) {
+async function writeHandle(handle, bytes) {
+  const stream = await handle.createWritable();
   try {
-    const w = await handle.createWritable();
-    await w.write(bytes); await w.close();
-    setDirty(false);
-  } catch (e) {
-    await saveFileAs();
+    await stream.write(bytes);
+    await stream.close();
+  } catch (error) {
+    try { await stream.abort(); } catch { /* 流可能已经关闭 */ }
+    throw error;
   }
 }
 
-// 通过系统保存选择器写文件，或在不支持 File System Access API 时改用下载。
-// keepHandle=true 会更新 state.fileHandle（另存为）；markSaved=true 会在成功后清除 dirty。
-async function writeWithPicker(data, { suggestedName, description, mime, ext, keepHandle, markSaved }) {
-  if (tauriBridge.isTauri()) {
-    try {
+async function reportWriteError(error, projectFile) {
+  if (isUserCancel(error)) return;
+  await modalAlert(t(projectFile ? 'filePicker.saveFailed' : 'alert.exportFailed'), error?.message || String(error));
+}
+
+// 另存为和导出共用选择器。只有工程写入完成，才更新 Ctrl+S 的覆盖目标。
+async function writeWithPicker(data, { suggestedName, description, mime, ext, keepHandle }) {
+  const projectFile = state.projectFile;
+  try {
+    if (tauriBridge.isTauri()) {
       const path = await tauriBridge.saveFilePicker(suggestedName, ext, data);
-      if (!path) return;
-      if (keepHandle) tauriBridge.setLastPath(path);
-      if (markSaved) setDirty(false);
-    } catch (e) { /* 取消则忽略 */ }
-    return;
-  }
-  // noinspection JSUnresolvedVariable
-  if (window.showSaveFilePicker) {
-    try {
-      const h = await window.showSaveFilePicker({
-        suggestedName,
-        types: [{ description, accept: { [mime]: [ext] } }],
+      if (!path) return false;
+      if (keepHandle && projectFile === state.projectFile) tauriBridge.setLastPath(path);
+    } else if (window.showSaveFilePicker) {
+      const handle = await window.showSaveFilePicker({
+        suggestedName, types: [{ description, accept: { [mime]: [ext] } }],
       });
-      if (keepHandle) state.fileHandle = h;
-      const w = await h.createWritable();
-      await w.write(data); await w.close();
-      if (markSaved) setDirty(false);
-    } catch (e) {
-      // 用户取消选择器：不下载，也不改变当前状态
+      await writeHandle(handle, data);
+      if (keepHandle && projectFile === state.projectFile) state.fileHandle = handle;
+    } else {
+      downloadBlob(data, mime, suggestedName);
     }
-    return;
+    return true;
+  } catch (error) {
+    await reportWriteError(error, keepHandle);
+    return false;
   }
-  downloadBlob(data, mime, suggestedName);
-  if (markSaved) setDirty(false);
 }
 
-export async function saveFileAs() {
-  await ensureProjectKey();
-  await refreshTexBase64Cache();
-  await writeWithPicker(projectBytes(), {
+function pickProjectDestination(bytes) {
+  return writeWithPicker(bytes, {
     suggestedName: (state.name || 'my_animation') + '.pdraw',
-    description: t('filePicker.projectFile'),
-    mime: 'application/zip',
-    ext: '.pdraw',
-    keepHandle: true,
-    markSaved: true,
+    description: t('filePicker.projectFile'), mime: 'application/zip', ext: '.pdraw', keepHandle: true,
   });
 }
 
-// 导出动画（.pdrawc 二进制，给模组 /pdraw play 播放），不改变当前工程 fileHandle
+function finishSave(projectFile, revision) {
+  if (state.projectFile !== projectFile || projectEditRevision !== revision) return false;
+  setDirty(false);
+  return true;
+}
+
+// 旧句柄权限失效时可另存一份，原目标保留至另存成功。
+export async function writeProjectBytes(handle, bytes) {
+  const projectFile = state.projectFile, revision = projectEditRevision;
+  try {
+    await writeHandle(handle, bytes);
+  } catch (error) {
+    await reportWriteError(error, true);
+    if (isUserCancel(error) || state.projectFile !== projectFile || !(await pickProjectDestination(bytes))) return false;
+  }
+  return finishSave(projectFile, revision);
+}
+
+let pendingSave = Promise.resolve();
+function saveProject(chooseDestination) {
+  const projectFile = state.projectFile;
+  const write = async () => {
+    if (projectFile !== state.projectFile) return false;
+    try {
+      const project = { key: state.key };
+      await ensureProjectKey(project);
+      if (projectFile !== state.projectFile) return false;
+      state.key = project.key;
+      await refreshTexBase64Cache();
+      if (projectFile !== state.projectFile) return false;
+      const revision = projectEditRevision;
+      const bytes = projectBytes();
+      if (!chooseDestination && tauriBridge.isTauri() && tauriBridge.lastPath()) {
+        await tauriBridge.writeProjectBytes(tauriBridge.lastPath(), bytes);
+      } else if (!chooseDestination && !tauriBridge.isTauri() && state.fileHandle?.createWritable) {
+        return await writeProjectBytes(state.fileHandle, bytes);
+      } else if (!(await pickProjectDestination(bytes))) {
+        return false;
+      }
+      return finishSave(projectFile, revision);
+    } catch (error) {
+      await reportWriteError(error, true);
+      return false;
+    }
+  };
+  // 同一个文件的前一次写入关闭之后，才允许下一次写入覆盖它。
+  pendingSave = pendingSave.then(write, write);
+  return pendingSave;
+}
+
+export function saveFile() { return saveProject(false); }
+export function saveFileAs() { return saveProject(true); }
+
+// 导出供 /pdraw animation play 播放的签名文件，工程沿用自己的保存目标。
 export async function exportAnimation() {
   const hasKey = await ensureProjectKey();
   if (!hasKey) {
@@ -781,18 +843,23 @@ export async function exportAnimation() {
     await modalAlert(t('alert.exportFailed'), lines.join('\n'));
     return;
   }
-  await refreshTexBase64Cache();
-  const bytes = await buildPdrawc(state, name => {
-    const b64 = _texBase64Cache[name];
-    return b64 ? base64ToBytes(b64) : null;
-  }, compiled.functions);
+  let bytes;
+  try {
+    await refreshTexBase64Cache();
+    bytes = await buildPdrawc({ ...state, tracks: [...state.tracks, ...compiled.tracks] }, name => {
+      const b64 = _texBase64Cache[name];
+      return b64 ? base64ToBytes(b64) : null;
+    }, compiled.functions);
+  } catch (e) {
+    await modalAlert(t('alert.exportFailed'), e.message || String(e));
+    return;
+  }
   await writeWithPicker(bytes, {
     suggestedName: (state.name || 'my_animation') + '.pdrawc',
     description: t('filePicker.playback'),
     mime: 'application/octet-stream',
     ext: '.pdrawc',
     keepHandle: false,
-    markSaved: false,
   });
 }
 
@@ -833,15 +900,14 @@ export async function exportEffectFile(effectId) {
     const lines = warns.map(i => i.code + '：' + i.path);
     await modalAlert(t('eff.export.warnTitle'), lines.join('\n'));
   }
-  await writeWithPicker(bytes, {
+  const written = await writeWithPicker(bytes, {
     suggestedName: (fx.name || 'effect') + '.pdrawc',
     description: t('filePicker.playback'),
     mime: 'application/octet-stream',
     ext: '.pdrawc',
     keepHandle: false,
-    markSaved: false,
   });
-  return { ok: true, bytes: bytes.length, warnings: warns.length };
+  return written ? { ok: true, bytes: bytes.length, warnings: warns.length } : { ok: false, code: 'not-written' };
 }
 
 // 导出效果包（.pdpack）：zip 内带可编辑定义 + 可播放资产 + 贴图 + 基本信息与签名。
@@ -860,15 +926,14 @@ export async function exportEffectPackFile(effectId) {
     await modalAlert(t('alert.exportFailed'), built.error);
     return { ok: false, code: 'build-failed' };
   }
-  await writeWithPicker(built.bytes, {
+  const written = await writeWithPicker(built.bytes, {
     suggestedName: (fx.name || 'effect') + '.pdpack',
     description: t('eff.pack.fileDesc'),
     mime: 'application/octet-stream',
     ext: '.pdpack',
     keepHandle: false,
-    markSaved: false,
   });
-  return { ok: true, bytes: built.bytes.length };
+  return written ? { ok: true, bytes: built.bytes.length } : { ok: false, code: 'not-written' };
 }
 
 // 导入效果包：读入 + 核对签名 + 插入一条效果（贴图同名不同内容会自动重命名并改写引用）。
@@ -892,45 +957,36 @@ export async function importEffectPackFile(file) {
   await modalAlert(t('eff.pack.importedTitle'), t('eff.pack.importedMsg') + '\n' + sigText + renameNote);
   selectEffect(state, r.effect.id);
   setDirty(true);
-  refreshTreePanels();
+  refreshProjectPanels();
   return r;
 }
 
 // 新建/预设新建共用的工程重置：清空对象、命名、重置句柄/循环、补密钥。
 async function resetProjectState(name) {
+  const request = ++openSequence;
   pushUndo();
+  state.projectFile = { handle: null, path: null };
+  _texBase64Cache = {};
   clearObjectState();
   clearAllConsoles();   // 控制台是会话内缓冲：换工程不带着上一条效果的输出
   state.name = (name || 'my_animation').trim().slice(0, MAX_PROJECT_NAME_LEN) || 'my_animation';
-  state.fileHandle = null;
-  tauriBridge.clearLastPath();
   state.loop = false;
   state.key = null;
-  try {
-    const pair = await generateKeyPair();
-    state.key = { alg: KEY_ALG, private: pair.private, public: pair.public };
-  } catch (_) { /* 浏览器不支持：导出时再提示 */ }
   state.hasProject = true;
   document.getElementById('tl-loop').checked = false;
   updateLoopIndicator();
-}
-
-// 项目结构整体变化后刷新底部标签轨与动画总时长（用到时才加载）。
-function refreshTreePanels() {
-  import('../ui/timeline-tree.js').then((m) => { if (m.refreshTimelineTree) m.refreshTimelineTree(); }).catch(() => {});
-  import('../main.js').then((m) => { if (m.updateAnimationDuration) m.updateAnimationDuration(); }).catch(() => {});
+  const projectFile = state.projectFile;
+  await ensureProjectKey();
+  return request === openSequence && state.projectFile === projectFile;
 }
 
 // 以给定名称创建空白动画（不询问、不确认，只执行新建）。
 export async function createBlankProject(name) {
-  await resetProjectState(name);
-  updateTimeUI(); rebuildPoints();
-  if (typeof refreshTexturePanel === 'function') refreshTexturePanel();
-  try {
-    const { refreshTimelineTree } = await import('../ui/timeline-tree.js');
-    if (typeof refreshTimelineTree === 'function') refreshTimelineTree();
-  } catch (_) { /* 按需加载失败不影响新建流程 */ }
-  refreshTreePanels();
+  if (!(await resetProjectState(name))) return;
+  updateTimeUI();
+  refreshLoadedTextures();
+  refreshTexturePanel();
+  refreshProjectPanels();
   setDirty(false);
 }
 
@@ -955,17 +1011,14 @@ export async function newFile() {
 // 以模板创建项目：清空后以给定名称新建，并插入一条该模板的效果（v19 起函数对象预设 = 效果模板）。
 // 含内容的项目保持 dirty=true（未保存），与空白项目不同。
 export async function createProjectFromPreset(presetId, name) {
-  await resetProjectState(name);
-  if (typeof refreshTexturePanel === 'function') refreshTexturePanel();
-  try {
-    const { refreshTimelineTree } = await import('../ui/timeline-tree.js');
-    if (typeof refreshTimelineTree === 'function') refreshTimelineTree();
-  } catch (_) { /* 按需加载失败不影响新建流程 */ }
-  const r = insertEffectFromTemplate(state.effects, presetId, {});
+  if (!(await resetProjectState(name))) return;
+  const r = insertEffectFromTemplate(state.effects, presetId, { textures: state.textures });
+  refreshLoadedTextures();
+  refreshTexturePanel();
   if (!r.ok) throw new Error('没有这个预设：' + presetId);
   selectEffect(state, r.effect.id);
   setDirty(true);
-  refreshTreePanels();
+  refreshProjectPanels();
   updateTimeUI();
 }
 
@@ -983,6 +1036,6 @@ export async function confirmDiscardChanges(actionLabel) {
     ],
     cancelValue: 'cancel',
   });
-  if (r === 'save') await saveFile();
+  if (r === 'save' && !(await saveFile())) return 'cancel';
   return r;
 }

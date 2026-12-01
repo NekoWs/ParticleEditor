@@ -12,9 +12,8 @@ describe('效果模型：常量', () => {
     expect(PROJECT_VERSION).toBe(19);
   });
 
-  it('排布 = 10 种现有排布（第三轮加了实心球体 ball）+ mesh（第 11 种）', () => {
-    expect(PLACEMENT_TYPES).toEqual(['grid', 'line', 'ring', 'disc', 'sphere', 'ball', 'cube', 'volume', 'point', 'lattice', 'mesh']);
-    expect(PLACEMENT_TYPES.length).toBe(11);
+  it('排布包含几何图形、点集和网格采样', () => {
+    expect(PLACEMENT_TYPES).toEqual(['grid', 'line', 'ring', 'disc', 'sphere', 'ball', 'cube', 'volume', 'point', 'lattice', 'pointset', 'mesh']);
   });
 
   it('层只有 emitter / script 两种；uv 三模式；blend 两模式', () => {

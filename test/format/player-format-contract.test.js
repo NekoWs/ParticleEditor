@@ -173,38 +173,26 @@ describe.skipIf(!havePlayer)('与播放端保持一致', () => {
   });
 
   it('body 段顺序一致（读端按固定顺序解析，顺序错=读不了）', () => {
-    // 播放端按 varint 计数依次读：贴图 → 粒子 → 组 → 组 UV → 函数 → 摄像机 → 文字 → 音频
-    const order = [];
-    const kinds = [
-      ['tex', /val texCount = br\.varint\(\)/],
-      ['particle', /val particleCount = br\.varint\(\)/],
-      ['group', /val groupCount = br\.varint\(\)/],
-      ['groupUV', /val groupUVCount = br\.varint\(\)/],
-      ['fx', /val fxCount = br\.varint\(\)/],
-      ['camera', /val camCount = br\.varint\(\)/],
-      ['text', /val textCount = br\.varint\(\)/],
-    ];
-    for (const [name, re] of kinds) {
-      const i = reader.search(re);
-      expect(i, `播放端读取顺序里找不到 ${name}`).toBeGreaterThan(-1);
-      order.push([name, i]);
-    }
-    const sorted = [...order].sort((a, b) => a[1] - b[1]).map(x => x[0]);
-    expect(sorted).toEqual(['tex', 'particle', 'group', 'groupUV', 'fx', 'camera', 'text']);
-
-    // 编辑器写端：同一批段的数量 varint 必须按同一顺序出现
     const writer = fs.readFileSync(path.join(ROOT, 'src', 'export', 'pdrawc.js'), 'utf8');
-    const wOrder = [
-      ['tex', writer.indexOf('w.varint(texNames.length)')],
-      ['particle', writer.indexOf('w.varint(particles.length)')],
-      ['group', writer.indexOf('w.varint(groupNames.length)')],
-      ['groupUV', writer.indexOf('w.varint(groupUVEntries.length)')],
-      ['camera', writer.indexOf('w.varint(cameras.length)')],
-      ['text', writer.indexOf('w.varint(texts.length)')],
-      ['audio', writer.indexOf('w.varint(audios.length)')],
+    const sections = [
+      ['texCount', 'MAX_TEXTURES', 'texNames', 'textures'],
+      ['particleCount', 'MAX_PARTICLES', 'particles', 'particles'],
+      ['groupCount', 'MAX_GROUPS', 'groupNames', 'groups'],
+      ['groupUVCount', 'MAX_GROUPS', 'groupUVEntries', 'groups'],
+      ['fxCount', 'MAX_FUNCTIONS', 'functions', 'functions'],
+      ['camCount', 'MAX_CAMERAS', 'cameras', 'cameras'],
+      ['textCount', 'MAX_TEXTS', 'texts', 'texts'],
+      ['audioCount', 'MAX_AUDIO', 'audios', 'audios'],
+      ['trackCount', 'MAX_TRACKS', 'outTracks', 'tracks'],
     ];
-    for (const [name, idx] of wOrder) expect(idx, `编辑器写端找不到 ${name} 段`).toBeGreaterThan(-1);
-    const wSorted = [...wOrder].sort((a, b) => a[1] - b[1]).map(x => x[0]);
-    expect(wSorted).toEqual(['tex', 'particle', 'group', 'groupUV', 'camera', 'text', 'audio']);
+    let previousRead = -1, previousWrite = -1;
+    for (const [count, limit, items, kind] of sections) {
+      const read = reader.indexOf(`val ${count} = br.count(${limit})`);
+      const write = writer.indexOf(`w.count(${items}.length, '${kind}')`);
+      expect(read, count).toBeGreaterThan(previousRead);
+      expect(write, items).toBeGreaterThan(previousWrite);
+      previousRead = read;
+      previousWrite = write;
+    }
   });
 });

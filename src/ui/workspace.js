@@ -576,7 +576,7 @@ function commit(persist = true) {
   if (persist) persistActive();
   // 布局变化后按新尺寸重排 3D 视口/标尺并重绘 lane 画布。
   window.dispatchEvent(new Event('resize'));
-  import('./timeline-layers.js').then((m) => m.drawTimelineLayers()).catch(() => {});
+  panelRefresh.timeline?.();
 }
 
 /* —— 面板开关 —— */
@@ -657,17 +657,13 @@ function activateTab(section, index, id) {
   persistActive();
   // 重新挂载的面板里若有 canvas（时间轴/贴图），需要按新尺寸重算 DPR 与尺寸。
   window.dispatchEvent(new Event('resize'));
-  import('./timeline-layers.js').then((m) => m.drawTimelineLayers()).catch(() => {});
+  panelRefresh.timeline?.();
 }
 
+// 工作区也可单独加载。主界面装配时提供面板刷新函数，布局模块不用初始化 WebGL 或时间轴。
+let panelRefresh = {};
 function refreshPanelHook(id) {
-  if (!isOpen(id)) return;
-  if (id === 'texEditor') import('./texture-editor.js').then((m) => m.refreshTexturePanel()).catch(() => {});
-  else if (id === 'uv') import('./texture-editor.js').then((m) => { m.refreshUVPanel(); m.renderTexCanvas(); }).catch(() => {});
-  else if (id === 'assets') import('./asset-panel.js').then((m) => m.refreshAssetPanel()).catch(() => {});
-  else if (id === 'timeline') import('./timeline-layers.js').then((m) => m.drawTimelineLayers()).catch(() => {});
-  else if (id === 'guide') import('./guide.js').then((m) => m.refreshGuidePanel()).catch(() => {});
-  else if (id === 'effects') import('./effect-panel.js').then((m) => m.refreshEffectPanel()).catch(() => {});
+  if (isOpen(id)) panelRefresh[id]?.();
 }
 
 // 确保某面板在停靠区打开（已在其他位置打开则不动）；供「选中文字对象自动切到属性页」等路径使用。
@@ -1148,7 +1144,7 @@ function setupResize() {
       _state.bottomH = nh;
       document.body.style.setProperty('--tl-h', nh + 'px');
       window.dispatchEvent(new Event('resize'));
-      import('./timeline-layers.js').then((m) => m.drawTimelineLayers()).catch(() => {});
+      panelRefresh.timeline?.();
     });
     const stop = () => {
       if (!resizing) return;
@@ -1344,9 +1340,10 @@ export function applyWorkspaceState(state, persist = true) {
   commit(persist);
 }
 
-export function initWorkspace() {
+export function initWorkspace(refresh = {}) {
   if (initialized) return;
   initialized = true;
+  panelRefresh = refresh;
 
   injectMenu();
   buildZones();

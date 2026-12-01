@@ -1,11 +1,15 @@
 // 底部时间轴左侧标签轨（与 #tl-layers-canvas 的 lane 行一一对应）。HTML 只渲染标签/三角形/输入/加帧按钮，
 // 菱形/播放头/刻度由 timeline-layers.js 画在 canvas；tlTreeState.expanded 是展开状态唯一来源，tlTreeFlatRows() 给 canvas 输出一致的扁平行。
 
+import { drawTimelineLayers, refreshAllPanelsLight } from './timeline-layers.js';
+import { refreshUVPanel } from './texture-editor.js';
+import { ensurePanelOpen } from './workspace.js';
+import { exportEffectFile } from '../project/io.js';
 import { t, tf, LANG } from '../i18n/i18n.js';
 import { hasTouch, addLongPress } from '../app/device.js';
 import {
   state, setDirty, propComps, COMP_LABELS, enabledPropsOf, setPropEnabled,
-  getParticle, getCamera, plainParticleCache,
+  getParticle, getCamera, plainParticleCache, trackInputValue, trackStoredValue,
 } from '../state/constants.js';
 import { getTextObject } from '../objects/text-objects.js';
 import { renameTextObjectDirect, deleteTextObjectUI } from './text-tool.js';
@@ -21,12 +25,13 @@ import { modalAlert, modalConfirm } from './ui.js';
 import { rebuildPoints } from '../objects/animation.js';
 import { refreshPropPanel } from './fx-panel.js';
 import { camTrackId, unlockCamera } from '../objects/cameras.js';
-import { refreshCameraTabs } from '../main.js';
+import { refreshCameraTabs, refreshEffectPreview, updateAnimationDuration } from '../main.js';
 import { updateGizmo } from '../viewport/gizmo.js';
 import { getRowH } from './row-scale.js';
 import { selectEffect, renameEffect, duplicateEffect, removeEffect } from '../effects/effect-actions.js';
 import { addEmitterLayer, addScriptLayer, removeLayer, moveLayer, toggleLayer } from '../effects/effect-layers.js';
 import { effTrackRemove, layerTrackTargets, effectTrackTargets } from '../effects/effect-kf.js';
+import { activeLightFields } from '../script/particle-light.js';
 import { refreshEffectPanel } from './effect-panel.js';
 import { audioOwnerId, audioPropDef, isAudioProp } from '../objects/audio-props.js';
 import { audioBpmText } from '../objects/audio-assets.js';
@@ -125,6 +130,10 @@ function hashStr(s, h) {
   return h;
 }
 
+function visibleLightTrack(layer, target) {
+  return !target.startsWith('lightShape.') || activeLightFields(layer.emit?.lightShape).some(f => target === 'lightShape.' + f.key);
+}
+
 // 结构签名：对象/成员/变量/展开状态/语言变化时重建 HTML；数值与时间变化只走 drawTimelineTree。
 function structureSignature() {
   const parts = [];
@@ -138,6 +147,7 @@ function structureSignature() {
       for (const target of Object.keys(ly.tracks || {})) {
         const tr = ly.tracks[target];
         if (!tr || !Array.isArray(tr.kf) || tr.kf.length === 0) continue;
+        if (!visibleLightTrack(ly, target)) continue;
         trH = hashStr(target + ':' + tr.kf.length, trH + li);
       }
     });
@@ -216,6 +226,7 @@ export function tlTreeFlatRows() {
       for (const target of Object.keys(layer.tracks || {})) {
         const tr = layer.tracks[target];
         if (!tr || !Array.isArray(tr.kf) || tr.kf.length === 0) continue;
+        if (!visibleLightTrack(layer, target)) continue;
         rows.push({ key: 'effkf:' + fx.id + ':' + li + ':' + target, kind: 'effkf', fx, obj: layer, layerIndex: li, target, ownerKind: 'layer', depth: 2 });
       }
     });
@@ -553,7 +564,8 @@ export function drawTimelineTree() {
     const id = inp.dataset.id;
     const prop = inp.dataset.prop;
     const comp = inp.dataset.comp;
-    inp.value = fmtNum(targetComponentValue(id, prop, comp, state.time));
+    const v = targetComponentValue(id, prop, comp, state.time);
+    inp.value = prop === 'vel' ? String(trackInputValue(prop, v)) : fmtNum(v);
   });
 }
 
@@ -646,7 +658,7 @@ function selectTextRow(txtid) {
   syncSelectionClasses();
   rebuildPoints();
   refreshPropPanel();
-  import('./workspace.js').then(({ ensurePanelOpen }) => ensurePanelOpen('props')).catch(() => {});
+  ensurePanelOpen('props');
 }
 
 function onTreeClick(ev) {
@@ -722,7 +734,7 @@ function onTreeClick(ev) {
     syncSelectionClasses();
     refreshEffectPanel();
     refreshPropPanel();
-    import('./timeline-layers.js').then(m => { if (m.drawTimelineLayers) m.drawTimelineLayers(); }).catch(() => {});
+    drawTimelineLayers();
     return;
   }
   if (selkind === 'layer') {
@@ -736,8 +748,8 @@ function onTreeClick(ev) {
     syncSelectionClasses();
     refreshEffectPanel();
     refreshPropPanel();
-    import('./texture-editor.js').then(m => { if (m.refreshUVPanel) m.refreshUVPanel(); }).catch(() => {});
-    import('./timeline-layers.js').then(m => { if (m.drawTimelineLayers) m.drawTimelineLayers(); }).catch(() => {});
+    refreshUVPanel();
+    drawTimelineLayers();
     return;
   }
   if (selkind === 'group') {
@@ -881,7 +893,7 @@ function refreshAfterDelete() {
   rebuildPoints();
   refreshTimelineTree(true);
   refreshPropPanel();
-  import('./timeline-layers.js').then(m => m.refreshAllPanelsLight()).catch(() => {});
+  refreshAllPanelsLight();
 }
 
 // 层增删/排序/开关后刷新：预览、时长、左轨、lane 与两个面板都要更新
@@ -891,11 +903,9 @@ function refreshAfterLayerChange() {
   refreshTimelineTree(true);
   refreshEffectPanel();
   refreshPropPanel();
-  import('../main.js').then(m => {
-    if (m.refreshEffectPreview) m.refreshEffectPreview();
-    if (m.updateAnimationDuration) m.updateAnimationDuration();
-  }).catch(() => {});
-  import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
+  refreshEffectPreview();
+  updateAnimationDuration();
+  drawTimelineLayers();
 }
 
 // 删除类菜单项统一先确认（撤销由各自的删除实现或调用方记录）
@@ -1021,16 +1031,14 @@ function buildRowMenu(rowEl) {
             selectEffect(state, r.effect.id);
             refreshTimelineTree(true);
             refreshEffectPanel();
-            import('../main.js').then(m => {
-              if (m.refreshEffectPreview) m.refreshEffectPreview();
-              if (m.updateAnimationDuration) m.updateAnimationDuration();
-            }).catch(() => {});
+            refreshEffectPreview();
+            updateAnimationDuration();
           }
         },
       },
       {
         label: t('eff.export.button'),
-        action: () => { void import('../project/io.js').then(m => m.exportEffectFile(fx.id)); },
+        action: () => { void exportEffectFile(fx.id); },
       },
       null,
       {
@@ -1042,11 +1050,9 @@ function buildRowMenu(rowEl) {
           if (state.selectedEffectId === fx.id) selectEffect(state, null);
           refreshTimelineTree(true);
           refreshEffectPanel();
-          import('../main.js').then(m => {
-              if (m.refreshEffectPreview) m.refreshEffectPreview();
-              if (m.updateAnimationDuration) m.updateAnimationDuration();
-            }).catch(() => {});
-          import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
+          refreshEffectPreview();
+          updateAnimationDuration();
+          drawTimelineLayers();
         }),
       },
     ];
@@ -1181,7 +1187,7 @@ function buildRowMenu(rowEl) {
             setPropEnabled(owner, prop, false);
             refreshTimelineTree(true);
             refreshPropPanel();
-            import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
+            drawTimelineLayers();
           };
           if (hasKf) void modalConfirm(t('propPanel.removeTrackTitle'), t('propPanel.removeTrackMsg')).then((ok) => { if (ok) remove(); });
           else remove();
@@ -1205,11 +1211,9 @@ function buildRowMenu(rowEl) {
           effTrackRemove(owner, rowEl.dataset.target);
           setDirty(true);
           refreshTimelineTree(true);
-          import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
-          import('../main.js').then(m => {
-              if (m.refreshEffectPreview) m.refreshEffectPreview();
-              if (m.updateAnimationDuration) m.updateAnimationDuration();
-            }).catch(() => {});
+          drawTimelineLayers();
+          refreshEffectPreview();
+          updateAnimationDuration();
         },
       },
     ];
@@ -1250,7 +1254,7 @@ function commitTreeValue(target) {
   const comp = target.dataset.comp;
   const v = parseFloat(target.value);
   if (!isFinite(v)) return false;
-  editComponentValue(id, prop, comp, Math.round(state.time), v);
+  editComponentValue(id, prop, comp, Math.round(state.time), trackStoredValue(prop, v));
   return true;
 }
 

@@ -3,6 +3,8 @@
 // 脚本层参数走暴露变量 vars，可进容器）；additive 已由播放端完整支持。
 
 import { EMITTER_COUNT_MAX } from '../script/emitters.js';
+import { DRAW_PRESETS } from './draw-presets.js';
+import { mergeEffectTextures } from './effect-textures.js';
 
 const num = (v, d, min, max) => {
   const n = Number(v);
@@ -572,6 +574,7 @@ function convergeFireSource() {
 // 旧「函数对象」预设形状：合并进效果模板（单脚本层）。nameKey 复用 fx.preset.* 文案键；
 // build 产出旧 build() 的 { source, vars }，vars 直接映射成脚本层变量 {name, base}。
 const SHAPE_PRESETS = {
+  ...DRAW_PRESETS,
 sin: {
     label: 'SIN 函数',
     params: [
@@ -847,11 +850,11 @@ for (const [id, spec] of Object.entries(SHAPE_PRESETS)) {
     id,
     nameKey: 'fx.preset.' + id,
     params: (spec.params || []).map((p) => ({ key: p.key, labelKey: 'fx.preset.' + id + '.p.' + p.key, def: p.def })),
-    build(params) {
+    build(params, textures) {
       const q = {};
       for (const p of spec.params) q[p.key] = params[p.key] != null ? params[p.key] : p.def;
       const b = spec.build(q);
-      return {
+      const effect = {
         id: 'fx1', name: spec.label, start: 0, duration: 5000,
         layers: [{
           kind: 'script', name: spec.label, enabled: true, blend: 'normal',
@@ -859,6 +862,11 @@ for (const [id, spec] of Object.entries(SHAPE_PRESETS)) {
           vars: Object.entries(b.vars || {}).map(([k, v]) => ({ name: k, base: v.base })),
         }],
       };
+      if (spec.texture) {
+        effect.layers[0].uv = { texture: spec.texture, mode: 'static' };
+        if (textures) mergeEffectTextures(effect, textures, spec.textures());
+      }
+      return effect;
     },
   });
 }
@@ -873,9 +881,9 @@ export function templateDefaults(tpl) {
   return out;
 }
 
-// 按模板造一个效果；未知 id 返回 null（调用方好判断），参数缺失一律走缺省。
-export function buildFromTemplate(id, params = {}) {
+// 按模板造效果。需要保存、渲染贴图或导出时传入工程贴图表，生成的资源会放入表内。
+export function buildFromTemplate(id, params = {}, textures) {
   const tpl = findTemplate(id);
   if (!tpl) return null;
-  return tpl.build({ ...templateDefaults(tpl), ...params });
+  return tpl.build({ ...templateDefaults(tpl), ...params }, textures);
 }

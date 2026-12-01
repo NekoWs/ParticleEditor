@@ -1075,9 +1075,15 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 /* 校验失败：红框 + 红色焦点环 */
 .ui-modal-input.input-invalid { border-color: var(--danger); box-shadow: 0 0 0 2px var(--danger-soft); }
 .ui-modal-fields { display: flex; flex-direction: column; gap: var(--sp-4); }
+.ui-modal:has(.ui-modal-fields) { max-height: var(--modal-max-height); overflow-y: auto; }
 .ui-modal-field-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
-.ui-modal-field-row span { color: var(--text); font-size: var(--fs-md); }
+.ui-modal-field-row > :is(span, label) { color: var(--text); font-size: var(--fs-md); }
 .ui-modal-field-row .ui-modal-input { width: 140px; }
+.ui-modal-field-row:has(textarea) { flex-direction: column; align-items: stretch; }
+.ui-modal-field-row textarea.ui-modal-input { width: 100%; min-height: var(--modal-textarea-height); resize: vertical; }
+.trail-color-field { display: flex; align-items: center; gap: var(--sp-2); }
+.trail-color-field .ui-modal-input { width: var(--w-field-rgba); }
+.trail-color-field .color-swatch { width: var(--row-h); height: var(--row-h); padding: 0; border: 1px solid var(--border); border-radius: var(--r-sm); }
 .ui-modal-status { color: var(--muted); font-size: var(--fs-sm); }
 .ui-modal-error { color: var(--danger); font-size: var(--fs-sm); }
 .ui-modal-btns { display: flex; justify-content: flex-end; gap: var(--sp-4); margin-top: var(--sp-2); }

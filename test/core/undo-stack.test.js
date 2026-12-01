@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 // restore 会碰 UI 刷新函数：换成假模块（照搬 undo-snapshot 测试的 mock 方式）
 vi.mock('../../src/objects/animation.js', () => ({ rebuildPoints: vi.fn() }));
 vi.mock('../../src/ui/fx-panel.js', () => ({ updateLoopIndicator: vi.fn() }));
-vi.mock('../../src/main.js', () => ({ refreshCameraTabs: vi.fn() }));
+vi.mock('../../src/main.js', () => ({ refreshUndoViews: vi.fn() }));
 
 import { state } from '../../src/state/constants.js';
 import {
@@ -19,6 +19,7 @@ const blank = () => {
   state.textures = {}; state.groupUV = {}; state.groupSpinSpace = {}; state.groupRotSpace = {};
   state.cameras = []; state.texts = []; state.audios = []; state.tlEnabled = {};
   state.effects = []; state.timeline = { blocks: [] }; state.selectedEffectId = null;
+  state.projectFile = { handle: null, path: null }; state.selectedLayerIndex = -1;
   state.selected = new Set(); state.selectedGroup = null; 
   state.selectedCamera = null; state.selectedText = null; state.selectedAudio = null;
   state.activeCamera = null; state.expandedParticles = new Set(); state.expandedProps = new Set();
@@ -73,6 +74,33 @@ describe('pushUndo 栈操作', () => {
 });
 
 describe('undo / redo', () => {
+  it('跨工程撤销恢复各自的保存目标和选中层，同工程另存为对全部快照生效', () => {
+    blank();
+    const first = { handle: { name: 'first.pdraw' }, path: 'first.pdraw' };
+    const second = { handle: null, path: null };
+    state.projectFile = first;
+    state.selectedLayerIndex = 2;
+    pushUndo();
+    state.projectFile = second;
+    state.selectedLayerIndex = 0;
+    pushUndo();
+    state.fileHandle = { name: 'copy.pdraw' };
+    second.path = 'copy.pdraw';
+    state.selectedLayerIndex = 1;
+
+    undo();
+    expect(state.projectFile).toBe(second);
+    expect(state.fileHandle.name).toBe('copy.pdraw');
+    expect(state.selectedLayerIndex).toBe(0);
+    undo();
+    expect(state.projectFile).toBe(first);
+    expect(state.selectedLayerIndex).toBe(2);
+    redo();
+    expect(state.projectFile).toBe(second);
+    expect(state.projectFile.path).toBe('copy.pdraw');
+    expect(state.selectedLayerIndex).toBe(0);
+  });
+
   it('undo 把当前状态压进 redo 再还原快照', () => {
     blank();
     state.name = '初始';

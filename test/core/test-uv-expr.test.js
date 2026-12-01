@@ -19,14 +19,16 @@ describe('UV 表达式求值', () => {
     const uv = {
       uvStart: [0, 0], uvSize: [16, 16], uvStep: [8, 0], fps: 4, maxFrame: 8,
       uvStartExpr: ['this.index % 4', null],
-      uvSizeExpr: [null, null], uvStepExpr: [null, null], fpsExpr: null, maxFrameExpr: null,
+      uvSizeExpr: [null, null], uvStepExpr: ['this.time / 2', null], fpsExpr: '2.5', maxFrameExpr: '2.5',
     };
     const out = { uvStart: [0, 0], uvSize: [0, 0], uvStep: [0, 0], fps: 0, maxFrame: 0 };
     evalUVInto(uv, ctx, out);
     expect(out.uvStart[0]).toBe(3);      // 3 % 4
     expect(out.uvStart[1]).toBe(0);
     expect(out.uvSize[0]).toBe(16);
-    expect(out.fps).toBe(4);
+    expect(out.uvStep).toEqual([3, 0]);
+    expect(out.maxFrame).toBe(3);
+    expect(out.fps).toBe(2.5);
   });
 
   it('解析错误回退到数值字段并记录错误', () => {

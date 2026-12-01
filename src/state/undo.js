@@ -1,9 +1,8 @@
 // 撤回 / 重做：对 state 做深拷贝快照，undo/redo 用快照恢复；连续编辑期间只推一次栈。
 
 import { state, setDirty } from './constants.js';
-import { rebuildPoints } from '../objects/animation.js';
 import { updateLoopIndicator } from '../ui/fx-panel.js';
-import { refreshCameraTabs } from '../main.js';
+import { refreshUndoViews } from '../main.js';
 export const undoStack = [];
 export const redoStack = [];
 
@@ -16,7 +15,9 @@ export function cloneVars(vars, keyName = 'base') {
   return o;
 }
 function cloneParticles(particles) {
-  return particles.map(p => ({ ...p, color: p.color.slice(), pos: p.pos.slice(), vel: p.vel ? p.vel.slice() : [0, 0, 0] }));
+  return particles.map(p => ({ ...p, color: p.color.slice(), pos: p.pos.slice(), vel: p.vel ? p.vel.slice() : [0, 0, 0],
+    ...(p.renderOptions && { renderOptions: structuredClone(p.renderOptions) }),
+  }));
 }
 function cloneTracks(tracks) {
   return tracks.map(tr => ({ pr: tr.pr, m: tr.m, ids: tr.ids.slice(), kf: tr.kf.map(k => [k[0], k[1], k[2]]) }));
@@ -72,8 +73,13 @@ export function snapshot() {
     tlEnabled: JSON.parse(JSON.stringify(state.tlEnabled || {})),
     // 效果线（v19）：效果与时间轴都是纯 JSON，直接深拷贝即可（改了参数/层/块都该能撤销）
     effects: JSON.parse(JSON.stringify(state.effects || [])),
+    pointSets: state.pointSets.slice(),
+    meshes: state.meshes.slice(),
     timeline: JSON.parse(JSON.stringify(state.timeline || {})),
     selectedEffectId: state.selectedEffectId || null,
+    selectedLayerIndex: state.selectedLayerIndex,
+    // 同一工程的快照共用保存目标，另存为后撤销编辑仍写最新文件。
+    projectFile: state.projectFile,
     // 资产与音频：结构进快照、大字节共享引用；签名的库对象整体进快照。
     textures: cloneTextures(state.textures),
     audios: cloneAudios(state.audios),
@@ -103,34 +109,25 @@ export function restore(s) {
   state.selectedText = s.selectedText || null;
   state.tlEnabled = JSON.parse(JSON.stringify(s.tlEnabled || {}));
   state.effects = JSON.parse(JSON.stringify(s.effects || []));
+  state.pointSets = (s.pointSets || []).slice();
+  state.meshes = (s.meshes || []).slice();
   state.timeline = JSON.parse(JSON.stringify(s.timeline || { blocks: [] }));
   state.selectedEffectId = s.selectedEffectId || null;
+  state.selectedLayerIndex = s.selectedLayerIndex ?? -1;
+  if (s.projectFile) state.projectFile = s.projectFile;
   // 旧快照没有这些字段时保留现状（兼容旧代码直接 restore）
   state.textures = s.textures ? cloneTextures(s.textures) : state.textures;
   state.audios = s.audios ? cloneAudios(s.audios) : state.audios;
   state.selectedAudio = s.selectedAudio || null;
   state.assetLib = s.assetLib ? JSON.parse(JSON.stringify(s.assetLib)) : state.assetLib;
-  state.key = s.key ? { ...s.key } : state.key;
+  if ('key' in s) state.key = s.key ? { ...s.key } : null;
   state.expandedParticles = new Set(s.expandedParticles || []);
   state.expandedProps = new Set(s.expandedProps || []);
   // 状态层不直接摸 DOM 元素（面板可能还没挂载）；有就同步，没有就跳过
   const tlLoop = document.getElementById('tl-loop');
   if (tlLoop) tlLoop.checked = state.loop;
   updateLoopIndicator();
-  rebuildPoints();
-  if (typeof refreshCameraTabs === 'function') refreshCameraTabs();
-  // 效果线 UI 跟着快照恢复（动态加载，避免与 main/panel 循环引用）
-  import('../ui/timeline-tree.js').then(m => { if (m.refreshTimelineTree) m.refreshTimelineTree(true); }).catch(() => {});
-  import('../ui/effect-panel.js').then(m => { if (m.refreshEffectPanel) m.refreshEffectPanel(); }).catch(() => {});
-  import('../ui/texture-editor.js').then(m => {
-    if (m.refreshTexturePanel) m.refreshTexturePanel();
-    if (m.refreshTexList) m.refreshTexList();
-  }).catch(() => {});
-  import('../ui/asset-panel.js').then(m => { if (m.refreshAssetPanel) m.refreshAssetPanel(); }).catch(() => {});
-  import('../main.js').then(m => {
-    if (m.refreshEffectPreview) m.refreshEffectPreview();
-    if (m.updateAnimationDuration) m.updateAnimationDuration();
-  }).catch(() => {});
+  refreshUndoViews();
 }
 
 export function pushUndo() {

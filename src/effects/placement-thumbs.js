@@ -1,7 +1,8 @@
 // 排布预览缩略图：10 种排布各画一小图。placementThumbPoints 是纯数据（Node 可单测），
 // drawPlacementThumb 只用它。缩略图是示意（球面/等距投影），与 3D 几何不完全一致。
 
-export const THUMB_TYPES = ['grid', 'line', 'ring', 'disc', 'sphere', 'ball', 'cube', 'volume', 'point', 'lattice', 'mesh'];
+import { PLACEMENT_TYPES } from './effect-model.js';
+export const THUMB_TYPES = PLACEMENT_TYPES;
 
 // 可复现的伪随机（与导出同一约定：hash 不用 random）
 function hash(n, salt) {
@@ -20,6 +21,8 @@ export function placementThumbPoints(type, n = 24) {
   const N = Math.max(1, Math.round(Number(n) || 24));
   const out = [];
   switch (type) {
+    case 'pointset':
+      return [[0.2, 0.62, 1], [0.38, 0.35, 1], [0.56, 0.59, 1], [0.8, 0.24, 1], [0.72, 0.8, 1]];
     case 'grid': {
       const cols = Math.ceil(Math.sqrt(N));
       const rows = Math.ceil(N / cols);

@@ -1,12 +1,13 @@
-import { enabledRenderOptions, validRenderOptions } from '../state/particle-render-options.js';
 // 效果 → .pdrawc 导出：每层编译成一个函数对象（发射器层走 emit-compile；脚本层 source 原样进容器）。
 // 表达不了的一律报错、不产出文件（绝不允许悄悄降级，硬规则 7）。
 
+import { enabledRenderOptions, validRenderOptions } from '../state/particle-render-options.js';
+import { tf } from '../i18n/i18n.js';
 import { compileEmitter } from '../script/emit-compile.js';
-import { blockingIssues, validateProject } from './effect-model.js';
+import { blockingIssues, legacyAtlasCell, validateProject } from './effect-model.js';
 import { buildPdrawc } from '../export/pdrawc.js';
 import { encodePNG } from '../export/png.js';
-import { validateScriptSource, varsToContainer } from './script-layer.js';
+import { scriptTransformTracks, validateScriptSource, varsToContainer } from './script-layer.js';
 
 // 导出失败：issues 里每条都带 path/code/level（跟 effect-model 的校验问题同一种结构）
 export class EffectExportError extends Error {
@@ -27,6 +28,8 @@ const errorsOf = (issues) => issues.reduce((n, i) => n + (i.level === 'error' ? 
 export function flatEmitterOf(layer, effect) {
   const out = { placement: layer.placement.type, ...layer.emit };
   for (const [k, v] of Object.entries(layer.placement.params || {})) out[k] = v;
+  if (layer.placement.type === 'pointset') out.pointSet = layer.placement.pointSet;
+  if (layer.formation !== undefined) out.formation = layer.formation;
   // duration 决定 bursts 模式的批数（见 emit-compile 的注释），必须给效果块的长度
   out.duration = effect.duration;
   return out;
@@ -57,25 +60,25 @@ export function applyCurves(flat, curves, path, issues) {
 // 旧工程/旧面板只写过 cols/rows：动画模式没给 uvStep 时按 cols/rows 回推出每帧格子（兼容不丢数据）。
 export function containerUv(layerUv, tex) {
   const u = layerUv || {};
-  const v3 = (v, fallback) => (Array.isArray(v) && v.length >= 2 ? v.slice(0, 2).map(Number) : fallback);
+  const pair = (v, fallback) => (Array.isArray(v) && v.length >= 2 ? v.slice(0, 2).map(Number) : fallback);
   const mode = u.mode === 'animated' || u.mode === 'fill' ? u.mode : 'static';
-  let uvStep = v3(u.uvStep, [0, 0]);
-  if (mode === 'animated' && !(uvStep[0] > 0) && !(uvStep[1] > 0)) {
-    const cols = Math.max(1, Math.round(Number(u.cols) || 1));
-    const rows = Math.max(1, Math.round(Number(u.rows) || 1));
-    uvStep = [Math.max(1, Math.floor(tex.width / cols)), Math.max(1, Math.floor(tex.height / rows))];
-  }
-  return {
+  const cell = legacyAtlasCell(u, tex.width, tex.height);
+  const result = {
     texture: u.texture || null,
     mode,
-    texSize: [tex.width, tex.height],
-    uvStart: v3(u.uvStart, [0, 0]),
-    uvSize: v3(u.uvSize, [0, 0]),
-    uvStep,
+    texSize: pair(u.texSize, [tex.width, tex.height]),
+    uvStart: pair(u.uvStart, [0, 0]),
+    uvSize: pair(u.uvSize, cell || [0, 0]),
+    uvStep: pair(u.uvStep, cell || [0, 0]),
     fps: mode === 'animated' && Number.isFinite(Number(u.fps)) ? Number(u.fps) : 1,
     maxFrame: Number.isFinite(Number(u.maxFrame)) && Number(u.maxFrame) > 1 ? Number(u.maxFrame) : 1,
     loop: u.loop !== false,
   };
+  for (const key of ['uvStartExpr', 'uvSizeExpr', 'uvStepExpr']) {
+    if (u[key]?.some(Boolean)) result[key] = u[key].slice(0, 2);
+  }
+  for (const key of ['fpsExpr', 'maxFrameExpr']) if (u[key]) result[key] = u[key];
+  return result;
 }
 
 // 该层引用的贴图记录（{name,width,height,data}）。没提供就是明确的错误，不是「当没有贴图」。
@@ -93,11 +96,12 @@ function textureOf(layer, textures) {
 
 // 把一条效果编译成函数对象数组（每层一个）。
 // ctx.textures：{ 贴图名: {width,height,data} }，层的 uv 引用必须在这里找得到。
-// 返回 { functions, issues }；issues 非空时调用方必须报错，不许照常导出。
+// 返回 functions、tracks 与校验信息，错误级别的问题会阻止导出。
 export function compileEffectLayers(effect, ctx = {}) {
   const textures = ctx.textures || {};
   const issues = [];
   const functions = [];
+  const tracks = [];
   const layers = Array.isArray(effect && effect.layers) ? effect.layers : [];
   layers.forEach((layer, i) => {
     const path = 'effects[' + effect.id + '].' + LAYER_LABEL(layer, i);
@@ -105,6 +109,11 @@ export function compileEffectLayers(effect, ctx = {}) {
     const errorsBefore = errorsOf(issues);
     if (!validRenderOptions(layer.renderOptions)) {
       issues.push({ path, code: 'render-options-invalid', level: 'error' });
+      return;
+    }
+    const t = textureOf(layer, textures);
+    if (!t.ok) {
+      issues.push({ path: path + '.uv.texture', code: t.code, level: 'error', detail: t.name });
       return;
     }
     if (layer.kind === 'script') {
@@ -120,16 +129,16 @@ export function compileEffectLayers(effect, ctx = {}) {
         issues.push({ path: path + '.source', code: 'script-parse-warning', level: 'warn', detail: check.error });
       }
       // 脚本层自带完整脚本：原样进容器（解析由播放端做，编辑器不改脚本含义）
-      functions.push(functionObjectOf(effect, layer, i, source));
+      const fx = functionObjectOf(effect, layer, i, source, t.tex);
+      functions.push(fx);
+      tracks.push(...scriptTransformTracks(effect, layer, fx.id));
       return;
     }
-    // 发射器层：先拦容器表达不了的字段（mesh 排布仍未实现，在下面拦）
-    const t = textureOf(layer, textures);
-    if (!t.ok) {
-      issues.push({ path: path + '.uv.texture', code: t.code, level: 'error', detail: t.name });
-    }
+    // 工程导入时会还原有资产的网格，此处剩下的是未解析的引用。
     if (layer.placement && layer.placement.type === 'mesh') {
-      issues.push({ path: path + '.placement.type', code: 'placement-mesh-unimplemented', level: 'error' });
+      issues.push({ path: path + '.placement.type', code: 'placement-mesh-unimplemented', level: 'error',
+        detail: tf('sampling.meshMissing', layer.placement.params?.meshId || 'mesh') });
+      return;
     }
     const flat = applyCurves(flatEmitterOf(layer, effect), layer.curves, path, issues);
     const behaviors = (layer.behaviors || []).filter(b => b && b.on !== false).map(b => ({ type: b.type, params: b.params }));
@@ -149,7 +158,7 @@ export function compileEffectLayers(effect, ctx = {}) {
     if (errorsOf(issues) > errorsBefore) return;
     functions.push(functionObjectOf(effect, layer, i, r.source, t.tex));
   });
-  return { functions, issues };
+  return { functions, tracks, issues };
 }
 
 // 函数对象的字段跟 io.js 的 serializeFunction 一致（测试会用 parseFunction 解回来比对）。
@@ -163,21 +172,22 @@ function functionObjectOf(effect, layer, i, source, tex) {
     // 效果中心 = 函数对象的 center：移动工具/面板改的就是这里，播放端原位渲染
     center: Array.isArray(effect.center) ? effect.center.slice(0, 3).map(Number) : [0, 0, 0],
     source,
-    seed: 0,
-    vars: layer.kind === 'script' ? varsToContainer(layer) : {},
+    seed: layer.kind === 'script' ? (layer.seed ?? 0) : 0,
+    vars: layer.kind === 'script' ? varsToContainer(layer, effect.start) : {},
     duration: effect.duration,
     st: effect.start || 0,
     blend: layer.blend === 'additive' ? 'additive' : 'normal',
   };
   const renderOptions = enabledRenderOptions(layer.renderOptions);
+  if (layer.kind === 'script') out.spinSpace = layer.spinSpace === 'world' ? 'world' : 'local';
   if (renderOptions) out.renderOptions = renderOptions;
   if (tex) out.uv = containerUv(layer.uv, tex);
   return out;
 }
 
-// 导出用最小 state：粒子/轨道/组/相机全空（效果粒子由函数对象运行时生成，不提前生成）。
+// 单独导出效果时只写函数对象、它们的变换轨道及引用的贴图。
 // textures = { 名: {width,height,data} }，导出时编成 PNG 字节内嵌进容器。
-function exportStateOf(functions, key, textures) {
+function exportStateOf(functions, tracks, key, textures) {
   const tex = textures || {};
   const records = {};
   for (const [name, t] of Object.entries(tex)) records[name] = { width: t.width, height: t.height, data: t.data };
@@ -186,7 +196,7 @@ function exportStateOf(functions, key, textures) {
     key,
     functions,
     particles: [],
-    tracks: [],
+    tracks,
     groups: {},
     groupUV: {},
     groupSpinSpace: {},
@@ -209,10 +219,12 @@ export async function exportEffectAsPdrawc(effect, opts = {}) {
 export function collectExportIssues(project, opts = {}) {
   const issues = validateProject(project).slice();
   const functions = [];
+  const tracks = [];
   for (const effect of (project && project.effects) || []) {
     const r = compileEffectLayers(effect, { textures: opts.textures });
     issues.push(...r.issues);
     functions.push(...r.functions);
+    tracks.push(...r.tracks);
   }
   // 同一处问题可能被校验与编译各报一次，按 path+code 去重（UI 不该显示两遍同样的话）
   const seen = new Set();
@@ -223,17 +235,17 @@ export function collectExportIssues(project, opts = {}) {
     seen.add(k);
     deduped.push(i);
   }
-  return { issues: deduped, functions };
+  return { issues: deduped, functions, tracks };
 }
 
 export async function exportProjectAsPdrawc(project, opts = {}) {
   const key = opts.key;
   if (!key || !key.private) throw new Error('导出需要签名密钥（state.key）');
   const textures = opts.textures || {};
-  const { issues, functions } = collectExportIssues(project, { textures });
+  const { issues, functions, tracks } = collectExportIssues(project, { textures });
   const blocking = blockingIssues(issues);
   if (blocking.length) throw new EffectExportError(blocking);
-  return buildPdrawc(exportStateOf(functions, key, textures), (name) => {
+  return buildPdrawc(exportStateOf(functions, tracks, key, textures), (name) => {
     const t = textures[name];
     if (!t) return null;                 // 容器只会为表里存在的贴图要字节（defensive）
     return encodePNG(t.data, t.width, t.height);

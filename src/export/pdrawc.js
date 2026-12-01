@@ -1,22 +1,27 @@
-import { DEFAULT_RENDER_OPTIONS, enabledRenderOptions } from '../state/particle-render-options.js';
+import { DEFAULT_RENDER_OPTIONS, DEFAULT_TRAIL_STYLE, enabledRenderOptions } from '../state/particle-render-options.js';
 // .pdrawc 二进制播放格式：编码/解码/签名/验签（纯逻辑）。规范见 docs/pdrawc-format.md。
 // body 用 raw DEFLATE 压缩，签名覆盖压缩后的完整字节。
 // noinspection JSBitwiseOperatorUsage  （二进制位标志解析，按位运算是有意为之）
 
 import { base64ToBytes, bytesToBase64, signData, verifyData } from './crypto.js';
-import { EASING_NONE } from '../script/easing-constants.js';
+import { EASINGS, EASING_NONE } from '../script/easing-constants.js';
 import { audioPropBase } from '../objects/audio-props.js';
+import { tf } from '../i18n/i18n.js';
 
 export const PDRAWC_MAGIC = new Uint8Array([0x50, 0x44, 0x43, 0x31]); // "PDC1"
-export const PDRAWC_VERSION = 20;
+export const PDRAWC_VERSION = 21;
 
-/**
- * 能读的最低版本。body 各段是多次追加出来的，decodePdrawc 按当前布局读全部段、没有按版本分支的解析路径，
- * 旧包读进来只会段计数错位——所以只认 18（和播放端保持一致）。
- */
+// v18 起共用主体布局；v19 起按版本读取条目末尾的运动外观。
 export const PDRAWC_MIN_VERSION = 18;
 export const PDRAWC_SIG_LEN = 64;
 export const PDRAWC_PUB_LEN = 32;
+
+// 与播放端 PdrawcReader 的 count 上限一致。
+const COUNT_LIMIT = {
+  textures: 4096, particles: 131072, groups: 65536, functions: 16384, cameras: 4096,
+  texts: 16384, audios: 256, tracks: 65536, keyframes: 262144, ids: 262144, chars: 262144, beats: 262144,
+};
+const BODY_LIMIT = 64 * 1024 * 1024;
 
 // pr → 枚举（编号和播放端解码一致）
 export const PR_ENUM = {
@@ -64,11 +69,16 @@ class ByteWriter {
   }
   varint(n) {
     n = Math.max(0, Math.floor(n));
+    if (!Number.isFinite(n) || n > 2147483647) throw new Error(tf('pdrawc.intRange', n));
     while (n >= 0x80) {
       this.u8((n & 0x7f) | 0x80);
       n = Math.floor(n / 128);
     }
     this.u8(n);
+  }
+  count(n, kind, owner = kind) {
+    if (n > COUNT_LIMIT[kind]) throw new Error(tf('pdrawc.countRange', owner, n, COUNT_LIMIT[kind]));
+    this.varint(n);
   }
   str(s) {
     const b = new TextEncoder().encode(s == null ? '' : String(s));
@@ -106,9 +116,12 @@ class ByteReader {
     while (true) {
       const b = this.u8();
       result += (b & 0x7f) * (2 ** shift);
-      if ((b & 0x80) === 0) return result;
+      if ((b & 0x80) === 0) {
+        if (result > 2147483647) throw new Error('pdrawc: varint out of range');
+        return result;
+      }
       shift += 7;
-      if (shift > 63) throw new Error('pdrawc: varint overflow');
+      if (shift > 35) throw new Error('pdrawc: varint overflow');
     }
   }
   str() {
@@ -168,27 +181,39 @@ function writeEnt(w, ent) {
   w.varint(ent.d != null ? ent.d : 5);
 }
 
-function writeEasing(w, e) {
+function writeEasing(w, e, owner, index) {
   if (e === EASING_NONE) {
     w.u8(2); // 无缓动（阶跃）
-  } else if (Number.isInteger(e)) {
+  } else if (Number.isInteger(e) && e >= 0 && e < EASINGS.length) {
     w.u8(0);
-    w.varint(Math.max(0, Math.min(13, e)));
-  } else if (Array.isArray(e)) {
+    w.varint(e);
+  } else if (Array.isArray(e) && e.length === 4 && [0, 1, 2, 3].every(i => finiteF32(e[i]))
+      && e[0] >= 0 && e[0] <= 1 && e[2] >= 0 && e[2] <= 1) {
     w.u8(1);
-    for (let i = 0; i < 4; i++) w.f32(Number(e[i]) || 0);
+    for (const v of e) w.f32(v);
   } else {
-    w.u8(0);
-    w.varint(3); // EASE_IN_OUT
+    throw new Error(tf('pdrawc.keyEasing', owner, index));
   }
 }
 
-function writeKf(w, kf) {
-  w.varint(kf.length);
-  for (const k of kf) {
-    w.varint(Math.round(k[0]));
+function finiteF32(v) {
+  return Number.isFinite(v) && Number.isFinite(Math.fround(v));
+}
+
+function writeKf(w, kf, owner, defaultEasing) {
+  w.count(kf.length, 'keyframes', owner);
+  let previous = 0;
+  for (let i = 0; i < kf.length; i++) {
+    const k = kf[i];
+    if (!Array.isArray(k) || !finiteF32(k[1])) throw new Error(tf('pdrawc.keyValue', owner, i + 1));
+    const ms = Math.round(k[0]);
+    if (!Number.isFinite(k[0]) || k[0] < 0 || ms > 2147483647 || ms < previous) {
+      throw new Error(tf('pdrawc.keyTime', owner, i + 1));
+    }
+    previous = ms;
+    w.varint(ms);
     w.f32(k[1]);
-    writeEasing(w, k[2]);
+    writeEasing(w, k[2] ?? defaultEasing, owner, i + 1);
   }
 }
 
@@ -200,25 +225,53 @@ function writeRef(w, kind, index) {
 function writeRenderOptions(w, raw) {
   const options = enabledRenderOptions(raw);
   if (!options) { w.u8(0); return; }
-  const bits = (options.alignVelocity ? 1 : 0) | (options.softFade > 0 ? 2 : 0) | (options.trailTicks > 0 ? 4 : 0) | (options.trailSides > 0 ? 8 : 0);
+  const style = options.trailStyle;
+  const styleBits = style && options.trailTicks > 0
+    ? (style.lingerTicks !== DEFAULT_TRAIL_STYLE.lingerTicks ? 1 : 0)
+      | (style.tailWidth !== DEFAULT_TRAIL_STYLE.tailWidth ? 2 : 0)
+      | (style.headWidth !== DEFAULT_TRAIL_STYLE.headWidth ? 4 : 0)
+      | (style.tailColor != null ? 8 : 0) | (style.headColor != null ? 16 : 0)
+    : 0;
+  const bits = (options.alignVelocity ? 1 : 0) | (options.softFade > 0 ? 2 : 0) | (options.trailTicks > 0 ? 4 : 0)
+    | (options.trailSides > 0 ? 8 : 0) | (styleBits ? 16 : 0);
   w.u8(bits);
   if (bits & 1) w.f32(options.stretch);
   if (bits & 2) w.f32(options.softFade);
   if (bits & 4) w.u8(options.trailTicks);
   if (bits & 8) w.u8(options.trailSides);
+  if (styleBits) {
+    w.u8(styleBits);
+    if (styleBits & 1) w.varint(style.lingerTicks);
+    if (styleBits & 2) w.f32(style.tailWidth);
+    if (styleBits & 4) w.f32(style.headWidth);
+    if (styleBits & 8) for (const v of style.tailColor) w.f32(v);
+    if (styleBits & 16) for (const v of style.headColor) w.f32(v);
+  }
 }
 
 function readRenderOptions(r, version) {
   const bits = r.u8();
-  if (bits > (version >= 20 ? 15 : 7)) throw new Error('pdrawc: invalid particle render option flags');
+  if (bits > (version >= 21 ? 31 : version >= 20 ? 15 : 7)) throw new Error('pdrawc: invalid particle render option flags');
   if (bits === 0) return undefined;
-  return enabledRenderOptions({
+  const options = {
     alignVelocity: !!(bits & 1),
     stretch: bits & 1 ? r.f32() : DEFAULT_RENDER_OPTIONS.stretch,
     softFade: bits & 2 ? r.f32() : 0,
     trailTicks: bits & 4 ? r.u8() : 0,
     trailSides: bits & 8 ? r.u8() : 0,
-  });
+  };
+  if (bits & 16) {
+    const fields = r.u8();
+    if (fields > 31) throw new Error('pdrawc: invalid trail style flags');
+    const style = { ...DEFAULT_TRAIL_STYLE };
+    if (fields & 1) style.lingerTicks = r.varint();
+    if (fields & 2) style.tailWidth = r.f32();
+    if (fields & 4) style.headWidth = r.f32();
+    if (fields & 8) style.tailColor = Array.from({ length: 4 }, () => r.f32());
+    if (fields & 16) style.headColor = Array.from({ length: 4 }, () => r.f32());
+    options.trailStyle = style;
+  }
+  return enabledRenderOptions(options);
 }
 
 // —— body 编码 ——
@@ -229,7 +282,7 @@ function encodeBody(state, texPngOf, functionsArg) {
 
   // 贴图表：保留全部贴图名（缺 PNG 时写空），UV 索引稳定。
   const texNames = Object.keys(state.textures);
-  w.varint(texNames.length);
+  w.count(texNames.length, 'textures');
   for (const name of texNames) {
     w.str(name);
     const png = texPngOf ? texPngOf(name) : null;
@@ -241,7 +294,7 @@ function encodeBody(state, texPngOf, functionsArg) {
   // 独立粒子（不含派生粒子）；id → 索引
   const particles = state.particles.filter(p => !p.fx);
   const particleIndex = new Map(particles.map((p, i) => [p.id, i]));
-  w.varint(particles.length);
+  w.count(particles.length, 'particles');
   for (const p of particles) {
     const c = p.color || [1, 1, 1, 1];
     w.u8(Math.round(c[0] * 255)); w.u8(Math.round(c[1] * 255));
@@ -280,14 +333,14 @@ function encodeBody(state, texPngOf, functionsArg) {
     if (idxs.length) groupNames.push([name, idxs]);
   }
   const groupIndex = new Map(groupNames.map(([n], i) => [n, i]));
-  w.varint(groupNames.length);
+  w.count(groupNames.length, 'groups');
   for (const [name, idxs] of groupNames) {
     // v5：组级自转/公转空间 flags：bit0=spinLocal, bit1=rotLocal。
     // v8 起默认 local：只有显式 world 时才写 0，默认（local）写 1。
     const spinLocal = (state.groupSpinSpace && state.groupSpinSpace[name] === 'world') ? 0 : 1;
     const rotLocal = (state.groupRotSpace && state.groupRotSpace[name] === 'world') ? 0 : 2;
     w.u8(spinLocal | rotLocal);
-    w.varint(idxs.length);
+    w.count(idxs.length, 'ids');
     for (const idx of idxs) w.varint(idx);
   }
 
@@ -298,7 +351,7 @@ function encodeBody(state, texPngOf, functionsArg) {
       groupUVEntries.push([groupIndex.get(name), uv, texIndex.get(uv.texture)]);
     }
   }
-  w.varint(groupUVEntries.length);
+  w.count(groupUVEntries.length, 'groups');
   for (const [gidx, uv, tidx] of groupUVEntries) {
     w.varint(gidx);
     writeUV(w, uv, tidx);
@@ -308,12 +361,16 @@ function encodeBody(state, texPngOf, functionsArg) {
   // state.functions 已不存在，由调用方把编译好的函数数组传进来）
   const functions = (Array.isArray(functionsArg) ? functionsArg : (state.functions || [])).slice();
   const functionIndex = new Map(functions.map((f, i) => [f.id, i]));
-  w.varint(functions.length);
+  w.count(functions.length, 'functions');
   for (const fx of functions) {
     const center = fx.center || [0, 0, 0];
     w.f32(center[0]); w.f32(center[1]); w.f32(center[2]);
     w.str(fx.source || '');
-    w.varint(Number.isInteger(fx.seed) ? fx.seed : 0);
+    const seed = fx.seed ?? 0;
+    if (!Number.isInteger(seed) || seed < 0 || seed > 2147483647) {
+      throw new Error(tf('pdrawc.seedRange', fx.name || fx.id, String(seed)));
+    }
+    w.varint(seed);
     w.varint(fx.duration || 0);
     w.varint(fx.st || 0);
     const hasEnt = !!(fx.ent && fx.ent.p);
@@ -329,11 +386,11 @@ function encodeBody(state, texPngOf, functionsArg) {
     if (hasEnt) writeEnt(w, fx.ent);
     if (hasUV) writeUV(w, fx.uv, texIndex.get(fx.uv.texture));
     const vars = Object.entries(fx.vars || {});
-    w.varint(vars.length);
+    w.count(vars.length, 'ids');
     for (const [name, v] of vars) {
       w.str(name);
       w.f32(Number.isFinite(v.base) ? v.base : 0);
-      writeKf(w, v.kf || []);
+      writeKf(w, v.kf || [], (fx.name || fx.id) + ' · ' + name, 0);
     }
     writeRenderOptions(w, fx.renderOptions);
   }
@@ -341,7 +398,7 @@ function encodeBody(state, texPngOf, functionsArg) {
   // 摄像机对象（朝向 = target + roll；flags 含 rotSpace）
   const cameras = state.cameras || [];
   const cameraIndex = new Map(cameras.map((c, i) => [c.id, i]));
-  w.varint(cameras.length);
+  w.count(cameras.length, 'cameras');
   for (const c of cameras) {
     w.str(c.id || '');
     w.str(c.name || '');
@@ -357,7 +414,7 @@ function encodeBody(state, texPngOf, functionsArg) {
   // 文字对象（v15）：生成器源记录，供脚本 this.get(id) 只读访问；chars 引用粒子索引。
   const texts = state.texts || [];
   const TEXT_ALIGNS = ['left', 'center', 'right'];
-  w.varint(texts.length);
+  w.count(texts.length, 'texts');
   for (const tx of texts) {
     w.str(tx.id || '');
     w.str(tx.name || '');
@@ -384,7 +441,7 @@ function encodeBody(state, texPngOf, functionsArg) {
     w.varint(tx.st || 0);
     if (hasLife) w.varint(tx.life);
     const chars = tx.chars || [];
-    w.varint(chars.length);
+    w.count(chars.length, 'chars');
     for (const c of chars) {
       w.varint(c.index | 0);
       w.varint(c.code | 0);
@@ -396,7 +453,7 @@ function encodeBody(state, texPngOf, functionsArg) {
       for (const id of (c.particles || [])) {
         if (particleIndex.has(id)) idxs.push(particleIndex.get(id));
       }
-      w.varint(idxs.length);
+      w.count(idxs.length, 'ids');
       for (const ix of idxs) w.varint(ix);
     }
   }
@@ -407,7 +464,7 @@ function encodeBody(state, texPngOf, functionsArg) {
   const audios = state.audios || [];
   const audioIndex = new Map(audios.map((a, i) => [a.id, i]));
   const u16le = (arr) => (arr && arr.length ? new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength) : new Uint8Array(0));
-  w.varint(audios.length);
+  w.count(audios.length, 'audios');
   for (const a of audios) {
     w.str(a.id || '');
     w.str(a.name || '');
@@ -426,7 +483,7 @@ function encodeBody(state, texPngOf, functionsArg) {
     w.f32(a.beatOffsetMs || 0);
     w.f32(a.onsetMax || 1);
     const beats = a.beats || [];
-    w.varint(beats.length);
+    w.count(beats.length, 'beats');
     for (const b of beats) w.varint(Math.round(b));
     const data = a.data || null;
     if (data && data.length) { w.varint(data.length); w.bytes(data); }
@@ -471,15 +528,16 @@ function encodeBody(state, texPngOf, functionsArg) {
     }
     if (refs.length) outTracks.push({ tr, pr, refs });
   }
-  w.varint(outTracks.length);
+  w.count(outTracks.length, 'tracks');
   for (const { tr, pr, refs } of outTracks) {
     w.u8(pr);
     w.u8(tr.m === 'op' ? 1 : 0);
-    w.varint(refs.length);
+    w.count(refs.length, 'ids');
     for (const [kind, idx] of refs) writeRef(w, kind, idx);
-    writeKf(w, tr.kf || []);
+    writeKf(w, tr.kf || [], tr.pr + ' · ' + tr.ids[0], 3);
   }
 
+  if (w.len > BODY_LIMIT) throw new Error(tf('pdrawc.bodyLimit', BODY_LIMIT / 1048576));
   return w.toUint8Array();
 }
 

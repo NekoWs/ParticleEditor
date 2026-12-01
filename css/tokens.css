@@ -76,6 +76,8 @@
   --h-transport: 34px;
   --h-pane-head: 32px;
   --h-statusbar: 24px;
+  --modal-max-height: 90dvh;
+  --modal-textarea-height: 8em;
   --w-strip: 44px;
 
   /* 运行时由 JS 写入的尺寸（拖拽面板宽高、纹理网格步进），这里只给兜底默认 */
@@ -94,6 +96,7 @@
   --h-btn-sm: 24px;
   --h-btn-xs: 20px;
   --w-field-num: 62px;
+  --w-field-rgba: 13ch;
 
   /* 表格行（时间轴左轨 / lane 画布 / 属性面板，由 ui/row-scale.js 用 Ctrl+滚轮整体缩放） */
   --row-h: 28px;

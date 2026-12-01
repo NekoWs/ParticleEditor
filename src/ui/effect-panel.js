@@ -1,18 +1,24 @@
-import { DEFAULT_RENDER_OPTIONS, RENDER_OPTION_LIMITS } from '../state/particle-render-options.js';
 // 效果面板：当前效果的层/参数/轨道/上色点编辑。
-// 约定：常用区 ≤ MAX_COMMON_PARAMS（有测试断言）；参数写 state.effects 后通知 main.js 刷预览；模型改动走撤销栈；效果列表唯一入口在时间轴左轨。
 
-import { t } from '../i18n/i18n.js';
+import { sampleMeshForLayer, choosePlacementSet, chooseMorph } from './point-sets.js';
+import { refreshAssetPanel } from './asset-panel.js';
+import { ensureExpanded, refreshTimelineTree } from './timeline-tree.js';
+import { drawTimelineLayers } from './timeline-layers.js';
+import { ensurePanelOpen } from './workspace.js';
+import { addRenderOptionControls } from './particle-render-controls.js';
+import { refreshLoadedTextures, refreshTexturePanel } from './texture-editor.js';
+import { t, tf } from '../i18n/i18n.js';
 import { state, setDirty } from '../state/constants.js';
 import { rgbaToHex, hexToRgba } from './ui.js';
 import { openColorPicker } from './color-picker.js';
-import { layerParamGroups, behaviorParams } from '../effects/effect-params.js';
+import { layerParamGroups, behaviorParams, lightShapeParams } from '../effects/effect-params.js';
+import { LIGHT_SHAPE_FIELDS, MAX_LIGHT_INTENSITY } from '../script/particle-light.js';
 import {
-  insertBlankEffect, selectEffect, activeEffect,
+  insertBlankEffect, insertEffectFromTemplate, selectEffect, activeEffect, nextEffectId,
 } from '../effects/effect-actions.js';
 import { changePlacement } from '../effects/effect-layers.js';
+import { normalizeEffect } from '../effects/effect-model.js';
 import { validateScriptSource } from '../effects/script-layer.js';
-import { createScriptEditor } from './script-editor.js';
 import { THUMB_TYPES, drawPlacementThumb } from '../effects/placement-thumbs.js';
 import { behaviorTypes, addBehavior, removeBehaviorAt, setBehaviorAt } from '../effects/effect-behaviors.js';
 import {
@@ -30,6 +36,7 @@ let onExportPack = null;  // main.js 注入：导出效果包
 let bound = false;
 let layerSel = 0;         // 当前在编辑哪一层（按索引）
 let lastFx = null;        // 上次渲染的效果：换效果时把选中层归零
+let disposeScriptEditor = null;
 
 export function initEffectPanel(opts = {}) {
   host = document.getElementById('pane-effects');
@@ -55,17 +62,39 @@ function changed() {
 /** 新建一条空白效果并选中（新建菜单入口；模板已从效果面板移除） */
 export function createBlankEffect() {
   pushUndo();
-  const r = insertBlankEffect(state.effects);
-  if (!r.ok) return null;
-  selectEffect(state, r.effect.id);
+  return finishInsert(insertBlankEffect(state.effects).effect);
+}
+
+export function insertTemplateAtPlayhead(id, name) {
+  pushUndo();
+  const { effect } = insertEffectFromTemplate(state.effects, id, { name, textures: state.textures });
+  if (effect?.layers.some(layer => layer.uv?.texture)) {
+    refreshLoadedTextures();
+    refreshTexturePanel();
+  }
+  return finishInsert(effect, state.time);
+}
+
+export function insertPointEffect(definition) {
+  const effect = normalizeEffect({ ...definition, id: nextEffectId(state.effects) });
+  pushUndo();
+  state.effects.push(effect);
+  return finishInsert(effect, state.time);
+}
+
+function finishInsert(effect, start = 0) {
+  if (!effect) return null;
+  effect.start = Math.max(0, Math.round(start));
+  selectEffect(state, effect.id);
   state.selectedLayerIndex = -1;
   refreshEffectPanel();
   // 新建后时间轴行已选中，属性面板也要立刻显示该效果的属性（否则要再点一次）
   refreshPropPanel();
   changed();
-  import('./timeline-tree.js').then(m => m.refreshTimelineTree(true)).catch(() => {});
-  import('./timeline-layers.js').then(m => m.drawTimelineLayers()).catch(() => {});
-  return r.effect;
+  ensurePanelOpen('effects');
+  refreshTimelineTree(true);
+  drawTimelineLayers();
+  return effect;
 }
 
 // —— 分区（与属性面板同一套折叠分区观感；状态存 localStorage，面板每帧可能重建） ——
@@ -212,6 +241,7 @@ function paramRow(def, value, write, opts = {}) {
     if (typeof opts.kfToggle === 'function') opts.kfToggle(btn);
   }));
 
+  if (def.key === 'life') return lifeRow(opts.duration, value, write, icons);
   let control;
   if (def.type === 'color') {
     // 颜色：hex 文本 + 取色器（新 UI 标准，不再用原生颜色井——它跨列拉伸导致换行溢出）
@@ -227,6 +257,32 @@ function paramRow(def, value, write, opts = {}) {
     }
     sel.addEventListener('change', () => { pushUndo(); write(sel.value); changed(); });
     control = sel;
+  } else if (def.type === 'bool') {
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = !!value;
+    input.addEventListener('change', () => { pushUndo(); write(input.checked); changed(); });
+    control = input;
+  } else if (def.numberOnly || def.key === 'lightIntensity' || ['staggerTicks', 'enterTicks', 'exitTicks'].includes(def.key)) {
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.className = 'eff-num';
+    input.step = def.int ? '1' : 'any';
+    input.required = true;
+    if (def.min != null) input.min = String(def.min);
+    if (def.max != null) input.max = String(def.max);
+    input.value = String(value);
+    input.addEventListener('change', () => {
+      if (!input.reportValidity()) {
+        input.value = String(value);
+        return;
+      }
+      pushUndo();
+      value = input.valueAsNumber;
+      write(value);
+      changed();
+    });
+    control = input;
   } else if (def.type === 'text') {
     const inp = document.createElement('input');
     inp.type = 'text';
@@ -294,6 +350,37 @@ function writerFor(layer, def) {
   return (v) => { layer.emit[def.key] = v; };
 }
 
+function renderLightShape(box, layer, kfRow) {
+  const shape = layer.emit.lightShape;
+  const mode = Array.isArray(shape) && shape.length === 7 ? (shape[1] > 0 ? 'spot' : 'point') : 'default';
+  const options = ['default', 'point', 'spot'].map(value => ({ value, labelKey: 'eff.light.mode.' + value }));
+  box.appendChild(paramRow({ key: 'lightShape', labelKey: 'eff.light.mode', type: 'enum', options }, mode, (next) => {
+    if (next === 'default') delete layer.emit.lightShape;
+    else {
+      const nextShape = mode === 'default' ? [0, 0, 0, 1, 0, -90, 'linear'] : shape.slice();
+      nextShape[1] = next === 'spot' ? 35 : 0;
+      nextShape[2] = 0;
+      layer.emit.lightShape = nextShape;
+    }
+    refreshEffectPanel();
+  }));
+  if (mode !== 'default') {
+    for (const def of lightShapeParams(shape)) {
+      const target = 'lightShape.' + def.key;
+      if (!effTrackExists(layer, target)) {
+        if (def.key === 'outer') def.min = shape[2];
+        if (def.key === 'inner') def.max = shape[1];
+      }
+      const write = value => {
+        shape[def.index] = value;
+        if (def.index === 1 || def.index === 2) refreshEffectPanel();
+      };
+      box.appendChild(def.type === 'number' ? kfRow(def, target, shape[def.index], write) : paramRow(def, shape[def.index], write));
+    }
+  }
+  hintRow(box, 'eff.light.hint');
+}
+
 // —— 层字段：贴图 / 混合（位置/旋转已统一到属性面板） ——
 function renderLayerFields(box, layer) {
   const mkSel = (labelKey, options, current, write) => {
@@ -315,35 +402,7 @@ function renderLayerFields(box, layer) {
     { value: 'additive', label: t('eff.blend.additive') },
   ], layer.blend || 'normal', (v) => { layer.blend = v; }));
 
-  const look = { ...DEFAULT_RENDER_OPTIONS, ...layer.renderOptions };
-  const set = (key, value) => { layer.renderOptions = { ...DEFAULT_RENDER_OPTIONS, ...layer.renderOptions, [key]: value }; };
-  box.appendChild(mkSel('eff.panel.alignVelocity', [
-    { value: 'off', label: t('eff.panel.alignVelocity.off') },
-    { value: 'on', label: t('eff.panel.alignVelocity.on') },
-  ], look.alignVelocity ? 'on' : 'off', (value) => set('alignVelocity', value === 'on')));
-  const sides = Array.from({ length: 10 }, (_, i) => ({ value: String(i + 3), label: String(i + 3) }));
-  box.appendChild(mkSel('eff.panel.trailSides', [{ value: '0', label: t('eff.panel.trailSides.flat') }, ...sides],
-    String(look.trailSides), (value) => set('trailSides', Number(value))));
-  for (const [key, { min, max, step }] of Object.entries(RENDER_OPTION_LIMITS)) {
-    const input = document.createElement('input');
-    input.type = 'number';
-    input.className = 'eff-num';
-    input.required = true;
-    input.min = String(min);
-    input.max = String(max);
-    input.step = String(step);
-    input.value = String(look[key]);
-    input.addEventListener('change', () => {
-      if (!input.reportValidity()) {
-        input.value = String(layer.renderOptions?.[key] ?? DEFAULT_RENDER_OPTIONS[key]);
-        return;
-      }
-      pushUndo();
-      set(key, input.valueAsNumber);
-      changed();
-    });
-    box.appendChild(effRow(t('eff.renderOption.' + key), input, null));
-  }
+  addRenderOptionControls((label, input) => box.appendChild(effRow(label, input, null)), () => [layer], changed, 'eff-num');
 }
 
 // —— 效果块字段：起始/时长（位置/旋转已统一到属性面板） ——
@@ -376,6 +435,9 @@ function renderParams(box, fx, layerIndex) {
   }
   if (layer.kind !== 'emitter') {
     renderLayerFields(box, layer);   // 脚本层同样可选混合模式（导出走同一容器 bit7）
+    box.appendChild(paramRow({
+      key: 'seed', labelKey: 'eff.param.seed', type: 'number', numberOnly: true, min: 0, max: 2147483647, int: true,
+    }, layer.seed ?? 0, value => { layer.seed = value; }));
     renderScriptEditor(box, fx, layer, layerIndex);
     return;
   }
@@ -387,28 +449,29 @@ function renderParams(box, fx, layerIndex) {
 
   // 带关键帧的行：有轨道时显示轨道在播放头时刻的值、编辑即打帧；◆ 建轨/删轨。
   // target：数量轨道挂在排布的数量行上（模型里 emit.count 与 placement.count 同源，见 effect-kf）。
-  const kfRow = (def, target) => {
+  const kfRow = (def, target, base = cur(def), writeBase = writerFor(layer, def)) => {
     const hasKf = effTrackExists(layer, target);
     let val;
-    if (def.type === 'color') val = hasKf ? hexOf(effTrackValueAt(layer, target, localT())) : cur(def);
-    else if (def.type === 'number') val = hasKf ? effTrackValueAt(layer, target, localT()) : cur(def);
-    else val = cur(def);
+    if (def.type === 'color') val = hasKf ? hexOf(effTrackValueAt(layer, target, localT())) : base;
+    else if (def.type === 'number') val = hasKf ? effTrackValueAt(layer, target, localT()) : base;
+    else val = base;
     const write = (v) => {
       if (hasKf) effTrackWrite(layer, target, def.type === 'color' ? rgbOf(v) : v, localT());
-      else writerFor(layer, def)(def.type === 'color' ? v : v);
+      else writeBase(v);
     };
     return paramRow(def, val, write, {
+      duration: fx.duration,
       kf: true,
       kfOn: hasKf,
       kfToggle: () => {
         pushUndo();
         if (hasKf) effTrackRemove(layer, target);
         else {
-          const base = def.type === 'color' ? rgbOf(cur(def)) : (Number.isFinite(Number(cur(def))) ? Number(cur(def)) : cur(def));
-          effTrackSetKf(layer, target, quantizePreviewTime(localT()), base);
+          const value = def.type === 'color' ? rgbOf(base) : (Number.isFinite(Number(base)) ? Number(base) : base);
+          effTrackSetKf(layer, target, quantizePreviewTime(localT()), value);
         }
         // 轨道行在时间轴左轨的效果行下面：确保展开
-        import('./timeline-tree.js').then(m => { if (m.ensureExpanded) m.ensureExpanded('eff:' + fx.id); }).catch(() => {});
+        ensureExpanded('eff:' + fx.id);
         changed();
         refreshEffectPanel();
       },
@@ -416,8 +479,9 @@ function renderParams(box, fx, layerIndex) {
   };
 
   // 行进入哪个分组，以及它对应哪个轨道目标
+  const supportedTargets = new Set(layerTrackTargets(layer).map(entry => entry.target));
   const targetOf = (def) => {
-    if (def.group !== 'placement') return 'emit.' + def.key;
+    if (def.group !== 'placement') return supportedTargets.has('emit.' + def.key) ? 'emit.' + def.key : null;
     if (def.key === 'count') return 'emit.count';            // 数量：排布 count 与 emit.count 同源
     if (def.key === 'radius') return 'placement.radius';      // 半径：排布参数轨道（__radius 缩放）
     return null;
@@ -425,7 +489,6 @@ function renderParams(box, fx, layerIndex) {
 
   const commonBody = effSection(box, 'common', 'eff.panel.common');
   for (const def of common) {
-    if (def.key === 'life') { renderLifeRow(commonBody, fx, layer); continue; }
     const target = targetOf(def);
     if (target) commonBody.appendChild(kfRow(def, target));
     else commonBody.appendChild(paramRow(def, cur(def), writerFor(layer, def)));
@@ -433,12 +496,25 @@ function renderParams(box, fx, layerIndex) {
 
   if (advanced.length > 0) {
     const advBody = effSection(box, 'advanced', 'eff.panel.advanced', { open: false });
+    const lightBody = effSection(box, 'lighting', 'eff.light.section');
+    const timingBody = effSection(box, 'particleTiming', 'eff.particleTiming');
+    const timingKeys = new Set(['staggerTicks', 'enterStyle', 'enterTicks', 'enterEase', 'exitTicks']);
     for (const def of advanced) {
-      if (def.key === 'life') { renderLifeRow(advBody, fx, layer); continue; }
+      if (timingKeys.has(def.key)) {
+        if (layer.emit.enterStyle === 'none' && (def.key === 'enterTicks' || def.key === 'enterEase')) continue;
+        timingBody.appendChild(paramRow(def, cur(def), (value) => {
+          writerFor(layer, def)(value);
+          if (def.key === 'enterStyle') refreshEffectPanel();
+        }));
+        continue;
+      }
+      const body = def.key === 'light' || def.key === 'lightIntensity' ? lightBody : advBody;
       const target = targetOf(def);
-      if (target) advBody.appendChild(kfRow(def, target));
-      else advBody.appendChild(paramRow(def, cur(def), writerFor(layer, def)));
+      if (target) body.appendChild(kfRow(def, target));
+      else body.appendChild(paramRow(def, cur(def), writerFor(layer, def)));
     }
+    renderLightShape(lightBody, layer, kfRow);
+    hintRow(timingBody, 'eff.particleTimingHint');
   }
   renderBehaviors(box, fx, layer);
   renderTrackSection(box, fx, layer);
@@ -446,9 +522,8 @@ function renderParams(box, fx, layerIndex) {
 }
 
 // 寿命：秒（三位小数），上限 = 效果时长；-1 = 无限。
-function renderLifeRow(box, fx, layer) {
-  const lifeMs = Number.isFinite(Number(layer.emit.life)) ? Number(layer.emit.life) : -1;
-  const durSec = Math.max(0.001, (Number(fx.duration) || 2000) / 1000);
+function lifeRow(duration, lifeMs, write, icons) {
+  const durSec = Math.max(0.001, (Number(duration) || 2000) / 1000);
   const wrap = document.createElement('div');
   wrap.className = 'eff-range';
   const range = document.createElement('input');
@@ -466,7 +541,7 @@ function renderLifeRow(box, fx, layer) {
     if (!Number.isFinite(v)) v = lifeMs < 0 ? -1 : lifeMs / 1000;
     if (v < 0) v = -1;
     else v = Math.min(durSec, Math.max(0, v));
-    layer.emit.life = v < 0 ? -1 : Math.round(v * 1000);
+    write(v < 0 ? -1 : Math.round(v * 1000));
     range.value = String(v);
     num.value = String(v);
     changed();
@@ -476,9 +551,9 @@ function renderLifeRow(box, fx, layer) {
   num.addEventListener('change', () => { pushUndo(); sync(num.value); });
   wrap.appendChild(range);
   wrap.appendChild(num);
-  const row = effRow(t('eff.param.life'), wrap, null);
+  const row = effRow(t('eff.param.life'), wrap, icons);
   row.dataset.param = 'life';
-  box.appendChild(row);
+  return row;
 }
 
 // —— 脚本层编辑器：CodeMirror 源码 + 语法校验 + 变量行（◆ 建轨，与发射器参数同规则） ——
@@ -525,29 +600,43 @@ function renderScriptEditor(box, fx, layer, layerIndex) {
   host.className = 'eff-script-editor';
   host.style.height = scriptEditorHeight() + 'px';
   srcBody.appendChild(host);
-  const view = createScriptEditor(host, {
-    fx: editorFx,
-    rows: 8,
-    height: scriptEditorHeight(),   // 固定高度（下沿可拖），内容超出在框内滚动
-    onChange: (text) => {
-      view._contTok = beginContinuous(view._contTok);
-      layer.source = text;
-      editorFx.source = text;
-      setErr(validateScriptSource(text));
-      changed();   // 预览实时刷新：脚本有错时预览会如实报错误条目
-    },
-  });
-  // 拖下沿改高度：CodeMirror 要重测，高度顺便记住；宿主被换掉时自动停观察
-  try {
-    const ro = new ResizeObserver(() => {
-      if (!host.isConnected) { ro.disconnect(); return; }
-      try { view.requestMeasure(); } catch (_) { /* 已销毁 */ }
+  // 只有打开脚本层才加载 CodeMirror；等待期间选中层可能已经换过。
+  host.setAttribute('aria-busy', 'true');
+  void import('./script-editor.js').then(({ createScriptEditor }) => {
+    if (!host.isConnected) return;
+    const view = createScriptEditor(host, {
+      fx: editorFx,
+      rows: 8,
+      height: scriptEditorHeight(),
+      onChange: (text) => {
+        view._contTok = beginContinuous(view._contTok);
+        layer.source = text;
+        editorFx.source = text;
+        setErr(validateScriptSource(text));
+        changed();
+      },
+    });
+    host.removeAttribute('aria-busy');
+    const ro = typeof ResizeObserver === 'function' && new ResizeObserver(() => {
+      view.requestMeasure();
       const h = host.getBoundingClientRect().height;
       if (h >= SCRIPT_ED_H_MIN) saveScriptEditorHeight(h);
     });
-    ro.observe(host);
-  } catch (_) { /* 老浏览器没有 ResizeObserver：只是不记忆高度 */ }
-  view.contentDOM.addEventListener('blur', () => endContinuous(view._contTok));
+    if (ro) ro.observe(host);
+    const endEdit = () => {
+      if (view._contTok != null) endContinuous(view._contTok);
+      view._contTok = null;
+    };
+    view.contentDOM.addEventListener('blur', endEdit);
+    disposeScriptEditor = () => {
+      if (ro) ro.disconnect();
+      endEdit();
+      view.destroy();
+    };
+  }).catch(error => {
+    host.removeAttribute('aria-busy');
+    err.textContent = error.message || String(error);
+  });
   setErr(validateScriptSource(layer.source || ''));
   srcBody.appendChild(err);
 
@@ -642,7 +731,7 @@ function renderScriptEditor(box, fx, layer, layerIndex) {
       if (effTrackExists(layer, target)) effTrackRemove(layer, target);
       else effTrackSetKf(layer, target, quantizePreviewTime(localT()), Number.isFinite(Number(v.base)) ? Number(v.base) : 0);
       // 轨道行在时间轴左轨的效果行下面：确保展开
-      import('./timeline-tree.js').then(m => { if (m.ensureExpanded) m.ensureExpanded('eff:' + fx.id); }).catch(() => {});
+      ensureExpanded('eff:' + fx.id);
       changed();
       refreshEffectPanel();
     });
@@ -697,13 +786,62 @@ function renderPlacementPicker(box, layer) {
     label.className = 'eff-placement-label';
     label.textContent = t('eff.placement.' + type);
     item.appendChild(label);
-    item.addEventListener('click', () => {
+    if (type === 'pointset') {
+      item.disabled = !state.pointSets.some(s => s.points.length);
+      item.title = t('points.chooseHint');
+    }
+    item.addEventListener('click', async () => {
+      if (type === 'mesh') {
+        sampleMeshForLayer(set => {
+          layer.placement = { type: 'pointset', params: {}, pointSet: structuredClone(set) };
+          changed();
+          refreshEffectPanel();
+          refreshAssetPanel();
+        });
+        return;
+      }
+      const pointSet = type === 'pointset' ? await choosePlacementSet() : null;
+      if (type === 'pointset' && !pointSet) return;
       pushUndo();
-      if (changePlacement(layer, type).ok) { changed(); refreshEffectPanel(); }
+      if (changePlacement(layer, type).ok) {
+        if (pointSet) layer.placement.pointSet = pointSet;
+        changed();
+        refreshEffectPanel();
+      }
     });
     bar.appendChild(item);
   }
   body.appendChild(bar);
+  if (cur === 'pointset' && layer.placement.pointSet) {
+    const s = layer.placement.pointSet;
+    const label = document.createElement('span');
+    label.textContent = tf('points.summary', s.name, s.points?.length ?? 0);
+    body.appendChild(label);
+  }
+  const morph = effSection(box, 'formation', 'points.configureMorph');
+  const edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'eff-layer-add';
+  edit.textContent = layer.formation?.target?.name || t('points.chooseTarget');
+  edit.disabled = !layer.formation && !state.pointSets.some(s => s.points.length);
+  if (edit.disabled) hintRow(morph, 'points.chooseHint');
+  edit.addEventListener('click', async () => {
+    const chosen = await chooseMorph(layer.formation, layer.placement.pointSet?.name);
+    if (!chosen) return;
+    pushUndo();
+    layer.formation = chosen;
+    changed();
+    refreshEffectPanel();
+  });
+  morph.appendChild(edit);
+  if (layer.formation) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'eff-layer-btn';
+    remove.textContent = t('points.removeMorph');
+    remove.onclick = () => { pushUndo(); delete layer.formation; changed(); refreshEffectPanel(); };
+    morph.appendChild(remove);
+  }
 }
 
 // —— 行为列表（列表式：同类型可重复，顺序 = 执行顺序）——
@@ -915,6 +1053,13 @@ function renderTrackSection(box, fx, layer) {
       const baseNum = Number.isFinite(Number(base)) ? Number(base) : 0;
       const ampNum = Number(amp.value) || 0;
       const kf = effLoopKeys(baseNum, ampNum, Math.max(50, (Number(period.value) || 1) * 1000), fx.duration || 2000);
+      if (target.target === 'emit.lightIntensity') {
+        for (const frame of kf) frame[1] = Math.min(MAX_LIGHT_INTENSITY, Math.max(0, frame[1]));
+      }
+      if (target.kind === 'lightShape') {
+        const field = LIGHT_SHAPE_FIELDS.find(f => target.target === 'lightShape.' + f.key);
+        for (const frame of kf) frame[1] = Math.min(field.max ?? Infinity, Math.max(field.min ?? -Infinity, frame[1]));
+      }
       const tr = effTrackEnsure(layer, target.target);
       tr.kf = kf;
       changed();
@@ -1069,6 +1214,8 @@ export function refreshEffectPanel() {
   if (!bound) return;
   if (!host) host = document.getElementById('pane-effects');
   if (!host) return;
+  disposeScriptEditor?.();
+  disposeScriptEditor = null;
   const saved = scrollSnapshot();
   const scroller = host.querySelector('.eff-panel');
   const savedTop = scroller ? scroller.scrollTop : 0;

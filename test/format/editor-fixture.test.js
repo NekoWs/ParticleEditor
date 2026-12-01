@@ -11,14 +11,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { defaultEffect, defaultEmitterLayer, normalizeEffect } from '../../src/effects/effect-model.js';
-import { exportEffectAsPdrawc } from '../../src/effects/effect-export.js';
-import { decodePdrawc, PDRAWC_VERSION } from '../../src/export/pdrawc.js';
+import { compileEffectLayers } from '../../src/effects/effect-export.js';
+import { buildPdrawc, decodePdrawc, PDRAWC_VERSION } from '../../src/export/pdrawc.js';
 import { generateKeyPair } from '../../src/export/crypto.js';
 import { playerRepoPath, editorFixtureDir } from './player-path.js';
 
 const REPO = playerRepoPath();
 const FIXTURE = editorFixtureDir() ? path.join(editorFixtureDir(), 'effect-additive.pdrawc') : null;
-const renderOptions = { alignVelocity: true, stretch: 1.25, softFade: 0.5, trailTicks: 12, trailSides: 6 };
+const renderOptions = {
+  alignVelocity: true, stretch: 1.25, softFade: 0.5, trailTicks: 12, trailSides: 6,
+  trailStyle: { lingerTicks: 140, tailWidth: 0.25, headWidth: 1.5, tailColor: [1, 0.5, 0, 0], headColor: [0, 0.25, 1, 1] },
+};
 const havePlayer = !!(FIXTURE && fs.existsSync(path.dirname(FIXTURE)));
 
 // .pdrawc 头 = magic(4) + version(varint，当前值 < 128 所以是 1 字节)
@@ -34,9 +37,14 @@ describe.skipIf(!havePlayer)('编辑器侧夹具与播放端读取端对得上',
   it('夹具存在且是当前格式版本（过期就重新生成）', async () => {
     const stale = !fs.existsSync(FIXTURE) || versionOf(fs.readFileSync(FIXTURE)) !== PDRAWC_VERSION;
     const previous = stale ? null : await decodePdrawc(fs.readFileSync(FIXTURE));
-    if (stale || !previous.functions[0]?.renderOptions) {
+    if (stale || !previous.functions[0]?.renderOptions?.trailStyle || !previous.particles[0]?.renderOptions?.trailStyle) {
       const effect = normalizeEffect({ ...defaultEffect('契约', 'fx1'), layers: [{ ...defaultEmitterLayer('加'), blend: 'additive', renderOptions }] });
-      const bytes = await exportEffectAsPdrawc(effect, { key: await generateKeyPair() });
+      const { functions, tracks, issues } = compileEffectLayers(effect);
+      expect(issues).toEqual([]);
+      const bytes = await buildPdrawc({
+        key: await generateKeyPair(), textures: {}, groups: {}, functions, tracks,
+        particles: [{ id: 'p0', pos: [0, 0, 0], renderOptions }],
+      });
       fs.writeFileSync(FIXTURE, bytes);
       console.log(`[fixture] 已重新生成 ${FIXTURE}（v${PDRAWC_VERSION}）`);
     }
@@ -50,6 +58,8 @@ describe.skipIf(!havePlayer)('编辑器侧夹具与播放端读取端对得上',
     expect(d.functions).toHaveLength(1);
     expect(d.functions[0].blend).toBe('additive');
     expect(d.functions[0].renderOptions).toEqual(renderOptions);
+    expect(d.particles).toHaveLength(1);
+    expect(d.particles[0].renderOptions).toEqual(renderOptions);
     expect(bytes.length).toBeGreaterThan(0);
   });
 });

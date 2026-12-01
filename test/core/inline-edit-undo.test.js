@@ -7,22 +7,13 @@ vi.mock('../../src/objects/animation.js', async () => {
   const real = await import('../../src/objects/animation-eval.js');
   return { ...real, rebuildPoints: vi.fn(), maxMs: vi.fn(() => 0) };
 });
-// animation-eval 从 interaction.js 拿 rotateVector：给真实数学（Rodrigues），其余用桩。
+// 编辑轨道只需要读取视口选择。
 vi.mock('../../src/viewport/interaction.js', () => ({
-  rotateVector(v, axis, angle) {
-    const c = Math.cos(angle), s = Math.sin(angle);
-    const dot = v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
-    return [
-      v[0] * c + (axis[1] * v[2] - axis[2] * v[1]) * s + axis[0] * dot * (1 - c),
-      v[1] * c + (axis[2] * v[0] - axis[0] * v[2]) * s + axis[1] * dot * (1 - c),
-      v[2] * c + (axis[0] * v[1] - axis[1] * v[0]) * s + axis[2] * dot * (1 - c),
-    ];
-  },
   selectedGroupName: () => null,
 }));
 vi.mock('../../src/ui/object-tree.js', () => ({ groupCentroidValue: () => [0, 0, 0], ownerCentroidValue: () => [0, 0, 0], ownerCurrentCentroid: () => [0, 0, 0] }));
 vi.mock('../../src/ui/fx-panel.js', () => ({ updateLoopIndicator: vi.fn() }));
-vi.mock('../../src/main.js', () => ({ refreshCameraTabs: vi.fn() }));
+vi.mock('../../src/main.js', () => ({ refreshUndoViews: vi.fn() }));
 
 import { state } from '../../src/state/constants.js';
 import { beginContinuous, endContinuous, pushUndo, undo, redo, undoStack, redoStack } from '../../src/state/undo.js';

@@ -30,17 +30,44 @@ export function varTrackTarget(name) {
  * 把层的 vars 转成容器里的 vars 对象：名字合法即进容器（不再有「暴露」开关）。
  * 初值 = base，关键帧来自层轨道 vars.<name>——与函数对象变量 {base, kf} 同一形状。
  */
-export function varsToContainer(layer) {
-  const out = {};
+export function varsToContainer(layer, start = 0) {
+  const out = Object.create(null);
   for (const v of (layer && layer.vars) || []) {
     if (!v || !isValidVarName(v.name)) continue;
     const kf = effTrackOf(layer, varTrackTarget(v.name)) || [];
-    out[v.name] = { base: Number(v.base) || 0, kf: kf.map(k => [k[0], k[1]]) };
+    // 层轨道按块内时间编辑，播放器用全局时间读取变量。
+    out[v.name] = { base: Number(v.base) || 0, kf: kf.map(([ms, value, easing]) => {
+      const frame = [ms + start, value];
+      if (easing != null) frame.push(Array.isArray(easing) ? easing.slice() : easing);
+      return frame;
+    }) };
   }
   return out;
 }
 
 /** 预览运行时注入表：形状与容器一致（{name:{base,kf}}），preview-runtime 按 env.t 实时求值。 */
-export function varsToPreview(layer) {
-  return varsToContainer(layer);
+export function varsToPreview(layer, start = 0) {
+  return varsToContainer(layer, start);
+}
+
+// 函数对象中心是静态支点；移动用 pos 增量，自转用 spin 绝对角度。
+export function scriptTransformTracks(effect, layer, functionId) {
+  const tracks = [];
+  const start = Number(effect.start) || 0;
+  for (const [i, axis] of ['x', 'y', 'z'].entries()) {
+    const ids = ['f:' + functionId];
+    const center = effTrackOf(effect, 'center.' + axis);
+    if (center?.length) {
+      const base = effect.center?.[i] ?? 0;
+      tracks.push({ ids, pr: 'pos.' + axis, m: 'op',
+        kf: center.map(([ms, value, easing]) => [start + ms, value - base, easing ?? 0]) });
+    }
+    const rot = effTrackOf(layer, 'rot.' + axis);
+    const baseRot = layer.rot?.[i] ?? 0;
+    if (rot?.length || baseRot !== 0) {
+      tracks.push({ ids, pr: 'spin.' + axis, m: 'set',
+        kf: rot?.length ? rot.map(([ms, value, easing]) => [start + ms, value, easing ?? 0]) : [[start, baseRot, 0]] });
+    }
+  }
+  return tracks;
 }

@@ -1,6 +1,7 @@
 // 底部时间轴 lane 画布（与左侧 HTML 标签轨共用 tlTreeFlatRows）。行怎么排完全由 timeline-tree.js 的 tlTreeFlatRows() 决定；
 // 顶层对象行保留 st/life 拖拽条，属性/分量/变量行画关键帧菱形；与 #timeline 标尺共享 timelineViewStart / TL_PX_PER_MS，垂直滚动跟着 #tl-tree 走。
 
+import { refreshEffectPanel } from './effect-panel.js';
 import { t } from '../i18n/i18n.js';
 import { palette, paletteRgba } from './palette.js';
 import { addLongPress, hasTouch } from '../app/device.js';
@@ -775,7 +776,7 @@ export function tlInitLayerEvents() {
   // 效果块拖动结束后刷新面板字段（起始/时长在面板上有数值行，拖完不刷就是旧值）
   const refreshEffectPanelAfterDrag = (d) => {
     if (!d || (d.kind !== 'effmove' && d.kind !== 'effdur')) return;
-    import('./effect-panel.js').then(m => { if (m.refreshEffectPanel) m.refreshEffectPanel(); }).catch(() => {});
+    refreshEffectPanel();
   };
 
   const endTouchPointer = (ev) => {

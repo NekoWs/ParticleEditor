@@ -1,6 +1,7 @@
 // 音频资产 UI：「导入」菜单入口、时间轴音频行右键菜单（重命名/删除）。
 // 资产操作走撤销栈：存档只复制元数据与取整后的特征列，原始音频字节共享引用不复制。
 
+import { showContextMenu } from './object-tree.js';
 import { t, tf } from '../i18n/i18n.js';
 import { state, setDirty } from '../state/constants.js';
 import { pushUndo } from '../state/undo.js';
@@ -100,10 +101,8 @@ export async function deleteAudioAssetUI(a) {
 
 // 时间轴音频行右键菜单
 export function showAudioContextMenu(x, y, a) {
-  import('./object-tree.js').then(({ showContextMenu }) => {
-    showContextMenu(x, y, [
-      { label: t('common.rename'), action: () => renameAudioAsset(a) },
-      { label: t('common.delete'), danger: true, action: () => deleteAudioAssetUI(a) },
-    ]);
-  });
+  showContextMenu(x, y, [
+    { label: t('common.rename'), action: () => renameAudioAsset(a) },
+    { label: t('common.delete'), danger: true, action: () => deleteAudioAssetUI(a) },
+  ]);
 }

@@ -9,6 +9,9 @@
 
 import { wavSample } from './wav-pcm.js';
 
+// 导入和播放按同一高采样率解码，保留示波器脚本读取的高频细节。
+export const PCM_DECODE_RATE = 192000;
+
 const cache = new Map();   // assetId -> { channels: Float32Array[], rate, channelCount, frameCount, durationMs, keepAlive }
 
 /**

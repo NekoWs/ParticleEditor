@@ -26,9 +26,17 @@ export default defineConfig({
     outDir: 'dist',
     rolldownOptions: {
       output: {
-        // 把 three 单独拆包，避免主 bundle 过大并改善浏览器缓存命中。
-        manualChunks(id) {
-          if (id.includes('node_modules/three')) return 'three';
+        codeSplitting: {
+          groups: [
+            // WebGL 渲染器依赖 Three 的数学、几何与场景核心，分开缓存这两层。
+            { name: 'three-core', test: /node_modules\/three\/build\/three\.core\.js$/, priority: 30 },
+            { name: 'three-renderer', test: /node_modules\/three\//, priority: 20 },
+            { name: 'translations', test: /\/src\/i18n\/langs\.js$/, priority: 10 },
+            // 时间轴预览与源码编辑共用粒子脚本编译器和运行时。
+            { name: 'particle-runtime', test: /\/src\/script\// },
+            // 视口几何包含选中光源线框、拖尾路径采样及其贴图网格。
+            { name: 'viewport-geometry', test: /\/src\/(viewport\/(light-guide|ribbon-preview)|effects\/particle-motion-preview)\.js$/ },
+          ],
         },
       },
     },

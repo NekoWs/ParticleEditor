@@ -12,8 +12,7 @@ import { state } from '../state/constants.js';
 // 只依赖求值层（animation-eval）：animation.js 会连带 render.js 与整片 UI，音频播放用不着那些。
 import { audioActiveAt, audioContentMsAt, audioPropAt } from './animation-eval.js';
 import { audioFadeEnv, audioSpeedOf } from './audio-props.js';
-import { setAssetPcm, clearAllAssetPcm } from './audio-pcm.js';
-import { PCM_DECODE_RATE } from './audio-analysis.js';
+import { setAssetPcm, clearAllAssetPcm, PCM_DECODE_RATE } from './audio-pcm.js';
 import { parseWav, sliceWav } from './wav-pcm.js';
 
 const FADE_S = 0.004;             // 换源淡入淡出时长（秒）
@@ -29,7 +28,7 @@ function ctx() {
   if (!audioCtx) {
     // noinspection JSUnresolvedVariable
     const AC = window.AudioContext || window.webkitAudioContext;
-    // 解码采样率按 PCM_DECODE_RATE 要（见 audio-analysis.js 的说明）：不指定的话浏览器按输出
+    // 解码采样率按 PCM_DECODE_RATE 要：不指定的话浏览器按输出
     // 设备采样率解码，高频细节被砍，示波器那种靠高频扫出来的笔画会糊。播放时浏览器自己重采样到设备率。
     audioCtx = new AC({ sampleRate: PCM_DECODE_RATE });
   }

@@ -9,8 +9,8 @@ export const PROJECT_VERSION = 19;
 
 export const LAYER_KINDS = ['emitter', 'script'];
 
-// 排布：9 种现有排布 +「从导入网格取点」（mesh 只登记，未实现）。
-export const PLACEMENT_TYPES = [...BASE_PLACEMENTS, 'mesh'];
+// 网格采样后使用 pointset，mesh 用于读取已有工程对内嵌网格的引用。
+export const PLACEMENT_TYPES = [...BASE_PLACEMENTS, 'pointset', 'mesh'];
 
 export const UV_MODES = ['static', 'fill', 'animated'];
 
@@ -52,6 +52,27 @@ export function defaultUv() {
   return { texture: '', mode: 'static', cols: 1, rows: 1, fps: 12 };
 }
 
+function normalizeLayerUv(uv) {
+  const result = {
+    texture: str(uv.texture, ''), mode: oneOf(uv.mode, UV_MODES, 'static'),
+    cols: Math.max(1, Math.round(num(uv.cols, 1))), rows: Math.max(1, Math.round(num(uv.rows, 1))),
+    fps: Math.max(0, num(uv.fps, 12)),
+  };
+  for (const key of ['texSize', 'uvStart', 'uvSize', 'uvStep', 'uvStartExpr', 'uvSizeExpr', 'uvStepExpr']) {
+    if (Array.isArray(uv[key])) result[key] = uv[key].slice(0, 2);
+  }
+  for (const key of ['maxFrame', 'loop', 'fpsExpr', 'maxFrameExpr']) {
+    if (uv[key] != null) result[key] = uv[key];
+  }
+  return result;
+}
+
+// 老工程只存图集行列；有像素字段时以 UV 面板的设置为准，零步长也是有效设置。
+export function legacyAtlasCell(uv, width, height) {
+  if (uv?.mode !== 'animated' || uv.uvStep || !(uv.cols > 1 || uv.rows > 1)) return null;
+  return [Math.max(1, Math.floor(width / (uv.cols || 1))), Math.max(1, Math.floor(height / (uv.rows || 1)))];
+}
+
 export function defaultEmitterLayer(name = '发射器') {
   return {
     kind: 'emitter',
@@ -77,7 +98,7 @@ export function defaultEmitterLayer(name = '发射器') {
 export function defaultScriptLayer(name = '脚本') {
   // blend 与发射器层同款：脚本层导出的函数对象同样走容器 bit7 加法管线（播放端已支持）
   // vars = [{ name, base }]：关键帧不在变量上，而是挂在层轨道 tracks['vars.<name>']（与发射器参数同规则）
-  return { kind: 'script', name: str(name, '脚本'), enabled: true, blend: 'normal', source: '', vars: [], tracks: {} };
+  return { kind: 'script', name: str(name, '脚本'), enabled: true, blend: 'normal', source: '', vars: [], tracks: {}, rot: [0, 0, 0] };
 }
 
 // 效果：时间轴上就是一个块（start/duration，单位毫秒，与时间轴同一套）。
@@ -120,10 +141,14 @@ export function normalizeLayer(raw) {
   if (!isObj(raw)) return defaultEmitterLayer();
   if (raw.kind === 'script') {
     const out = defaultScriptLayer(raw.name);
+    if (Number.isInteger(raw.seed)) out.seed = raw.seed;
     out.enabled = raw.enabled !== false;
     out.blend = oneOf(raw.blend, BLEND_MODES, 'normal');
-    if (raw.renderOptions != null) out.renderOptions = isObj(raw.renderOptions) ? { ...raw.renderOptions } : raw.renderOptions;
+    if (raw.renderOptions != null) out.renderOptions = structuredClone(raw.renderOptions);
     if (typeof raw.source === 'string') out.source = raw.source;
+    if (Array.isArray(raw.rot) && raw.rot.length >= 3) out.rot = raw.rot.slice(0, 3).map(Number);
+    if (raw.spinSpace === 'world') out.spinSpace = 'world';
+    if (isObj(raw.uv)) out.uv = normalizeLayerUv(raw.uv);
     // 变量只有名字 + 初始值；旧工程的 expose 字段不再存在（进容器与否由「名字合法」决定）
     out.vars = Array.isArray(raw.vars)
       ? raw.vars.filter(isObj).map(v => ({ name: str(v.name, ''), base: Number(v.base) || 0 }))
@@ -135,9 +160,11 @@ export function normalizeLayer(raw) {
   const out = defaultEmitterLayer(raw.name);
   out.enabled = raw.enabled !== false;
   out.blend = oneOf(raw.blend, BLEND_MODES, 'normal');
-  if (raw.renderOptions != null) out.renderOptions = isObj(raw.renderOptions) ? { ...raw.renderOptions } : raw.renderOptions;
+  if (raw.renderOptions != null) out.renderOptions = structuredClone(raw.renderOptions);
   const pl = isObj(raw.placement) ? raw.placement : {};
   out.placement = defaultPlacement(pl.type);
+  if (pl.type === 'pointset' && pl.pointSet !== undefined) out.placement.pointSet = structuredClone(pl.pointSet);
+  if (raw.formation !== undefined) out.formation = structuredClone(raw.formation);
   if (isObj(pl.params)) {
     for (const k of Object.keys(out.placement.params)) {
       if (pl.params[k] !== undefined) out.placement.params[k] = pl.params[k];
@@ -151,16 +178,11 @@ export function normalizeLayer(raw) {
   if (isObj(raw.emit)) {
     const defs = defaultEmit();
     for (const k of Object.keys(defs)) if (raw.emit[k] !== undefined) out.emit[k] = raw.emit[k];
+    if (raw.emit.lightShape !== undefined) {
+      out.emit.lightShape = Array.isArray(raw.emit.lightShape) ? raw.emit.lightShape.slice() : raw.emit.lightShape;
+    }
   }
-  if (isObj(raw.uv)) {
-    out.uv = {
-      texture: str(raw.uv.texture, ''),
-      mode: oneOf(raw.uv.mode, UV_MODES, 'static'),
-      cols: Math.max(1, Math.round(num(raw.uv.cols, 1))),
-      rows: Math.max(1, Math.round(num(raw.uv.rows, 1))),
-      fps: Math.max(0, num(raw.uv.fps, 12)),
-    };
-  }
+  if (isObj(raw.uv)) out.uv = normalizeLayerUv(raw.uv);
   out.behaviors = Array.isArray(raw.behaviors)
     ? raw.behaviors.slice(0, MAX_BEHAVIORS).filter(isObj).map(b => ({
       type: str(b.type, 'wave'), on: b.on !== false, params: isObj(b.params) ? { ...b.params } : {},
@@ -268,16 +290,17 @@ export function validateProject(project) {
         if (!PLACEMENT_TYPES.includes(ly.placement && ly.placement.type)) {
           issues.push({ path: lat + '.placement.type', code: 'placement-unknown', level: 'error' });
         } else if (ly.placement.type === 'mesh' && !str(ly.placement.params && ly.placement.params.meshId, '')) {
-          // mesh 取点未实现：显式标出，别让空 meshId 的效果悄悄变成空效果
+          // 无资产引用，无法恢复点集快照。
           issues.push({ path: lat + '.placement.params.meshId', code: 'placement-mesh-unimplemented', level: 'error' });
         }
         if (!BLEND_MODES.includes(ly.blend)) {
           issues.push({ path: lat + '.blend', code: 'blend-unknown', level: 'error' });
         }
-        // additive 已由容器 bit7 + 播放端完整支持，不再提示
-        if (isObj(ly.uv) && ly.uv.texture && ly.uv.mode === 'animated' && Number(ly.uv.cols) * Number(ly.uv.rows) <= 1) {
-          issues.push({ path: lat + '.uv', code: 'uv-animated-needs-frames', level: 'warn' });
-        }
+      }
+      const uv = ly.uv;
+      if (uv?.texture && uv.mode === 'animated' && !uv.uvStepExpr?.some(Boolean) &&
+          !(uv.uvStep ? uv.uvStep.some(v => v > 0) : uv.cols > 1 || uv.rows > 1)) {
+        issues.push({ path: lat + '.uv', code: 'uv-animated-needs-frames', level: 'warn' });
       }
       if (ly.kind === 'script') {
         if (!BLEND_MODES.includes(ly.blend)) {

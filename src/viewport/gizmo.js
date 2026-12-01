@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { state, SNAP_STEP } from '../state/constants.js';
 import { shiftHeld } from './input-state.js';
 import { camera, controls, renderer, raycaster, pointer, pointsPick, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoScaleHandles, gizmoScalePlanes, GIZMO_SCALE_PLANE_DEFS, gizmoAxisHint, AXIS_RING_COLORS, RING_NORMALS, RING_SEG_ARC, GIZMO_FACE_DEFS, setWorldAxisVisible, setWorldAxisGlow, resetWorldAxisState, setMatColor } from './scene.js';
-import { AXIS_COLORS, AXIS_VECTORS, modal, setGizmoHover, selectedOwnerId, selectedCameraForRotate, hoverColor, currentSpinTarget, currentRotTarget, spinQuaternion } from './interaction.js';
+import { AXIS_COLORS, AXIS_VECTORS, modal, setGizmoHover, selectedOwnerId, selectedCameraForRotate, hoverColor, currentSpinTarget, currentRotTarget, spinQuaternion, effectToolPoint } from './interaction.js';
 import { currentVisual, orbitCenterAt, spinVectorAt } from '../objects/animation.js';
 import {
   GIZMO_SCREEN_SCALE as GIZMO_LAYOUT_SCREEN_SCALE, ARROW_HIT_LEN, arrowHeadAt,
@@ -121,11 +121,7 @@ export function updateGizmo() {
       : null;
     if (efx) {
       // 选中层：落在「效果中心 + 层位移」；未选中层：落在效果中心
-      const center = Array.isArray(efx.center) ? efx.center : [0, 0, 0];
-      const li = Number.isInteger(state.selectedLayerIndex) && state.selectedLayerIndex >= 0 ? state.selectedLayerIndex : -1;
-      const layer = li >= 0 ? (efx.layers || [])[li] : null;
-      const pos = layer && layer.kind === 'emitter' && Array.isArray(layer.pos) ? layer.pos : [0, 0, 0];
-      c = [center[0] + pos[0], center[1] + pos[1], center[2] + pos[2]];
+      c = effectToolPoint(efx);
     } else {
       const oid = selectedOwnerId();
       if (oid && (oid.startsWith('g:') || oid.startsWith('t:'))) c = ownerCurrentCentroid(oid, 'pos');

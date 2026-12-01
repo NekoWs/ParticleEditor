@@ -150,8 +150,8 @@ describe('效果预览：效果块的起止时间（与播放端同一套规则�
   });
 
   it('时长之后是空的（循环由播放端的 loop 负责，预览按单次播放算）', () => {
-    // 时刻精确：局部时间一超过 duration 立即不显示（与播放端 t−st > duration 同规则）
-    expect(at(0, 2000, 2000).count).toBeGreaterThan(0);   // 正好在终点：仍可见
+    expect(at(0, 2000, 1999).count).toBeGreaterThan(0);
+    expect(at(0, 2000, 2000).count).toBe(0);
     expect(at(0, 2000, 2026).count).toBe(0);
     expect(at(0, 2000, 2050).count).toBe(0);
     expect(at(0, 2000, 5000).count).toBe(0);

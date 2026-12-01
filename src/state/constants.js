@@ -9,25 +9,7 @@ import { isAudioProp } from '../objects/audio-props.js';
 
 export { OrbitControls };
 export { EASING_NONE };
-
-// 缓动预设：关键帧 kf[2] 可用 EASINGS 下标（0..13）、自定义贝塞尔数组，
-// 或 EASING_NONE（无缓动，直接跳变，见 easing-constants.js）。
-export const EASINGS = [
-  ['LINEAR', 0, 0, 1, 1],
-  ['EASE_IN', 0.42, 0, 1, 1],
-  ['EASE_OUT', 0, 0, 0.58, 1],
-  ['EASE_IN_OUT', 0.42, 0, 0.58, 1],
-  ['EASE_IN_QUAD', 0.55, 0.085, 0.68, 0.53],
-  ['EASE_OUT_QUAD', 0.25, 0.46, 0.45, 0.94],
-  ['EASE_IN_OUT_QUAD', 0.455, 0.03, 0.515, 0.955],
-  ['EASE_IN_CUBIC', 0.55, 0.055, 0.675, 0.19],
-  ['EASE_OUT_CUBIC', 0.215, 0.61, 0.355, 1.0],
-  ['EASE_IN_OUT_CUBIC', 0.645, 0.045, 0.355, 1.0],
-  ['EASE_IN_BOUNCE', 0.71, 0.01, 0.53, 1.61],
-  ['EASE_OUT_BOUNCE', 0.29, -0.61, 0.47, 0.99],
-  ['EASE_IN_ELASTIC', 0.56, 0.01, 0.73, 1.61],
-  ['EASE_OUT_ELASTIC', 0.25, -0.61, 0.44, 0.99],
-];
+export { EASINGS } from '../script/easing-constants.js';
 
 // 文字对象摆放平面（只有把文字铺成点阵时用；粒子绘制工具一律在面向相机的视图平面上画）
 export const PLANES = {
@@ -50,6 +32,14 @@ export const TRACK_COMPS = {
 };
 
 export const COMP_INDEX = { x: 0, y: 1, z: 2, r: 0, g: 1, b: 2, a: 3 };
+
+// 工程中的普通粒子速度按格/毫秒积分，属性和关键帧输入框使用格/秒。
+export function trackInputValue(prop, value) {
+  return prop === 'vel' ? Number((value * 1000).toPrecision(15)) : value;
+}
+export function trackStoredValue(prop, value) {
+  return prop === 'vel' ? value / 1000 : value;
+}
 
 // 粒子缩放只有 X/Y 两个有效分量（billboard 无 Z 缩放）；组/函数对象缩放仍为 XYZ 三分量
 export const PARTICLE_SCALE_COMPS = ['x', 'y'];
@@ -162,7 +152,9 @@ export const state = {
   expandedParticles: new Set(),
   expandedProps: new Set(),
   snap: false,
-  fileHandle: null,
+  projectFile: { handle: null, path: null },
+  get fileHandle() { return this.projectFile.handle; },
+  set fileHandle(handle) { this.projectFile.handle = handle; },
   time: 0,
   playing: false,
   scrubbing: false,   // 正在拖动/输入时间轴：动画贴图帧改由 state.time 决定
@@ -189,6 +181,8 @@ export const state = {
   // 一个工程 = 若干效果；效果 = 若干层；效果在时间轴上的位置 = start/duration。
   // 这里写字面量而不是 import effect-model：constants 是最底层模块，不引入新依赖，避免成环。
   effects: [],
+  pointSets: [],
+  meshes: [],  // 保留 v19 工程内嵌的原网格资产；新采样结果写入 pointSets。
   selectedEffectId: null,   // 当前选中的效果 id（面板/时间轴块高亮跟着它）
   selectedLayerIndex: -1,   // 当前在面板选中的层（-1 = 效果级；视口 gizmo 按它决定写 center 还是层字段）
   timeline: { blocks: [] },  // 效果块由 effects[] 自己描述；这里放关键帧等时间轴数据
@@ -217,7 +211,9 @@ export function migrateEnabledKey(oldKey, newKey) {
   delete state.tlEnabled[oldKey];
 }
 
+export let projectEditRevision = 0;
 export function setDirty(v) {
+  if (v) projectEditRevision++;
   state.dirty = v;
   updateTopbarTitle();
 }
@@ -235,6 +231,9 @@ export function clearObjectState() {
   state.tlEnabled = {};
   // 效果模型（v19）：新建工程 = 没有效果、空时间轴
   state.effects = [];
+  state.selectedLayerIndex = -1;
+  state.pointSets = [];
+  state.meshes = [];
   state.timeline = { blocks: [] };
   state.selected.clear(); state.selectedGroup = null;
   state.expandedParticles.clear(); state.expandedProps.clear();

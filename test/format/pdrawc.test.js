@@ -57,6 +57,19 @@ function makeProject() {
 }
 
 describe('.pdrawc 二进制', () => {
+  it('挡住播放端无法读取的关键帧并指出对应轨道或变量', async () => {
+    const key = await generateKeyPair();
+    const project = { ...makeProject(), key };
+    for (const kf of [[[4, 0], [3, 1]], [[-1, 1]], [[2147483648, 1]], [[0, Infinity]],
+      [[2, 0, [0, 1, 1.1, 0]]], [[2, 1, [0, 1e100, 1, 0]]], [[0, 3, 14]], new Array(262145)]) {
+      project.tracks[0].kf = kf;
+      await expect(encodePdrawcUnsigned(project, () => null)).rejects.toThrow(/pos\.x/);
+    }
+    project.tracks = [];
+    project.functions[0].vars.amp.kf = [[0, 1], [20, 2, [0, 0.1]]];
+    await expect(encodePdrawcUnsigned(project, () => null)).rejects.toThrow(/amp/);
+  });
+
   it('编码 → 解码回路', async () => {
     const project = makeProject();
     const renderOptions = { alignVelocity: true, stretch: 1.25, softFade: 0.5, trailTicks: 12, trailSides: 6 };

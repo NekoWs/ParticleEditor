@@ -2,6 +2,8 @@
 // 全部编译成同一份 pdraw 脚本（setup 里 spawn、process 里逐帧改）。硬性规定：表达式只用播放端内建（sin/cos/floor/abs/min/max/sqrt、四则与 this.time），不引入 random()。
 
 import { coerceCurve, isCurve } from './curves.js';
+import { MAX_LIGHT_INTENSITY } from './particle-light.js';
+import { EASINGS } from '../state/constants.js';
 
 // 参数模式：每个参数 { def, min, max, step, int?, type }；面板按它生成控件，校验按它钳制。
 export const PLACEMENTS = ['grid', 'line', 'ring', 'disc', 'sphere', 'ball', 'cube', 'volume', 'point', 'lattice'];
@@ -66,8 +68,7 @@ export const PLACEMENT_PARAMS = {
   },
 };
 
-// 发射方式只留 `all`（setup 一次性铺满）。「随时间显示更多粒子」交给 emit.count 关键帧轨道，
-// 编译成 p.ix < count(t) 的逐粒子显隐开关，显示过程曲线完全自由。
+// 发射器按排布顺序生成。staggerTicks 控制出生间隔，数量轨道控制已生成粒子的显隐。
 export const EMIT_MODES = ['all'];
 
 // —— 发射参数（所有排布共用） ——
@@ -79,6 +80,12 @@ export const EMITTER_PARAMS = {
   scale: { def: 1, min: -5, max: 5, step: 0.05 },
   glow: { def: false, type: 'bool' },
   light: { def: 0, min: 0, max: 15, step: 1, int: true },
+  lightIntensity: { def: 1, min: 0, max: MAX_LIGHT_INTENSITY, step: 0.05 },
+  staggerTicks: { def: 0, min: 0, max: 2147483646, step: 1, int: true },
+  enterStyle: { def: 'none', type: 'enum', options: ['none', 'fade', 'grow', 'fade_grow'] },
+  enterTicks: { def: 8, min: 1, max: 2147483647, step: 1, int: true },
+  enterEase: { def: 'ease_out_quad', type: 'enum', options: ['none', ...EASINGS.map(([name]) => name.toLowerCase())] },
+  exitTicks: { def: 0, min: 0, max: 2147483647, step: 1, int: true },
   // 寿命：-1 = 无限。面板按秒显示（三位小数），滑块上限 = 当前效果的持续时间。
   life: { def: -1, min: -1, max: 600000, step: 50, int: true },
   seed: { def: 0, min: -2147483648, max: 2147483647, step: 1, int: true },

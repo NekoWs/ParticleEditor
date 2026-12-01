@@ -106,20 +106,40 @@ export async function buildModal(opts) {
     if (fields && fields.length) {
       const wrap = document.createElement('div');
       wrap.className = 'ui-modal-fields';
+      let advanced;
       for (const f of fields) {
-        const row = document.createElement('div');
+        const row = document.createElement(f.decorate ? 'div' : 'label');
         row.className = 'ui-modal-field-row';
-        const lab = document.createElement('span');
+        const lab = document.createElement(f.decorate ? 'label' : 'span');
         lab.textContent = f.label;
-        const fin = document.createElement('input');
+        const fin = document.createElement(f.options ? 'select' : (f.type === 'textarea' ? 'textarea' : 'input'));
         fin.className = 'ui-modal-input';
-        fin.type = f.type || 'number';
+        if (f.options) {
+          for (const opt of f.options) fin.add(new Option(opt.label, opt.value));
+        } else if (fin.tagName === 'INPUT') {
+          fin.type = f.type || 'number';
+        }
         if (f.min != null) fin.min = f.min;
         if (f.max != null) fin.max = f.max;
         if (f.step != null) fin.step = f.step;
+        if (f.placeholder) fin.placeholder = f.placeholder;
         fin.value = f.value != null ? String(f.value) : '';
-        row.appendChild(lab); row.appendChild(fin);
-        wrap.appendChild(row);
+        fin.setAttribute('aria-label', f.label);
+        if (f.decorate) {
+          fin.id = 'ui-modal-field-' + f.id;
+          lab.htmlFor = fin.id;
+        }
+        row.append(lab, f.decorate ? f.decorate(fin) : fin);
+        if (f.advanced && !advanced) {
+          const details = document.createElement('details');
+          const summary = document.createElement('summary');
+          summary.textContent = t('eff.panel.advanced');
+          advanced = document.createElement('div');
+          advanced.className = 'ui-modal-fields';
+          details.append(summary, advanced);
+          wrap.appendChild(details);
+        }
+        (f.advanced ? advanced : wrap).appendChild(row);
         fieldInputs[f.id] = fin;
       }
       box.appendChild(wrap);
@@ -170,6 +190,15 @@ export async function buildModal(opts) {
       return !bad;
     };
     const close = (v) => { if (settled) return; settled = true; resolve(v); closeUIModal(); };
+    const submitFields = () => {
+      const values = readFields();
+      if (validate?.(values)?.ok === false) return;
+      try { close(opts.submitFields ? opts.submitFields(values) : values); }
+      catch (e) {
+        errorEl.textContent = e.message;
+        errorEl.hidden = false;
+      }
+    };
     for (const b of buttons) {
       const btn = document.createElement('button');
       btn.className = 'ui-modal-btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : '');
@@ -181,11 +210,7 @@ export async function buildModal(opts) {
             if (!validateInput()) return;
             close(inp.value);
           } else if (fields && fields.length) {
-            if (typeof validate === 'function') {
-              const res = validate(readFields());
-              if (res && res.ok === false) return;
-            }
-            close(readFields());
+            submitFields();
           } else {
             close(b.value);
           }
@@ -202,15 +227,11 @@ export async function buildModal(opts) {
     overlay.addEventListener('pointerdown', (e) => { if (e.target === overlay) close(cancelValue); });
     const onKey = (e) => {
       if (e.key === 'Escape') { close(cancelValue); return; }
-      if (e.key === 'Enter' && (inp || (fields && fields.length))) {
+      if (e.key === 'Enter' && !e.isComposing && !['SELECT', 'TEXTAREA', 'BUTTON'].includes(e.target.tagName) && (inp || (fields && fields.length))) {
         const primary = buttons.find(b => b.primary);
         if (!primary || !primary.inputValue) return;
         if (inp) { if (!validateInput()) return; close(inp.value); return; }
-        if (fields && fields.length && typeof validate === 'function') {
-          const res = validate(readFields());
-          if (res && res.ok === false) return;
-        }
-        close(fields && fields.length ? readFields() : inp.value);
+        submitFields();
       }
     };
     overlay.addEventListener('keydown', onKey);
@@ -219,7 +240,11 @@ export async function buildModal(opts) {
     }
     if (inp && typeof input.validate === 'function') inp.addEventListener('input', validateInput);
     if (inp) setTimeout(() => { inp.focus(); inp.select(); }, 0);
-    else if (fields && fields.length) setTimeout(() => { fieldInputs[fields[0].id].focus(); fieldInputs[fields[0].id].select(); }, 0);
+    else if (fields && fields.length) setTimeout(() => {
+      const first = fieldInputs[fields[0].id];
+      first.focus();
+      first.select?.();
+    }, 0);
     refreshStatus();
     validateInput();
     invisibleFocus(overlay);

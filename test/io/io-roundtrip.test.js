@@ -10,7 +10,7 @@ vi.mock('../../src/ui/object-tree.js', () => ({
 }));
 vi.mock('../../src/state/undo.js', () => ({ pushUndo: vi.fn(), cloneVars: (v, k) => v }));
 vi.mock('../../src/ui/fx-panel.js', () => ({ updateLoopIndicator: vi.fn(), refreshPropPanel: vi.fn() }));
-vi.mock('../../src/main.js', () => ({ updateTimeUI: vi.fn(), refreshCameraTabs: vi.fn() }));
+vi.mock('../../src/main.js', () => ({ updateTimeUI: vi.fn(), refreshProjectPanels: vi.fn() }));
 vi.mock('../../src/ui/texture-editor.js', () => ({ markTextureChanged: vi.fn(), refreshTexturePanel: vi.fn(), refreshLoadedTextures: vi.fn() }));
 vi.mock('../../src/ui/ui.js', () => ({ buildModal: vi.fn(), modalPrompt: vi.fn(), modalAlert: vi.fn() }));
 vi.mock('../../src/viewport/interaction.js', () => ({ selectedGroupName: () => null }));

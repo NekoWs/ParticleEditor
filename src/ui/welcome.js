@@ -3,14 +3,13 @@
 
 import * as THREE from 'three';
 import { t } from '../i18n/i18n.js';
-import { state, PARTICLE_SIZE_FACTOR } from '../state/constants.js';
+import { state } from '../state/constants.js';
 import { LANGS } from '../i18n/langs.js';
 import { palette, paletteNum, onPaletteChange } from './palette.js';
-import { pointsMaterial, makeParticleQuadGeometry, writePreviewPoint, camera, controls } from '../viewport/scene.js';
+import { pointsMaterial, makeParticleQuadGeometry, camera, controls } from '../viewport/scene.js';
 import { buildFromTemplate, findTemplate, EFFECT_TEMPLATES } from '../effects/effect-templates.js';
 import { normalizeEffect } from '../effects/effect-model.js';
-import { compileEffectLayers } from '../effects/effect-export.js';
-import { runProgramPreview } from '../script/preview-runtime.js';
+import { previewEffect } from '../effects/effect-preview.js';
 import { confirmDiscardChanges, createBlankProject, createProjectFromPreset, openFile, loadFile, promptProjectName } from '../project/io.js';
 
 const PREVIEW_SIZE = 256;
@@ -62,7 +61,7 @@ function ensureOffscreen() {
   offScene = new THREE.Scene();
   offScene.add(makePreviewGrid());
   offCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
-  offMaterial = pointsMaterial.clone(); // 预设无贴图；复用材质避免每张图 clone/dispose
+  offMaterial = pointsMaterial.clone();
 }
 
 // 主题切换：缓存的预览与离屏场景带着旧配色，整体丢弃，下次预览按新配色重建。
@@ -79,32 +78,35 @@ onPaletteChange(() => {
   offRenderer = null; offScene = null; offCamera = null; offMaterial = null;
 });
 
-function setZeroUV(geo, n) {
-  geo.setAttribute('aUV', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
-  geo.setAttribute('aUVScale', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
+function setPreviewUV(geo, n, texture) {
+  const uv = new Float32Array(n * 4), uvScale = new Float32Array(n * 4), uvTex = new Float32Array(n * 2);
+  if (texture) for (let i = 0; i < n; i++) {
+    uv.set([0, 0, 1, 1], i * 4);
+    uvScale.set([0, 0, texture.width, texture.height], i * 4);
+    uvTex.set([texture.width, texture.height], i * 2);
+  }
+  geo.setAttribute('aUV', new THREE.InstancedBufferAttribute(uv, 4));
+  geo.setAttribute('aUVScale', new THREE.InstancedBufferAttribute(uvScale, 4));
   geo.setAttribute('aUVAnim', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
-  geo.setAttribute('aUVTex', new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2));
-  geo.setAttribute('aUVMode', new THREE.InstancedBufferAttribute(new Float32Array(n), 1));
-  geo.setAttribute('aQuat', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
+  geo.setAttribute('aUVTex', new THREE.InstancedBufferAttribute(uvTex, 2));
+  geo.setAttribute('aUVMode', new THREE.InstancedBufferAttribute(new Float32Array(n).fill(texture ? 1 : 0), 1));
 }
 
-// 把粒子缓冲画成 256×256 离屏 PNG（fx.center 仅作平移）。
-function renderParticlesToImage(parts, fx, pos, fov) {
+// 与视口共享尺寸与朝向，把模板画成 256×256 的缩略图。
+function renderParticlesToImage({ positions, colors, sizes, quats, count: n }, pos, fov, texture) {
   ensureOffscreen();
-  const n = parts.length;
-  const positions = new Float32Array(n * 3);
-  const colors = new Float32Array(n * 4);
-  const sizes = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    const p = parts[i];
-    writePreviewPoint(positions, colors, sizes, i, p, fx.center[0], fx.center[1], fx.center[2], PARTICLE_SIZE_FACTOR);
-  }
-
   const geo = makeParticleQuadGeometry();
   geo.setAttribute('aPosition', new THREE.InstancedBufferAttribute(positions, 3));
   geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(colors, 4));
   geo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 3));
-  setZeroUV(geo, n);
+  geo.setAttribute('aQuat', new THREE.InstancedBufferAttribute(quats, 4));
+  setPreviewUV(geo, n, texture);
+  const previousMap = offMaterial.uniforms.uMap.value;
+  const map = texture && new THREE.DataTexture(texture.data, texture.width, texture.height, THREE.RGBAFormat);
+  if (map) {
+    map.needsUpdate = true;
+    offMaterial.uniforms.uMap.value = map;
+  }
 
   const mesh = new THREE.InstancedMesh(geo, offMaterial, n);
   mesh.frustumCulled = false;
@@ -121,6 +123,7 @@ function renderParticlesToImage(parts, fx, pos, fov) {
   const url = offRenderer.domElement.toDataURL('image/png');
 
   offScene.remove(mesh);
+  if (map) { offMaterial.uniforms.uMap.value = previousMap; map.dispose(); }
   geo.dispose();
   return url;
 }
@@ -147,29 +150,12 @@ function renderPresetPreview(presetId, frame = 0) {
   const fov = 50;
   let url = null;
   try {
-    const built = buildFromTemplate(presetId, {});
+    const textures = {};
+    const built = buildFromTemplate(presetId, {}, textures);
     if (!built) return renderBlankPreview();
     const fx = normalizeEffect(built);
-    const center = Array.isArray(fx.center) ? fx.center : [0, 0, 0];
-    const { functions } = compileEffectLayers(fx, { textures: {} });
-    const parts = [];
-    for (const f of functions) {
-      if (!f || !f.source) continue;
-      let r;
-      try {
-        const vars = {};
-        for (const [k, v] of Object.entries(f.vars || {})) vars[k] = { base: v.base, kf: (v.kf || []).map(x => [x[0], x[1]]) };
-        r = runProgramPreview(f.source, { timeMs: frame, vars });
-      } catch (e) { continue; }   // 脚本错误：只渲染空场景
-      for (const w of r.particles) {
-        parts.push({
-          pos: [w.pos[0], w.pos[1], w.pos[2]],
-          color: (w.color || [1, 1, 1, 1]).slice(0, 4),
-          scale: typeof w.scale === 'number' ? [w.scale, w.scale, 1] : ((w.scale || [1, 1, 1]).slice(0, 3)),
-        });
-      }
-    }
-    url = renderParticlesToImage(parts, { center }, pos, fov);
+    const tex = fx.layers.length === 1 ? textures[fx.layers[0].uv?.texture] : null;
+    url = renderParticlesToImage(previewEffect(fx, { timeMs: frame }), pos, fov, tex);
   } catch (e) {
     url = null;
   }
@@ -200,17 +186,9 @@ function hideWelcome() {
   }
 }
 
-async function finishCreate() {
+function finishCreate() {
   resetMainCamera();
   hideWelcome();
-  try {
-    const { refreshTimelineTree } = await import('./timeline-tree.js');
-    if (typeof refreshTimelineTree === 'function') refreshTimelineTree();
-  } catch (_) { /* 动态加载失败不影响创建流程 */ }
-  try {
-    const { refreshCameraTabs } = await import('../main.js');
-    if (typeof refreshCameraTabs === 'function') refreshCameraTabs();
-  } catch (_) { /* 动态加载失败不影响创建流程 */ }
 }
 
 async function onPresetClick(id) {
@@ -225,7 +203,7 @@ async function onPresetClick(id) {
     if (!name) return;
     await createProjectFromPreset(id, name);
   }
-  await finishCreate();
+  finishCreate();
 }
 
 // 模板显示名：效果模板用 nameKey（tpl.*），旧形状预设用 fx.preset.*，都没有就用 id。
@@ -284,8 +262,7 @@ export function showWelcome() {
   openBtn.className = 'ui-modal-btn primary';
   openBtn.textContent = t('welcome.open');
   openBtn.addEventListener('click', async () => {
-    await openFile();
-    if (state.hasProject) await finishCreate();
+    if (await openFile()) finishCreate();
   });
   header.appendChild(titleBox);
   header.appendChild(openBtn);
@@ -389,9 +366,7 @@ window.addEventListener('drop', async (ev) => {
   const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
   if (!file) return;
   if ((await confirmDiscardChanges(t('common.open'))) === 'cancel') return;
-  state.fileHandle = null;
-  try { await loadFile(file); } catch (e) { /* 无效文件：留在欢迎面板 */ }
-  if (state.hasProject) await finishCreate();
+  if (await loadFile(file)) finishCreate();
 }, true);
 
 // 无 File System Access 时 openFile 点 input 走这里，避免等不到 main.js 的 change 监听而卡在欢迎页。
@@ -402,9 +377,7 @@ if (fileInput) {
     ev.stopImmediatePropagation();
     const f = ev.target.files[0];
     if (!f) return;
-    state.fileHandle = null;
-    try { await loadFile(f); } catch (e) { /* 无效文件：留在欢迎面板 */ }
-    if (state.hasProject) await finishCreate();
+    if (await loadFile(f)) finishCreate();
     ev.target.value = '';
   }, true);
 }

@@ -67,15 +67,20 @@ function evalField(expr, ctx, fallback) {
 // ctx 需含 script-lang process 上下文：{ i,n,t,dt,duration,life,uv_x,uv_y,vars,out }。
 // 无表达式字段直接复制对应数值字段；出错字段回退到数值字段。
 export function evalUVInto(uv, ctx, out) {
-  out.uvStart[0] = evalField(uv.uvStartExpr && uv.uvStartExpr[0], ctx, uv.uvStart[0]);
-  out.uvStart[1] = evalField(uv.uvStartExpr && uv.uvStartExpr[1], ctx, uv.uvStart[1]);
-  out.uvSize[0] = evalField(uv.uvSizeExpr && uv.uvSizeExpr[0], ctx, uv.uvSize[0]);
-  out.uvSize[1] = evalField(uv.uvSizeExpr && uv.uvSizeExpr[1], ctx, uv.uvSize[1]);
-  out.uvStep[0] = evalField(uv.uvStepExpr && uv.uvStepExpr[0], ctx, uv.uvStep[0]);
-  out.uvStep[1] = evalField(uv.uvStepExpr && uv.uvStepExpr[1], ctx, uv.uvStep[1]);
+  for (const key of ['uvStart', 'uvSize', 'uvStep']) {
+    const expr = uv[key + 'Expr'];
+    out[key][0] = Math.round(evalField(expr?.[0], ctx, uv[key][0]));
+    out[key][1] = Math.round(evalField(expr?.[1], ctx, uv[key][1]));
+  }
   out.fps = evalField(uv.fpsExpr, ctx, uv.fps);
-  out.maxFrame = evalField(uv.maxFrameExpr, ctx, uv.maxFrame);
+  out.maxFrame = Math.round(evalField(uv.maxFrameExpr, ctx, uv.maxFrame));
   return out;
+}
+
+// 播放端使用取景框最长边作为整体尺寸系数，实际宽高由粒子 scale 决定。
+export function textureSizeFactor(uv, w, h) {
+  if (!uv?.texture) return 1;
+  return ((uv.texSize && Math.max(...uv.texSize)) || Math.max(w || 0, h || 0) || 16) / 16;
 }
 
 // 用已求值字段计算自动帧数（与 constants.js autoFramesFor 含义相同，但读的是求值后的字段）。

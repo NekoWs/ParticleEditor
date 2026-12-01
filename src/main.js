@@ -1,6 +1,7 @@
 // UI 初始化与主循环：绑定菜单/工具栏/面板/时间轴事件，跑渲染主循环，处理工作区缩放、
 // 文件拖放打开与关页未保存提示。本文件最后加载，可直接调用前面脚本定义的全局函数。
 
+import { installCloseGuard } from './app/tauri-bridge.js';
 import { t, tf, applyI18nDom, setLanguage } from './i18n/i18n.js';
 import { setTheme, getTheme, applyThemeDom } from './ui/theme.js';
 import { hasCoarsePointer } from './app/device.js';
@@ -9,7 +10,7 @@ import { setShiftHeld, setCtrlHeld } from './viewport/input-state.js';
 import { showAboutModal, modalAlert } from './ui/ui.js';
 import { easeInOut } from './script/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
-import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, texAtlasMap, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries } from './viewport/scene.js';
+import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, texAtlasMap, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, selectedLightGuide, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries } from './viewport/scene.js';
 import { rebuildPoints, rebuildPointsTime, maxMs, invalidateMaxMsCache, updateAnimatedUV, updateCameraWidgets } from './objects/animation.js';
 import { pushUndo, undo, redo } from './state/undo.js';
 import { deleteSelected, selectAll } from './viewport/interaction.js';
@@ -17,25 +18,26 @@ import { createGroup } from './ui/object-tree.js';
 import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, snapTimelineMs, refreshPropPanel } from './ui/fx-panel.js';
 import { drawTimelineLayers, tlInitLayerEvents, setEffectDragHandler } from './ui/timeline-layers.js';
 import { initTimelineTree, refreshTimelineTree, tlTreeState, TL_TREE_ROW_H } from './ui/timeline-tree.js';
-import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshTexturePanel, refreshTexList, normalizeUV } from './ui/texture-editor.js';
+import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshLoadedTextures, refreshTexturePanel, refreshUVPanel, renderTexCanvas, refreshTexList, normalizeUV } from './ui/texture-editor.js';
 import { initTooltip } from './ui/tooltip.js';
 import { initMobileUI } from './ui/mobile.js';
 import { initRowScale } from './ui/row-scale.js';
 import { initImportMenu } from './ui/import-image.js';
 import { initAudioImportMenu } from './ui/audio-tool.js';
 import { showWelcome } from './ui/welcome.js';
-import { initWorkspace } from './ui/workspace.js';
+import { initWorkspace, ensurePanelOpen } from './ui/workspace.js';
+import { chooseEffectTemplate } from './ui/add-menu.js';
 import { initTitleBar } from './app/titlebar.js';
-import { initGuide, maybeAutoStartTour } from './ui/guide.js';
+import { initGuide, maybeAutoStartTour, refreshGuidePanel } from './ui/guide.js';
 import { initModalHud } from './ui/hud-dom.js';
 import { initToolList, refreshToolButton, toolDef } from './viewport/tool-list.js';
 import { refreshAssetPanel } from './ui/asset-panel.js';
 import { initEffectPanel, refreshEffectPanel, syncScriptConsole, setEffectPanelChangeHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
 import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './effects/effect-pack.js';
 import { updateAngleDialFrame } from './viewport/angle-dial.js';
-import { setPreviewGrouped, clearPreview, pointsNeedRebuild, markPointsDrawn, computeParticleUVFrom, UV_EVAL, UVOUT } from './viewport/render.js';
+import { setPreviewGrouped, clearPreview, pointsNeedRebuild, markPointsDrawn, computeParticleUVFrom, ribbonTextureSampler, UV_EVAL, UVOUT } from './viewport/render.js';
 import { evalUVInto } from './objects/uv-eval.js';
-import { previewEffectGroupedCached } from './effects/effect-preview.js';
+import { previewEffectGroupedCached, clearEffectPreviewCache, uvSceneCountAt } from './effects/effect-preview.js';
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './effects/effect-actions.js';
 import { effectLaneRect, hitEffectLane } from './effects/timeline-effects.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectPackFile, importEffectPackFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './project/io.js';
@@ -61,9 +63,31 @@ export function updateAnimationDuration() {
   if (el) el.textContent = (maxMs() / 1000).toFixed(3);
 }
 
+// 工程替换与撤销共用面板刷新；面板由主界面加载，数据层不用反向加载每个视图。
+export function refreshProjectPanels() {
+  refreshTimelineTree(true);
+  refreshAssetPanel();
+  refreshEffectPanel();
+  refreshCameraTabs();
+  updateAnimationDuration();
+}
+
+export function refreshUndoViews() {
+  refreshLoadedTextures();
+  refreshTexturePanel();
+  refreshTexList();
+  refreshProjectPanels();
+  refreshEffectPreview();
+}
+
 // 效果预览：与导出用同一套代码，按混合模式分普通/加法两组缓冲各画一个 InstancedMesh；无效果时清空，不留残影。
 // 全部效果一起预览（游戏里本就共存）；缓存按「层数据+取整时刻+效果」命中，每帧调用不重跑解析。
+let previewProjectFile;
 export function refreshEffectPreview() {
+  if (state.projectFile !== previewProjectFile) {
+    clearEffectPreviewCache();
+    previewProjectFile = state.projectFile;
+  }
   const groups = {
     normal: { positions: null, colors: null, sizes: null, quats: null, uv: null, uvScale: null, uvAnim: null, uvTex: null, uvMode: null, count: 0 },
     additive: { positions: null, colors: null, sizes: null, quats: null, uv: null, uvScale: null, uvAnim: null, uvTex: null, uvMode: null, count: 0 },
@@ -74,16 +98,18 @@ export function refreshEffectPreview() {
   const pickChunks = { normal: [], additive: [] };   // 视口点选用：每个效果的点段与所属效果 id
   let total = 0;
   let layers = 0;
+  let selectedLight = null;
   for (const fx of state.effects || []) {
     if (!fx || !Array.isArray(fx.layers)) continue;
     const r = previewEffectGroupedCached(fx, state.time);
     if (!r || r.gated) continue;
+    if (fx.id === state.selectedEffectId) selectedLight = r.layerLights[state.selectedLayerIndex];
     for (const bucket of ['normal', 'additive']) {
       const src = r[bucket];
-      if (!src || src.count <= 0) continue;
+      if (!src || (!src.count && !src.ribbonChunks?.length)) continue;
       const start = groups[bucket].count;
-      groups[bucket] = concatPreviewGroup(groups[bucket], effectUVArrays(src));
-      pickChunks[bucket].push({ id: fx.id, start, count: src.count });
+      groups[bucket] = concatPreviewGroup(groups[bucket], src);
+      if (src.count) pickChunks[bucket].push({ id: fx.id, start, count: src.count });
     }
     errors.push(...(r.errors || []));
     layers += r.layers || 0;
@@ -102,9 +128,13 @@ export function refreshEffectPreview() {
       }
     }
   }
-  if (total === 0) clearPreview();
-  else setPreviewGrouped(groups);
+  if (!total && !groups.normal.ribbonChunks?.length && !groups.additive.ribbonChunks?.length) clearPreview();
+  else {
+    for (const bucket of ['normal', 'additive']) groups[bucket] = effectUVArrays(groups[bucket], total + state.particles.length);
+    setPreviewGrouped(groups);
+  }
   setColorPointMarkers(cps, [0, 0, 0]);
+  selectedLightGuide.update(selectedLight);
   // 点选数据：普通组在前、加法组在后（与两个 mesh 的绘制顺序一致），逐点记录所属效果
   {
     const pos = new Float32Array(total * 3);
@@ -125,7 +155,7 @@ export function refreshEffectPreview() {
 }
 
 // 每个效果层的预览点贴图采样参数：没贴图/没 atlas 条目时全 0（mode 0 = 无贴图）。
-function effectUVArrays(group) {
+function effectUVArrays(group, particleCount) {
   const n = group.count || 0;
   const uv = new Float32Array(n * 4);
   const uvScale = new Float32Array(n * 4);
@@ -136,10 +166,16 @@ function effectUVArrays(group) {
   for (const ch of group.uvChunks || []) {
     const raw = ch.uv ? normalizeUV(ch.uv) : null;
     const tex = raw && raw.texture ? texAtlasMap[raw.texture] : null;
-    for (let i = 0; i < ch.count; i++) {
-      const j = off + i, j4 = j * 4;
-      if (raw && tex) {
-        evalUVInto(raw, null, UV_EVAL);
+    if (tex) {
+      for (let i = 0; i < ch.count; i++) {
+        const j = off + i, j4 = j * 4;
+        const host = ch.particles?.[i];
+        const ctx = host && {
+          i: host.index, n: particleCount, t: state.time, dt: 0, duration: maxMs(), life: host.life,
+          out: { pos: Array.from(group.positions.subarray(j * 3, j * 3 + 3)), color: host.color,
+            vel: host.vel, scale: Array.isArray(host.scale) ? host.scale[0] : host.scale, glow: host.glow, light: host.light, life: host.life },
+        };
+        evalUVInto(raw, ctx, UV_EVAL);
         computeParticleUVFrom(raw, tex, UV_EVAL, UVOUT);
         uv[j4] = UVOUT.au0; uv[j4 + 1] = UVOUT.av0; uv[j4 + 2] = UVOUT.au1; uv[j4 + 3] = UVOUT.av1;
         uvScale[j4] = UVOUT.sx; uvScale[j4 + 1] = UVOUT.sy; uvScale[j4 + 2] = UVOUT.sw; uvScale[j4 + 3] = UVOUT.sh;
@@ -150,7 +186,21 @@ function effectUVArrays(group) {
     }
     off += ch.count;
   }
-  return { ...group, uv, uvScale, uvAnim, uvTex, uvMode };
+  const counts = new Map([[state.time, particleCount]]);
+  const ribbonChunks = (group.ribbonChunks || []).map(chunk => {
+    if (!chunk.uv?.texture) return chunk;
+    const raw = normalizeUV(chunk.uv), tex = texAtlasMap[raw.texture];
+    if (!tex) return chunk;
+    let shared;
+    return { ...chunk, textureFor({ uvHost }) {
+      if (!uvHost) return shared ??= ribbonTextureSampler(raw, tex, null);
+      return ribbonTextureSampler(raw, tex, { ...uvHost, dt: 0, duration: maxMs(), get n() {
+        if (!counts.has(uvHost.t)) counts.set(uvHost.t, uvSceneCountAt(state, uvHost.t));
+        return counts.get(uvHost.t);
+      } });
+    } };
+  });
+  return { ...group, uv, uvScale, uvAnim, uvTex, uvMode, ribbonChunks };
 }
 
 // 预览组缓冲拼接（普通/加法各一份；组为空时传 null 缓冲，由 setPreviewGrouped 清空对应 mesh）
@@ -161,27 +211,17 @@ function concatPreviewGroup(dst, src) {
   const colors = new Float32Array((n0 + n1) * 4);
   const sizes = new Float32Array((n0 + n1) * 3);
   const quats = new Float32Array((n0 + n1) * 4);
-  const uv = new Float32Array((n0 + n1) * 4);
-  const uvScale = new Float32Array((n0 + n1) * 4);
-  const uvAnim = new Float32Array((n0 + n1) * 4);
-  const uvTex = new Float32Array((n0 + n1) * 2);
-  const uvMode = new Float32Array(n0 + n1);
   if (dst.positions) positions.set(dst.positions, 0);
   if (dst.colors) colors.set(dst.colors, 0);
   if (dst.sizes) sizes.set(dst.sizes, 0);
   if (dst.quats) quats.set(dst.quats, 0);
-  if (dst.uv) { uv.set(dst.uv, 0); uvScale.set(dst.uvScale, 0); uvAnim.set(dst.uvAnim, 0); uvTex.set(dst.uvTex, 0); uvMode.set(dst.uvMode, 0); }
   positions.set(src.positions, n0 * 3);
   colors.set(src.colors, n0 * 4);
   sizes.set(src.sizes, n0 * 3);
   quats.set(src.quats, n0 * 4);
-  uv.set(src.uv, n0 * 4);
-  uvScale.set(src.uvScale, n0 * 4);
-  uvAnim.set(src.uvAnim, n0 * 4);
-  uvTex.set(src.uvTex, n0 * 2);
-  uvMode.set(src.uvMode, n0);
+  const uvChunks = [...(dst.uvChunks || []), ...(src.uvChunks || [])];
   const ribbonChunks = [...(dst.ribbonChunks || []), ...(src.ribbonChunks || [])];
-  return { positions, colors, sizes, quats, uv, uvScale, uvAnim, uvTex, uvMode, ribbonChunks, count: n0 + n1 };
+  return { positions, colors, sizes, quats, uvChunks, ribbonChunks, count: n0 + n1 };
 }
 
 export function updateTimeUI() {
@@ -483,7 +523,7 @@ export function initUI() {
           r.problems.map(p => `${p.need} ${p.range}${p.have ? `（现有 ${p.have}）` : ''}`).join('、'));
       }
       void modalAlert(t('menu.libImport').replace('…', ''), msg);
-      void import('./ui/asset-panel.js').then(mod => mod.refreshAssetPanel()).catch(() => {});
+      refreshAssetPanel();
     });
   });
   document.getElementById('btn-clear').addEventListener('click', () => { closeMenus(); clearAll(); });
@@ -492,6 +532,14 @@ export function initUI() {
   document.getElementById('btn-selall').addEventListener('click', () => { closeMenus(); selectAll(); });
   document.getElementById('btn-delete-selected').addEventListener('click', () => { closeMenus(); deleteSelected(); });
   document.getElementById('btn-group').addEventListener('click', () => { closeMenus(); createGroup(); });
+  document.getElementById('btn-add-template').addEventListener('click', async () => {
+    closeMenus();
+    await chooseEffectTemplate();
+  });
+  document.getElementById('btn-point-sets').addEventListener('click', () => {
+    closeMenus();
+    ensurePanelOpen('assets');
+  });
 
   // 效果面板变更后立刻刷新预览——预览是唯一反馈，等下次重绘会让人以为「改了没反应」
   setEffectPanelChangeHandler(() => { refreshEffectPreview(); updateAnimationDuration(); });
@@ -564,7 +612,6 @@ export function initUI() {
   document.getElementById('file-import').addEventListener('change', (ev) => {
     const f = ev.target.files[0];
     if (!f) return;
-    state.fileHandle = null;
     void loadFile(f);
     ev.target.value = '';
   });
@@ -804,7 +851,10 @@ export function animate(now) {
   }
 }
 
-initWorkspace();
+initWorkspace({
+  effects: refreshEffectPanel, assets: refreshAssetPanel, timeline: drawTimelineLayers,
+  texEditor: refreshTexturePanel, uv: () => { refreshUVPanel(); renderTexCanvas(); }, guide: refreshGuidePanel,
+});
 initUI();
 void initTitleBar();
 updateTopbarTitle();
@@ -816,12 +866,11 @@ requestAnimationFrame(animate);
 window.addEventListener('beforeunload', (ev) => {
   if (state.dirty) {
     ev.preventDefault();
-    ev.preventDefault();
   }
 });
 
 // Tauri 桌面端原生关窗不触发 beforeunload，交给桥接层做同样的未保存拦截。
-import('./app/tauri-bridge.js').then(m => m.installCloseGuard()).catch(() => {});
+void installCloseGuard(() => confirmDiscardChanges(t('common.close')));
 
 // 开发期调试桥（仅 dev 构建）：走查脚本需要读到应用自己的模块实例；Vite 改动文件后会改模块 URL，脚本自己 import 会拿到第二份实例（两份状态、两份监听）。
 // 由此动态 import，URL 由 Vite 自己重写，拿到的必是应用那份；生产构建此段被剔除，不暴露内部模块。
@@ -839,7 +888,8 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
       // 走查与调试用同一套入口：插入模板后立刻能看到预览点
       effects: {
         insertTemplate: (id, opts) => {
-          const r = insertEffectFromTemplate(state.effects, id, opts || {});
+          const r = insertEffectFromTemplate(state.effects, id, { ...opts, textures: state.textures });
+          if (r.effect?.layers.some(layer => layer.uv?.texture)) { sceneMod.rebuildAtlas(); refreshTexturePanel(); }
           if (r.ok) { selectEffect(state, r.effect.id); refreshEffectPreview(); updateAnimationDuration(); setDirty(true); }
           return r;
         },
@@ -929,7 +979,6 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
     const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
     if (!file) return;
     if ((await confirmDiscardChanges(t('common.open'))) === 'cancel') return;
-    state.fileHandle = null;
     void loadFile(file);
   });
 })();

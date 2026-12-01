@@ -91,9 +91,10 @@ function F(v) {
  * @param {string} timeExpr 取时间的表达式
  * @param {string|null} [tVar] 给定则用该变量承接 `timeExpr/1000`；null = 直接写进三元里
  * @param {(base:string)=>string} [nameFor] LUT 变量名生成器（缺省 '__lut'）
+ * @param {Function|null} [segment] 指定缓动段的插值端点，并在缓动到顶时取原始端点值
  * @returns {{pre:string[], expr:string}}
  */
-export function compileCurve(raw, timeExpr = 'this.time', tVar = 'tt', nameFor = null) {
+export function compileCurve(raw, timeExpr = 'this.time', tVar = 'tt', nameFor = null, segment = null) {
   const c = coerceCurve(raw);
   let lutSeq = 0;
   // 曲线内部几种缓动就几个变量：base、base2、base3…（名字由调用方的命名器保证唯一）
@@ -156,7 +157,16 @@ export function compileCurve(raw, timeExpr = 'this.time', tVar = 'tt', nameFor =
       }
       if (c.type === 'smooth') local = `(${local} * ${local} * (3 - 2 * ${local}))`;
     }
-    const seg = `${F(v0)} + (${F(v1)} - ${F(v0)}) * ${local}`;
+    let seg;
+    if (segment && easing !== EASING_NONE) {
+      const [from, to] = segment(keys[i], keys[i + 1]);
+      const lerp = `${F(from)} + (${F(to)} - ${F(from)}) * ${local}`;
+      seg = from === v0 && to === v1
+        ? `clamp(${lerp}, ${F(Math.min(v0, v1))}, ${F(Math.max(v0, v1))})`
+        : `${local} <= 0 ? ${F(v0)} : (${local} >= 1 ? ${F(v1)} : ${lerp})`;
+    } else {
+      seg = `${F(v0)} + (${F(v1)} - ${F(v0)}) * ${local}`;
+    }
     expr = `${t} < ${F(tt[i + 1])} ? ${seg} : (${expr})`;
   }
   // 第一段之前取首值

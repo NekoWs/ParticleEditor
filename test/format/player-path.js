@@ -1,4 +1,4 @@
-// 播放端仓库位置：以 docs/work/formats.md 为准（不把路径硬编码进测试）。
+// 跨仓门禁与测试共用播放端位置。显式设置优先，其次读取本地工作文档和同级仓库。
 // 跨仓库测试共用；播放端不在本机时返回 null，调用方据此跳过而不是失败。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,13 +13,15 @@ export function editorRoot() { return ROOT; }
 
 /** 从 formats.md 里取播放端仓库路径（路径里有空格，按文档的反引号取） */
 export function playerRepoPath() {
-  let md = '';
-  try { md = fs.readFileSync(path.join(ROOT, FORMATS_MD), 'utf8'); } catch (e) { return null; }
+  if (process.env.PDRAW_PLAYER_DIR) return path.resolve(process.env.PDRAW_PLAYER_DIR);
+  const file = path.join(ROOT, FORMATS_MD);
+  const md = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   for (const line of md.split(/\r?\n/)) {
     const m = line.match(/`([^`\r\n]*ParticleDrawing[^`\r\n]*)`/);
     if (m) return m[1];
   }
-  return null;
+  const sibling = path.resolve(ROOT, '..', 'ParticleDrawing');
+  return fs.existsSync(path.join(sibling, 'gradlew')) ? sibling : null;
 }
 
 /** 播放端仓库内的文件绝对路径；仓库不存在时返回 null。 */

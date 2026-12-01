@@ -1,7 +1,6 @@
 // 缓动求值与变量关键帧插值。
 
-import { EASINGS } from '../state/constants.js';
-import { EASING_NONE } from './easing-constants.js';
+import { EASINGS, EASING_NONE } from './easing-constants.js';
 
 export function cubicBezierX(t, x1, x2) {
   const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
@@ -16,7 +15,20 @@ export function cubicBezier(t, x1, y1, x2, y2) {
   const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
   const dxFor = s => (3 * ax * s + 2 * bx) * s + cx;
   let s = t;
-  for (let i = 0; i < 8; i++) { const e = cubicBezierX(s, x1, x2) - t; if (Math.abs(e) < 1e-6) break; s -= e / dxFor(s); }
+  for (let i = 0; i < 8; i++) {
+    const e = cubicBezierX(s, x1, x2) - t;
+    if (Math.abs(e) < 1e-7) return cubicBezierY(s, y1, y2);
+    const slope = dxFor(s);
+    if (Math.abs(slope) < 1e-6) break;
+    s = Math.min(1, Math.max(0, s - e / slope));
+  }
+  // 水平切线附近改用二分，与播放端一样保留弹性曲线的 Y 轴超调。
+  let low = 0, high = 1;
+  for (let i = 0; i < 20; i++) {
+    s = (low + high) / 2;
+    if (cubicBezierX(s, x1, x2) < t) low = s;
+    else high = s;
+  }
   return cubicBezierY(s, y1, y2);
 }
 
@@ -40,16 +52,21 @@ export function easeVal(t, easing) {
 export function easeInOut(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
 
 // 变量关键帧插值（kf: [ms, value, easing]，value 为标量）
-export function varKfValue(kf, t) {
+export function varKfValue(kf, t, segment = null) {
   if (!kf || kf.length === 0) return 0;
   if (t <= kf[0][0]) return kf[0][1];
   if (t >= kf[kf.length - 1][0]) return kf[kf.length - 1][1];
-  for (let i = 0; i < kf.length - 1; i++) {
-    const a = kf[i], b = kf[i + 1];
-    if (t >= a[0] && t <= b[0]) {
-      const dur = b[0] - a[0];
-      return a[1] + (b[1] - a[1]) * easeVal(dur === 0 ? 1 : (t - a[0]) / dur, b[2]);
-    }
+  let low = 0, high = kf.length - 1;
+  while (low + 1 < high) {
+    const mid = (low + high) >>> 1;
+    if (kf[mid][0] <= t) low = mid;
+    else high = mid;
   }
-  return kf[kf.length - 1][1];
+  const a = kf[low], b = kf[high];
+  const k = easeVal((t - a[0]) / (b[0] - a[0]), b[2]);
+  if (!segment) return a[1] + (b[1] - a[1]) * k;
+  if (k <= 0) return a[1];
+  if (k >= 1) return b[1];
+  const [from, to] = segment(a, b);
+  return from + (to - from) * k;
 }

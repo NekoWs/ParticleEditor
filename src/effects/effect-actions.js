@@ -23,7 +23,7 @@ export function insertEffectFromTemplate(effects, templateId, opts = {}) {
   if (!list) return { ok: false, error: '效果列表不可用' };
   const tpl = findTemplate(templateId);
   if (!tpl) return { ok: false, error: '没有这个模板：' + templateId };
-  const built = buildFromTemplate(templateId, opts.params || {});
+  const built = buildFromTemplate(templateId, opts.params || {}, opts.textures);
   if (!built) return { ok: false, error: '模板构建失败：' + templateId };
   const effect = normalizeEffect({ ...built, id: nextEffectId(list), name: opts.name || built.name });
   list.push(effect);

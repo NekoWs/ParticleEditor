@@ -3,8 +3,8 @@
 
 import { COMP_INDEX, compPr, DEG2RAD, RAD2DEG, state, getParticle, particleIndexCache, setParticleIndex, setPlainParticles } from '../state/constants.js';
 import { easeVal } from '../script/easing.js';
+import { trailLifetimeMs } from '../state/particle-render-options.js';
 import { scriptMatMul, scriptRotX, scriptRotY, scriptRotZ, scriptRotAxis } from '../script/script-lang.js';
-import { rotateVector } from '../viewport/interaction.js';
 import { audioContentMs, audioInContent, audioOwnerId, audioPropBase, audioSpeedOf } from './audio-props.js';
 
 // 粒子基础分量值（无轨道）
@@ -66,16 +66,20 @@ export let groupSetCache = null;          // Map: gname -> Set<id>
 export let groupMemberIndexCache = null;  // Map: particleId -> Set<gname>
 export let groupCentroidPosCache = null;  // Map: gname -> [x,y,z]
 export let groupOpDeltaCache = null;      // Map: gname -> Map(pr -> delta)：op 增量预计算（per 组）
+let groupOpDeltaTime;
 export let groupXformCache = null;        // Map: gname -> { rotTr, setTr, op, pivot }：组变换预计算（组-only 粒子快路径）
+const velocityByOwner = new Map();
+const combinedVelocity = new Map();
+let velocityMerges = new WeakMap();
+let velocityIntegrals = new WeakMap();
 
 // 10 个分量轨道 pr 顺序（组变换预计算用，与 positions/colors 写入一致）
 export const TRACK_COMP_ORDER = ['pos.x', 'pos.y', 'pos.z', 'col.r', 'col.g', 'col.b', 'col.a', 'scl.x', 'scl.y', 'scl.z'];
-// pr -> 粒子分量轨道槽下标（p._tr 数组，13 槽：10 分量 + vel 3）
+// pr -> 粒子非速度分量轨道槽下标；速度有独立的多目标索引。
 export const PR_TO_IDX = {
   'pos.x': 0, 'pos.y': 1, 'pos.z': 2,
   'col.r': 3, 'col.g': 4, 'col.b': 5, 'col.a': 6,
   'scl.x': 7, 'scl.y': 8, 'scl.z': 9,
-  'vel.x': 10, 'vel.y': 11, 'vel.z': 12,
 };
 
 export let trVersion = 0; // 每次 buildParticleIndex 递增，配合 p._trVersion 判断 p._tr 是否过期
@@ -92,12 +96,30 @@ export function buildParticleIndex() {
 }
 
 export function buildTrackIndex() {
+  velocityByOwner.clear();
+  combinedVelocity.clear();
+  velocityMerges = new WeakMap();
+  velocityIntegrals = new WeakMap();
   const opTracks = [];
   const pidx = particleIndexCache;
   const tracks = state.tracks;
   for (let i = 0; i < tracks.length; i++) {
     const tr = tracks[i];
     tr._t = undefined; // 清空每轨道求值缓存（轨道内容可能已变，见 trackValueAt）
+    if (tr.pr.startsWith('vel.')) {
+      const axis = ['vel.x', 'vel.y', 'vel.z'].indexOf(tr.pr);
+      if (axis >= 0 && tr.kf?.length) {
+        const op = tr.m === 'op' ? { track: tr, order: i } : null;
+        for (const id of new Set(tr.ids)) {
+          let axes = velocityByOwner.get(id);
+          if (!axes) velocityByOwner.set(id, axes = []);
+          const binding = axes[axis] ??= { set: null, ops: [] };
+          if (op) binding.ops.push(op);
+          else binding.set = tr;
+        }
+      }
+      continue;
+    }
     if (tr.ids.length === 1) {
       const id = tr.ids[0];
       const c0 = id.charCodeAt(0);
@@ -108,7 +130,7 @@ export function buildTrackIndex() {
         if (idx >= 0) {
           const p = pidx.get(id);
           if (p) {
-            if (p._trVersion !== trVersion) { p._tr = new Array(13); p._trVersion = trVersion; }
+            if (p._trVersion !== trVersion) { p._tr = new Array(10); p._trVersion = trVersion; }
             p._tr[idx] = tr;
           }
         }
@@ -136,6 +158,7 @@ export function buildTrackIndexMap() {
 // 属主索引（particleId -> 所属 owner 键集合）+ owner Set + owner 质心缓存。
 // owner 键 = 'g:组名'（用户组）或 't:文字id'（文字对象，成员来自 chars[].particles）。
 export function buildGroupIndex() {
+  combinedVelocity.clear();
   const memberIdx = new Map();
   const sets = new Map();
   const centroids = new Map();
@@ -214,6 +237,7 @@ export function ownerMemberIds(okey) {
 
 // 某 id 在某分量的 set 轨道（优先级：自身 > 所属 owner（组/文字））
 export function findSetTrackFor(id, prop, comp) {
+  if (prop === 'vel') return velocityTracksFor(id)?.[COMP_INDEX[comp]]?.set ?? null;
   const pr = compPr(prop, comp);
   const own = findTrackByPr(pr, id);
   if (own && own.m !== 'op') return own;
@@ -245,6 +269,7 @@ export function buildOpDeltaCache(T) {
     }
   }
   groupOpDeltaCache = gMap;
+  groupOpDeltaTime = T;
 }
 
 // 3x3 行主序矩阵 → 扁平 9 元素数组（自转/公转矩阵共用）。
@@ -264,10 +289,6 @@ export function buildGroupXforms(T) {
     const setTr = TRACK_COMP_ORDER.map(pr => {
       const tr = findTrackByPr(pr, okey);
       return (tr && tr.m !== 'op' && tr.kf.length) ? tr : null;
-    });
-    const velTr = ['vel.x', 'vel.y', 'vel.z'].map(pr => {
-      const tr = findTrackByPr(pr, okey);
-      return (tr && tr.kf.length) ? tr : null;
     });
     // owner 自转/公转：预计算复合旋转矩阵。自转在前，局部公转时公转轴跟随自转姿态。
     const spin0 = (() => { const tr = findTrackByPr('spin.x', okey); return (tr && tr.m !== 'op' && tr.kf.length) ? trackValueAt(tr, T, 0) : 0; })();
@@ -310,10 +331,10 @@ export function buildGroupXforms(T) {
       scale[2] += opMap.get('scl.z') || 0;
     }
     xforms.set(okey, {
-      setTr, velTr, op, spinMat, orbitMat, orbitCenter, pivot: groupCentroidPosCache.get(okey),
+      setTr, op, spinMat, orbitMat, orbitCenter, pivot: groupCentroidPosCache.get(okey),
       scale, hasScale: scale[0] !== 1 || scale[1] !== 1 || scale[2] !== 1,
       hasSet: setTr.some(t => t !== null), hasSpin: spinMat !== null, hasRot: orbitMat !== null,
-      hasOp: op.some(v => v !== 0), hasVel: velTr.some(t => t !== null),
+      hasOp: op.some(v => v !== 0),
     });
   }
   groupXformCache = xforms;
@@ -323,7 +344,7 @@ export function buildGroupXforms(T) {
 export function compOpDelta(p, prop, comp, T) {
   const pr = compPr(prop, comp);
   let delta = 0;
-  if (groupOpDeltaCache) {
+  if (groupOpDeltaCache && T === groupOpDeltaTime) {
     const gs = groupMemberIndexCache && groupMemberIndexCache.get(p.id);
     if (gs) {
       for (const okey of gs) {
@@ -349,7 +370,7 @@ export function compOpDelta(p, prop, comp, T) {
 export function compGroupOpDelta(p, prop, comp, T) {
   const pr = compPr(prop, comp);
   let delta = 0;
-  if (groupOpDeltaCache) {
+  if (groupOpDeltaCache && T === groupOpDeltaTime) {
     const gs = groupMemberIndexCache && groupMemberIndexCache.get(p.id);
     if (gs) {
       for (const okey of gs) {
@@ -386,6 +407,17 @@ export function spinVectorAt(id, T) { return trackVec3At('spin', id, T); }
 
 // 某 id 的公转中心（世界坐标；无 center 轨道时默认世界原点）
 export function orbitCenterAt(id, T) { return trackVec3At('center', id, T); }
+
+// 向量绕单位轴 axis 转 angle（弧度）。求值和音频播放均可脱离视口运行。
+export function rotateVector(v, axis, angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const dot = v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
+  return [
+    v[0] * c + (axis[1] * v[2] - axis[2] * v[1]) * s + axis[0] * dot * (1 - c),
+    v[1] * c + (axis[2] * v[0] - axis[0] * v[2]) * s + axis[1] * dot * (1 - c),
+    v[2] * c + (axis[0] * v[1] - axis[1] * v[0]) * s + axis[2] * dot * (1 - c),
+  ];
+}
 
 // 绕 pivot 按欧拉角 XYZ（度）旋转一个点。
 export function rotatePointAround(value, pivot, rotDeg) {
@@ -630,6 +662,7 @@ export function particlePosition(p, T) {
 // 注意：scl 不走 compOpDelta——组 scl op 只作用于成员位置的整体缩放，不缩放粒子大小。
 export function componentValueAt(p, prop, comp, T) {
   let v = baseComponent(p, prop, comp);
+  if (prop === 'vel') return velocityComponent(velocityTracksFor(p.id)?.[COMP_INDEX[comp]], v, T, false);
   const tr = findSetTrackFor(p.id, prop, comp);
   if (tr && tr.kf.length > 0) v = trackValueAt(tr, T, v);
   if (prop !== 'scl') v += compOpDelta(p, prop, comp, T);
@@ -670,14 +703,19 @@ export function maxMs() {
     const s = p.st || 0;
     if (s > m) m = s;
     const life = typeof p.life === 'number' ? p.life : -1;
-    if (life >= 0 && s + life > m) m = s + life;
+    if (life >= 0) m = Math.max(m, s + life + trailLifetimeMs(p.renderOptions));
   }
   // 效果（效果线）：时间轴块 start + duration 计入动画总长
   for (const e of state.effects || []) {
     if (!e) continue;
     const s = Number(e.start) || 0;
     if (s > m) m = s;
-    const end = s + (Number(e.duration) || 0);
+    const duration = Number(e.duration) || 0;
+    let linger = 0;
+    if (duration > 0) for (const layer of e.layers || []) {
+      if (layer.enabled !== false) linger = Math.max(linger, trailLifetimeMs(layer.renderOptions));
+    }
+    const end = s + duration + linger;
     if (end > m) m = end;
   }
   // 文字对象与音频资产也计入动画总长（时间轴顶层资产行）
@@ -719,38 +757,96 @@ export function audioActiveAt(a, ms) {
   return audioInContent(ms, a.st || 0, a.durMs || 0, audioPropAt(a, 'speed', ms));
 }
 
-// 轨道分段积分（线性近似，忽略缓动）：trackValueAt 的常数段 + 线性段面积
-export function trackIntegral(tr, time) {
-  const kfs = tr.kf;
-  if (!kfs || kfs.length === 0) return 0;
-  const first = kfs[0], last = kfs[kfs.length - 1];
-  if (time <= first[0]) return first[1] * time;
-  let acc = first[1] * Math.max(0, first[0]); // [0, first[0]] 常数段
-  for (let i = 0; i < kfs.length - 1; i++) {
-    const a = kfs[i], b = kfs[i + 1];
-    if (a[0] >= time) break;
-    const ts = Math.max(a[0], 0);
-    const te = Math.min(b[0], time);
-    if (te <= ts) continue;
-    const dur = b[0] - a[0];
-    if (dur <= 0) continue;
-    const f0 = (ts - a[0]) / dur;
-    const f1 = (te - a[0]) / dur;
-    const v0 = a[1] + (b[1] - a[1]) * f0;
-    const v1 = a[1] + (b[1] - a[1]) * f1;
-    acc += (v0 + v1) * 0.5 * (te - ts);
-  }
-  if (time > last[0]) acc += last[1] * (time - last[0]);
-  return acc;
+// 同组的大批粒子共享合并结果，直接轨道排在组轨道前，同一条 OP 只算一次。
+function mergeVelocityTracks(first, next) {
+  if (!first || !next) return first || next;
+  let byNext = velocityMerges.get(first);
+  if (!byNext) velocityMerges.set(first, byNext = new WeakMap());
+  const cached = byNext.get(next);
+  if (cached) return cached;
+  const axes = [0, 1, 2].map(axis => {
+    const a = first[axis], b = next[axis];
+    if (!a || !b) return a || b;
+    const ops = new Set([...a.ops, ...b.ops]);
+    return { set: a.set ?? b.set, ops: [...ops].sort((x, y) => x.order - y.order) };
+  });
+  byNext.set(next, axes);
+  return axes;
 }
 
-// 速度从 0 到 time 的位移积分（恒定速度解析，轨道分段线性近似）
-export function velOffsetAt(p, time) {
-  if (time <= 0) return [0, 0, 0];
-  return ['x', 'y', 'z'].map(c => {
-    const tr = findSetTrackFor(p.id, 'vel', c);
-    if (!tr || tr.kf.length === 0) return baseComponent(p, 'vel', c) * time;
-    return trackIntegral(tr, time);
-  });
+function velocityTracksFor(id) {
+  if (!velocityByOwner.size) return null;
+  const own = velocityByOwner.get(id);
+  const owners = groupMemberIndexCache?.get(id);
+  if (!owners?.size) return own;
+  if (!own && owners.size === 1) return velocityByOwner.get(owners.values().next().value);
+  if (combinedVelocity.has(id)) return combinedVelocity.get(id);
+  let axes = own;
+  for (const owner of owners) axes = mergeVelocityTracks(axes, velocityByOwner.get(owner));
+  combinedVelocity.set(id, axes);
+  return axes;
+}
+
+function areaAt(keys, prefix, time) {
+  const first = keys[0], last = keys.at(-1);
+  if (time <= first[0]) return (time - first[0]) * first[1];
+  if (time >= last[0]) return prefix.at(-1) + (time - last[0]) * last[1];
+  let lo = 0, hi = keys.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >>> 1;
+    if (keys[mid][0] <= time) lo = mid;
+    else hi = mid;
+  }
+  const a = keys[lo], b = keys[hi];
+  const dt = time - a[0], v = a[1] + (b[1] - a[1]) * (dt / (b[0] - a[0]));
+  return prefix[lo] + (a[1] + v) * 0.5 * dt;
+}
+
+// 位移从全局 0 毫秒起积分。播放器用关键帧间的线性梯形面积，首末帧外保持端点速度。
+export function trackIntegral(tr, time) {
+  const keys = tr.kf;
+  if (!keys?.length || time <= 0) return 0;
+  let cache = velocityIntegrals.get(tr);
+  if (!cache || cache.keys !== keys) {
+    const prefix = new Float64Array(keys.length);
+    for (let i = 1; i < keys.length; i++) {
+      const a = keys[i - 1], b = keys[i];
+      prefix[i] = prefix[i - 1] + (a[1] + b[1]) * 0.5 * (b[0] - a[0]);
+    }
+    cache = { keys, prefix, origin: areaAt(keys, prefix, 0) };
+    velocityIntegrals.set(tr, cache);
+  }
+  if (cache.time !== time) {
+    cache.value = areaAt(keys, cache.prefix, time) - cache.origin;
+    cache.time = time;
+  }
+  return cache.value;
+}
+
+function velocityComponent(binding, base, time, integral) {
+  if (!binding) return integral ? base * time : base;
+  const cacheKey = integral ? 'integral' : 'instant';
+  const cache = binding[cacheKey] ??= {};
+  if (cache.time === time && (binding.set || cache.base === base)) return cache.value;
+  const sample = integral ? trackIntegral : trackValueAt;
+  let value = binding.set ? sample(binding.set, time, 0) : base * (integral ? time : 1);
+  for (const op of binding.ops) value += sample(op.track, time, 0);
+  cache.time = time;
+  cache.base = base;
+  cache.value = value;
+  return value;
+}
+
+export function velOffsetAt(p, time, out = [0, 0, 0]) {
+  if (time <= 0) return out.fill(0);
+  const axes = velocityTracksFor(p.id);
+  if (!axes) {
+    out[0] = (p.vel?.[0] ?? 0) * time;
+    out[1] = (p.vel?.[1] ?? 0) * time;
+    out[2] = (p.vel?.[2] ?? 0) * time;
+    return out;
+  }
+  for (let axis = 0; axis < 3; axis++) out[axis] = velocityComponent(axes[axis], p.vel?.[axis] ?? 0, time, true);
+  return out;
 }
 
