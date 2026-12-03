@@ -1,12 +1,12 @@
-// 工程文件格式检查与写出（v19）。保存与另存为走 io.exportProject()，这里另提供最小工程序列化。
-// 硬规则：v<19 报 version-too-old、v>19 报 version-too-new（一律拒绝，不做迁移，UI 如实显示版本号）；写出的结果要稳定（键序固定、数组顺序保留）。
+// 工程文件格式检查与写出（v20）。保存与另存为走 io.exportProject()，这里另提供最小工程序列化。
+// 硬规则：v<20 报 version-too-old、v>20 报 version-too-new（一律拒绝，不做迁移，UI 如实显示版本号）；写出的结果要稳定（键序固定、数组顺序保留）。
 
 import { PROJECT_VERSION, normalizeProject } from '../effects/effect-model.js';
 import { readPointSets } from './point-sets.js';
 
 export { PROJECT_VERSION };
 
-// 判定一个已 JSON.parse 的对象能不能当 v19 工程读。
+// 判定一个已 JSON.parse 的对象能不能当 v20 工程读。
 // 返回 { ok:true, version } 或 { ok:false, code, version?, required, reason }
 export function checkProjectVersion(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {

@@ -1,4 +1,4 @@
-// 效果模型（v19）单测：默认值 / 补成合法结构 / 校验。
+// 效果模型（v20）单测：默认值 / 补成合法结构 / 校验。
 // 这一层的价值在于「读进来的东西永远是合法结构」——面板与导出都不用再担心数据不合法。
 import { describe, it, expect } from 'vitest';
 import {
@@ -8,8 +8,8 @@ import {
 } from '../../src/effects/effect-model.js';
 
 describe('效果模型：常量', () => {
-  it('工程版本是 19（v18 及以下一律拒绝）', () => {
-    expect(PROJECT_VERSION).toBe(19);
+  it('工程版本是 20（v18 及以下一律拒绝）', () => {
+    expect(PROJECT_VERSION).toBe(20);
   });
 
   it('排布包含几何图形、点集和网格采样', () => {

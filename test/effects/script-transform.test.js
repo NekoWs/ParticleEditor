@@ -18,7 +18,7 @@ function movingLayer() {
   layer.source = `func setup() {
     this.viewScale = 2
     this.viewOffset = [1, 0, 0]
-    let p = this.spawn({position: [1, 0, 0]})
+    let p = this.spawn({pos: [1, 0, 0]})
     p.billboard = false
   }`;
   return normalizeEffect(fx);

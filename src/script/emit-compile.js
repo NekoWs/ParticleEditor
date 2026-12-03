@@ -45,7 +45,7 @@ function randomizeExpr(baseExpr, jitter, randExpr) {
   return `((${baseExpr}) * (1 + ${F(jitter)} * (${randExpr} - 0.5) * 2))`;
 }
 
-// 各轴排布尺寸（世界单位）：行为用它把 p.position 换算成「以排布中心为零点、宽度缩到 1」的坐标。
+// 各轴排布尺寸（世界单位）：行为用它把 p.pos 换算成「以排布中心为零点、宽度缩到 1」的坐标。
 // 轴上没有位置概念的排布给 0，行为读到 0 当常量处理。
 function placementSpan(em) {
   const r = Number(em.radius) || 0;
@@ -88,7 +88,7 @@ function resolveNum(raw, ctx, segment = null) {
 /**
  * 排布 → setup 算位置的语句 + 从位置反推缩到 0..1 坐标的表达式。
  *
- * u/v/w 是 [0,1] 占比。行为从 p.position 反推（位置是唯一可靠的值，任何几何源都能给出来），
+ * u/v/w 是 [0,1] 占比。行为从 p.pos 反推（位置是唯一可靠的值，任何几何源都能给出来），
  * 不依赖粒子自定义字段；序号不反推（process 里位置会被行为改掉），由 spawn 写进 `ix`。
  *
  * @returns {{lines:string[], u:string, v:string, w:string, pos:(u,v,w)=>string[]}}
@@ -97,8 +97,8 @@ function emitPlacement(em, n) {
   const lines = [];
   const put = (s) => lines.push(s);
   // 读位置一律用分量访问 `.x/.y/.z`：脚本 VM 不支持对取回来的 vec3 值取索引
-  // （`p.position[0]` 会报 "index access requires an array…"），分量访问才是惯用写法。
-  const PX = 'p.position.x', PY = 'p.position.y', PZ = 'p.position.z';
+  // （`p.pos[0]` 会报 "index access requires an array…"），分量访问才是惯用写法。
+  const PX = 'p.pos.x', PY = 'p.pos.y', PZ = 'p.pos.z';
 
   if (em.placement === 'grid') {
     const cols = Math.max(1, em.cols | 0);
@@ -280,12 +280,12 @@ export function trackToCurve(kf) {
 function emitBehavior(bhv, ctx) {
   const { name } = ctx;
 
-  // 行为里的位置：直接用 p.position / 排布尺寸（沿世界轴、排布中心为零点），不经过 u/v/w，
+  // 行为里的位置：直接用 p.pos / 排布尺寸（沿世界轴、排布中心为零点），不经过 u/v/w，
   // 绕开「轴↔分量」这层容易搞错的映射。
   const spanOf = ctx.span || {};
   const posOf = (axis) => {
     const span = spanOf[axis];
-    const f = axis === 'x' ? 'p.position.x' : (axis === 'y' ? 'p.position.y' : 'p.position.z');
+    const f = axis === 'x' ? 'p.pos.x' : (axis === 'y' ? 'p.pos.y' : 'p.pos.z');
     // 排布在该轴上没有位置概念（span 为 0）时给 0：行为里得到常量，不影响其它轴
     if (!(span > 0)) return '0';
     return span === 1 ? f : `(${f} / ${F(span)})`;
@@ -305,14 +305,14 @@ function emitBehavior(bhv, ctx) {
 
   if (bhv.type === 'wave') {
     // 波形起伏：位移 = amp · sin(x·freq + t) · cos(z·freq − 0.8t)。
-    // 位置赋值写完整数组而不是 p.position[i]（取回来的 vec3 不支持索引）。
+    // 位置赋值写完整数组而不是 p.pos[i]（取回来的 vec3 不支持索引）。
     const amp = num('amp'), freq = num('freq'), speed = num('speed');
     const ph = name('ph'), wv = name('wv');
     put(`let ${ph} = this.time / 400 * ${speed}`);
     put(`let ${wv} = ${amp} * sin(${posOf('x')} * ${freq} + ${ph}) * cos(${posOf('z')} * ${freq} - ${ph} * 0.8)`);
-    const c = ['p.position.x', 'p.position.y', 'p.position.z'];
+    const c = ['p.pos.x', 'p.pos.y', 'p.pos.z'];
     c[ai] = wv;
-    put(`p.position = [${c[0]}, ${c[1]}, ${c[2]}]`);
+    put(`p.pos = [${c[0]}, ${c[1]}, ${c[2]}]`);
     return { pre, body };
   }
   if (bhv.type === 'spin') {
@@ -327,7 +327,7 @@ function emitBehavior(bhv, ctx) {
     const spatial = num('spatial'), phase = num('phase');
     const ph = name('ph');
     put(`let ${ph} = this.time / 400 * ${speed} + ${phase}`);
-    put(`p.color = [clamp(${baseR} + ${r} * sin(${posOf('x')} * ${spatial} + ${ph}), 0, 1), clamp(${baseG} + ${g} * cos(${posOf('z')} * ${spatial} - ${ph}), 0, 1), clamp(${baseB} + ${b} * sin(p.position.y), 0, 1), 1]`);
+    put(`p.color = [clamp(${baseR} + ${r} * sin(${posOf('x')} * ${spatial} + ${ph}), 0, 1), clamp(${baseG} + ${g} * cos(${posOf('z')} * ${spatial} - ${ph}), 0, 1), clamp(${baseB} + ${b} * sin(p.pos.y), 0, 1), 1]`);
     return { pre, body };
   }
 
@@ -340,7 +340,7 @@ function emitBehavior(bhv, ctx) {
     const g = num('g');
     const dv = `(${g} * dt / 1000)`;
     put(`p.velocity = [p.velocity.x, p.velocity.y + ${dv}, p.velocity.z]`);
-    put('p.position = [p.position.x + p.velocity.x * dt / 1000, p.position.y + p.velocity.y * dt / 1000, p.position.z + p.velocity.z * dt / 1000]');
+    put('p.pos = [p.pos.x + p.velocity.x * dt / 1000, p.pos.y + p.velocity.y * dt / 1000, p.pos.z + p.velocity.z * dt / 1000]');
     return { pre, body };
   }
 
@@ -367,12 +367,12 @@ function emitBehavior(bhv, ctx) {
     put(`let ${cy} = ${cye}`);
     put(`let ${cz} = ${cze}`);
     const jx = srand('jx'), jy = srand('jy'), jz = srand('jz');
-    put(`let ${dx} = (p.dx == undefined ? p.position.x - ${cx} : p.dx) * (1 + ${spread} * ${jx})`);
-    put(`let ${dy} = (p.dy == undefined ? p.position.y - ${cy} : p.dy) * (1 + ${spread} * ${jy})`);
-    put(`let ${dz} = (p.dz == undefined ? p.position.z - ${cz} : p.dz) * (1 + ${spread} * ${jz})`);
+    put(`let ${dx} = (p.dx == undefined ? p.pos.x - ${cx} : p.dx) * (1 + ${spread} * ${jx})`);
+    put(`let ${dy} = (p.dy == undefined ? p.pos.y - ${cy} : p.dy) * (1 + ${spread} * ${jy})`);
+    put(`let ${dz} = (p.dz == undefined ? p.pos.z - ${cz} : p.dz) * (1 + ${spread} * ${jz})`);
     put(`let ${dl} = max(1e-6, sqrt(${dx} * ${dx} + ${dy} * ${dy} + ${dz} * ${dz}))`);
     put(`p.velocity = [${dx} / ${dl} * ${sp}, ${dy} / ${dl} * ${sp}, ${dz} / ${dl} * ${sp}]`);
-    put('p.position = [p.position.x + p.velocity.x * dt / 1000, p.position.y + p.velocity.y * dt / 1000, p.position.z + p.velocity.z * dt / 1000]');
+    put('p.pos = [p.pos.x + p.velocity.x * dt / 1000, p.pos.y + p.velocity.y * dt / 1000, p.pos.z + p.velocity.z * dt / 1000]');
     return { pre, body };
   }
 
@@ -445,7 +445,7 @@ function emitBehavior(bhv, ctx) {
     pre.push('  __posPrevY = ' + y);
     pre.push('  __posPrevZ = ' + z);
     const delta = (value, offset) => ctx.staggered ? `(p.firstFrame ? (${value}) : ${offset})` : offset;
-    put(`p.position = [p.position.x + ${delta(x, dx)}, p.position.y + ${delta(y, dy)}, p.position.z + ${delta(z, dz)}]`);
+    put(`p.pos = [p.pos.x + ${delta(x, dx)}, p.pos.y + ${delta(y, dy)}, p.pos.z + ${delta(z, dz)}]`);
     return { pre, body };
   }
   if (bhv.type === '__colorPoints') {
@@ -459,9 +459,9 @@ function emitBehavior(bhv, ctx) {
       const r = Math.max(0.001, Number(cp.radius) || 2);
       const strength = Number.isFinite(Number(cp.strength)) ? Number(cp.strength) : 1;
       const cr = cp._rgb[0], cg = cp._rgb[1], cb = cp._rgb[2];
-      const dx = `(p.position.x - ${F(cp.pos[0])})`;
-      const dy = `(p.position.y - ${F(cp.pos[1])})`;
-      const dz = `(p.position.z - ${F(cp.pos[2])})`;
+      const dx = `(p.pos.x - ${F(cp.pos[0])})`;
+      const dy = `(p.pos.y - ${F(cp.pos[1])})`;
+      const dz = `(p.pos.z - ${F(cp.pos[2])})`;
       const w = name('cw');
       const wExpr = strength !== 1 ? ` * ${F(strength)}` : '';
       put(`let ${w} = max(0, 1 - sqrt(${dx} * ${dx} + ${dy} * ${dy} + ${dz} * ${dz}) / ${F(r)})${wExpr}`);
@@ -492,7 +492,7 @@ function emitBehavior(bhv, ctx) {
     for (const s of rr.pre) pre.push('  ' + s);
     const k = name('rk');
     pre.push(`  let ${k} = (${rr.expr}) / ${F(p.r0 > 0 ? p.r0 : 1)}`);
-    put(`p.position = [p.bx * ${k}, p.by * ${k}, p.bz * ${k}]`);
+    put(`p.pos = [p.bx * ${k}, p.by * ${k}, p.bz * ${k}]`);
     return { pre, body };
   }
   if (bhv.type === '__evenRing') {
@@ -521,7 +521,7 @@ function emitBehavior(bhv, ctx) {
     put(`let ${sn} = sin(${ang})`);
     // 方向：位置角用 atan2(x, z) 读，而 (x·cos − z·sin, x·sin + z·cos) 会把该角**减** ra——
     // 排布角要往 i/ct **加**（spawn 角是 i/n），所以按反向旋转：角 += ra。
-    put(`p.position = [p.position.x * ${cs} + p.position.z * ${sn}, p.position.y, -p.position.x * ${sn} + p.position.z * ${cs}]`);
+    put(`p.pos = [p.pos.x * ${cs} + p.pos.z * ${sn}, p.pos.y, -p.pos.x * ${sn} + p.pos.z * ${cs}]`);
     return { pre, body };
   }
   if (bhv.type === '__center') {
@@ -536,7 +536,7 @@ function emitBehavior(bhv, ctx) {
     c('x', p.bx || 0, dx);
     c('y', p.by || 0, dy);
     c('z', p.bz || 0, dz);
-    put(`p.position = [p.position.x + ${dx}, p.position.y + ${dy}, p.position.z + ${dz}]`);
+    put(`p.pos = [p.pos.x + ${dx}, p.pos.y + ${dy}, p.pos.z + ${dz}]`);
     return { pre, body };
   }
   if (bhv.type === '__layerRot') {
@@ -573,9 +573,9 @@ function emitBehavior(bhv, ctx) {
       pre.push(`  let ${on} = ${rr.expr}`);
     }
     const x0 = name('rx0'), y0 = name('ry0'), z0 = name('rz0');
-    put(`let ${x0} = p.position.x - ${oc.x}`);
-    put(`let ${y0} = p.position.y - ${oc.y}`);
-    put(`let ${z0} = p.position.z - ${oc.z}`);
+    put(`let ${x0} = p.pos.x - ${oc.x}`);
+    put(`let ${y0} = p.pos.y - ${oc.y}`);
+    put(`let ${z0} = p.pos.z - ${oc.z}`);
     // Rx
     const y1 = name('ry1'), z1 = name('rz1');
     put(`let ${y1} = ${y0} * ${c.x} - ${z0} * ${s.x}`);
@@ -588,7 +588,7 @@ function emitBehavior(bhv, ctx) {
     const x3 = name('rx3'), y3 = name('ry3');
     put(`let ${x3} = ${x2} * ${c.z} - ${y1} * ${s.z}`);
     put(`let ${y3} = ${x2} * ${s.z} + ${y1} * ${c.z}`);
-    put(`p.position = [${x3} + ${oc.x}, ${y3} + ${oc.y}, ${z2} + ${oc.z}]`);
+    put(`p.pos = [${x3} + ${oc.x}, ${y3} + ${oc.y}, ${z2} + ${oc.z}]`);
     return { pre, body };
   }
 
@@ -844,7 +844,7 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       py = `${posExprs[1]} + ${dir[1]} * ${rr}`;
       pz = `${posExprs[2]} + ${dir[2]} * ${rr}`;
     }
-    out.push(`${p}  position: [${px}, ${py}, ${pz}],`);
+    out.push(`${p}  pos: [${px}, ${py}, ${pz}],`);
     if (hasRadius) {
       // 半径轨道用：存一份**基础排布位置**（含抖动），process 里每帧按 radius(t)/r0 缩放它
       out.push(`${p}  bx: ${px}, by: ${py}, bz: ${pz},`);
@@ -953,7 +953,7 @@ export function compileEmitter(rawShape, rawBehaviors = [], opts = {}) {
       placement: em.placement,
       staggered,
       seed: em.seed | 0,
-      // 各轴的排布尺寸：行为用它把 p.position 换算成「以排布中心为零点」的坐标
+      // 各轴的排布尺寸：行为用它把 p.pos 换算成「以排布中心为零点」的坐标
       span: placementSpan(em),
       // 逐粒子序号：来自 spawn 时写的自定义字段，位置被行为改动也不受影响。
       // 必须写 `== undefined`：脚本语言**没有 `===`**，也没有 `null` 字面量

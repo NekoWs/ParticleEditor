@@ -20,7 +20,7 @@ import { getAssetPcm, pcmSampleAt, pcmPeakAt } from '../objects/audio-pcm.js';
 export { parseProgram, parseExpression, parseLightShape, parseLightIntensity };
 
 // this 字段 → 字节码编号（只读 + 输出共用）。新字段追加在尾部，旧编号保持不变。
-const CTX_FIELD_NAMES = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace', 'viewScale', 'viewOffset', 'lightShape', 'lightIntensity'];
+const CTX_FIELD_NAMES = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'pos', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace', 'viewScale', 'viewOffset', 'lightShape', 'lightIntensity'];
 const CTX_FIELD_CODE = {};
 CTX_FIELD_NAMES.forEach((n, i) => { CTX_FIELD_CODE[n] = i; });
 const CTX_FIELD_BY_CODE = CTX_FIELD_NAMES;
@@ -1255,7 +1255,7 @@ function ctxRead(field, rt, node) {
     );
     const out = ensureOut(c);
     switch (field) {
-      case 'position': return vec3(out.pos[0], out.pos[1], out.pos[2]);
+      case 'pos': return vec3(out.pos[0], out.pos[1], out.pos[2]);
       case 'color': return vec4(out.color[0], out.color[1], out.color[2], out.color[3]);
       case 'velocity': return vec3(out.vel[0], out.vel[1], out.vel[2]);
       case 'scale': return out.scale;
@@ -1406,9 +1406,10 @@ function writeParticleScale(w, value, node) {
 }
 
 function particleGetField(pv, field) {
+  if (field === 'position') throw new Error('particle.position was renamed to particle.pos');
   const w = pv.w;
   switch (field) {
-    case 'position': return vec3(w.pos[0], w.pos[1], w.pos[2]);
+    case 'pos': return vec3(w.pos[0], w.pos[1], w.pos[2]);
     case 'color': return color(w.color[0], w.color[1], w.color[2], w.color[3]);
     case 'velocity': return vec3(w.vel[0], w.vel[1], w.vel[2]);
     // 向量写入的 scale 读成 vec3（和 position 一样是拷贝）；标量写入的仍读成 num。
@@ -1441,10 +1442,11 @@ function writeVec3Field(dst, value, what, node) {
 }
 
 function particleSetField(pv, field, value, node) {
+  if (field === 'position') throw runtimeError('particle.position was renamed to particle.pos', node);
   const w = pv.w;
   switch (field) {
-    case 'position':
-      writeVec3Field(w.pos, value, 'particle.position', node);
+    case 'pos':
+      writeVec3Field(w.pos, value, 'particle.pos', node);
       return;
     case 'velocity':
       writeVec3Field(w.vel, value, 'particle.velocity', node);
@@ -1601,7 +1603,7 @@ function audioBand(v, idx, node) {
 }
 
 // apply 块的接收者作用域：裸名按粒子字段读写，粒子无该字段时回退外层作用域。
-const PARTICLE_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'index', 'rotation', 'billboard', 'spinSpace', 'lightShape', 'lightIntensity']);
+const PARTICLE_FIELDS = new Set(['pos', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'index', 'rotation', 'billboard', 'spinSpace', 'lightShape', 'lightIntensity']);
 
 function particleHasField(pv, name) {
   if (PARTICLE_FIELDS.has(name)) return true;
@@ -2526,7 +2528,7 @@ class Compiler {
           this.emit2(OP.LOAD_CTX_FIELD, CTX_FIELD_CODE[node.field], node);
           return;
         }
-        // 粒子句柄字段（p.foo / p.position 等）：运行时按 particle 类型校验。
+        // 粒子句柄字段（p.foo / p.pos 等）：运行时按 particle 类型校验。
         this.compileExpr(node.object);
         this.emit2(OP.LOAD_MEMBER, this.internName(node.field), node);
         return;
@@ -2726,7 +2728,7 @@ class Compiler {
             this.emit2(OP.COMP_STORE, COMP_CODE[target.comp], target);
             this.emit2(OP.STORE_CTX_FIELD, CTX_FIELD_CODE[inner.field], target);
           } else {
-            // 粒子字段分量赋值：p.position.x = v
+            // 粒子字段分量赋值：p.pos.x = v
             // 栈序：先 DUP 出对象句柄用于写回，LOAD_MEMBER 消费一份读旧值。
             this.compileExpr(inner.object);
             this.emit1(OP.DUP, inner);

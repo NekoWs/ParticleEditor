@@ -69,8 +69,8 @@ describe('script-editor highlighting', () => {
 
   it('this.<field> 标记为 propertyName', () => {
     expect(styleFor('this.color', 'color')).toBe('propertyName');
-    expect(styleFor('this.position.x = 1;', 'position')).toBe('propertyName');
-    expect(styleFor('this.position.x = 1;', 'x')).toBe('propertyName');
+    expect(styleFor('this.pos.x = 1;', 'pos')).toBe('propertyName');
+    expect(styleFor('this.pos.x = 1;', 'x')).toBe('propertyName');
   });
 
   it('内置函数调用标记为 function', () => {
@@ -166,17 +166,17 @@ describe('script-editor typed dot completion', () => {
 
   it('数组字面量里不弹补全（回车会把补全名插进 []，实测过）', () => {
     // 光标夹在自动补出的空方括号中间
-    const d1 = 'func setup() {\np = this.spawn()\np.position = []\n}';
+    const d1 = 'func setup() {\np = this.spawn()\np.pos = []\n}';
     expect(completionLabels(completionContext(d1, d1.indexOf('[]') + 1), { source: d1 })).toBeNull();
     // 字面量里的逗号后面
-    const d2 = 'func setup() {\np.position = [1,]\n}';
+    const d2 = 'func setup() {\np.pos = [1,]\n}';
     expect(completionLabels(completionContext(d2, d2.indexOf('[1,]') + 3), { source: d2 })).toBeNull();
     // 嵌套字面量
     const d3 = 'func setup() {\nlet a = [[]]\n}';
     expect(completionLabels(completionContext(d3, d3.indexOf('[[]]') + 2), { source: d3 })).toBeNull();
     // 对象字面量里的数组参数同理
-    const d4 = 'func setup() {\nthis.spawn({ position: [] })\n}';
-    expect(completionLabels(completionContext(d4, d4.indexOf('position: []') + 'position: ['.length), { source: d4 })).toBeNull();
+    const d4 = 'func setup() {\nthis.spawn({ pos: [] })\n}';
+    expect(completionLabels(completionContext(d4, d4.indexOf('pos: []') + 'pos: ['.length), { source: d4 })).toBeNull();
   });
 
   it('下标访问的方括号里照常补全（this.particles[ ]、arr[ ] 不能被误伤）', () => {
@@ -212,22 +212,22 @@ describe('script-editor typed dot completion', () => {
     expect(labels).not.toContain('w');
   });
 
-  it('for-of 循环变量 p 推断为 particle，p. 补全 position 等', () => {
+  it('for-of 循环变量 p 推断为 particle，p. 补全 pos 等', () => {
     const doc = 'func process() {\nfor (const p of this.particles) {\np.\n}\n}';
     const fx = { source: doc };
     const labels = completionLabels(completionContext(doc, doc.indexOf('p.') + 2), fx);
-    expect(labels).toContain('position');
+    expect(labels).toContain('pos');
     expect(labels).toContain('color');
     expect(labels).toContain('velocity');
     expect(labels).toContain('scale');
     expect(labels).toContain('kill');
   });
 
-  it('setup 中 p = this.spawn() 推断 p 为 particle，p. 补全 position 等', () => {
+  it('setup 中 p = this.spawn() 推断 p 为 particle，p. 补全 pos 等', () => {
     const doc = 'func setup() {\np = this.spawn()\np.\n}';
     const fx = { source: doc };
     const labels = completionLabels(completionContext(doc, doc.indexOf('p.') + 2), fx);
-    expect(labels).toContain('position');
+    expect(labels).toContain('pos');
     expect(labels).toContain('color');
     expect(labels).toContain('velocity');
     expect(labels).toContain('scale');
@@ -262,7 +262,7 @@ describe('script-editor typed dot completion', () => {
     const labels = completionLabels(completionContext(doc, doc.lastIndexOf('p.') + 2), fx);
     expect(labels).toContain('apply');
     expect(labels).toContain('kill');
-    expect(labels).toContain('position');
+    expect(labels).toContain('pos');
   });
 
   it('vec3 变量补全方法（rotateX 等），vec2 不出现 rotateX', () => {
@@ -303,7 +303,7 @@ describe('script-editor typed dot completion', () => {
     const doc = 'let p\nfunc setup() {\np = this.spawn()\n}\nfunc process() {\np.\n}';
     const fx = { source: doc };
     const labels = completionLabels(completionContext(doc, doc.lastIndexOf('p.') + 2), fx);
-    expect(labels).toContain('position');
+    expect(labels).toContain('pos');
     expect(labels).toContain('apply');
   });
 
@@ -311,7 +311,7 @@ describe('script-editor typed dot completion', () => {
     const doc = 'func setup() {\nthis.particles[0].\n}';
     const fx = { source: doc };
     const labels = completionLabels(completionContext(doc, doc.indexOf('].') + 2), fx);
-    expect(labels).toContain('position');
+    expect(labels).toContain('pos');
     expect(labels).toContain('color');
     expect(labels).toContain('kill');
     expect(labels).toContain('apply');
@@ -347,7 +347,7 @@ describe('script-editor typed dot completion', () => {
     const fx = { source: doc };
     const labels = completionLabels(completionContext(doc, doc.indexOf('col') + 3), fx);
     expect(labels).toContain('color');
-    expect(labels).toContain('position');
+    expect(labels).toContain('pos');
   });
 });
 

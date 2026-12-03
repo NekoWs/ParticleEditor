@@ -14,7 +14,7 @@ it('逐刻绘制丝带和速度拉丝，回退时清掉前一段历史', () => {
   fx.layers = [{
     kind: 'script', name: '轨迹', enabled: true, vars: [],
     renderOptions: { alignVelocity: true, stretch: 2, trailTicks: 4 },
-    source: 'func setup() { this.spawn(); } func process() { for (const p of this.particles) { p.position = [this.time / 50, 0, 0]; } }',
+    source: 'func setup() { this.spawn(); } func process() { for (const p of this.particles) { p.pos = [this.time / 50, 0, 0]; } }',
   }];
   const initial = previewEffectGroupedCached(fx, 0).normal;
   expect(initial.ribbonChunks).toHaveLength(0);
@@ -199,7 +199,7 @@ describe('效果预览：混合模式上报（视口据此换材质）', () => {
 });
 
 describe('效果预览：脚本层（阶段 4 接回）', () => {
-  const SPAWN_ONE = 'func setup() {\n  this.spawn({ position: [0, 1, 0], color: [1, 1, 1, 1], scale: 1, life: 1000 });\n}\n';
+  const SPAWN_ONE = 'func setup() {\n  this.spawn({ pos: [0, 1, 0], color: [1, 1, 1, 1], scale: 1, life: 1000 });\n}\n';
 
   it('脚本层真的跑：生成 1 个粒子并合成进预览', () => {
     const fx = defaultEffect('脚本', 'fxs');
@@ -224,11 +224,11 @@ describe('效果预览：脚本层（阶段 4 接回）', () => {
       kind: 'script', name: 'V', enabled: true,
       source: [
         'func setup() {',
-        '  repeat(2) { this.spawn({ position: [it * amp, 0, 0] }) }',
+        '  repeat(2) { this.spawn({ pos: [it * amp, 0, 0] }) }',
         '}',
         'func process() {',
         '  for (const p of this.particles) {',
-        '    p.position = [p.position.x + spd, p.position.y, this.duration]',
+        '    p.pos = [p.pos.x + spd, p.pos.y, this.duration]',
         '  }',
         '}',
       ].join('\n'),
@@ -248,7 +248,7 @@ describe('效果预览：脚本层（阶段 4 接回）', () => {
     const fx = defaultEffect('脚本变量', 'fxw');
     fx.layers = [{
       kind: 'script', name: 'W', enabled: true,
-      source: 'func setup() {\n  this.spawn({ position: [amp, 0, 0] })\n}\n',
+      source: 'func setup() {\n  this.spawn({ pos: [amp, 0, 0] })\n}\n',
       vars: [{ name: 'amp', base: 3 }],
     }];
     const r = previewEffect(fx, { timeMs: 100 });
@@ -258,7 +258,7 @@ describe('效果预览：脚本层（阶段 4 接回）', () => {
     // 非法名不注入：脚本读不到就报 unknown variable（不悄悄按 0 跑）
     fx.layers = [{
       kind: 'script', name: 'W', enabled: true,
-      source: 'func setup() {\n  this.spawn({ position: [amp, 0, 0] })\n}\n',
+      source: 'func setup() {\n  this.spawn({ pos: [amp, 0, 0] })\n}\n',
       vars: [{ name: 'a-b', base: 3 }],
     }];
     const bad = previewEffect(fx, { timeMs: 100 });
@@ -272,11 +272,11 @@ describe('效果预览：脚本层（阶段 4 接回）', () => {
       // setup 铺一个点，process 每帧按变量当前值写位置：变量带轨道时 process 读到的应随时间插值
       source: [
         'func setup() {',
-        '  this.spawn({ position: [0, 0, 0] })',
+        '  this.spawn({ pos: [0, 0, 0] })',
         '}',
         'func process() {',
         '  for (const p of this.particles) {',
-        '    p.position = [amp, 0, 0]',
+        '    p.pos = [amp, 0, 0]',
         '  }',
         '}',
       ].join('\n'),
@@ -474,7 +474,7 @@ describe('脚本层控制台接线', () => {
     clearAllConsoles();
     const fx = normalizeEffect({
       id: 'fxD', name: '静默', duration: 500, start: 0,
-      layers: [{ kind: 'script', name: '不打印', source: 'func setup() {\n  this.spawn({ position: [0, 0, 0] })\n}', vars: [] }],
+      layers: [{ kind: 'script', name: '不打印', source: 'func setup() {\n  this.spawn({ pos: [0, 0, 0] })\n}', vars: [] }],
     });
     const r = previewEffect(fx, { timeMs: 0 });
     expect(r.errors).toEqual([]);

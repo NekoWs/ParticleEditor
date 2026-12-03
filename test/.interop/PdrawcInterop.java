@@ -21,7 +21,7 @@ import java.util.zip.InflaterInputStream;
 /** 独立验证 Node(WebCrypto) 生成的 .pdrawc：签名验签 + 二进制布局解析。 */
 public class PdrawcInterop {
     private static final byte[] MAGIC = {0x50, 0x44, 0x43, 0x31};
-    private static final int VERSION = 21;
+    private static final int VERSION = 22;
 
     public static void main(String[] args) throws Exception {
         Path bin = Paths.get(args[0]);

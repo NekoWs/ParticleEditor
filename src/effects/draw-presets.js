@@ -71,7 +71,7 @@ function trianglePreset(label, triangles) {
     p.unitX = cos(angle) * (1 - u) + cos(nextAngle) * u
     p.unitZ = sin(angle) * (1 - u) + sin(nextAngle) * u`);
   return preset(label, { radius: 1.5, segments: 12, size: 1, ...planeAngles },
-    pointsProgram(setup, 'p.position = planePoint(p.unitX * radius, p.unitZ * radius)\n    p.scale = size', planeFunction));
+    pointsProgram(setup, 'p.pos = planePoint(p.unitX * radius, p.unitZ * radius)\n    p.scale = size', planeFunction));
 }
 
 // 角点按底面、竖边、顶面的次序首次遇到时生成，同一角点只出现一次。
@@ -105,7 +105,7 @@ func spawnDue() {
     let slot = slots[nextSlot]
     let due = slot.w * edgeGapTicks + nextSlot * staggerTicks
     if (this.time < due * 50) { return 0 }
-    let p = this.spawn({glow: true, position: [slot.x * width, slot.y * height, slot.z * depth], scale: size})
+    let p = this.spawn({glow: true, pos: [slot.x * width, slot.y * height, slot.z * depth], scale: size})
     p.slot = slot
     nextSlot++
   }
@@ -122,7 +122,7 @@ func tick() {
 func process() {
   spawnDue()
   for (const p of this.particles) {
-    p.position = [p.slot.x * width, p.slot.y * height, p.slot.z * depth]
+    p.pos = [p.slot.x * width, p.slot.y * height, p.slot.z * depth]
     p.scale = size
   }
 }`;
@@ -150,8 +150,8 @@ function gridPreset(box) {
     }
   }
 }`;
-  const body = box ? 'p.position = [p.unitX * width, p.unitY * height, p.unitZ * depth]'
-    : 'p.position = planePoint(p.unitX * width, p.unitY * height)';
+  const body = box ? 'p.pos = [p.unitX * width, p.unitY * height, p.unitZ * depth]'
+    : 'p.pos = planePoint(p.unitX * width, p.unitY * height)';
   const defaults = { width: 2, height: 2, ...(box ? { depth: 2 } : planeAngles), density: box ? 5 : 10, hollow: 1, size: 1 };
   return preset(box ? '长方体表面' : '矩形边框', defaults, pointsProgram(setup, body + '\n    p.scale = size', box ? '' : planeFunction));
 }
@@ -164,11 +164,11 @@ export const DRAW_PRESETS = {
     let powered = forceTicks < 0 ? whole : min(whole, floor(forceTicks))
     let nextPower = forceTicks < 0 || whole < floor(forceTicks) ? powered + 1 : powered
     let impulse = powered * (powered + 1) / 2 + (whole - powered) * powered + (ticks - whole) * nextPower
-    p.position = [vx * ticks + ax * impulse, vy * ticks + ay * impulse, vz * ticks + az * impulse]
+    p.pos = [vx * ticks + ax * impulse, vy * ticks + ay * impulse, vz * ticks + az * impulse]
     p.scale = size`)),
   line: preset('粒子线段', { ...segmentSpan, count: 24, size: 1, taper: 0 },
     pointsProgram(sampleSetup('count', normalizedIndex), `let t = p.u - 0.5
-    p.position = [spanX * t, spanY * t, spanZ * t]
+    p.pos = [spanX * t, spanY * t, spanZ * t]
     p.scale = size * (taper > 0 ? 0.25 + 0.75 * p.u : 1)`)),
   beam: {
     texture: LINE_TEXTURE_NAME,
@@ -190,7 +190,7 @@ export const DRAW_PRESETS = {
     p.scale = [distance / ${PARTICLE_SIZE_FACTOR}, thickness / ${PARTICLE_SIZE_FACTOR}]`)),
   },
   expr: preset('参数曲线', { count: 48, radius: 1.5, height: 1, size: 1 },
-    pointsProgram(sampleSetup('count', normalizedIndex), 'p.position = curvePoint(p.u)\n    p.scale = size',
+    pointsProgram(sampleSetup('count', normalizedIndex), 'p.pos = curvePoint(p.u)\n    p.scale = size',
       `func curvePoint(u) {
   let angle = u * TAU
   return [radius * sin(angle), height * sin(2 * angle), 0]

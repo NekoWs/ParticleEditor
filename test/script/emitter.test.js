@@ -12,7 +12,7 @@ const REFERENCE = `func setup() {
   let n = 50
   for (let i = 0; i < 2500; i++) {
     let p = this.spawn()
-    p.position = [8 * ((i % n) / 49 - 0.5), 0, 8 * (floor(i / n) / 49 - 0.5)]
+    p.pos = [8 * ((i % n) / 49 - 0.5), 0, 8 * (floor(i / n) / 49 - 0.5)]
   }
 }
 func process() {
@@ -25,7 +25,7 @@ func process() {
     let x = u
     let z = v
     let yy = 1.2 * sin(u * 4 + t) * cos(v * 4 - t * 0.8)
-    p.position = [x * 8, yy, z * 8]
+    p.pos = [x * 8, yy, z * 8]
     p.color = [0.5 + 0.5 * sin(u * 4 + t), 0.5 + 0.5 * cos(v * 4 - t), 0.7 + 0.3 * sin(yy), 1]
   }
 }`;
@@ -53,7 +53,7 @@ function runFrames(source, times) {
       if (config && config.fields) {
         const g = (k) => config.fields.get(k);
         const vec = (v) => (v && v.t === 'vec3' ? [v.x, v.y, v.z] : v);
-        if (g('position')) w.pos = vec(g('position'));
+        if (g('pos')) w.pos = vec(g('pos'));
         if (g('color')) { const c = vec(g('color')); w.color = [c[0], c[1], c[2], c[3] != null ? c[3] : 1]; }
         if (g('scale') != null) w.scale = g('scale');
         if (g('glow') != null) w.glow = !!g('glow');
@@ -201,7 +201,7 @@ describe('照着示例做 38-wave-grid：逐个粒子比较', () => {
 });
 
 describe('层整体旋转（__layerRot）：绝对角度', () => {
-  // 单个粒子便于断言：ring 排布 1 个点；process 逐帧增量执行、p.position 保留上一帧结果，
+  // 单个粒子便于断言：ring 排布 1 个点；process 逐帧增量执行、p.pos 保留上一帧结果，
   // 旋转若按「绝对角度每帧再转一遍」会一圈圈累积（0→45° 转出几百度的实测 bug）。
   const shape = { placement: 'ring', count: 1, radius: 2, seed: 3 };
   const times = [];

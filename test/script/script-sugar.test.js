@@ -10,7 +10,7 @@ import {
 } from '../../src/script/script-lang.js';
 
 // 照 generators.js 的 spawn(config) 行为写的最小宿主实现：应用已知字段，拒绝未知字段。
-const SPAWN_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv', 'lightShape', 'lightIntensity']);
+const SPAWN_FIELDS = new Set(['pos', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv', 'lightShape', 'lightIntensity']);
 
 function cfgNum(v, field) {
   if (typeof v !== 'number') throw new Error(`spawn config '${field}' requires a num`);
@@ -50,7 +50,7 @@ function makeRuntime() {
       if (config.t !== 'obj') throw new Error('this.spawn(config) requires an object');
       for (const [k, v] of config.fields) {
         if (!SPAWN_FIELDS.has(k)) throw new Error(`unknown spawn config field '${k}'`);
-        if (k === 'position') { const c = cfgVec(v, 'position', 3); w.pos[0] = c[0]; w.pos[1] = c[1]; w.pos[2] = c[2]; }
+        if (k === 'pos') { const c = cfgVec(v, 'pos', 3); w.pos[0] = c[0]; w.pos[1] = c[1]; w.pos[2] = c[2]; }
         else if (k === 'velocity') { const c = cfgVec(v, 'velocity', 3); w.vel[0] = c[0]; w.vel[1] = c[1]; w.vel[2] = c[2]; }
         else if (k === 'color') {
           const c = cfgColor(v);
@@ -299,9 +299,9 @@ _p.scale = _s
 });
 
 describe('this.spawn(config)', () => {
-  it('应用 position/color/scale，无参保持兼容', () => {
+  it('应用 pos/color/scale，无参保持兼容', () => {
     const { particles } = evalSetup(`
-let _a = this.spawn({ position: vec(1,2,3), color: color(0.2,0.4,0.6,0.8), scale: 2 })
+let _a = this.spawn({ pos: vec(1,2,3), color: color(0.2,0.4,0.6,0.8), scale: 2 })
 let _b = this.spawn()
 `);
     expect(particles[0].pos).toEqual([1, 2, 3]);
@@ -380,7 +380,7 @@ _p.scale = _s
 let _p = this.spawn()
 let _k = 7
 _p.apply {
-  position = [1, 2, 3]
+  pos = [1, 2, 3]
   scale = _k + 1
 }
 let _q = this.spawn()
@@ -394,7 +394,7 @@ _q.scale = _p.scale
   it('apply 内 this 指向接收者，返回该粒子', () => {
     const { particles } = evalSetup(`
 let _p = this.spawn()
-let _r = _p.apply { this.position = [4, 5, 6] }
+let _r = _p.apply { this.pos = [4, 5, 6] }
 _r.scale = 3
 `);
     expect(particles[0].pos).toEqual([4, 5, 6]);
@@ -439,7 +439,7 @@ when(_s) { 16 -> _p.scale = 1; else -> _p.scale = 2 }
     const { particles, program } = evalProcessVm(`
 let _c = 2
 let _p = this.spawn()
-let _r = _p.apply { this.position = [1, 2, 3]; this.scale = _c * 2 }
+let _r = _p.apply { this.pos = [1, 2, 3]; this.scale = _c * 2 }
 _r.life = 5
 `);
     expect(program._vmUnsupported).toBeUndefined();

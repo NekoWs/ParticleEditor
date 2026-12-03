@@ -18,7 +18,7 @@ describe('脚本源码校验', () => {
   });
 
   it('生成器吐出来的发射器脚本也能过校验（同一个语法）', () => {
-    expect(validateScriptSource('func setup() {\n  this.spawn({ position: [0, 1, 0], life: 1000 });\n}\n').ok).toBe(true);
+    expect(validateScriptSource('func setup() {\n  this.spawn({ pos: [0, 1, 0], life: 1000 });\n}\n').ok).toBe(true);
   });
 });
 

@@ -31,12 +31,12 @@ describe('脚本语言跨端含义抽查', () => {
       src: `func setup() {
   for (let _k = 0; _k < 4; _k = _k + 1) {
     let _p = this.spawn();
-    _p.position = [_k, 0, 0];
+    _p.pos = [_k, 0, 0];
   }
 }
 func process() {
   for (const _p of this.particles) {
-    _p.position.y = _p.index * 0.5;
+    _p.pos.y = _p.index * 0.5;
   }
 }`,
     }, 10, 0);

@@ -5,7 +5,7 @@ import { validRenderOptions } from '../state/particle-render-options.js';
 import { EMITTER_PARAMS, PLACEMENTS as BASE_PLACEMENTS, PLACEMENT_PARAMS } from '../script/emitters.js';
 
 // 工程格式版本：19 起使用 effects/layers 模型。读旧版（<19）一律拒绝，不做迁移。
-export const PROJECT_VERSION = 19;
+export const PROJECT_VERSION = 20;
 
 export const LAYER_KINDS = ['emitter', 'script'];
 

@@ -41,7 +41,7 @@ const THIS_FIELD_SET = new Set(SCRIPT_THIS_FIELDS);
 const THIS_METHOD_SET = new Set(['spawn', 'get']);
 
 const PARTICLE_FIELD_TYPES = {
-  position: 'vec3', color: 'color', velocity: 'vec3', scale: 'num',
+  pos: 'vec3', color: 'color', velocity: 'vec3', scale: 'num',
   glow: 'bool', light: 'num', life: 'num', index: 'num', lightShape: 'array', lightIntensity: 'num',
 };
 const PARTICLE_FIELD_SET = new Set(Object.keys(PARTICLE_FIELD_TYPES));
@@ -911,7 +911,7 @@ function memberOptionsForType(type) {
 }
 
 /**
- * 光标是否在数组**字面量**的方括号里（`p.position = [|]`、`p.position = [1,|]`）。
+ * 光标是否在数组**字面量**的方括号里（`p.pos = [|]`、`p.pos = [1,|]`）。
  * 这里要写的是数值/向量字面量，弹补全只会让回车把补全的名字插进去（`= [abs]`）。
  * 下标访问（`this.particles[|]`）不算：看未闭合 `[` 前面一个非空字符——
  * 标识符/`]`/`)` 结尾是下标，其余（`=`、`,`、`(`、`[`、`:`…）是字面量。

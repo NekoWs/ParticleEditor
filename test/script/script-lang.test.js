@@ -164,10 +164,10 @@ _p.scale = s
   it('process：向量整体与分量复合赋值（VM 路径）', () => {
     const { particles } = evalProcess(`
 let _p = this.spawn()
-_p.position = [1, 2, 3]
-_p.position += vec(4, 5, 6)
-_p.position.x += 10
-_p.scale = _p.position.x
+_p.pos = [1, 2, 3]
+_p.pos += vec(4, 5, 6)
+_p.pos.x += 10
+_p.scale = _p.pos.x
 `);
     expect(particles[0].pos).toEqual([15, 7, 9]);
     expect(particles[0].scale).toBe(15);
@@ -208,7 +208,7 @@ describe('spawn / particles / 自定义字段', () => {
     const { particles } = evalSetup(`
 for (let _k = 0; _k < 3; _k = _k + 1) {
   let _p = this.spawn();
-  _p.position = [_k, 0, 0];
+  _p.pos = [_k, 0, 0];
   _p.color = [1, 0, 0, 0.5];
   _p.scale = 2;
   _p.life = 10;
@@ -634,7 +634,7 @@ describe('循环里的 return（VM 编译 + AST 一致性）', () => {
 describe('vmUnsupported 与真实回退同一个值', () => {
   // [名字, 源码, 期望「没走字节码」]；名字混写 ASCII 与中文会被检查器告警，所以用数组而不是对象键
   const CASES = [
-    ['普通每帧脚本', 'func process() { let p = this.spawn(); p.position.x = 1; }', false],
+    ['普通每帧脚本', 'func process() { let p = this.spawn(); p.pos.x = 1; }', false],
     ['循环里带返回值（刚修过的那类）', 'func process() { let a = 0; while (a < 5) { a = a + 1; if (a > 2) { return } } }', false],
     ['循环里带中断与跳过语句（编译期硬拒绝）', 'func process() { for (let i = 0; i < 5; i = i + 1) { if (i == 2) { continue; } if (i > 3) { break; } } }', true],
     ['只有初始化没有每帧脚本', 'func setup() { let p = this.spawn(); }', false],

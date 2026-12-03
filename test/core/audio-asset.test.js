@@ -150,13 +150,13 @@ describe('.pdraw / .pdrawc 音频序列化', () => {
     expect(legacy.fadeOut).toBe(0);
   });
 
-  it('exportProject v19 包含 audios + audioData', () => {
+  it('exportProject v20 包含 audios + audioData', () => {
     state.particles = []; state.tracks = []; state.groups = {}; 
     state.textures = {}; state.groupUV = {}; state.groupSpinSpace = {}; state.groupRotSpace = {};
     state.cameras = []; state.texts = []; state.loop = false; state.key = null; state.tlEnabled = {};
     state.audios = [makeAudioAsset()];
     const obj = exportProject();
-    expect(obj.v).toBe(19);
+    expect(obj.v).toBe(20);
     expect(obj.audios).toHaveLength(1);
     expect(obj.audios[0].name).toBe('bgm');
     expect(obj.audioData.bgm).toMatch(/^AQIDBA==$/);

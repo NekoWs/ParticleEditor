@@ -39,7 +39,7 @@ const blank = () => {
   state.loop = false;
 };
 
-it('读取带 f[] 的 v19 工程时保留图集、种子、运动外观及共享轨道的其他对象', () => {
+it('读取带 f[] 的 v20 工程时保留图集、种子、运动外观及共享轨道的其他对象', () => {
   const effects = [];
   const tracks = [
     { pr: 'pos.x', m: 'op', ids: ['f:old', 'p0'], kf: [[150, 1, -1]] },
@@ -155,8 +155,8 @@ describe('打开与保存目标', () => {
     const slow = { name: 'slow.pdraw', text: () => new Promise(resolve => { finishRead = resolve; }) };
     const loading = loadFile(slow, { handle: { name: slow.name } });
     const handle = { name: 'new.pdraw' };
-    expect(await loadFile(file({ v: 19 }, handle.name), { handle })).toBe(true);
-    finishRead(JSON.stringify({ v: 19, p: [{ id: 'old' }] }));
+    expect(await loadFile(file({ v: 20 }, handle.name), { handle })).toBe(true);
+    finishRead(JSON.stringify({ v: 20, p: [{ id: 'old' }] }));
     expect(await loading).toBe(false);
     expect(state.name).toBe('new');
     expect(state.particles).toEqual([]);
@@ -169,7 +169,7 @@ describe('打开与保存目标', () => {
     state.fileHandle = old;
     state.particles = [{ id: 'original' }];
     setDirty(false);
-    const invalid = file({ v: 19, p: [{ id: 'incoming' }], g: { bad: 4 } });
+    const invalid = file({ v: 20, p: [{ id: 'incoming' }], g: { bad: 4 } });
     const handle = { getFile: async () => invalid };
     window.showOpenFilePicker = async () => [handle];
     try {
@@ -178,10 +178,10 @@ describe('打开与保存目标', () => {
       expect(state.fileHandle).toBe(old);
       expect(await loadFile(invalid)).toBe(false);
       expect(state.fileHandle).toBe(old);
-      handle.getFile = async () => file({ v: 19 });
+      handle.getFile = async () => file({ v: 20 });
       expect(await openFile()).toBe(true);
       expect(state.fileHandle).toBe(handle);
-      expect(await loadFile(file({ v: 19 }))).toBe(true);
+      expect(await loadFile(file({ v: 20 }))).toBe(true);
       expect(state.fileHandle).toBeNull();
     } finally { delete window.showOpenFilePicker; }
   });
@@ -197,12 +197,12 @@ describe('打开与保存目标', () => {
       tauriBridge.saveFilePicker.mockResolvedValueOnce(null);
       expect(await confirmDiscardChanges('关闭')).toBe('cancel');
       setDirty(false);
-      tauriBridge.openProjectPicker.mockResolvedValueOnce(picked(18)).mockResolvedValueOnce(picked(19));
+      tauriBridge.openProjectPicker.mockResolvedValueOnce(picked(18)).mockResolvedValueOnce(picked(20));
       expect(await openFile()).toBe(false);
       expect(tauriBridge.setLastPath).not.toHaveBeenCalled();
       expect(await openFile()).toBe(true);
       expect(tauriBridge.setLastPath).toHaveBeenLastCalledWith('folder/x.pdraw');
-      expect(await loadFile(file({ v: 19 }))).toBe(true);
+      expect(await loadFile(file({ v: 20 }))).toBe(true);
       expect(tauriBridge.setLastPath).toHaveBeenLastCalledWith(null);
     } finally { tauriBridge.isTauri.mockReturnValue(false); }
   });
@@ -211,7 +211,7 @@ describe('打开与保存目标', () => {
 describe('工程导入 importProject', () => {
   it('旧变量轨道在延迟入场前的帧经迁移与导出仍保留原时刻和缓动', async () => {
     blank();
-    await importProject({ v: 19, f: [{ id: 'old', st: 500, duration: 2000, source: 'func setup() {}',
+    await importProject({ v: 20, f: [{ id: 'old', st: 500, duration: 2000, source: 'func setup() {}',
       vars: { size: { b: 2, kf: [[0, 1, 0], [900, 3, -1]] } } }] });
     const effect = state.effects[0];
     expect(effect.layers[0].tracks['vars.size'].kf).toEqual([[-500, 1, 0], [400, 3, -1]]);
@@ -224,11 +224,11 @@ describe('工程导入 importProject', () => {
     const target = { name: '终点', points: [[1, 2, 3]] };
     const formation = { target, options: { ticks: 12, allocation: 'index' } };
     const meshes = [{ id: 'm1', name: '旧网格', data: 'AAA' }];
-    await importProject({ v: 19, pointSets: [source, target], meshes, effects: [{ layers: [{
+    await importProject({ v: 20, pointSets: [source, target], meshes, effects: [{ layers: [{
       kind: 'emitter', placement: { type: 'pointset', pointSet: source }, formation,
     }] }] });
     const saved = unpackProject(packProject(exportProject(), []));
-    await importProject({ v: 19 });
+    await importProject({ v: 20 });
     expect(state.pointSets).toEqual([]);
     expect(state.meshes).toEqual([]);
     await importProject(saved.doc, saved.audio);
@@ -236,7 +236,7 @@ describe('工程导入 importProject', () => {
     expect(state.pointSets).toEqual([source, target]);
     expect(state.effects[0].layers[0].placement.pointSet).toEqual(source);
     expect(state.effects[0].layers[0].formation).toEqual(formation);
-    await expect(importProject({ v: 19, pointSets: [{ name: '坏点', points: [[1, 2, null]] }] })).rejects.toThrow();
+    await expect(importProject({ v: 20, pointSets: [{ name: '坏点', points: [[1, 2, null]] }] })).rejects.toThrow();
     expect(state.pointSets).toEqual([source, target]);
   });
 
@@ -244,18 +244,18 @@ describe('工程导入 importProject', () => {
     blank();
     const vel = [0.000125, -0.000000625, 0];
     const kf = [[0, 0.0000925, 3], [1000, 0.0000822, 3]];
-    await importProject({ v: 19, p: [{ id: 'slow', vel }], t: [{ pr: 'vel.x', ids: ['slow'], kf }] });
+    await importProject({ v: 20, p: [{ id: 'slow', vel }], t: [{ pr: 'vel.x', ids: ['slow'], kf }] });
     const saved = unpackProject(packProject(exportProject(), []));
     await importProject(saved.doc, saved.audio);
     expect(state.particles[0].vel).toEqual(vel);
     expect(state.tracks[0].kf.map(k => k[1])).toEqual(kf.map(k => k[1]));
   });
 
-  it('带网格排布的 v19 工程打开即可预览，再存盘仍保留原网格', async () => {
+  it('带网格排布的 v20 工程打开即可预览，再存盘仍保留原网格', async () => {
     blank();
     const mesh = { id: 'm1', name: '三角形', data: { count: 3, min: [1, 2, 3], scale: 1,
       q: [0, 0, 0, 1, 0, 0, 0, 1, 0], idx: [0, 1, 2] } };
-    await importProject({ v: 19, meshes: [mesh], effects: [{ layers: [{ kind: 'emitter',
+    await importProject({ v: 20, meshes: [mesh], effects: [{ layers: [{ kind: 'emitter',
       placement: { type: 'mesh', params: { meshId: mesh.id, mode: 'vertex', count: 3 } } }] }] });
     const [fx] = state.effects;
     expect(fx.layers[0].placement.pointSet.points).toEqual([[1,2,3], [2,2,3], [1,3,3]]);
@@ -267,7 +267,7 @@ describe('工程导入 importProject', () => {
     blank();
     const renderOptions = { alignVelocity: false, stretch: 1.75, softFade: 0.5, trailTicks: 0, trailSides: 6,
       trailStyle: { lingerTicks: 30, tailWidth: 0.35, headWidth: 2.5, tailColor: [0.2, 0.3, 0.4, 0.25], headColor: null } };
-    await importProject({ v: 19, p: [{ id: 'p1', renderOptions }, { id: 'p2' }], effects: [{
+    await importProject({ v: 20, p: [{ id: 'p1', renderOptions }, { id: 'p2' }], effects: [{
       id: 'fx1', layers: [{ kind: 'emitter', renderOptions }, { kind: 'script', renderOptions }],
     }] });
     const { doc, audio } = unpackProject(packProject(exportProject(), []));
@@ -288,7 +288,7 @@ describe('工程导入 importProject', () => {
   it('独立粒子的非法截面边数在替换当前工程前报错', async () => {
     blank();
     state.particles = [{ id: 'original' }];
-    await expect(importProject({ v: 19, p: [{ renderOptions: { trailSides: 2 } }] })).rejects.toThrow('p[0].renderOptions');
+    await expect(importProject({ v: 20, p: [{ renderOptions: { trailSides: 2 } }] })).rejects.toThrow('p[0].renderOptions');
     expect(state.particles).toEqual([{ id: 'original' }]);
   });
 
@@ -299,15 +299,15 @@ describe('工程导入 importProject', () => {
     blank();
     state.particles = [{ id: 'original' }];
     const renderOptions = { trailTicks: 0, trailStyle };
-    await expect(importProject({ v: 19, effects: [{ layers: [{ kind, renderOptions }] }] }))
+    await expect(importProject({ v: 20, effects: [{ layers: [{ kind, renderOptions }] }] }))
       .rejects.toThrow('effects[0].layers[0].renderOptions');
     expect(state.particles).toEqual([{ id: 'original' }]);
   });
 
-  it('v19 工程完整应用：effects/timeline/lib/audios 都落地，不抛异常', async () => {
+  it('v20 工程完整应用：effects/timeline/lib/audios 都落地，不抛异常', async () => {
     blank();
     const doc = {
-      v: 19,
+      v: 20,
       p: [], f: [], tex: [],
       effects: [{ id: 'a', name: '效果', start: 0, duration: 2000, center: [0, 0, 0], layers: [{ kind: 'emitter' }], tracks: {} }],
       timeline: { blocks: [] },
@@ -342,7 +342,7 @@ describe('工程导入 importProject', () => {
   it('旧音频数据（没有播放属性字段）导入后补缺省值', async () => {
     blank();
     const doc = {
-      v: 19, p: [], t: [], f: [], tex: [],
+      v: 20, p: [], t: [], f: [], tex: [],
       effects: [], timeline: { blocks: [] },
       audios: [{ id: 'aud1', name: 'old.wav', fmt: 'wav', st: 0, durMs: 500, hopCount: 0, bpm: 0, beatOffsetMs: 0, onsetMax: 1, beats: [] }],
     };

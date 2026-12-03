@@ -206,7 +206,7 @@ function convergeGatherSource() {
     '    let vk = 0.5 + 0.55 * h4',
     '    let vr2 = 0.32 * h5',
     '    let p = this.spawn({',
-    '      position: [dx * rad, dy * rad, dz * rad],',
+    '      pos: [dx * rad, dy * rad, dz * rad],',
     '      color: [0.38 + 0.18 * h5, 0.12 + 0.09 * h4, 1, 0],',
     '      velocity: [tx * vc * vk - dx * vc * vr2, (h5 - 0.5) * vc * 0.5, tz * vc * vk - dz * vc * vr2],',
     '      scale: 0,',
@@ -226,7 +226,7 @@ function convergeGatherSource() {
     '  i = 0',
     '  while (i < mc * 8) {',
     '    let p = this.spawn({',
-    '      position: [0, 0, 0],',
+    '      pos: [0, 0, 0],',
     '      color: [0.35, 0.16, 1, 0],',
     '      scale: 0,',
     '      glow: true,',
@@ -281,7 +281,7 @@ function convergeGatherSource() {
     '      p.px = p.px + m_nvx * dt / 1000',
     '      p.py = p.py + m_nvy * dt / 1000',
     '      p.pz = p.pz + m_nvz * dt / 1000',
-    '      p.position = [p.px, p.py, p.pz]',
+    '      p.pos = [p.px, p.py, p.pz]',
     '      p.scale = sz * 1.25 * m_vis * m_vis * m_vis * (1 - 0.5 * smoothstep(fms - 400, fms - 40, t0)) * (1 - 0.82 * absorb)',
     '      p.color = [p.color.r, p.color.g, p.color.b, 0.55 * m_vis * (1 - 0.45 * smoothstep(fms - 400, fms - 40, t0)) * (1 - absorb)]',
     '    } else {',
@@ -314,7 +314,7 @@ function convergeGatherSource() {
     '        p.px = p.px + p.vx * dt / 1000',
     '        p.py = p.py + p.vy * dt / 1000',
     '        p.pz = p.pz + p.vz * dt / 1000',
-    '        p.position = [p.px, p.py, p.pz]',
+    '        p.pos = [p.px, p.py, p.pz]',
     '        p.scale = sz * 1.4 * t_fade * (1 - absorb)',
     '        p.color = [p.color.r, p.color.g, p.color.b, 0.4 * t_fade * (1 - absorb)]',
     '      }',
@@ -339,7 +339,7 @@ function convergeBallSource() {
     '      inner = 1',
     '    }',
     '    let p = this.spawn({',
-    '      position: [0, 0, 0],',
+    '      pos: [0, 0, 0],',
     '      color: inner == 1 ? [0.9, 0.86, 1, 0] : [0.6, 0.44, 1, 0],',
     '      scale: 0,',
     '      glow: true,',
@@ -375,7 +375,7 @@ function convergeBallSource() {
     '    if (p.oi == 1) {',
     '      o_r = 0.32 * (0.7 + 0.3 * flash)',
     '    }',
-    '    p.position = [cos(p.oa) * o_r, p.oy * o_r, sin(p.oa) * o_r]',
+    '    p.pos = [cos(p.oa) * o_r, p.oy * o_r, sin(p.oa) * o_r]',
     '    let o_s = o_gr * o_pu * min(1.4, flash) * 1.25',
     '    if (p.oi == 1) {',
     '      o_s = o_s * 1.15',
@@ -414,7 +414,7 @@ function convergeFireSource() {
     '      core = 1',
     '    }',
     '    let p = this.spawn({',
-    '      position: [0, 0, 0],',
+    '      pos: [0, 0, 0],',
     '      color: core == 1 ? [0.84 + 0.12 * h1, 0.68 + 0.22 * h2, 1, 0] : [0.45 + 0.15 * h1, 0.16 + 0.12 * h2, 0.99, 0],',
     '      scale: 0,',
     '      glow: true,',
@@ -437,7 +437,7 @@ function convergeFireSource() {
     '    let h3 = hash(0, i * 8 + 3)',
     '    let h4 = hash(0, i * 8 + 4)',
     '    let p = this.spawn({',
-    '      position: [0, 0, 0],',
+    '      pos: [0, 0, 0],',
     '      color: [0.6 + 0.2 * h1, 0.4 + 0.2 * h2, 1, 0],',
     '      scale: 0,',
     '      glow: true,',
@@ -463,7 +463,7 @@ function convergeFireSource() {
     '  while (i < 320) {',
     '    let h1 = hash(0, i * 8 + 1)',
     '    let p = this.spawn({',
-    '      position: [0, 0, 0],',
+    '      pos: [0, 0, 0],',
     '      color: [0.85, 0.8, 1, 0],',
     '      scale: 0,',
     '      glow: true,',
@@ -506,7 +506,7 @@ function convergeFireSource() {
     '          b_off = 0.75',
     '        }',
     '        let b_wav = sin(b_z * 1.1 + p.ph + t0 * 0.004) * 0.08 * b_wid',
-    '        p.position = [p.jx * b_off * b_wid + b_wav, p.jy * b_off * b_wid + b_wav * 0.6, b_z]',
+    '        p.pos = [p.jx * b_off * b_wid + b_wav, p.jy * b_off * b_wid + b_wav * 0.6, b_z]',
     '        let b_sw = p.sw',
     '        let b_al = 0.85',
     '        if (p.core == 1) {',
@@ -542,7 +542,7 @@ function convergeFireSource() {
     '          p.px = p.px + p.vx * dt / 1000',
     '          p.py = p.py + p.vy * dt / 1000',
     '          p.pz = p.pz + p.vz * dt / 1000',
-    '          p.position = [p.px, p.py, p.pz]',
+    '          p.pos = [p.px, p.py, p.pz]',
     '          let r_fade = 1 - smoothstep(0, 380, r_age)',
     '          p.scale = sz * 1.5 * r_fade',
     '          p.color = [p.color.r, p.color.g, p.color.b, 0.95 * r_fade]',
@@ -556,9 +556,9 @@ function convergeFireSource() {
     '      } else {',
     '        let s_rad = 3.6 + s_age * 44 / 1000',
     '        if (p.pl == 0) {',
-    '          p.position = [cos(p.oa) * s_rad, p.jy * 0.8 * s_rad, sin(p.oa) * s_rad]',
+    '          p.pos = [cos(p.oa) * s_rad, p.jy * 0.8 * s_rad, sin(p.oa) * s_rad]',
     '        } else {',
-    '          p.position = [cos(p.oa) * s_rad, sin(p.oa) * s_rad, p.jy * 0.8 * s_rad]',
+    '          p.pos = [cos(p.oa) * s_rad, sin(p.oa) * s_rad, p.jy * 0.8 * s_rad]',
     '        }',
     '        let s_fade = 1 - smoothstep(0, 520, s_age)',
     '        p.scale = sz * (1.3 + s_rad * 0.3) * s_fade',
@@ -592,7 +592,7 @@ sin: {
 }
 func process() {
   for (const p of this.particles) {
-    p.position = [p.f * wid, amp * sin(freq * PI * p.f), 0]
+    p.pos = [p.f * wid, amp * sin(freq * PI * p.f), 0]
   }
 }`,
     }),
@@ -613,7 +613,7 @@ func process() {
 }
 func process() {
   for (const p of this.particles) {
-    p.position = [rad * sin(p.th) * cos(p.ph), rad * cos(p.th), rad * sin(p.th) * sin(p.ph)]
+    p.pos = [rad * sin(p.th) * cos(p.ph), rad * cos(p.th), rad * sin(p.th) * sin(p.ph)]
   }
 }`,
     }),
@@ -632,7 +632,7 @@ func process() {
 }
 func process() {
   for (const p of this.particles) {
-    p.position = [(floor(p.index / (sy * sz)) / (sx - 1) - 0.5) * edge, (floor((p.index % (sy * sz)) / sz) / (sy - 1) - 0.5) * edge, ((p.index % sz) / (sz - 1) - 0.5) * edge]
+    p.pos = [(floor(p.index / (sy * sz)) / (sx - 1) - 0.5) * edge, (floor((p.index % (sy * sz)) / sz) / (sy - 1) - 0.5) * edge, ((p.index % sz) / (sz - 1) - 0.5) * edge]
   }
 }`,
     }),
@@ -656,7 +656,7 @@ func process() {
   for (const p of this.particles) {
     let th = (p.index % k) / k * 2 * PI
     let ph = floor(p.index / k) / m * 2 * PI
-    p.position = [(major + minor * cos(th)) * cos(ph), minor * sin(th), (major + minor * cos(th)) * sin(ph)]
+    p.pos = [(major + minor * cos(th)) * cos(ph), minor * sin(th), (major + minor * cos(th)) * sin(ph)]
   }
 }`,
     }),
@@ -683,7 +683,7 @@ func process() {
     let aa = (p.index % m) / m * 2 * PI
     let rf = clamp(min(ly / (cr - 1), (k + 2 * cr - 1 - ly) / (cr - 1)), 0, 1)
     let yf = (clamp(ly, cr, cr + k - 1) - cr) / (k - 1)
-    p.position = [rad * rf * cos(aa), yf * h - h / 2, rad * rf * sin(aa)]
+    p.pos = [rad * rf * cos(aa), yf * h - h / 2, rad * rf * sin(aa)]
   }
 }`,
     }),
@@ -705,7 +705,7 @@ func process() {
   for (const p of this.particles) {
     let aa = (p.index % m) / m * 2 * PI
     let yy = floor(p.index / m) / (k - 1)
-    p.position = [rad * (1 - yy) * cos(aa), (yy - 0.5) * h, rad * (1 - yy) * sin(aa)]
+    p.pos = [rad * (1 - yy) * cos(aa), (yy - 0.5) * h, rad * (1 - yy) * sin(aa)]
   }
 }`,
     }),
@@ -727,7 +727,7 @@ func process() {
   for (const p of this.particles) {
     let aa = p.index / ppr * 2 * PI
     let yf = p.index / (turns * ppr) - 0.5
-    p.position = [rad * cos(aa), yf * h, rad * sin(aa)]
+    p.pos = [rad * cos(aa), yf * h, rad * sin(aa)]
   }
 }`,
     }),
@@ -747,7 +747,7 @@ func process() {
 }
 func process() {
   for (const p of this.particles) {
-    p.position = [((p.index % cols) / (cols - 1) - 0.5) * w, 0, (floor(p.index / cols) / (rows - 1) - 0.5) * d]
+    p.pos = [((p.index % cols) / (cols - 1) - 0.5) * w, 0, (floor(p.index / cols) / (rows - 1) - 0.5) * d]
   }
 }`,
     }),
@@ -767,7 +767,7 @@ func process() {
 }
 func process() {
   for (const p of this.particles) {
-    p.position = [rad * cos(p.ang), 0, rad * sin(p.ang)]
+    p.pos = [rad * cos(p.ang), 0, rad * sin(p.ang)]
   }
 }`,
     }),
@@ -788,7 +788,7 @@ func process() {
 }
 func process() {
   for (const p of this.particles) {
-    p.position = [diskR * p.rf * cos(p.th), 0, diskR * p.rf * sin(p.th)]
+    p.pos = [diskR * p.rf * cos(p.th), 0, diskR * p.rf * sin(p.th)]
   }
 }`,
     }),
@@ -810,9 +810,9 @@ func process() {
 }
 func process() {
   for (const p of this.particles) {
-    p.position.x = rad * pow(cos(p.a) * cos(p.b), 3)
-    p.position.y = rad * pow(sin(p.a) * cos(p.b), 3)
-    p.position.z = rad * pow(sin(p.b), 3)
+    p.pos.x = rad * pow(cos(p.a) * cos(p.b), 3)
+    p.pos.y = rad * pow(sin(p.a) * cos(p.b), 3)
+    p.pos.z = rad * pow(sin(p.b), 3)
   }
 }`,
     })
@@ -835,10 +835,10 @@ func process() {
 }
 func process() {
   for (const p of this.particles) {
-    p.position.x = (p.rx * 2 - 1) * rad
-    p.position.z = (p.rz * 2 - 1) * rad
+    p.pos.x = (p.rx * 2 - 1) * rad
+    p.pos.z = (p.rz * 2 - 1) * rad
     let y = (p.ry * 2 - 1) * rad
-    p.position.y = -rad + (y + rad + this.time * spd) % (2 * rad)
+    p.pos.y = -rad + (y + rad + this.time * spd) % (2 * rad)
   }
 }`,
     })

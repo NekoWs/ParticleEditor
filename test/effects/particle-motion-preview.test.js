@@ -71,7 +71,7 @@ it('透明粒子的独立拖尾按实际路径长度混合两端宽色，离体�
 
 const scriptEffect = (spawn, process = '') => ({
   id: 'trail-life', start: 0, duration: 400, layers: [{ kind: 'script', blend: 'additive', renderOptions: options,
-    source: 'func setup() { this.spawn(' + spawn + ') } func process() { for (const p of this.particles) { p.position=[this.time/50, 0, 0]; ' + process + ' } }' }],
+    source: 'func setup() { this.spawn(' + spawn + ') } func process() { for (const p of this.particles) { p.pos=[this.time/50, 0, 0]; ' + process + ' } }' }],
 });
 
 it.each([

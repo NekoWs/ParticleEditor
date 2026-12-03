@@ -157,13 +157,13 @@ describe('.pdraw 序列化', () => {
     expect(o.st).toBe(0);
   });
 
-  it('exportProject v19 包含 texts', () => {
+  it('exportProject v20 包含 texts', () => {
     state.particles = []; state.tracks = []; state.groups = {}; 
     state.textures = {}; state.groupUV = {}; state.groupSpinSpace = {}; state.groupRotSpace = {};
     state.cameras = []; state.loop = false; state.key = null; state.audios = []; state.tlEnabled = {};
     state.texts = [makeTextRecord()];
     const obj = exportProject();
-    expect(obj.v).toBe(19);
+    expect(obj.v).toBe(20);
     expect(obj.texts).toHaveLength(1);
     expect(obj.texts[0].chars[0].p).toEqual(['粒子0']);
   });

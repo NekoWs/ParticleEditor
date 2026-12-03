@@ -13,7 +13,7 @@
 
 帧调度（`evaluateFxFrame`）：`T < st` 只保证 setup 已执行；超过 `duration` 不再跑 tick/process。正常帧先按经过毫秒连续递减粒子寿命，再补跑 `(cursorMs, T]` 内每个 50ms 边界的 `tick()`（边界为绝对毫秒的 50 倍数且 ≥ `fx.st`），最后跑一次 `process()`。向后 seek 重建运行时（清空粒子、重跑 setup）。
 
-编辑器保存 `.pdraw v19`，当前导出 `.pdrawc v21`。播放端可读取 v18 到 v21 的播放文件。
+编辑器保存 `.pdraw v20` 并导出 `.pdrawc v22`。动画源码和 UV 公式使用 v22 语法。
 
 ## 2. `this` 上下文
 
@@ -42,10 +42,10 @@
 - `this.viewScale`：num，默认 `1`。作用于**该函数对象的派生粒子**：`pos' = pos × viewScale + viewOffset`，
   且四边形**尺寸也乘 `viewScale`**（均匀缩放，X/Y 同比，不是只缩位置）。
 - `this.viewOffset`：vec2（z 记 0）或 vec3，默认 `0`。只加到位置上。
-- 坐标系与 `p.position` 同一套（对象本地坐标）：脚本负责写「归一化几何」，视图变换负责把它放到屏上。
-  变换套在**本地链路最前**：`pos_local' = p.position × viewScale + viewOffset`，之后才走
+- 坐标系与 `p.pos` 同一套（对象本地坐标）：脚本负责写「归一化几何」，视图变换负责把它放到屏上。
+  变换套在**本地链路最前**：`pos_local' = p.pos × viewScale + viewOffset`，之后才走
   center → 组缩放 → 自转 → pos op → 公转 → 组 op。**所以对象有自转/公转时 `viewOffset` 会被一起带着转**
-  （有意语义，不是 bug）：它和 `p.position` 同一套坐标，脚本只是换个写法写位置，下游一视同仁。
+  （有意语义，不是 bug）：它和 `p.pos` 同一套坐标，脚本只是换个写法写位置，下游一视同仁。
 - 读回拿到自己设的值；`apply { ... }` 块里这两个名字**仍指函数对象**（不会落进接收者粒子的自定义字段）；
   UV 单行表达式阶段不暴露它们（与 §4 的 expr 上下文一致）。
 - **线宽补偿**：渲染端尺寸会被 `viewScale` 放大，所以想让屏上线宽恒为 `lineW`，脚本写宽度时必须除以它
@@ -60,23 +60,23 @@
 
 `this.spawn()` 返回 `particle` 句柄：
 
-- 可写内建：`position`(vec3)、`color`(color)、`velocity`(vec3)、`scale`(num | vec2 | vec3)、`glow`(bool)、`light`(0..15)、`lightShape`(array)、`lightIntensity`(num)、`life`(num)、
+- 可写内建：`pos`(vec3)、`color`(color)、`velocity`(vec3)、`scale`(num | vec2 | vec3)、`glow`(bool)、`light`(0..15)、`lightShape`(array)、`lightIntensity`(num)、`life`(num)、
   `rotation`(vec3，自转 XYZ 度，默认 `[0,0,0]`)、`billboard`(bool，默认 `true`)、`spinSpace`(`'local'` | `'world'`，默认 `'local'`)。
 - `billboard === true` 时粒子四边形始终朝向相机，`rotation` 被忽略；`billboard === false` 时四边形静止朝世界 +Z，再按 `rotation`（`spinSpace` 空间）旋转。
 - `scale` 是四边形**按轴**的世界尺寸因子：世界尺寸 = `scale[i] × 0.2`（编辑器与播放端同一常量）。写法与读法：
   - 写 `num`：三轴同值（X/Y 取它，Z 记 1），读回来仍是 `num`；旧脚本的 `p.scale = 2`、`p.scale = p.scale + 0.1` 照旧。
   - 写 `vec2(l, w)` 或 `[l, w]`：长度 = `l`（四边形 X 轴）、宽度 = `w`（Y 轴），Z 记 1。
   - 写 `vec3(l, w, t)` 或 `[l, w, t]`：三轴分别给。
-  - 向量写法读 `p.scale` 得到 `vec3`（与 `p.position` 一样是拷贝），可 `p.scale.x = ...` 改分量再写回。
+  - 向量写法读 `p.scale` 得到 `vec3`（与 `p.pos` 一样是拷贝），可 `p.scale.x = ...` 改分量再写回。
   - 其他写法（`vec4`、长度不是 2/3 的数组、字符串）报错，不静默取默认值。
 - 定向线段画法（示波器迹线就是这么画的）：`billboard = false` + `rotation = [0, 0, θ]` + `scale = vec2(段长, 线宽)`，
   得到一条绕 +Z 转了 θ 的细长矩形，也就是一段等宽线段。
 - 只读：`index`（本函数对象内单调递增的 spawn 序号，不复用）。
 - 任意自定义字段：`p.foo = value` 即存即取；未设置的字段读 `undefined`。
-- 分量别名（`x/y/z/w/r/g/b/a/alpha`）对向量与 color 有效（`alpha` 是 `a` 的别名）；写在 `particle` 上时按自定义字段存取（`p.a = 1` 写入自定义字段 `a`）。颜色/位置分量须写 `p.color.a`、`p.color.alpha`、`p.position.x` 等。
+- 分量别名（`x/y/z/w/r/g/b/a/alpha`）对向量与 color 有效（`alpha` 是 `a` 的别名）；写在 `particle` 上时按自定义字段存取（`p.a = 1` 写入自定义字段 `a`）。颜色/位置分量须写 `p.color.a`、`p.color.alpha`、`p.pos.x` 等。
 - `p.color` 读取返回 color；写入接受 color、vec3、vec4、`[r,g,b]`、`[r,g,b,a]`，分量钳制到 0..1。
 - 方法：`p.kill()` 立即从列表移除。
-- 读取 `p.position`/`p.color`/`p.velocity` 得到新值（拷贝）；改分量须写 `p.position.x = ...` 或整体写回，先把字段存进局部变量再改分量不会写回粒子。
+- 读取 `p.pos`/`p.color`/`p.velocity` 得到新值（拷贝）；改分量须写 `p.pos.x = ...` 或整体写回，先把字段存进局部变量再改分量不会写回粒子。
 
 ### this.spawn(config)
 
@@ -84,7 +84,7 @@
 
 | 字段 | 类型 | 默认 |
 | --- | --- | --- |
-| `position` | vec3 或 `[x,y,z]` | `[0,0,0]` |
+| `pos` | vec3 或 `[x,y,z]` | `[0,0,0]` |
 | `color` | color / vec3 / vec4 / `[r,g,b]` / `[r,g,b,a]` | `[1,1,1,1]` |
 | `velocity` | vec3 或 `[vx,vy,vz]` | `[0,0,0]` |
 | `scale` | num（三轴同值）/ vec2 / vec3 / `[l,w]` / `[l,w,t]` | `1` |
@@ -110,7 +110,7 @@ config 必须是对象；未知字段报错。
 
 ```js
 p.apply {
-  position = vec(1, 2, 3)
+  pos = vec(1, 2, 3)
   scale = 2
 }
 ```
@@ -226,9 +226,9 @@ let a = this.get("bgm")
 for (const p of this.particles) {
   p.scale = 1 + a.loud * 2              // 随响度跳动
   p.color.a = clamp(a.band(0) * 4, 0, 1) // 低频带驱动透明度
-  p.position.y = a.sampleAt(a.progress + p.i * 0.1)          // 逐采样读真实波形（左声道）
-  p.position.x = a.sampleAt(a.progress + p.i * 0.1, 1) * 2   // 右声道（立体声）
-  p.position.z = a.peakAt(a.progress, 20) * 4                // 20ms 窗口峰值
+  p.pos.y = a.sampleAt(a.progress + p.i * 0.1)          // 逐采样读真实波形（左声道）
+  p.pos.x = a.sampleAt(a.progress + p.i * 0.1, 1) * 2   // 右声道（立体声）
+  p.pos.z = a.peakAt(a.progress, 20) * 4                // 20ms 窗口峰值
 }
 ```
 
@@ -411,13 +411,13 @@ color(1, 0, 0, 1).red(0.25).alpha(0.5)
 | `attributes` | 布尔兼容选项。脚本槽位只有位置 |
 
 形变用动画时钟累计，每 50ms 求值一次，渲染帧在两次求值之间插值。`tick` 和 `process` 读到该时刻的形变位置。
-形变只写 `p.position`，保留脚本粒子的 `p.velocity` 字段。
+形变只写 `p.pos`，保留脚本粒子的 `p.velocity` 字段。
 最近邻分配在「粒子数 × 槽位数」超过 65536 时使用空间网格和局部交换。需要严格保持源点与目标点序号对应时选 `index`。
 
 ```js
 func setup() {
-  this.spawn({ position: [-2, 0, 0] })
-  this.spawn({ position: [2, 0, 0] })
+  this.spawn({ pos: [-2, 0, 0] })
+  this.spawn({ pos: [2, 0, 0] })
   morph([vec3(0, 2, -1), vec3(0, 2, 1)], { ticks: 20, easing: "in_out_quad" })
 }
 ```
@@ -464,4 +464,4 @@ func setup() {
 
 ## 14. 旧版兼容
 
-旧 `setup {}` / `process {}` 块语法、`this.count/index/delta/uv`、`this.position` 等输出字段、`static` 关键字、`fx.count/fx.step`、tick 单位（20 tick/秒）均不再支持。`.pdraw ≤ v16`、`.pdrawc ≤ v16` 拒绝加载。
+旧 `setup {}` / `process {}` 块语法、`this.count/index/delta/uv`、`this.pos` 等输出字段、`static` 关键字、`fx.count/fx.step`、tick 单位（20 tick/秒）均不再支持。`.pdraw ≤ v16`、`.pdrawc ≤ v16` 拒绝加载。

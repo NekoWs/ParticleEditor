@@ -1,4 +1,4 @@
-// 工程格式（v19）单测：版本闸门 + 序列化结果稳定 + 存盘再读回结果完全相同。
+// 工程格式（v20）单测：版本闸门 + 序列化结果稳定 + 存盘再读回结果完全相同。
 import { describe, it, expect } from 'vitest';
 import { checkProjectVersion, parseProjectDoc, serializeProjectDoc, stableStringify, PROJECT_VERSION } from '../../src/project/project-format.js';
 import { normalizeProject, defaultEmitterLayer, defaultScriptLayer } from '../../src/effects/effect-model.js';
@@ -26,12 +26,12 @@ function sampleProject() {
 }
 
 describe('工程格式：版本闸门', () => {
-  it('v19 通过', () => {
-    expect(checkProjectVersion({ v: 19 })).toEqual({ ok: true, version: 19 });
+  it('v20 通过', () => {
+    expect(checkProjectVersion({ v: 20 })).toEqual({ ok: true, version: 20 });
   });
 
-  it('旧版（v18 及以下）被拒绝，并带明确版本号与要求版本', () => {
-    for (const v of [1, 2, 17, 18]) {
+  it('旧版（v19 及以下）被拒绝，并带明确版本号与要求版本', () => {
+    for (const v of [1, 2, 17, 18, 19]) {
       const r = checkProjectVersion({ v });
       expect(r.ok).toBe(false);
       expect(r.code).toBe('version-too-old');
@@ -40,11 +40,11 @@ describe('工程格式：版本闸门', () => {
     }
   });
 
-  it('更新版本（v20+）被拒绝且原因与「过旧」区分开', () => {
-    const r = checkProjectVersion({ v: 20 });
+  it('更新版本（v21+）被拒绝且原因与「过旧」区分开', () => {
+    const r = checkProjectVersion({ v: 21 });
     expect(r.ok).toBe(false);
     expect(r.code).toBe('version-too-new');
-    expect(r.version).toBe(20);
+    expect(r.version).toBe(21);
     // 不能把「太新」当成「太旧」报给用户——用户该做的是升级编辑器，不是重建工程
     expect(r.reason).not.toBe(checkProjectVersion({ v: 18 }).reason);
   });
@@ -65,16 +65,16 @@ describe('工程格式：解析', () => {
     expect(r.project).toBeUndefined();   // 拒绝时不留下半成品：没有 project 字段
   });
 
-  it('v19 工程被接受并补全缺省字段', () => {
-    const r = parseProjectDoc({ v: 19, effects: [{ id: 'a', layers: [{ kind: 'emitter' }] }] });
+  it('v20 工程被接受并补全缺省字段', () => {
+    const r = parseProjectDoc({ v: 20, effects: [{ id: 'a', layers: [{ kind: 'emitter' }] }] });
     expect(r.ok).toBe(true);
     expect(r.project.effects.length).toBe(1);
     expect(r.project.effects[0].layers[0].placements).toBeUndefined();
     expect(r.project.effects[0].layers[0].placement.type).toBe('ring');
   });
 
-  it('缺少 effects 段的 v19 工程读成空效果（不报错，但结构合法）', () => {
-    const r = parseProjectDoc({ v: 19 });
+  it('缺少 effects 段的 v20 工程读成空效果（不报错，但结构合法）', () => {
+    const r = parseProjectDoc({ v: 20 });
     expect(r.ok).toBe(true);
     expect(r.project.effects).toEqual([]);
     expect(r.project.timeline).toEqual({ blocks: [] });
@@ -82,17 +82,17 @@ describe('工程格式：解析', () => {
 });
 
 describe('工程格式：序列化', () => {
-  it('写出 v19 与四段结构', () => {
+  it('写出 v20 与四段结构', () => {
     const doc = serializeProjectDoc(sampleProject());
-    expect(doc.v).toBe(19);
+    expect(doc.v).toBe(20);
     expect(Object.keys(doc).sort()).toEqual(['effects', 'meshes', 'textures', 'timeline', 'v']);
     expect(doc.effects[0].name).toBe('魔法阵');
     expect(doc.effects[1].layers[0].kind).toBe('script');
   });
 
-  it('明确拒绝旧格式的字面量：写出来的东西一定是 v19', () => {
-    // 防止有人把 v18 的文档再写回去（历史上 v18 与 v19 只差一个数字，最容易搞混）
-    expect(serializeProjectDoc({ v: 18, effects: [] }).v).toBe(19);
+  it('明确拒绝旧格式的字面量：写出来的东西一定是 v20', () => {
+    // 防止有人把 v18 的文档再写回去（历史上 v18 与 v20 只差一个数字，最容易搞混）
+    expect(serializeProjectDoc({ v: 18, effects: [] }).v).toBe(20);
   });
 });
 
@@ -137,14 +137,14 @@ describe('工程格式：存盘再读回结果完全相同', () => {
 
 describe('工程格式：序列化结果稳定', () => {
   it('键的书写顺序不影响结果（否则版本控制里全是假 diff）', () => {
-    const a = { v: 19, effects: [{ id: 'x', name: 'n', duration: 1, start: 0, layers: [] }] };
-    const b = { effects: [{ layers: [], start: 0, duration: 1, name: 'n', id: 'x' }], v: 19 };
+    const a = { v: 20, effects: [{ id: 'x', name: 'n', duration: 1, start: 0, layers: [] }] };
+    const b = { effects: [{ layers: [], start: 0, duration: 1, name: 'n', id: 'x' }], v: 20 };
     expect(stableStringify(a)).toBe(stableStringify(b));
   });
 
   it('数组顺序必须保留（层序就是渲染/导出序）', () => {
-    const a = stableStringify({ v: 19, effects: [{ id: 'a' }, { id: 'b' }] });
-    const b = stableStringify({ v: 19, effects: [{ id: 'b' }, { id: 'a' }] });
+    const a = stableStringify({ v: 20, effects: [{ id: 'a' }, { id: 'b' }] });
+    const b = stableStringify({ v: 20, effects: [{ id: 'b' }, { id: 'a' }] });
     expect(a).not.toBe(b);
   });
 });

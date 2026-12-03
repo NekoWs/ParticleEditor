@@ -12,7 +12,7 @@ import { normalizeEffect } from '../../src/effects/effect-model.js';
 import { buildFromTemplate, EFFECT_TEMPLATES } from '../../src/effects/effect-templates.js';
 
 /** 已核对过的播放端允许名单。 */
-const PLAYER_FIELDS_SNAPSHOT = ['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv', 'lightShape', 'lightIntensity'];
+const PLAYER_FIELDS_SNAPSHOT = ['pos', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv', 'lightShape', 'lightIntensity'];
 
 function playerSpawnFields() {
   for (const file of ['ScriptCoercion.kt', 'ScriptRuntime.kt']) {
@@ -108,8 +108,8 @@ describe('spawn 配置字段：只用播放端认的键', () => {
   });
 
   it('spawnConfigKeys 解析器本身是对的（含嵌套花括号）', () => {
-    const keys = spawnConfigKeys('this.spawn({ position: [1,2,3], color: [1,1,1], extra: { a: 1 } })');
-    expect([...keys].sort()).toEqual(['color', 'extra', 'position']);
+    const keys = spawnConfigKeys('this.spawn({ pos: [1,2,3], color: [1,1,1], extra: { a: 1 } })');
+    expect([...keys].sort()).toEqual(['color', 'extra', 'pos']);
   });
 
   it('所有生成程序：标准键必须来自播放端允许名单，非标准键必须是有意为之的那几个', () => {

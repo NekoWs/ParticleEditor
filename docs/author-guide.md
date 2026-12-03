@@ -69,7 +69,7 @@
 ```js
 // 最小例子：一个悬在 (0,1,0) 的白色粒子，活 1 秒
 func setup() {
-  this.spawn({ position: [0, 1, 0], color: [1, 1, 1, 1], scale: 1, life: 1000 });
+  this.spawn({ pos: [0, 1, 0], color: [1, 1, 1, 1], scale: 1, life: 1000 });
 }
 ```
 

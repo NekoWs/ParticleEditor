@@ -122,6 +122,6 @@ describe('贴图/UV 与 scale 模型', () => {
     const proj = exportProject();
     expect(proj.tex[0]).toBe('t1');
     expect(proj.p[0].uv.texture).toBe('t1');
-    expect(proj.v).toBe(19);
+    expect(proj.v).toBe(20);
   });
 });

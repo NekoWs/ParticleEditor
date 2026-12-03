@@ -38,7 +38,7 @@ func setup() {
   it('往返结束后沿回程方向继续飞，未分到槽位的粒子保持原位', () => {
     const runner = createPreviewRunner(`func setup() {
       this.spawn()
-      this.spawn({ position: [30, 0, 0] })
+      this.spawn({ pos: [30, 0, 0] })
       morph([vec3(4, 0, 0)], {ticks: 2, loop: 1, keep_velocity: true, allocation: "index"})
     }`);
     expect(runner.advanceTo(100).particles.map(p => p.pos[0])).toEqual([4, 30]);

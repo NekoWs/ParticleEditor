@@ -8,7 +8,7 @@ import { varKfValue } from './easing.js';
 import { EMITTER_COUNT_MAX } from './emitters.js';
 
 // this.spawn(config) 的可选配置字段与校验。config 是脚本层对象值 { t:'obj', fields }。
-const SPAWN_CONFIG_FIELDS = new Set(['position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv', 'lightShape', 'lightIntensity']);
+const SPAWN_CONFIG_FIELDS = new Set(['pos', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'uv', 'lightShape', 'lightIntensity']);
 
 function cfgNum(v, field) {
   if (typeof v !== 'number') throw new Error(`spawn config '${field}' requires a num`);
@@ -76,8 +76,8 @@ export function applySpawnConfig(w, config, opts = {}) {
       throw new Error(`unknown spawn config field '${key}'`);
     }
     switch (key) {
-      case 'position': {
-        const c = cfgVec(v, 'position', 3);
+      case 'pos': {
+        const c = cfgVec(v, 'pos', 3);
         w.pos[0] = c[0]; w.pos[1] = c[1]; w.pos[2] = c[2];
         break;
       }

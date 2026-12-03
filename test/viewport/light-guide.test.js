@@ -15,7 +15,7 @@ describe('选中层光照线框', () => {
         this.spawn({light: 0, lightShape: ${JSON.stringify(shape)}})
         this.spawn({light: 12, color: [1,1,1,0], lightShape: ${JSON.stringify(shape)}})
         this.spawn({light: 12, lightIntensity: 0, lightShape: ${JSON.stringify(shape)}})
-        this.spawn({position: [2,0,0], life: 100, light: 12, lightShape: ${JSON.stringify(shape)}})
+        this.spawn({pos: [2,0,0], life: 100, light: 12, lightShape: ${JSON.stringify(shape)}})
       }
       func process() {
         for (const p of this.particles) {

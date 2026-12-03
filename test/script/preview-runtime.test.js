@@ -12,7 +12,7 @@ const obj = (fields) => ({ t: 'obj', fields: new Map(Object.entries(fields)) });
 describe('applySpawnConfig', () => {
   it('各字段一次写全', () => {
     const w = applySpawnConfig(newPreviewParticle(0), obj({
-      position: [1, 2, 3],
+      pos: [1, 2, 3],
       velocity: vec3(4, 5, 6),
       color: vec3(0.1, 0.2, 0.3),
       scale: 2,
@@ -74,9 +74,9 @@ describe('applySpawnConfig', () => {
 
   it('字段类型/维数错误报错', () => {
     const t = (fields) => () => applySpawnConfig(newPreviewParticle(0), obj(fields));
-    expect(t({ position: [1, 2] })).toThrow("spawn config 'position' requires an array of 3 numbers");
-    expect(t({ position: 5 })).toThrow("spawn config 'position' requires a vec3 or array of 3 numbers");
-    expect(t({ position: vec4(1, 2, 3, 4) })).toThrow("spawn config 'position' requires a vec3");
+    expect(t({ pos: [1, 2] })).toThrow("spawn config 'pos' requires an array of 3 numbers");
+    expect(t({ pos: 5 })).toThrow("spawn config 'pos' requires a vec3 or array of 3 numbers");
+    expect(t({ pos: vec4(1, 2, 3, 4) })).toThrow("spawn config 'pos' requires a vec3");
     expect(t({ velocity: vec3(1, 1, 1) })).not.toThrow();
     expect(t({ velocity: ['a', 0, 0] })).toThrow("spawn config 'velocity[0]' requires a num");
     expect(t({ color: 5 })).toThrow("spawn config 'color' requires a color, vec3, vec4 or [r,g,b(,a)]");
@@ -106,11 +106,11 @@ func setup() {
 }
 func process() {
   let p = this.particles[0]
-  p.position.x = p.lightShape[1]
+  p.pos.x = p.lightShape[1]
   p.lightIntensity = 0.5
-  p.position.y = p.lightIntensity
+  p.pos.y = p.lightIntensity
   p.lightShape = []
-  p.position.z = p.lightShape.size
+  p.pos.z = p.lightShape.size
 }`)
     expect(result.particles[0].pos).toEqual([45, 0.5, 0]);
     expect(() => applySpawnConfig(newPreviewParticle(0), obj({
@@ -124,7 +124,7 @@ func process() {
 }
 func process() {
   for (const p of this.particles) {
-    p.position = [this.time, this.delta, 0]
+    p.pos = [this.time, this.delta, 0]
   }
 }`;
     expect(runProgramPreview(src, { timeMs: 0 }).particles[0].pos).toEqual([0, 0, 0]);
@@ -138,7 +138,7 @@ func process() {
   it('spawn 超过 maxParticles 截断并标记 truncated', () => {
     const src = `func setup() {
   for (let i = 0; i < 10; i++) {
-    this.spawn({ position: [i, 0, 0] })
+    this.spawn({ pos: [i, 0, 0] })
   }
 }`;
     const capped = runProgramPreview(src, { maxParticles: 3 });
@@ -194,9 +194,9 @@ func tick() {
 
   it('寿命到期 pruneExpired：life>=0 的粒子在 spawn 时刻 + life 移除', () => {
     const src = `func setup() {
-  this.spawn({ position: [1, 0, 0], life: 200 })
-  this.spawn({ position: [2, 0, 0], life: 100 })
-  this.spawn({ position: [3, 0, 0], life: -1 })
+  this.spawn({ pos: [1, 0, 0], life: 200 })
+  this.spawn({ pos: [2, 0, 0], life: 100 })
+  this.spawn({ pos: [3, 0, 0], life: -1 })
 }`;
     const runner = createPreviewRunner(src);
     expect(runner.advanceTo(99).particles.length).toBe(3);
@@ -214,7 +214,7 @@ func tick() {
 }
 func process() {
   for (const p of this.particles) {
-    p.position = [this.time, this.delta, 0]
+    p.pos = [this.time, this.delta, 0]
   }
 }`;
     const runner = createPreviewRunner(src);
@@ -226,11 +226,11 @@ func process() {
   it('倒退重建、一次性推进与逐帧推进逐点一致', () => {
     // velocity 逐帧积分 + 阻尼：单步大步长与逐帧积分结果不同，可验出「逐段推进」
     const src = `func setup() {
-  this.spawn({ position: [10, 0, 0], velocity: [5, 0, 0], life: 100000 })
+  this.spawn({ pos: [10, 0, 0], velocity: [5, 0, 0], life: 100000 })
 }
 func process() {
   for (const p of this.particles) {
-    p.position = p.position + p.velocity * (this.delta / 1000)
+    p.pos = p.pos + p.velocity * (this.delta / 1000)
     p.velocity = p.velocity * 0.96
   }
 }`;

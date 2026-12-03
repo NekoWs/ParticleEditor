@@ -9,7 +9,7 @@ import { audioPropBase } from '../objects/audio-props.js';
 import { tf } from '../i18n/i18n.js';
 
 export const PDRAWC_MAGIC = new Uint8Array([0x50, 0x44, 0x43, 0x31]); // "PDC1"
-export const PDRAWC_VERSION = 21;
+export const PDRAWC_VERSION = 22;
 
 // v18 起共用主体布局；v19 起按版本读取条目末尾的运动外观。
 export const PDRAWC_MIN_VERSION = 18;
@@ -578,7 +578,11 @@ export async function buildPdrawc(state, texPngOf, functionsArg = null) {
 
 // —— 解码（导出再读回测试 / 校验用）——
 
-function readUV(r) {
+function obsoleteScript(version) {
+  return new Error(`pdrawc v${version}: migrate the script or UV expression and re-export as v22`);
+}
+
+function readUV(r, version) {
   const uv = {
     textureIndex: r.varint(),
     mode: UV_MODE_BY[r.u8()] || 'static',
@@ -591,6 +595,7 @@ function readUV(r) {
     loop: r.u8() !== 0,
   };
   const flags = r.u8();
+  if (version < 22 && flags !== 0) throw obsoleteScript(version);
   uv.uvStartExpr = [(flags & 1) ? r.str() : null, (flags & 2) ? r.str() : null];
   uv.uvSizeExpr = [(flags & 4) ? r.str() : null, (flags & 8) ? r.str() : null];
   uv.uvStepExpr = [(flags & 16) ? r.str() : null, (flags & 32) ? r.str() : null];
@@ -669,7 +674,7 @@ export async function decodePdrawc(bytes) {
     const st = br.varint();
     const life = (flags & 8) !== 0 ? br.varint() : -1;
     const ent = (flags & 4) !== 0 ? readEnt(br) : null;
-    const uv = (flags & 2) !== 0 ? readUV(br) : null;
+    const uv = (flags & 2) !== 0 ? readUV(br, version) : null;
     particles.push({
       color, scale, glow: !!(flags & 1), lightLevel, pos, vel, st, life, ent, uv,
       billboard: !(flags & 16), spinSpace: (flags & 32) ? 'world' : 'local',
@@ -696,11 +701,12 @@ export async function decodePdrawc(bytes) {
   const groupUV = [];
   for (let i = 0; i < guvCount; i++) {
     const groupIdx = br.varint();
-    const uv = readUV(br);
+    const uv = readUV(br, version);
     groupUV.push({ groupIdx, uv });
   }
 
   const fxCount = br.varint();
+  if (version < 22 && fxCount > 0) throw obsoleteScript(version);
   const functions = [];
   for (let i = 0; i < fxCount; i++) {
     const center = [br.f32(), br.f32(), br.f32()];
@@ -710,7 +716,7 @@ export async function decodePdrawc(bytes) {
     const st = br.varint();
     const flags = br.u8();
     const ent = (flags & 1) !== 0 ? readEnt(br) : null;
-    const uv = (flags & 2) !== 0 ? readUV(br) : null;
+    const uv = (flags & 2) !== 0 ? readUV(br, version) : null;
     const fastMath = !!(flags & 4);
     const spinLocal = !!(flags & 16);
     const rotLocal = !!(flags & 32);

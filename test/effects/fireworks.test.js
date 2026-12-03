@@ -7,7 +7,7 @@ import { compileEmitter, trackToCurve } from '../../src/script/emit-compile.js';
 import { defaultEmitter, coerceEmitter, EMIT_MODES } from '../../src/script/emitters.js';
 import { parseProgram, createObjectState, runSetup, runTopLevel, runProcessFrame, runTick } from '../../src/script/script-lang.js';
 
-// 与脚本 VM 一致的 spawn 假实现：配置里的 position 是 vec3 对象，其余是标量
+// 与脚本 VM 一致的 spawn 假实现：配置里的 pos 是 vec3 对象，其余是标量
 function makeEnv(particles) {
   let serial = 0;
   return {
@@ -22,7 +22,7 @@ function makeEnv(particles) {
       if (config && config.fields) {
         const g = (k) => config.fields.get(k);
         const vec = (v) => (v && v.t === 'vec3' ? [v.x, v.y, v.z] : v);
-        if (g('position')) w.pos = vec(g('position'));
+        if (g('pos')) w.pos = vec(g('pos'));
         if (g('velocity')) w.vel = vec(g('velocity'));
         if (g('scale') != null) w.scale = g('scale');
         if (g('glow') != null) w.glow = !!g('glow');
@@ -30,7 +30,7 @@ function makeEnv(particles) {
         if (g('life') != null) w.life = g('life');
         // 未知字段走自定义字段表（行为里用 p.ix / p.dx 读回来）
         for (const [k, v] of config.fields) {
-          if (!['position', 'velocity', 'scale', 'glow', 'light', 'life', 'color'].includes(k)) {
+          if (!['pos', 'velocity', 'scale', 'glow', 'light', 'life', 'color'].includes(k)) {
             w.cf[k] = (v && v.t === 'vec3') ? [v.x, v.y, v.z] : v;
           }
         }

@@ -313,8 +313,8 @@ export function exportProject() {
   const grs = {};
   for (const [name, space] of Object.entries(state.groupRotSpace || {})) if (space === 'local') grs[name] = 1;
   const result = { v: PROJECT_VERSION, loop: state.loop, g, p, t, tex, guv };
-  // 效果模型（v19）：一个工程 = 若干效果，一个效果 = 若干层；效果在时间轴上的位置就是 start/duration。
-  // 空数组也要写：让 v19 的工程结构明确存在，读的时候不用靠「有没有这个键」猜格式。
+  // 效果模型（v20）：一个工程 = 若干效果，一个效果 = 若干层；效果在时间轴上的位置就是 start/duration。
+  // 空数组也要写：让 v20 的工程结构明确存在，读的时候不用靠「有没有这个键」猜格式。
   result.effects = (state.effects || []).map((fx, i) => normalizeEffect(fx, i));
   result.timeline = state.timeline || defaultTimeline();
   if (state.pointSets.length) result.pointSets = readPointSets(state.pointSets);
@@ -412,7 +412,7 @@ export function parseParticlesTracks(obj, project = state) {
 }
 
 /**
- * 旧「函数对象」（.pdraw 的 f[] 段）合并成效果脚本层。v19 起没有独立函数对象实体，
+ * 旧「函数对象」（.pdraw 的 f[] 段）合并成效果脚本层。v20 起没有独立函数对象实体，
  * 打开旧工程时把每个函数对象转成「一条效果 + 一个脚本层」，轨道跟着搬家：
  * 位移和自转转成面板可编辑的轨道，其余原生轨道保留原值并指向新函数。
  */
@@ -518,7 +518,7 @@ export async function importProject(obj, audio = null, request = ++openSequence)
   const libParsed = obj.lib ? parseLibrary(obj.lib) : { ok: true, lib: { v: LIB_VERSION, name: '资产库', author: '', items: [] } };
   if (!libParsed.ok) throw new Error('lib · ' + libParsed.reason);
   next.assetLib = libParsed.lib;
-  // 旧「函数对象」（f[] 段）合并成效果脚本层（v19 起没有独立函数对象）
+  // 旧「函数对象」（f[] 段）合并成效果脚本层（v20 起没有独立函数对象）
   if (Array.isArray(obj.f) && obj.f.length > 0) migrateLegacyFunctions(obj.f, next.effects, next.tracks);
   next.textures = Object.fromEntries(textures.map(tex => [tex.name, tex]));
   next.texts = (obj.texts || []).map(parseText).filter(tx => tx.id);
@@ -654,7 +654,7 @@ export async function loadFile(file, { handle = null, path = null } = {}) {
   }
   const gate = checkProjectVersion(doc);
   if (!gate.ok) {
-    // 版本号如实显示：用户需要看到「文件是 18，这版编辑器要 19」，而不是笼统的「版本过旧」。
+    // 版本号如实显示：用户需要看到「文件是 18，这版编辑器要 20」，而不是笼统的「版本过旧」。
     const tooNew = gate.code === 'version-too-new';
     await modalAlert(
       t(tooNew ? 'filePicker.versionTooNewTitle' : 'filePicker.oldVersionTitle'),
@@ -833,7 +833,7 @@ export async function exportAnimation() {
     await modalAlert(t('alert.exportFailed'), t('alert.cryptoUnsupported'));
     return;
   }
-  // 效果线经 collectExportIssues 编译成容器函数对象（v19 起没有独立函数对象实体）；
+  // 效果线经 collectExportIssues 编译成容器函数对象（v20 起没有独立函数对象实体）；
   // 有 error 级问题直接报，不产出文件。
   const project = { effects: state.effects || [], timeline: state.timeline || { blocks: [] }, textures: [], meshes: [] };
   const compiled = collectExportIssues(project, { textures: state.textures });
@@ -1008,7 +1008,7 @@ export async function newFile() {
   await createBlankProject(name);
 }
 
-// 以模板创建项目：清空后以给定名称新建，并插入一条该模板的效果（v19 起函数对象预设 = 效果模板）。
+// 以模板创建项目：清空后以给定名称新建，并插入一条该模板的效果（v20 起函数对象预设 = 效果模板）。
 // 含内容的项目保持 dirty=true（未保存），与空白项目不同。
 export async function createProjectFromPreset(presetId, name) {
   if (!(await resetProjectState(name))) return;

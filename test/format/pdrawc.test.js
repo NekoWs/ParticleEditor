@@ -41,7 +41,7 @@ function makeProject() {
     groupUV: { g0: { texture: 'tex1', mode: 'fill', texSize: [16, 16], uvStart: [0, 0], uvSize: [16, 16], uvStep: [0, 0], fps: 1, maxFrame: 1, loop: true } },
     functions: [
       {
-        id: 'fx0', center: [0, 0, 0], source: 'func setup() {}\nfunc tick() {}\nfunc process() {\n  for (const p of this.particles) {\n    p.position = [p.index, 0, 0];\n  }\n}', seed: 0, duration: 10, st: 0, ent: null, uv: null,
+        id: 'fx0', center: [0, 0, 0], source: 'func setup() {}\nfunc tick() {}\nfunc process() {\n  for (const p of this.particles) {\n    p.pos = [p.index, 0, 0];\n  }\n}', seed: 0, duration: 10, st: 0, ent: null, uv: null,
         vars: { amp: { base: 2, kf: [[0, 2, 3], [5, 4, [0.1, 0.2, 0.3, 0.4]]] } },
       },
     ],
@@ -240,7 +240,7 @@ describe('.pdraw v5 密钥', () => {
     }
   });
 
-  it('exportProject 输出 v19 + key', () => {
+  it('exportProject 输出 v20 + key', () => {
     state.key = { alg: 'Ed25519', private: 'p', public: 'u' };
     state.particles = [];
     state.tracks = [];
@@ -251,12 +251,12 @@ describe('.pdraw v5 密钥', () => {
     state.cameras = [];
     state.loop = true;
     const out = exportProject();
-    expect(out.v).toBe(19);
+    expect(out.v).toBe(20);
     expect(out.key).toEqual({ alg: 'Ed25519', private: 'p', public: 'u' });
 
     state.key = null;
     const out2 = exportProject();
-    expect(out2.v).toBe(19);
+    expect(out2.v).toBe(20);
     expect(out2.key).toBeUndefined();
   });
 });

@@ -6,7 +6,7 @@ import { packProject, unpackProject, isProjectZip, PROJECT_ENTRY, AUDIO_DIR } fr
 import { parseZip } from '../../src/export/zip.js';
 
 const doc = () => ({
-  v: 19, loop: true, g: {}, p: [], t: [], f: [], tex: [], guv: {}, effects: [], timeline: { blocks: [] },
+  v: 20, loop: true, g: {}, p: [], t: [], f: [], tex: [], guv: {}, effects: [], timeline: { blocks: [] },
   audios: [{ id: 'aud1', name: 'Primer', fmt: 'wav', st: 0, durMs: 1000, hopCount: 0, beats: [] }],
   audioData: { Primer: 'AQIDBA==' },   // 打包时应当被丢掉
 });
@@ -29,7 +29,7 @@ describe('工程容器 zip', () => {
   it('解包：doc 与音频都回来，音频按 id 索引', () => {
     const data = bytesOf(5000, 3);
     const { doc: back, audio } = unpackProject(packProject(doc(), [{ id: 'aud1', name: 'Primer', fmt: 'wav', data }]));
-    expect(back.v).toBe(19);
+    expect(back.v).toBe(20);
     expect(back.audios[0].id).toBe('aud1');
     expect(audio.get('aud1').length).toBe(data.length);
     expect(audio.get('aud1')[4999]).toBe(data[4999]);
@@ -45,7 +45,7 @@ describe('工程容器 zip', () => {
     const legacy = new TextEncoder().encode(JSON.stringify(doc()));
     expect(isProjectZip(legacy)).toBe(false);
     const { doc: back, audio } = unpackProject(legacy);
-    expect(back.v).toBe(19);
+    expect(back.v).toBe(20);
     expect(audio).toBeNull();
     expect(back.audioData.Primer).toBe('AQIDBA==');
   });

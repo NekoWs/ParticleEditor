@@ -81,8 +81,8 @@ describe.skipIf(!havePlayer)('与播放端保持一致', () => {
   }
 
   // 只有 UV 字段裸表达式（旧上下文）才认的名字：spawn 模型的 setup/tick/process 里没有这些
-  // （position/color/... 在 apply{} 里读到的是接收者粒子，不算 this 上下文字段；time/delta/duration 两边都有）。
-  const EXPR_ONLY_FIELDS = ['index', 'count', 'uv', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'rotation', 'billboard', 'spinSpace'];
+  // （pos/color/... 在 apply{} 里读到的是接收者粒子，不算 this 上下文字段；time/delta/duration 两边都有）。
+  const EXPR_ONLY_FIELDS = ['index', 'count', 'uv', 'pos', 'color', 'velocity', 'scale', 'glow', 'light', 'life', 'rotation', 'billboard', 'spinSpace'];
 
   // 编辑器 script-lang.js 的 ctxRead（单函数，按 phase 分叉）。
   function readEditorCtxRead() {
@@ -95,7 +95,7 @@ describe.skipIf(!havePlayer)('与播放端保持一致', () => {
     return { all: fieldOf(body), expr: fieldOf(body.slice(0, exprMarker)) };
   }
 
-  const EDITOR_CTX_DECL = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'position', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace', 'viewScale', 'viewOffset', 'lightShape', 'lightIntensity'];
+  const EDITOR_CTX_DECL = ['index', 'count', 'time', 'animTime', 'delta', 'duration', 'uv', 'life', 'pos', 'color', 'velocity', 'scale', 'glow', 'light', 'particles', 'rotation', 'billboard', 'spinSpace', 'viewScale', 'viewOffset', 'lightShape', 'lightIntensity'];
 
   const playerCtx = readPlayerCtxRead();
   const editorCtx = readEditorCtxRead();
