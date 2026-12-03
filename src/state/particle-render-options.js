@@ -5,6 +5,7 @@ export const DEFAULT_RENDER_OPTIONS = Object.freeze({
   softFade: 0,
   trailTicks: 0,
   trailSides: 0,
+  model: '',
 });
 
 export const RENDER_OPTION_LIMITS = Object.freeze({
@@ -12,6 +13,20 @@ export const RENDER_OPTION_LIMITS = Object.freeze({
   softFade: { min: 0, max: 4, step: 0.05 },
   trailTicks: { min: 0, max: 32, step: 1 },
 });
+
+export const SCENE_MATERIAL_LIMITS = Object.freeze({
+  depthFade: { min: 0, max: 16, step: 'any' },
+  distortion: { min: 0, max: 32, step: 'any' },
+  dispersion: { min: 0, max: 1, step: 'any' },
+  refractionTint: { min: 0, max: 1, step: 'any' },
+  emission: { min: 0, max: 8, step: 'any' },
+});
+
+export const SCENE_MATERIAL_KEYS = Object.freeze(Object.keys(SCENE_MATERIAL_LIMITS));
+export const DEFAULT_SCENE_MATERIAL = Object.freeze(Object.fromEntries(SCENE_MATERIAL_KEYS.map(key => [key, 0])));
+
+export const MODEL_ID_PATTERN = String.raw`[a-z0-9_.\-]+:[a-z0-9\/._\-]+`;
+const MODEL_ID = new RegExp('^(?:' + MODEL_ID_PATTERN + ')$');
 
 export const DEFAULT_TRAIL_STYLE = Object.freeze({
   lingerTicks: 0, tailWidth: 0, headWidth: 1, tailColor: null, headColor: null,
@@ -49,6 +64,16 @@ export function validRenderOptions(raw) {
   if (raw == null) return true;
   if (typeof raw !== 'object' || Array.isArray(raw)) return false;
   if (!validTrailStyle(raw.trailStyle)) return false;
+  if (raw.model != null && (typeof raw.model !== 'string' ||
+      (raw.model !== '' && (raw.model.length > 256 || !MODEL_ID.test(raw.model))))) return false;
+  if (raw.sceneMaterial != null) {
+    if (typeof raw.sceneMaterial !== 'object' || Array.isArray(raw.sceneMaterial)) return false;
+    for (const [key, value] of Object.entries(raw.sceneMaterial)) {
+      if (!Object.hasOwn(SCENE_MATERIAL_LIMITS, key)) return false;
+      const { min, max } = SCENE_MATERIAL_LIMITS[key];
+      if (!Number.isFinite(value) || value < min || value > max) return false;
+    }
+  }
   if (raw.alignVelocity !== undefined && typeof raw.alignVelocity !== 'boolean') return false;
   for (const [key, def] of Object.entries(RENDER_OPTION_LIMITS)) {
     const value = raw[key];
@@ -65,8 +90,15 @@ export function enabledRenderOptions(raw) {
   if (raw == null) return undefined;
   const { trailStyle, ...rest } = raw;
   const options = { ...DEFAULT_RENDER_OPTIONS, ...rest };
+  if (SCENE_MATERIAL_KEYS.some(key => options.sceneMaterial?.[key] > 0)) {
+    options.sceneMaterial = { ...DEFAULT_SCENE_MATERIAL, ...options.sceneMaterial };
+  } else {
+    delete options.sceneMaterial;
+  }
+  if (!options.model) delete options.model;
   if (options.trailTicks > 0 && trailStyle && Object.keys(trailStyle).some(k => trailStyle[k] !== DEFAULT_TRAIL_STYLE[k])) {
     options.trailStyle = { ...DEFAULT_TRAIL_STYLE, ...structuredClone(trailStyle) };
   }
-  return options.alignVelocity || options.softFade > 0 || options.trailTicks > 0 ? options : undefined;
+  return options.alignVelocity || options.softFade > 0 || options.trailTicks > 0 || options.sceneMaterial || options.model
+    ? options : undefined;
 }

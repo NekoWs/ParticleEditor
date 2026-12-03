@@ -1,5 +1,5 @@
 import { t, tf } from '../i18n/i18n.js';
-import { DEFAULT_RENDER_OPTIONS, RENDER_OPTION_LIMITS, DEFAULT_TRAIL_STYLE, TRAIL_STYLE_LIMITS, validTrailStyle } from '../state/particle-render-options.js';
+import { DEFAULT_RENDER_OPTIONS, RENDER_OPTION_LIMITS, DEFAULT_TRAIL_STYLE, TRAIL_STYLE_LIMITS, validTrailStyle, SCENE_MATERIAL_LIMITS, MODEL_ID_PATTERN } from '../state/particle-render-options.js';
 import { pushUndo } from '../state/undo.js';
 import { buildModal, hexToRgba, rgbaToHex, rgbaGradientCss } from './ui.js';
 import { openColorPicker, closeColorPicker, colorPickerOpen } from './color-picker.js';
@@ -95,14 +95,22 @@ export function addRenderOptionControls(addRow, getTargets, changed, numberClass
   function bind(key, labelKey, input, read) {
     input.dataset.renderOption = key;
     addRow(t(labelKey), input);
-    controls.push([key, input]);
+    const sceneProperty = Object.hasOwn(SCENE_MATERIAL_LIMITS, key);
+    const valueOf = target => sceneProperty ? target?.renderOptions?.sceneMaterial?.[key] ?? 0
+      : target?.renderOptions?.[key] ?? DEFAULT_RENDER_OPTIONS[key];
+    controls.push([input, valueOf]);
     input.addEventListener('change', () => {
       const targets = getTargets();
       if (!input.reportValidity()) { refresh(targets); return; }
       const value = read();
-      if (targets.every(target => (target.renderOptions?.[key] ?? DEFAULT_RENDER_OPTIONS[key]) === value)) return;
+      if (targets.every(target => valueOf(target) === value)) return;
       pushUndo();
-      for (const target of targets) target.renderOptions = { ...target.renderOptions, [key]: value };
+      for (const target of targets) {
+        const options = target.renderOptions;
+        target.renderOptions = sceneProperty
+          ? { ...options, sceneMaterial: { ...options?.sceneMaterial, [key]: value } }
+          : { ...options, [key]: value };
+      }
       refresh(targets);
       changed();
     });
@@ -122,7 +130,7 @@ export function addRenderOptionControls(addRow, getTargets, changed, numberClass
   select('alignVelocity', 'eff.panel.alignVelocity', [
     [false, t('eff.panel.alignVelocity.off')], [true, t('eff.panel.alignVelocity.on')],
   ], value => value === 'true');
-  for (const [key, { min, max, step }] of Object.entries(RENDER_OPTION_LIMITS)) {
+  for (const [key, { min, max, step }] of Object.entries({ ...RENDER_OPTION_LIMITS, ...SCENE_MATERIAL_LIMITS })) {
     const input = document.createElement('input');
     input.type = 'number';
     input.required = true;
@@ -133,6 +141,14 @@ export function addRenderOptionControls(addRow, getTargets, changed, numberClass
     input.placeholder = '—';
     bind(key, 'eff.renderOption.' + key, input, () => input.valueAsNumber);
   }
+  const model = document.createElement('input');
+  model.type = 'text';
+  model.className = numberClass;
+  model.pattern = MODEL_ID_PATTERN;
+  model.maxLength = 256;
+  model.spellcheck = false;
+  model.placeholder = 'namespace:path.obj';
+  bind('model', 'eff.renderOption.model', model, () => model.value);
   const sides = Array.from({ length: 10 }, (_, i) => [i + 3, String(i + 3)]);
   select('trailSides', 'eff.panel.trailSides', [[0, t('eff.panel.trailSides.flat')], ...sides], Number);
   const styleButton = document.createElement('button');
@@ -145,10 +161,10 @@ export function addRenderOptionControls(addRow, getTargets, changed, numberClass
 
   function refresh(targets = getTargets(), keepFocused = false) {
     styleButton.disabled = !targets.length;
-    for (const [key, input] of controls) {
+    for (const [input, valueOf] of controls) {
       if (keepFocused && document.activeElement === input) continue;
-      const first = targets[0]?.renderOptions?.[key] ?? DEFAULT_RENDER_OPTIONS[key];
-      const same = targets.every(target => (target.renderOptions?.[key] ?? DEFAULT_RENDER_OPTIONS[key]) === first);
+      const first = valueOf(targets[0]);
+      const same = targets.every(target => valueOf(target) === first);
       const value = same ? String(first) : '';
       if (input.value !== value) input.value = value;
       input.disabled = !targets.length;

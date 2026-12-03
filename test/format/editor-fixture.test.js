@@ -19,6 +19,8 @@ import { playerRepoPath, editorFixtureDir } from './player-path.js';
 const REPO = playerRepoPath();
 const FIXTURE = editorFixtureDir() ? path.join(editorFixtureDir(), 'effect-additive.pdrawc') : null;
 const renderOptions = {
+  sceneMaterial: { depthFade: 0.25, distortion: 12, dispersion: 0.5, refractionTint: 0.25, emission: 2 },
+  model: 'particledrawing:builtin/cube',
   alignVelocity: true, stretch: 1.25, softFade: 0.5, trailTicks: 12, trailSides: 6,
   trailStyle: { lingerTicks: 140, tailWidth: 0.25, headWidth: 1.5, tailColor: [1, 0.5, 0, 0], headColor: [0, 0.25, 1, 1] },
 };
@@ -37,7 +39,7 @@ describe.skipIf(!havePlayer)('编辑器侧夹具与播放端读取端对得上',
   it('夹具存在且是当前格式版本（过期就重新生成）', async () => {
     const stale = !fs.existsSync(FIXTURE) || versionOf(fs.readFileSync(FIXTURE)) !== PDRAWC_VERSION;
     const previous = stale ? null : await decodePdrawc(fs.readFileSync(FIXTURE));
-    if (stale || !previous.functions[0]?.renderOptions?.trailStyle || !previous.particles[0]?.renderOptions?.trailStyle) {
+    if (stale || !previous.functions[0]?.renderOptions?.sceneMaterial || !previous.particles[0]?.renderOptions?.model) {
       const effect = normalizeEffect({ ...defaultEffect('契约', 'fx1'), layers: [{ ...defaultEmitterLayer('加'), blend: 'additive', renderOptions }] });
       const { functions, tracks, issues } = compileEffectLayers(effect);
       expect(issues).toEqual([]);
