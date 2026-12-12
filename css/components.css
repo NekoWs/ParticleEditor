@@ -7,12 +7,7 @@
   position: fixed; z-index: var(--z-modal); min-width: 160px; padding: var(--sp-2);
   background: var(--panel); border: 1px solid var(--border);
   border-radius: var(--r-md); box-shadow: var(--shadow);
-  transform-origin: top left;
-  animation: cmPopIn var(--dur-2) var(--ease);
 }
-.context-menu.closing { animation: cmPopOut var(--dur-2) var(--ease) forwards; }
-@keyframes cmPopIn { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: scale(1); } }
-@keyframes cmPopOut { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.96); } }
 .cm-item {
   display: block; width: 100%; height: 28px; padding: 0 var(--sp-5); text-align: left;
   background: none; border: none; border-radius: var(--r-sm);
@@ -33,9 +28,7 @@
 .cm-item.has-sub { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); }
 .cm-item.has-sub::after { content: '›'; color: var(--muted); font-size: var(--fs-lg); line-height: 1; }
 .cm-item.has-sub.open { background: var(--accent-selected); }
-/* 子菜单绝对定位留在父菜单盒里，跟着父菜单一起缩放淡出。
-   不能用 fixed：父菜单的展开/收起动画是 transform，而 transform 会成为 fixed 后代的包含块，
-   那样收菜单时子菜单会按父菜单的左上角重新定位（表现为瞬移到屏幕右下角）。 */
+/* 子菜单相对于父菜单定位，随父菜单一起淡出。 */
 .context-menu.cm-sub { position: absolute; min-width: 150px; }
 
 /* ---- 时间轴：左侧标签轨 + 右侧 lane 画布 ---- */
@@ -202,12 +195,8 @@
   position: fixed; z-index: var(--z-popover); width: 216px; padding: var(--sp-5);
   background: var(--panel); border: 1px solid var(--border);
   border-radius: var(--r-md); box-shadow: var(--shadow);
-  transform-origin: top left;
-  animation: eePopIn var(--dur-2) var(--ease);
 }
-.easing-editor.closing { animation: eePopOut var(--dur-2) var(--ease) forwards; }
 @keyframes eePopIn { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: scale(1); } }
-@keyframes eePopOut { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.96); } }
 .ee-inputs { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-3); }
 .ee-input-row { display: flex; align-items: center; gap: var(--sp-2); }
 .ee-input-label { flex: none; width: 22px; color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-strong); }
@@ -240,12 +229,6 @@ body:has(> .easing-editor) > .csel-list {
   display: flex; flex-direction: column; gap: var(--sp-3);
   background: var(--panel); border: 1px solid var(--border);
   border-radius: var(--r-md); box-shadow: var(--shadow);
-}
-/* 点击外部关闭的收场动画：缺它时 .closing 等不到 animationend，弹窗永远摘不掉 */
-.kf-editor.closing { animation: kfPopOut var(--dur-2) var(--ease) forwards; }
-@keyframes kfPopOut {
-  from { opacity: 1; transform: translateY(0); }
-  to { opacity: 0; transform: translateY(4px); }
 }
 .kf-editor .ke-title {
   color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-strong);

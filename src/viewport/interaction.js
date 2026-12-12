@@ -14,7 +14,8 @@ import { ARROW_HIT_LEN, AXIS_HIT_PX, RING_HIT_PX, RING_RADIUS, VIEW_RING_RADIUS,
 import { ownerCurrentCentroid, deleteGroup, createGroup } from '../ui/object-tree.js';
 import { showAddMenu } from '../ui/add-menu.js';
 import { refreshPropPanel } from '../ui/fx-panel.js';
-import { refreshTimelineTree, syncSelectionClasses } from '../ui/timeline-tree.js';
+import { clearKeyframeSelection, deleteSelectedKeyframe } from '../ui/timeline-layers.js';
+import { refreshTimelineTree, syncSelectionClasses, syncEffectSelection, effectCommand, deleteSelectedMedia } from '../ui/timeline-tree.js';
 import { editRotationVector, editScaleVector, editOwnerPosMove, editValueAtPlayheadInner, editParticles, addParticle, removeGroupAndTracks } from '../objects/edit.js';
 import { pushUndo, restore, popUndo, undo, redo } from '../state/undo.js';
 import { texUndo, texRedo, texActive } from '../ui/texture-editor.js';
@@ -169,6 +170,9 @@ function textOfParticleIndex() {
 
 // 选中整个文字对象（取消其他选择；调用方负责 rebuildPoints/界面同步）
 export function selectTextObject(txtId) {
+  state.selectedEffectId = null;
+  state.selectedLayerIndex = -1;
+  clearKeyframeSelection();
   state.selected.clear();
   state.selectedGroup = null;
   state.selectedCamera = null;
@@ -1083,7 +1087,22 @@ export function updateRotate(clientX, clientY) {
   }
 }
 
+function clearEditorSelection() {
+  clearKeyframeSelection();
+  selectEffect(state, null);
+  selectedColorPoints.clear();
+  syncColorPointSelection();
+  rebuildPoints();
+  syncSelectionClasses();
+  refreshEffectPanel();
+}
+
 export function deleteSelected() {
+  if (deleteSelectedKeyframe() || deleteSelectedMedia()) return;
+  if (state.selectedEffectId && !hasSelection() && !state.selectedAudio && !state.selectedCamera) {
+    effectCommand('delete');
+    return;
+  }
   if (state.selectedGroup) {
     deleteGroup(state.selectedGroup);
     return;
@@ -1110,6 +1129,9 @@ export function deleteSelected() {
 }
 
 export function selectAll() {
+  state.selectedEffectId = null;
+  state.selectedLayerIndex = -1;
+  clearKeyframeSelection();
   // 文字粒子归文字对象：全选不包括文字粒子（文字对象走时间轴文字行选择）
   const loose = state.particles.filter(p => {
     for (const tx of state.texts) {
@@ -1122,6 +1144,9 @@ export function selectAll() {
   state.selectedGroup = null;
   state.selectedText = null;
   state.selectedCamera = null; // 选中其他对象即取消摄像机选中
+  state.selectedAudio = null;
+  if (state.selected.size) ensurePanelOpen('props');
+  else refreshEffectPanel();
   rebuildPoints();
   syncSelectionClasses();
 }
@@ -1564,6 +1589,9 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
       if (idx >= 0) {
         const p = particleAt(idx);
         if (p) {
+          state.selectedEffectId = null;
+          state.selectedLayerIndex = -1;
+          clearKeyframeSelection();
           const txtId = textOfParticleIndex().get(p.id);
           if (txtId) {
             // 文字粒子：选中整个文字对象并切到属性页
@@ -1578,6 +1606,7 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
             state.selectedText = null;
             state.selectedAudio = null;
             promoteGroupSelection();
+            ensurePanelOpen('props');
             rebuildPoints();
             syncSelectionClasses();
           }
@@ -1593,7 +1622,7 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
         const id = d.ids[ei];
         if (id) {
           selectEffect(state, id);
-          state.selectedLayerIndex = -1;
+          syncEffectSelection();
           selectedColorPoints.clear();
           syncColorPointSelection();
           refreshEffectsUI(true);
@@ -1703,6 +1732,7 @@ renderer.domElement.addEventListener('pointercancel', () => {
 window.addEventListener('pointerup', () => { renderer.domElement.style.cursor = ''; });
 
 window.addEventListener('keydown', (ev) => {
+  if (ev.defaultPrevented || ev.isComposing || document.querySelector('.ui-modal-overlay:not([data-motion-exit]), dialog[open], .welcome-overlay:not([data-motion-exit])')) return;
   const k = ev.key.toLowerCase();
   const el = ev.target;
   // 文本框 = 输入/文本域/下拉/代码编辑器；滑块(range)/勾选框不算——
@@ -1734,10 +1764,26 @@ window.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey && k === 'o') { ev.preventDefault(); void openFile(); return; }
   if (ev.ctrlKey && k === 'g') { ev.preventDefault(); createGroup(); return; }
   if (ev.ctrlKey && k === 'a') { ev.preventDefault(); selectAll(); return; }
-  if (ev.ctrlKey && k === 'd') { ev.preventDefault(); state.selected.clear(); state.selectedGroup = null; state.selectedCamera = null; rebuildPoints(); syncSelectionClasses(); return; }
+  if (!modal && !drag && state.selectedEffectId && k === 'f2') {
+    ev.preventDefault();
+    if (!ev.repeat) effectCommand('rename');
+    return;
+  }
+  if ((ev.ctrlKey || ev.metaKey) && k === 'd') {
+    ev.preventDefault();
+    if (modal || drag || ev.repeat) return;
+    if (state.selectedEffectId) effectCommand('duplicate');
+    else clearEditorSelection();
+    return;
+  }
   if (ev.ctrlKey && k === 'c') { ev.preventDefault(); copySelected(); return; }
   if (ev.ctrlKey && k === 'v') { ev.preventDefault(); pasteClipboard(); return; }
-  if (k === ' ') { ev.preventDefault(); togglePlay(); return; }
+  if (!modal && !drag && (ev.shiftKey && k === ' ' || k === 'escape' && document.querySelector('.layout.preview-focus'))) {
+    ev.preventDefault();
+    if (!ev.repeat) document.getElementById('studio-focus').click();
+    return;
+  }
+  if (k === ' ') { ev.preventDefault(); if (!ev.repeat) togglePlay(); return; }
   if (modal) {
     if (k === 'escape') cancelModal();
     else if (k === 'enter') confirmModal();
@@ -1787,8 +1833,8 @@ window.addEventListener('keydown', (ev) => {
     afterModalStart();
     return;
   }
-  if (k === 'delete') deleteSelected();
-  else if (k === 'escape') { state.selected.clear(); state.selectedGroup = null; state.selectedCamera = null; rebuildPoints(); syncSelectionClasses(); }
+  if (k === 'delete' && !ev.repeat && !drag) deleteSelected();
+  else if (k === 'escape' && !drag) clearEditorSelection();
 });
 
 window.addEventListener('keyup', (ev) => {
@@ -1865,20 +1911,17 @@ export function applyBoxSelection() {
       let bestId = null, bestN = -1;
       for (const [id, n] of effHits) if (n > bestN) { bestN = n; bestId = id; }
       selectEffect(state, bestId);
-      state.selectedLayerIndex = -1;
+      syncEffectSelection();
       selectedColorPoints.clear();
       syncColorPointSelection();
-      state.selected.clear();
-      state.selectedGroup = null;
-      state.selectedText = null;
-      state.selectedAudio = null;
-      state.selectedCamera = null;
-      syncSelectionClasses();
       refreshEffectsUI(true);
       return;
     }
   }
 
+  state.selectedEffectId = null;
+  state.selectedLayerIndex = -1;
+  clearKeyframeSelection();
   const sel = new Set();
   const textHits = new Map(); // 文字对象 id → 框内成员数
   const textIdx = textOfParticleIndex();
@@ -1906,5 +1949,8 @@ export function applyBoxSelection() {
     resolveSelectionPriority();
   }
   state.selectedCamera = null; // 框选其他对象即取消摄像机选中
+  state.selectedAudio = null;
+  if (state.selectedText || state.selected.size) ensurePanelOpen('props');
+  else refreshEffectPanel();
   syncSelectionClasses();
 }

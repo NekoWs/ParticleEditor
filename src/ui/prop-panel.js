@@ -2,7 +2,7 @@
 // 约定：有关键帧时改播放头之前的那一帧，没有关键帧则改基础值（改值永不建帧）；结构变化时重建面板，其余仅轻量回显。
 
 import { ensureExpanded, refreshTimelineTree } from './timeline-tree.js';
-import { refreshAllPanelsLight, drawTimelineLayers } from './timeline-layers.js';
+import { clearKeyframeSelection, refreshAllPanelsLight, drawTimelineLayers } from './timeline-layers.js';
 import { applyTextStyle, endTextStyleEdit } from './text-tool.js';
 import { refreshEffectPanel } from './effect-panel.js';
 import { t, LANG } from '../i18n/i18n.js';
@@ -18,9 +18,9 @@ import { editValueAtPlayheadInner, propHasKeyframes, removePropTracks } from '..
 import { getTextObject, FONT_STACKS, ALIGNS, WEIGHTS } from '../objects/text-objects.js';
 import { AUDIO_PROPS, audioOwnerId, audioPropDef, isAudioProp } from '../objects/audio-props.js';
 import { audioBpmText, audioBeatCountText } from '../objects/audio-assets.js';
-import { effTrackExists, effTrackValueAt, effTrackWrite, effTrackSetKf, effTrackRemove } from '../effects/effect-kf.js';
-import { quantizePreviewTime } from '../script/emitter-preview.js';
+import { effTrackExists, effTrackValueAt, effTrackWrite, hasEffectKey, toggleEffectKey } from '../effects/effect-kf.js';
 import { addRenderOptionControls } from './particle-render-controls.js';
+import { bindNumberDrag } from './number-drag.js';
 
 const FONT_CUSTOM = '__custom__';
 
@@ -201,6 +201,7 @@ function numericRow(body, { kind, key, keys, prop, title, comps, withSpace, diam
     inp.type = 'number';
     setRange(inp);
     bindNumInput(inp, kind, key, prop, comp);
+    bindNumberDrag(inp, seg.querySelector('.vec3-axis'));
     seg.appendChild(inp);
     vec.appendChild(seg);
   };
@@ -210,6 +211,7 @@ function numericRow(body, { kind, key, keys, prop, title, comps, withSpace, diam
     inp.type = 'number';
     setRange(inp);
     bindNumInput(inp, kind, key, prop, '');
+    bindNumberDrag(inp, lab);
     seg.appendChild(inp);
     vec.appendChild(seg);
   } else {
@@ -340,6 +342,7 @@ function section(panel, id, titleKey, opts = {}) {
   sec.append(head, bodyEl);
   panel.appendChild(sec);
   const apply = (open) => {
+    bodyEl.inert = !open;
     sec.classList.toggle('collapsed', !open);
     head.setAttribute('aria-expanded', open ? 'true' : 'false');
   };
@@ -734,6 +737,40 @@ function buildTextSection(body, tx) {
   body.appendChild(sec);
 }
 
+function syncEffectKeyButton(button, localMs) {
+  const { owner, target } = button._eff;
+  const on = hasEffectKey(owner, target, localMs);
+  const glyph = on ? '◆' : '◇';
+  if (button.textContent !== glyph) {
+    button.textContent = glyph;
+    button.setAttribute('aria-pressed', String(on));
+  }
+  button.classList.toggle('on', on);
+  const title = t(on ? 'eff.kf.removeAtPlayhead' : 'eff.kf.addAtPlayhead');
+  if (button.title !== title) {
+    button.title = title;
+    button.setAttribute('aria-label', title);
+  }
+}
+
+function effectKeyButton(fx, owner, target, localT) {
+  const button = el('button', 'pp-diamond');
+  button.type = 'button';
+  button._eff = { owner, target };
+  syncEffectKeyButton(button, localT());
+  button.addEventListener('click', () => {
+    pushUndo();
+    clearKeyframeSelection();
+    toggleEffectKey(owner, target, localT());
+    ensureExpanded('eff:' + fx.id);
+    if (owner !== fx) ensureExpanded(`eff:${fx.id}:layer:${fx.layers.indexOf(owner)}`);
+    refreshTimelineTree(true);
+    refreshEffectPanel();
+    refreshPropPanel();
+  });
+  return button;
+}
+
 // 效果对象：位置 = 效果中心（center.x/y/z 是效果级轨道，与效果面板同一套 effTrack 逻辑）。
 function effectCenterRow(body, fx, axis, i) {
   const target = 'center.' + axis;
@@ -754,27 +791,12 @@ function effectCenterRow(body, fx, axis, i) {
   inp.dataset.effId = fx.id;
   inp.dataset.effTarget = target;
   inp.dataset.effComp = String(i);
+  bindNumberDrag(inp, lab);
   seg.appendChild(inp);
   vec.appendChild(seg);
   row.appendChild(vec);
 
-  const icons = rowIcons(row);
-  const b = el('button', 'pp-diamond' + (hasKf ? ' on' : ''));
-  b.type = 'button';
-  b.textContent = '◆';
-  b.title = t(hasKf ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
-  b._eff = { owner: fx, target, i };
-  b.addEventListener('click', () => {
-    pushUndo();
-    setDirty(true);
-    if (effTrackExists(fx, target)) effTrackRemove(fx, target);
-    else effTrackSetKf(fx, target, quantizePreviewTime(localT()), fx.center[i]);
-    // 轨道行在时间轴左轨效果行下面：刷新左轨与效果面板，预览由主循环每帧刷新
-    refreshTimelineTree(true);
-    refreshEffectPanel();
-    refreshPropPanel();
-  });
-  icons.appendChild(b);
+  rowIcons(row).appendChild(effectKeyButton(fx, fx, target, localT));
 
   inp.addEventListener('input', () => {
     inp._contTok = beginContinuous(inp._contTok);
@@ -810,28 +832,13 @@ function effectRotRow(body, fx, layer, axis, i) {
   inp.dataset.effId = fx.id;
   inp.dataset.effTarget = target;
   inp.dataset.effComp = String(i);
+  bindNumberDrag(inp, lab);
   inp.dataset.effLayer = String((fx.layers || []).indexOf(layer));
   seg.appendChild(inp);
   vec.appendChild(seg);
   row.appendChild(vec);
 
-  const icons = rowIcons(row);
-  const b = el('button', 'pp-diamond' + (hasKf ? ' on' : ''));
-  b.type = 'button';
-  b.textContent = '◆';
-  b.title = t(hasKf ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
-  b._eff = { owner: layer, target, i };
-  b.addEventListener('click', () => {
-    pushUndo();
-    setDirty(true);
-    if (effTrackExists(layer, target)) effTrackRemove(layer, target);
-    else effTrackSetKf(layer, target, quantizePreviewTime(localT()), layer.rot[i]);
-    ensureExpanded(`eff:${fx.id}:layer:${(fx.layers || []).indexOf(layer)}`);
-    refreshTimelineTree(true);
-    refreshEffectPanel();
-    refreshPropPanel();
-  });
-  icons.appendChild(b);
+  rowIcons(row).appendChild(effectKeyButton(fx, layer, target, localT));
 
   inp.addEventListener('input', () => {
     inp._contTok = beginContinuous(inp._contTok);
@@ -867,28 +874,13 @@ function effectLayerPosRow(body, fx, layer, axis, i) {
   inp.dataset.effId = fx.id;
   inp.dataset.effTarget = target;
   inp.dataset.effComp = String(i);
+  bindNumberDrag(inp, lab);
   inp.dataset.effLayer = String((fx.layers || []).indexOf(layer));
   seg.appendChild(inp);
   vec.appendChild(seg);
   row.appendChild(vec);
 
-  const icons = rowIcons(row);
-  const b = el('button', 'pp-diamond' + (hasKf ? ' on' : ''));
-  b.type = 'button';
-  b.textContent = '◆';
-  b.title = t(hasKf ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
-  b._eff = { owner: layer, target, i };
-  b.addEventListener('click', () => {
-    pushUndo();
-    setDirty(true);
-    if (effTrackExists(layer, target)) effTrackRemove(layer, target);
-    else effTrackSetKf(layer, target, quantizePreviewTime(localT()), layer.pos[i]);
-    ensureExpanded(`eff:${fx.id}:layer:${(fx.layers || []).indexOf(layer)}`);
-    refreshTimelineTree(true);
-    refreshEffectPanel();
-    refreshPropPanel();
-  });
-  icons.appendChild(b);
+  rowIcons(row).appendChild(effectKeyButton(fx, layer, target, localT));
 
   inp.addEventListener('input', () => {
     inp._contTok = beginContinuous(inp._contTok);
@@ -1030,7 +1022,7 @@ function updatePropPanelValues(panel) {
   const kind = panel.dataset.kind;
   const key = panel.dataset.key;
   panel.querySelectorAll('.pp-diamond').forEach(b => {
-    if (b.disabled) return;
+    if (b.disabled || b._eff) return;
     const keys = b._trackKeys || (b.dataset.key ? [b.dataset.key] : []);
     b.classList.toggle('on', tracksOn(keys, b.dataset.prop));
   });
@@ -1148,28 +1140,7 @@ function updatePropPanelValues(panel) {
   }
   if (kind === 'effect') {
     const fx = state.effects.find(e => e && e.id === key.slice(4));
-    if (!fx) return;
-    const localT = Math.max(0, state.time - (Number(fx.start) || 0));
-    panel.querySelectorAll('input[data-eff-target]').forEach(inp => {
-      if (document.activeElement === inp) return;
-      const target = inp.dataset.effTarget;
-      const i = parseInt(inp.dataset.effComp, 10);
-      const li = inp.dataset.effLayer != null ? parseInt(inp.dataset.effLayer, 10) : -1;
-      const owner = li >= 0 ? (fx.layers || [])[li] : fx;
-      if (!owner) return;
-      let v;
-      if (target.startsWith('center.')) v = effTrackExists(owner, target) ? effTrackValueAt(owner, target, localT) : (owner.center || [0, 0, 0])[i];
-      else if (target.startsWith('pos.')) v = effTrackExists(owner, target) ? effTrackValueAt(owner, target, localT) : (owner.pos || [0, 0, 0])[i];
-      else if (target.startsWith('rot.')) v = effTrackExists(owner, target) ? effTrackValueAt(owner, target, localT) : (owner.rot || [0, 0, 0])[i];
-      else return;
-      inp.value = fmt(v);
-    });
-    panel.querySelectorAll('.pp-diamond').forEach(b => {
-      if (!b._eff) return;
-      const on = effTrackExists(b._eff.owner, b._eff.target);
-      b.classList.toggle('on', on);
-      b.title = t(on ? 'propPanel.diamondOff' : 'propPanel.diamondOn');
-    });
+    if (fx) syncEffectPropRows(panel, fx);
   }
   if (kind === 'group') {
     const members = state.groups[key.slice(2)] || [];
@@ -1188,6 +1159,29 @@ function updatePropPanelValues(panel) {
       lifeEl.placeholder = same ? '' : '-';
     }
   }
+}
+
+function syncEffectPropRows(panel, fx) {
+  const localMs = Math.max(0, state.time - (Number(fx.start) || 0));
+  for (const input of panel.querySelectorAll('input[data-eff-target]')) {
+    if (document.activeElement === input) continue;
+    const { effTarget, effLayer } = input.dataset;
+    const owner = effLayer == null ? fx : fx.layers?.[Number(effLayer)];
+    if (!owner) continue;
+    const value = fmt(effTrackValueAt(owner, effTarget, localMs));
+    if (input.value !== value) input.value = value;
+  }
+  for (const button of panel.querySelectorAll('.pp-diamond')) {
+    if (button._eff) syncEffectKeyButton(button, localMs);
+  }
+}
+
+export function syncEffectPropTime() {
+  if (!state.selectedEffectId) return;
+  const panel = document.getElementById('prop-panel');
+  if (!panel || panel.dataset.key !== 'eff:' + state.selectedEffectId || !panel.closest('.tab-pane.active')) return;
+  const fx = state.effects.find(effect => effect?.id === state.selectedEffectId);
+  if (fx) syncEffectPropRows(panel, fx);
 }
 
 function COMP_LABELS_INDEX(comp) {

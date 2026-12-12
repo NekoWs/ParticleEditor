@@ -1,0 +1,217 @@
+/* 编辑区保持同一套密度和颜色。工作区拖动时直接跟手，按钮开关时才过渡。 */
+.topbar-actions .menu-btn.icon-btn { padding: 0; }
+.app-mark { width: var(--sp-8); height: var(--sp-8); flex: none; }
+.quick-file {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-inline-start: 1px solid var(--border-strong);
+  padding-inline-start: var(--sp-4);
+}
+.quick-file .studio-btn, #timeline-tools .studio-btn {
+  height: var(--h-btn-sm);
+  min-width: var(--w-action);
+  padding-inline: var(--sp-2);
+  color: var(--muted);
+}
+.quick-file .studio-btn:enabled:hover, #timeline-tools .studio-btn:enabled:hover { color: var(--text); }
+#topbar-title { min-width: 0; }
+#topbar-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#topbar-dirty { opacity: 0; flex: none; color: var(--accent); transition: opacity var(--dur-2) var(--ease); }
+#topbar-dirty.dirty { opacity: 1; }
+.toolbar, .transport { scrollbar-width: none; }
+#tool-row { border-inline-end: 1px solid var(--border-strong); padding-inline-end: var(--sp-4); }
+#studio-add { margin-inline-start: var(--sp-1); color: var(--accent); background: var(--accent-soft); }
+#studio-add:hover { background: var(--accent-selected); }
+#studio-grid[aria-pressed="true"] { color: var(--accent); border-color: transparent; }
+#studio-focus, #studio-fit, #studio-grid { height: var(--h-btn-sm); }
+
+/* 选择和统计随视口浮动，保留右上方轴向控件与下方播放控制的空间。 */
+.viewport-head {
+  position: absolute;
+  inset: var(--sp-4) var(--axis-space) auto var(--sp-4);
+  padding: 0;
+  background: transparent;
+  border: none;
+  pointer-events: none;
+  z-index: var(--z-view);
+}
+.viewport-head .studio-btn, #studio-stats {
+  height: var(--h-btn-sm);
+  border: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  border-radius: var(--r-md);
+}
+.viewport-head .studio-btn { pointer-events: auto; }
+#studio-target { font-weight: var(--fw-medium); text-align: start; }
+#studio-target:hover { background: var(--panel-3); }
+#studio-stats { padding-inline: var(--sp-4); line-height: var(--h-btn-xs); }
+#studio-solo, #studio-errors { min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
+#studio-target::before {
+  content: '';
+  display: inline-block;
+  width: var(--sp-3);
+  height: var(--sp-3);
+  vertical-align: middle;
+  margin-inline-end: var(--sp-3);
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+/* 停靠区与专注预览。隐藏的面板不占用点击与键盘焦点。 */
+.layout {
+  transition: grid-template-columns var(--dur-3) var(--ease), grid-template-rows var(--dur-3) var(--ease);
+}
+body.ws-dragging .layout, .layout:has(.dragging) { transition: none; }
+body:not(.ws-dragging) .icon-strip:not(:has(.ws-icon)) { display: none; }
+.layout.preview-focus {
+  --tl-h: 0px;
+  --inspector-row: 0px !important;
+  --area-left-w: 0px !important;
+  --area-right-w: 0px !important;
+}
+.side-area, .dock-bottom { transition: opacity var(--dur-2) var(--ease), visibility var(--dur-3); }
+.layout.preview-focus :is(.side-area, .dock-bottom),
+.layout:not(.area-left-open) #area-left,
+.layout:not(.area-right-open) #area-right,
+.layout:not(.bottom-open) #dock-bottom {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  interactivity: inert;
+}
+.ws-tab { min-width: 0; }
+.ws-tab.active { color: var(--accent); }
+.ws-tab-label { white-space: nowrap; }
+.ws-group[data-active="timeline"] #timeline-tools, .ws-float-titlebar #timeline-tools {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding-inline: var(--sp-3);
+  touch-action: pan-x;
+  overflow-x: auto;
+  scrollbar-width: none;
+  cursor: auto;
+}
+#timeline-tools { display: none; }
+#timeline-tools .studio-btn { font-size: var(--fs-xs); }
+#timeline-tools .studio-btn svg { width: var(--fs-lg); height: var(--fs-lg); }
+#timeline-tools #studio-remove:enabled:hover { color: var(--danger); background: var(--danger-soft); }
+#timeline-tools #studio-layer { color: var(--accent); }
+#timeline-tools + .ws-pane-spacer { flex: none; }
+.timeline-tool-space { flex: 1 0 var(--sp-4); }
+.ws-group[data-active="timeline"] .ws-tab.active { flex-shrink: 0; }
+.tt-row { transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-2) var(--ease); }
+.tt-row.selected .tt-label { font-weight: var(--fw-strong); }
+
+/* 检查器的上下文选择常驻顶部，切换图层不需要滚回面板开头。 */
+#pane-effects.tab-pane { padding: 0; }
+.eff-panel {
+  padding: 0 var(--sp-4) var(--sp-5);
+  gap: var(--sp-3);
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.inspector-title, .inspector-timing {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: var(--sp-3);
+}
+.inspector-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  padding-block: var(--sp-4) var(--sp-1);
+}
+.inspector-choice {
+  display: flex;
+  flex: none;
+  min-width: 0;
+  align-items: center;
+  gap: var(--sp-2);
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding-inline: var(--sp-4);
+  min-height: var(--h-btn);
+  font: var(--fw-medium) var(--fs-sm) var(--font-ui);
+  cursor: pointer;
+}
+.inspector-choice span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inspector-choice[aria-haspopup]::after { content: '▾'; margin-left: auto; color: var(--muted); }
+.inspector-choice.chosen { color: var(--accent); background: var(--accent-soft); }
+.inspector-choice:hover { border-color: var(--accent); }
+.inspector-timing .eff-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  padding-inline-start: var(--sp-2);
+}
+.inspector-timing .eff-label { text-align: start; }
+.inspector-timing .eff-num { width: 100%; min-width: 0; }
+.inspector-timing .eff-icons { display: none; }
+.eff-sec { border-radius: var(--r-md); }
+.eff-sec-head { padding-inline: var(--sp-4); min-height: var(--h-btn); }
+.eff-sec-body { padding: var(--sp-3); }
+.inspector-choice, .eff-sec-head, .eff-kf-btn, .eff-label, .eff-row input:not([type=range]), .eff-row select {
+  transition: background-color var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+}
+.eff-kf-btn {
+  width: var(--h-btn-sm);
+  height: var(--h-btn-sm);
+  font-size: var(--fs-lg);
+  line-height: 1;
+}
+.eff-kf-btn[aria-pressed="true"] { background: var(--accent-soft); }
+.eff-kf-btn.on[aria-pressed="false"] { color: var(--accent); }
+.eff-kf-btn:hover { border-color: var(--accent); }
+.eff-bhv-caret { transition: rotate var(--dur-2) var(--ease); }
+.eff-bhv-caret[aria-expanded="false"] { rotate: -90deg; }
+.eff-bhv-menu, .eff-bhv-params {
+  height: auto;
+  interpolate-size: allow-keywords;
+  overflow: hidden;
+  transition: opacity var(--dur-2) var(--ease), height var(--dur-collapse) var(--ease),
+    padding var(--dur-collapse) var(--ease), display var(--dur-collapse) allow-discrete;
+}
+:is(.eff-bhv-menu, .eff-bhv-params)[hidden] {
+  display: none;
+  opacity: 0;
+  height: 0;
+  padding-block: 0;
+  pointer-events: none;
+  interactivity: inert;
+}
+@starting-style {
+  .eff-bhv-menu, .eff-bhv-params { opacity: 0; height: 0; padding-block: 0; }
+}
+.inspector-enter { animation: inspector-enter var(--dur-2) var(--ease); }
+@keyframes inspector-enter {
+  from { opacity: 0.55; translate: 0 var(--sp-1); }
+  to { opacity: 1; translate: none; }
+}
+
+@media (max-width: 1024px) {
+  .viewport-head { inset-inline-end: var(--axis-space-small); }
+  #timeline-tools .studio-btn span { display: none; }
+  #studio-fit span, #studio-grid span { display: none; }
+}
+@media (max-width: 700px) {
+  .app-mark, .quick-file { display: none; }
+  .ws-group[data-active="timeline"] #timeline-tools { padding-inline: var(--sp-1); gap: 0; }
+  #timeline-tools .studio-btn { min-width: var(--h-btn-sm); padding-inline: var(--sp-1); }
+  #transport { flex-wrap: wrap; justify-content: space-between; gap: var(--sp-2); }
+  #transport .studio-transport:first-child { order: -2; }
+  #transport .tl-time-group { order: -1; }
+  #transport .studio-btn { padding-inline: var(--sp-1); }
+  #transport #btn-play { padding-inline: var(--sp-4); }
+  .viewport-head { inset-inline-end: var(--axis-space-small); gap: var(--sp-1); }
+  #studio-stats { padding-inline: var(--sp-2); }
+  #studio-target { max-width: 54%; }
+  #studio-add { padding-inline: var(--sp-2); }
+  #tool-row { padding-inline-end: var(--sp-1); }
+  #studio-focus, #studio-grid, #studio-fit { padding-inline: var(--sp-2); }
+}

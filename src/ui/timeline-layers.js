@@ -16,8 +16,8 @@ import { refreshTimelineTree, tlTreeFlatRows, TL_TREE_ROW_H, showEffectRowMenu }
 import { openKeyframeEditor, openEffKeyframeEditor, showContextMenu, drawDiamond } from './object-tree.js';
 import { fitCanvasDpr } from './canvas-fit.js';
 import { selectEffect } from '../effects/effect-actions.js';
-import { clampEffectStart, clampEffectDuration, hitEffectLane } from '../effects/timeline-effects.js';
-import { effTrackSetKf, effTrackDelKf, effTrackValueAt } from '../effects/effect-kf.js';
+import { dragEffectRange, effectLaneRect, hitEffectLane } from '../effects/timeline-effects.js';
+import { effTrackDelKf, effTrackOf } from '../effects/effect-kf.js';
 import { quantizePreviewTime } from '../script/emitter-preview.js';
 import { audioPropBase } from '../objects/audio-props.js';
 
@@ -27,9 +27,13 @@ let laneKfHits = [];
 
 // 效果块拖动时回调（main.js 设进来：刷新效果预览）。拖动是连续事件，不用每帧重建整棵面板。
 let onEffectDrag = null;
-export function setEffectDragHandler(fn) { onEffectDrag = fn; }
+let onEffectSelect = null;
+export function setEffectDragHandler(onChange, onSelect) {
+  onEffectDrag = onChange;
+  onEffectSelect = onSelect;
+}
 
-/** 效果行的块点到检测：返回 { fx, mode: 'effmove'|'effdur' } 或 null（AE 式：点块拖动、右缘拉长）。 */
+/** 效果块的移动和裁剪区域。 */
 function effectLaneHitAt(clientX, clientY) {
   const canvas = document.getElementById('tl-layers-canvas');
   if (!canvas) return null;
@@ -41,7 +45,7 @@ function effectLaneHitAt(clientX, clientY) {
   for (const row of tlTreeFlatRows()) {
     if (row.kind === 'effect') {
       const mode = hitEffectLane(row.fx, px, py, timelineViewStart, TL_PX_PER_MS, y, rowH);
-      if (mode) return { fx: row.fx, mode: mode === 'stretch' ? 'effdur' : 'effmove' };
+      if (mode) return { fx: row.fx, mode };
     }
     y += rowH;
   }
@@ -60,23 +64,21 @@ function drawBarHandles(ctx, { bx, endX, y, w, rowH, bh, s }) {
   }
 }
 
-/** 效果块：与对象条同款视觉；右缘 6px 是点击区域（FX_EDGE_PX），手柄画成 3px 竖条 */
-function drawEffectLane(ctx, row, y, w, rowH, X) {
+/** 效果块的两端各画一个裁剪手柄。 */
+function drawEffectLane(ctx, row, y, w, rowH) {
   const fx = row.fx;
   const s = Number(fx.start) || 0;
-  const e = s + (Number(fx.duration) || 0);
-  const x0 = X(s);
-  const x1 = X(e);
+  const { x0, x1 } = effectLaneRect(fx, timelineViewStart, TL_PX_PER_MS, y, rowH);
   if (x1 < 0 || x0 > w) return;
   const bx = Math.max(0, x0);
-  const bw = Math.max(4, Math.min(w, x1) - bx);
+  const bw = Math.min(w, x1) - bx;
   const bh = rowH - 6;
   ctx.fillStyle = palette('barFx');   // 与函数对象条同色
   ctx.fillRect(bx, y + 3, bw, bh);
-  drawBarHandles(ctx, { bx, endX: Math.min(w, x1), y, w, rowH, bh, s });   // 两端手柄（右缘那根是拉长度用的）
+  drawBarHandles(ctx, { bx: x0, endX: x1, y, w, rowH, bh, s });
 }
 
-// —— 效果属性关键帧轨道：菱形 + 拖拽 + 点空处建帧 ——
+// 效果属性关键帧轨道显示本地时间的菱形，横向拖动调整时刻。
 let effKfHits = [];   // 每次 drawTimelineLayers 重建的菱形位置表
 
 function drawEffKfLane(ctx, row, y, w, rowH, X) {
@@ -85,7 +87,7 @@ function drawEffKfLane(ctx, row, y, w, rowH, X) {
   const kf = track && Array.isArray(track.kf) ? track.kf : [];
   const cy = y + rowH / 2;
   const sel = tlLayerState.selectedKf;
-  const isSel = sel && sel.kind === 'effkf' && sel.rowKey === row.key;
+  const isSel = sel?.kind === 'effkf' && sel.row.obj === row.obj && sel.row.target === row.target;
   for (const k of kf) {
     const x = X((Number(fx.start) || 0) + k[0]);
     if (x < -8 || x > w + 8) continue;
@@ -108,32 +110,16 @@ function effKfHitAt(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
   const px = clientX - rect.left;
   const py = clientY - rect.top;
+  let hit = null;
+  let closest = Infinity;
   for (const h of effKfHits) {
-    if (Math.abs(px - h.x) <= 8 && Math.abs(py - (h.y + h.rowH / 2)) <= h.rowH / 2 + 1) return h;
+    if (py < h.y || py >= h.y + h.rowH) continue;
+    const distance = Math.abs(px - h.x);
+    if (distance > 8 || distance >= closest) continue;
+    closest = distance;
+    hit = h;
   }
-  return null;
-}
-
-/** 某 effkf 行（不含菱形）的点到检测：返回 { row }；只在该行的效果时间范围内点到。 */
-function effKfRowHitAt(clientX, clientY) {
-  const canvas = document.getElementById('tl-layers-canvas');
-  if (!canvas) return null;
-  const rect = canvas.getBoundingClientRect();
-  const py = clientY - rect.top;
-  const rowH = TL_TREE_ROW_H;
-  let y = -tlLayerState.scroll;
-  for (const row of tlTreeFlatRows()) {
-    if (row.kind === 'effkf') {
-      if (py >= y && py <= y + rowH) {
-        const ms = timelineXToMsL(clientX);
-        const fx = row.fx;
-        const local = ms - (Number(fx.start) || 0);
-        if (local >= 0 && local <= (Number(fx.duration) || 0)) return { row, localMs: local };
-      }
-    }
-    y += rowH;
-  }
-  return null;
+  return hit;
 }
 
 // 分量关键帧菱形配色（与左侧标签轨的 CSS class 同名一致）
@@ -285,7 +271,7 @@ function drawLaneRow(ctx, row, y, w, rowH, X) {
   ctx.stroke();
 
   if (row.kind === 'effect') {
-    drawEffectLane(ctx, row, y, w, rowH, X);
+    drawEffectLane(ctx, row, y, w, rowH);
   } else if (row.kind === 'effkf') {
     drawEffKfLane(ctx, row, y, w, rowH, X);
   } else if (row.kind === 'group' || row.kind === 'particle' || row.kind === 'text' || row.kind === 'audio') {
@@ -352,6 +338,16 @@ export function drawTimelineLayers() {
     y += rowH;
   }
 
+  const snapTime = tlLayerState.drag?.snapTime;
+  if (snapTime != null) {
+    const x = X(snapTime);
+    ctx.strokeStyle = palette('accent');
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+
   // 播放头（贯穿全部 lane）
   const phx = X(state.time);
   ctx.strokeStyle = paletteRgba('playhead', 0.5);
@@ -415,10 +411,16 @@ function hitKeyframeAt(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
   const lx = clientX - rect.left;
   const ly = clientY - rect.top;   // 点到坐标与绘制坐标同为画布视觉坐标（不再加 scroll）
+  let hit = null;
+  let closest = Infinity;
   for (const h of laneKfHits) {
-    if (Math.abs(lx - h.x) <= TL_KF_HIT_PX && Math.abs(ly - h.y) <= TL_KF_HIT_PX) return h;
+    const dx = Math.abs(lx - h.x);
+    const dy = Math.abs(ly - h.y);
+    if (dx > TL_KF_HIT_PX || dy > TL_KF_HIT_PX || dx + dy >= closest) continue;
+    closest = dx + dy;
+    hit = h;
   }
-  return null;
+  return hit;
 }
 
 /** 轻刷新：st/life 改动后同步时长显示、标尺、lane 区与预览。 */
@@ -431,6 +433,43 @@ export function refreshAllPanelsLight() {
   if (typeof drawTimeline === 'function') drawTimeline();
   drawTimelineLayers();
   rebuildPoints(false);
+}
+
+export function clearKeyframeSelection() {
+  const hadSelection = tlLayerState.selectedKf != null;
+  tlLayerState.selectedKf = null;
+  return hadSelection;
+}
+
+function deleteKeyframe(selection) {
+  clearKeyframeSelection();
+  if (selection.kind === 'effkf') {
+    const { fx, obj, target } = selection.row;
+    const stillPresent = state.effects.includes(fx) && (obj === fx || fx.layers.includes(obj));
+    const frames = stillPresent ? effTrackOf(obj, target) : null;
+    if (frames?.some(frame => frame[0] === selection.ms)) {
+      pushUndo();
+      effTrackDelKf(obj, target, selection.ms);
+      onEffectDrag?.();
+      refreshEffectPanel();
+    }
+    drawTimelineLayers();
+    return;
+  }
+  const track = findTrackByPr(selection.pr, selection.id);
+  if (track?.kf.some(frame => frame[0] === selection.ms)) {
+    removeKeyframe(selection.id, selection.pr, selection.ms);
+    refreshAllPanelsLight();
+  } else {
+    drawTimelineLayers();
+  }
+}
+
+export function deleteSelectedKeyframe() {
+  const selection = tlLayerState.selectedKf;
+  if (!selection) return false;
+  deleteKeyframe(selection);
+  return true;
 }
 
 export function tlInitLayerEvents() {
@@ -472,10 +511,47 @@ export function tlInitLayerEvents() {
     treeResize.addEventListener('pointercancel', stopResize);
   }
 
-  // 触屏手势（移动端优化）：单指在空白处拖动 = 平移时间轴视图（与 #timeline 中键拖动一致，
-  // 不再 scrub）；双指捏合 = 以两指中点为锚点缩放每毫秒像素，双指中点移动同步平移。
-  // 关键帧/寿命条拖拽与鼠标左键 scrub 行为不变。
+  // 触屏空白处轻触定位，拖动平移，双指缩放。
   const touchGest = { pointers: new Map(), mode: null, panStart: null, pinch: null };
+  const beginDrag = (ev, drag) => {
+    tlLayerState.drag = { ...drag, pointerId: ev.pointerId, startX: ev.clientX };
+    if (ev.isTrusted) canvas.setPointerCapture(ev.pointerId);
+  };
+  const pushDragUndo = drag => {
+    if (drag.undoPushed) return;
+    pushUndo();
+    drag.undoPushed = true;
+  };
+  const seek = time => {
+    state.time = Math.max(0, snapTimelineMs(time));
+    updateTimeUI();
+    markScrubTimeDirty();
+    drawTimeline();
+    drawTimelineLayers();
+  };
+  const selectEffectLane = (fx, layerIndex = -1) => {
+    if (state.selectedEffectId === fx.id && state.selectedLayerIndex === layerIndex) return;
+    selectEffect(state, fx.id);
+    state.selectedLayerIndex = layerIndex;
+    onEffectSelect?.(fx);
+  };
+  const effectSnapTargets = fx => {
+    const times = new Set([state.time]);
+    for (const effect of state.effects) {
+      if (effect === fx) continue;
+      times.add(effect.start || 0);
+      times.add((effect.start || 0) + effect.duration);
+    }
+    for (const row of tlLayerState.hit) {
+      times.add(row.s);
+      times.add(row.e);
+    }
+    for (const frame of laneKfHits) times.add(frame.ms);
+    for (const frame of effKfHits) {
+      if (frame.row.fx !== fx) times.add((frame.row.fx.start || 0) + frame.ms);
+    }
+    return [...times].filter(Number.isFinite);
+  };
 
   const beginTouchPinch = () => {
     const pts = [...touchGest.pointers.values()];
@@ -500,10 +576,9 @@ export function tlInitLayerEvents() {
     const a = pts[0], b = pts[1];
     const midX = (a.x + b.x) / 2 - canvas.getBoundingClientRect().left;
     const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-    const newPx = Math.max(0.25, Math.min(128, pinch.startPx * dist / pinch.startDist));
-    setTLPxPerMs(newPx);
+    setTLPxPerMs(pinch.startPx * dist / pinch.startDist);
     // 中点移动会自然带动平移：锚点毫秒始终落在当前中点处
-    setTimelineViewStart(Math.max(0, pinch.anchorMs - midX / newPx));
+    setTimelineViewStart(Math.max(0, pinch.anchorMs - midX / TL_PX_PER_MS));
     drawTimeline();
     drawTimelineLayers();
   };
@@ -523,68 +598,45 @@ export function tlInitLayerEvents() {
       touchGest.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
       if (touchGest.pointers.size >= 2) {
         // 结束当前单指拖拽（关键帧/寿命条/平移），进入双指缩放
-        tlLayerState.drag = null;
-        state.scrubbing = false;
+        endDrag();
         touchGest.mode = null;
         touchGest.panStart = null;
-        try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+        if (ev.isTrusted) canvas.setPointerCapture(ev.pointerId);
         beginTouchPinch();
         drawTimeline();
         drawTimelineLayers();
         return;
       }
     }
-    if (ev.button !== 0) return;
+    if (ev.button !== 0 || tlLayerState.drag) return;
     // 拖动时间轴时，之前聚焦的输入框应取消焦点而非保持/重新聚焦
     if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) {
       document.activeElement.blur();
     }
     const kfHit = hitKeyframeAt(ev.clientX, ev.clientY);
     if (kfHit) {
-      // 点击即选中；拖动时才 pushUndo（见 pointermove）
       tlLayerState.selectedKf = { kind: 'track', id: kfHit.id, pr: kfHit.pr, ms: kfHit.ms };
-      canvas.setPointerCapture(ev.pointerId);
-      tlLayerState.drag = { kind: 'kf', ...kfHit, startX: ev.clientX, undoPushed: false };
+      beginDrag(ev, { ...kfHit, kind: 'kf', grabOff: timelineXToMsL(ev.clientX) - kfHit.ms });
       drawTimelineLayers();
       return;
     }
-    tlLayerState.selectedKf = null;
-    // 效果属性轨道：菱形拖动改时间；行内空白点击 = 在播放头处建帧（值为当前插值）
+    clearKeyframeSelection();
+    // 空白处走播放头定位。关键帧由轨道上的加帧按钮创建。
     const ekHit = effKfHitAt(ev.clientX, ev.clientY);
     if (ekHit) {
-      tlLayerState.selectedKf = { kind: 'effkf', rowKey: ekHit.row.key, ms: ekHit.ms };
-      try { canvas.setPointerCapture(ev.pointerId); } catch (_) { /* 合成事件忽略 */ }
-      tlLayerState.drag = { kind: 'effkf', row: ekHit.row, ms: ekHit.ms, undoPushed: false };
+      selectEffectLane(ekHit.row.fx, ekHit.row.layerIndex);
+      tlLayerState.selectedKf = { kind: 'effkf', row: ekHit.row, ms: ekHit.ms };
+      const grabOff = timelineXToMsL(ev.clientX) - (ekHit.row.fx.start || 0) - ekHit.ms;
+      beginDrag(ev, { kind: 'effkf', row: ekHit.row, ms: ekHit.ms, grabOff });
       drawTimelineLayers();
       return;
     }
-    const ekRow = effKfRowHitAt(ev.clientX, ev.clientY);
-    if (ekRow) {
-      // 与面板/轨道写入同一套 50ms 取整（round 会在拖动与打帧之间造出相差 1–49ms 的两个帧）
-      const ms = quantizePreviewTime(ekRow.localMs);
-      const val = effTrackValueAt(ekRow.row.obj, ekRow.row.target, ms);
-      pushUndo();
-      effTrackSetKf(ekRow.row.obj, ekRow.row.target, ms, val);
-      try { canvas.setPointerCapture(ev.pointerId); } catch (_) { /* 合成事件忽略 */ }
-      tlLayerState.selectedKf = { kind: 'effkf', rowKey: ekRow.row.key, ms };
-      tlLayerState.drag = { kind: 'effkf', row: ekRow.row, ms, undoPushed: true };
-      if (typeof onEffectDrag === 'function') onEffectDrag();
-      drawTimelineLayers();
-      return;
-    }
-    // 效果行优先：点块=拖动整块（改 start）、点右缘=拉长（改 duration）——AE 式轨道操作
     const eHit = effectLaneHitAt(ev.clientX, ev.clientY);
     if (eHit) {
-      pushUndo();
-      try { canvas.setPointerCapture(ev.pointerId); } catch (_) { /* 合成事件没有活动指针，忽略 */ }
-      const ptrMs = Math.round(timelineXToMsL(ev.clientX));
-      tlLayerState.drag = {
-        kind: eHit.mode,
-        fx: eHit.fx,
-        grabOff: eHit.mode === 'effmove' ? ptrMs - (eHit.fx.start || 0) : 0,
-      };
-      selectEffect(state, eHit.fx.id);
-      if (typeof onEffectDrag === 'function') onEffectDrag();
+      const { fx, mode } = eHit;
+      beginDrag(ev, { kind: 'effect', mode, fx, start: fx.start || 0, duration: fx.duration,
+        ptrStart: timelineXToMsL(ev.clientX), targets: effectSnapTargets(fx) });
+      selectEffectLane(fx);
       drawTimelineLayers();
       return;
     }
@@ -592,33 +644,27 @@ export function tlInitLayerEvents() {
     if (!res) {
       if (ev.pointerType === 'touch') {
         // 空白处触屏单指拖动：平移时间轴视图（与 #timeline 中键拖动一致）
-        canvas.setPointerCapture(ev.pointerId);
+        if (ev.isTrusted) canvas.setPointerCapture(ev.pointerId);
         touchGest.mode = 'pan';
-        touchGest.panStart = { x: ev.clientX, y: ev.clientY, viewStart: timelineViewStart };
+        touchGest.panStart = { x: ev.clientX, y: ev.clientY, viewStart: timelineViewStart, tap: true };
         return;
       }
       // 空白区域鼠标拖动：scrub 播放头（无关键帧/对象时也能拖动标尺）
       // 播放中拖动**不打断播放**：位置按缩放吸附跳格，音源跟着跳（仿 FL Studio 拖动跳播）。
-      canvas.setPointerCapture(ev.pointerId);
+      beginDrag(ev, { kind: 'scrub' });
       state.scrubbing = true;
-      state.time = Math.max(0, snapTimelineMs(timelineXToMsL(ev.clientX)));
-      updateTimeUI();
-      markScrubTimeDirty();   // 重活交给主循环按帧做（预算渲染），拖动时不再每事件重建一遍场景
-      tlLayerState.drag = { kind: 'scrub' };
-      drawTimeline();
-      drawTimelineLayers();
+      seek(timelineXToMsL(ev.clientX));
       return;
     }
     const { hit, zone } = res;
-    pushUndo();
-    canvas.setPointerCapture(ev.pointerId);
-    const ptrMs = Math.round(timelineXToMsL(ev.clientX));
+    const ptrMs = timelineXToMsL(ev.clientX);
+    const lastMs = Math.round(ptrMs);
     if (hit.r.kind === 'group') {
       if (zone === 'life') {
         // 组寿命终点手柄：整体拉长/缩短成员寿命
-        tlLayerState.drag = { kind: 'grouplife', r: hit.r, lastMs: ptrMs };
+        beginDrag(ev, { kind: 'grouplife', r: hit.r, lastMs });
       } else {
-        tlLayerState.drag = { kind: 'shift', r: hit.r, lastMs: ptrMs };
+        beginDrag(ev, { kind: 'shift', r: hit.r, lastMs });
       }
       return;
     }
@@ -626,25 +672,46 @@ export function tlInitLayerEvents() {
     if (zone === 'life') {
       if (hit.r.kind === 'text') {
         // 文字行寿命终点手柄：同步拉长/缩短记录与成员粒子寿命
-        tlLayerState.drag = { kind: 'textlife', r: hit.r, lastMs: ptrMs };
+        beginDrag(ev, { kind: 'textlife', r: hit.r, lastMs });
       } else if (hit.r.kind === 'audio') {
         // 音频行终点手柄：调整时长（起点不变）
         const [s, e] = rowSpan(hit.r);
-        tlLayerState.drag = { kind: 'audiodur', a: hit.r.a, grabOff: ptrMs - Math.max(1, e - s) };
+        beginDrag(ev, { kind: 'audiodur', a: hit.r.a, grabOff: ptrMs - Math.max(1, e - s) });
       } else {
         const p = hit.r.p;
         const end = particleLifeEnd(p);
         const curLife = end === Infinity ? -1 : Math.max(1, end - (p.st || 0));
-        tlLayerState.drag = { kind: 'life', p, grabOff: ptrMs - curLife };
+        beginDrag(ev, { kind: 'life', p, grabOff: ptrMs - curLife });
       }
     } else {
       const cur = hit.r.kind === 'text' ? (hit.r.txt.st || 0) : hit.r.kind === 'audio' ? (hit.r.a.st || 0) : (hit.r.p.st || 0);
-      tlLayerState.drag = hit.r.kind === 'text'
-        ? { kind: 'textshift', r: hit.r, lastMs: ptrMs }
-        : { kind: 'start', r: hit.r, grabOff: ptrMs - cur };
+      beginDrag(ev, hit.r.kind === 'text'
+        ? { kind: 'textshift', r: hit.r, lastMs }
+        : { kind: 'start', r: hit.r, grabOff: ptrMs - cur });
     }
     drawTimelineLayers();
   });
+
+  const moveEffect = (d, clientX, bypass) => {
+    const delta = timelineXToMsL(clientX) - d.ptrStart;
+    const range = dragEffectRange(d.mode, d.start, d.duration, delta, TL_PX_PER_MS, d.targets, bypass);
+    d.snapTime = range.snapTime;
+    if (range.start !== (d.fx.start || 0) || range.duration !== d.fx.duration) {
+      pushDragUndo(d);
+      d.fx.start = range.start;
+      d.fx.duration = range.duration;
+      onEffectDrag?.();
+    }
+    drawTimelineLayers();
+  };
+  const toggleEffectSnap = ev => {
+    const d = tlLayerState.drag;
+    if (ev.key !== 'Alt' || ev.repeat || d?.kind !== 'effect' || !d.active) return;
+    ev.preventDefault();
+    moveEffect(d, d.lastX, ev.type === 'keydown');
+  };
+  window.addEventListener('keydown', toggleEffectSnap);
+  window.addEventListener('keyup', toggleEffectSnap);
 
   canvas.addEventListener('pointermove', ev => {
     // 触屏手势优先：捏合缩放 / 单指平移处理，不进入关键帧/寿命条/scrub 逻辑。
@@ -653,6 +720,10 @@ export function tlInitLayerEvents() {
       if (touchGest.mode === 'pinch') { updateTouchPinch(); return; }
       if (touchGest.mode === 'pan') {
         const dx = ev.clientX - touchGest.panStart.x;
+        if (touchGest.panStart.tap) {
+          if (Math.hypot(dx, ev.clientY - touchGest.panStart.y) < 8) return;
+          touchGest.panStart.tap = false;
+        }
         setTimelineViewStart(Math.max(0, touchGest.panStart.viewStart - dx / TL_PX_PER_MS));
         drawTimeline();
         drawTimelineLayers();
@@ -660,53 +731,58 @@ export function tlInitLayerEvents() {
       }
     }
     const d = tlLayerState.drag;
-    if (d && (d.kind === 'effmove' || d.kind === 'effdur')) {
-      const ptrMs = Math.round(timelineXToMsL(ev.clientX));
-      if (d.kind === 'effmove') d.fx.start = clampEffectStart(ptrMs - d.grabOff);
-      else d.fx.duration = clampEffectDuration(ptrMs - (d.fx.start || 0));
-      if (typeof onEffectDrag === 'function') onEffectDrag();
-      drawTimelineLayers();
+    if (d && d.pointerId !== ev.pointerId) return;
+    if (d && d.kind !== 'scrub' && !d.active) {
+      const threshold = ev.pointerType === 'touch' ? 8 : 4;
+      if (Math.abs(ev.clientX - d.startX) < threshold) return;
+      d.active = true;
+    }
+    if (d?.kind === 'effect') {
+      d.lastX = ev.clientX;
+      canvas.style.cursor = d.mode === 'move' ? 'grabbing' : 'ew-resize';
+      moveEffect(d, ev.clientX, ev.altKey);
       return;
     }
-    if (d && d.kind === 'effkf') {
+    if (d?.kind === 'effkf') {
       const fx = d.row.fx;
-      const local = quantizePreviewTime(timelineXToMsL(ev.clientX) - (Number(fx.start) || 0));
-      const ms = Math.max(0, Math.min(Number(fx.duration) || 0, local));
-      if (ms !== d.ms) {
-        if (!d.undoPushed) { pushUndo(); d.undoPushed = true; }
-        // 换时刻：删旧帧加新帧（值不变）
-        const tr = d.row.obj.tracks[d.row.target];
-        const old = (tr.kf || []).find(k => k[0] === d.ms);
-        const val = old ? old[1] : effTrackValueAt(d.row.obj, d.row.target, d.ms);
-        effTrackSetKf(d.row.obj, d.row.target, ms, val);
-        if (old) effTrackDelKf(d.row.obj, d.row.target, d.ms);
-        d.ms = ms;
-        tlLayerState.selectedKf = { kind: 'effkf', rowKey: d.row.key, ms };
-        if (typeof onEffectDrag === 'function') onEffectDrag();
-      }
+      const local = timelineXToMsL(ev.clientX) - (fx.start || 0) - d.grabOff;
+      const ms = quantizePreviewTime(Math.min(fx.duration, local));
+      const frames = effTrackOf(d.row.obj, d.row.target);
+      if (!frames || ms === d.ms || frames.some(frame => frame[0] === ms)) return;
+      const old = frames.find(frame => frame[0] === d.ms);
+      if (!old) return;
+      pushDragUndo(d);
+      old[0] = ms;
+      frames.sort((a, b) => a[0] - b[0]);
+      d.ms = ms;
+      tlLayerState.selectedKf = { kind: 'effkf', row: d.row, ms };
+      onEffectDrag?.();
       drawTimelineLayers();
       return;
     }
     if (!d) {
       // 光标：默认 default；关键帧上 pointer；粒子寿命条主体上 grab；两端手柄 ew-resize
       const kf = hitKeyframeAt(ev.clientX, ev.clientY);
-      if (kf) { canvas.style.cursor = 'pointer'; return; }
-      if (effKfHitAt(ev.clientX, ev.clientY)) { canvas.style.cursor = 'pointer'; return; }
+      canvas.title = '';
+      if (kf || effKfHitAt(ev.clientX, ev.clientY)) { canvas.style.cursor = 'pointer'; return; }
       const eh = effectLaneHitAt(ev.clientX, ev.clientY);
-      if (eh) { canvas.style.cursor = eh.mode === 'effdur' ? 'ew-resize' : 'grab'; return; }
+      if (eh) {
+        canvas.style.cursor = eh.mode === 'move' ? 'grab' : 'ew-resize';
+        canvas.title = t('tl.flow.effectDrag');
+        return;
+      }
       const res = tlLayerHitAt(ev.clientX, ev.clientY);
-      if (!res) { canvas.style.cursor = 'default'; return; }
+      if (!res) { canvas.style.cursor = 'crosshair'; return; }
       if (res.zone !== 'body') { canvas.style.cursor = 'ew-resize'; return; }
-      const kind = res.hit.r.kind;
-      canvas.style.cursor = (kind === 'particle' || kind === 'member') ? 'grab' : 'default';
+      canvas.style.cursor = 'grab';
       return;
     }
     if (d.kind === 'kf') {
-      const t = Math.max(0, Math.round(timelineXToMsL(ev.clientX)));
-      if (t !== d.kf[0]) {
-        if (!d.undoPushed) { pushUndo(); d.undoPushed = true; }
+      const t = Math.max(0, Math.round(timelineXToMsL(ev.clientX) - d.grabOff));
+      if (t !== d.kf[0] && !d.tr.kf.some(frame => frame[0] === t)) {
+        pushDragUndo(d);
         d.kf[0] = t;
-        if (d.tr) d.tr.kf.sort((a, b) => a[0] - b[0]);
+        d.tr.kf.sort((a, b) => a[0] - b[0]);
         tlLayerState.selectedKf = { kind: 'track', id: d.id, pr: d.pr, ms: t };
         refreshAllPanelsLight();
       }
@@ -716,23 +792,26 @@ export function tlInitLayerEvents() {
       const rect = canvas.getBoundingClientRect();
       const r = scrubAutoPan(d, ev.clientX, rect, timelineViewStart, state.time, TL_PX_PER_MS, 0, 0);
       setTimelineViewStart(r.viewStart);
-      state.time = Math.max(0, snapTimelineMs(r.time));   // 按缩放吸附跳格
-      updateTimeUI();
-      markScrubTimeDirty();   // 场景重建与渲染由主循环按帧做（预算渲染）
-      drawTimeline();
-      drawTimelineLayers();
+      seek(r.time);
       return;
     }
     const ptrMs = timelineXToMsL(ev.clientX);
     if (d.kind === 'start') {
       // 对象入场点吸附到当前缩放的网格（与拖动播放头同一套步长）
-      setRowStart(d.r, Math.max(0, snapTimelineMs(ptrMs - d.grabOff)));
+      const start = Math.max(0, snapTimelineMs(ptrMs - d.grabOff));
+      if (start === rowSpan(d.r)[0]) return;
+      pushDragUndo(d);
+      setRowStart(d.r, start);
     } else if (d.kind === 'life') {
-      setParticleLife(d.p, Math.max(1, Math.round(ptrMs - d.grabOff)));
+      const life = Math.max(50, Math.round(ptrMs - d.grabOff));
+      if (life === d.p.life) return;
+      pushDragUndo(d);
+      setParticleLife(d.p, life);
     } else if (d.kind === 'textshift') {
       const t = Math.round(ptrMs);
       const delta = t - d.lastMs;
       if (delta) {
+        pushDragUndo(d);
         const txt = d.r.txt;
         txt.st = Math.max(0, (txt.st || 0) + delta);
         shiftGroup(d.r, delta);
@@ -742,6 +821,7 @@ export function tlInitLayerEvents() {
       const t = Math.round(ptrMs);
       const delta = t - d.lastMs;
       if (delta) {
+        pushDragUndo(d);
         const txt = d.r.txt;
         if (txt.life != null && txt.life >= 0) txt.life = Math.max(1, txt.life + delta);
         shiftGroup(d.r, 0, delta);
@@ -750,7 +830,10 @@ export function tlInitLayerEvents() {
     } else if (d.kind === 'audiodur') {
       // 条长按倍速折算：拖到哪儿，内容长度就乘回倍速
       const speed = audioPropBase(d.a, 'speed');
-      d.a.durMs = Math.max(1, Math.round((ptrMs - d.grabOff) * speed));
+      const duration = Math.max(1, Math.round((ptrMs - d.grabOff) * speed));
+      if (duration === d.a.durMs) return;
+      pushDragUndo(d);
+      d.a.durMs = duration;
     } else if (d.kind === 'grouplife') {
       const t = Math.round(ptrMs);
       const delta = t - d.lastMs;
@@ -758,6 +841,7 @@ export function tlInitLayerEvents() {
         for (const id of d.r.members) {
           const p = getParticle(id);
           if (p && p.life != null && p.life >= 0) {
+            pushDragUndo(d);
             setParticleLife(p, Math.max(1, p.life + delta));
           }
         }
@@ -766,17 +850,23 @@ export function tlInitLayerEvents() {
     } else {
       const t = Math.round(ptrMs);
       const delta = t - d.lastMs;
-      if (delta) { shiftGroup(d.r, delta); d.lastMs += delta; }
+      if (delta) {
+        pushDragUndo(d);
+        shiftGroup(d.r, delta);
+        d.lastMs += delta;
+      }
     }
     refreshAllPanelsLight();
   });
 
-  const endDrag = () => { tlLayerState.drag = null; state.scrubbing = false; };
-
-  // 效果块拖动结束后刷新面板字段（起始/时长在面板上有数值行，拖完不刷就是旧值）
-  const refreshEffectPanelAfterDrag = (d) => {
-    if (!d || (d.kind !== 'effmove' && d.kind !== 'effdur')) return;
-    refreshEffectPanel();
+  const endDrag = () => {
+    const drag = tlLayerState.drag;
+    tlLayerState.drag = null;
+    state.scrubbing = false;
+    if (drag?.kind !== 'effect') return;
+    if (drag.undoPushed) refreshEffectPanel();
+    canvas.style.cursor = drag.mode === 'move' ? 'grab' : 'ew-resize';
+    if (drag.snapTime != null) drawTimelineLayers();
   };
 
   const endTouchPointer = (ev) => {
@@ -797,13 +887,21 @@ export function tlInitLayerEvents() {
       }
     } else if (touchGest.mode === 'pan') {
       if (touchGest.pointers.size === 0) {
+        if (touchGest.panStart.tap && ev.type === 'pointerup') {
+          seek(timelineXToMsL(ev.clientX));
+        }
         touchGest.mode = null;
         touchGest.panStart = null;
       }
     }
   };
-  canvas.addEventListener('pointerup', (ev) => { endTouchPointer(ev); const d = tlLayerState.drag; refreshEffectPanelAfterDrag(d); endDrag(); });
-  canvas.addEventListener('pointercancel', (ev) => { endTouchPointer(ev); refreshEffectPanelAfterDrag(tlLayerState.drag); endDrag(); });
+  const finishPointer = ev => {
+    endTouchPointer(ev);
+    if (tlLayerState.drag?.pointerId === ev.pointerId) endDrag();
+  };
+  canvas.addEventListener('pointerup', finishPointer);
+  canvas.addEventListener('pointercancel', finishPointer);
+  canvas.addEventListener('lostpointercapture', finishPointer);
 
   const handleLaneDblClick = (ev) => {
     const res = tlLayerHitAt(ev.clientX, ev.clientY);
@@ -823,28 +921,23 @@ export function tlInitLayerEvents() {
   const openLaneContextMenu = (clientX, clientY) => {
     const ek = effKfHitAt(clientX, clientY);
     if (ek) {
-      tlLayerState.selectedKf = { kind: 'effkf', rowKey: ek.row.key, ms: ek.ms };
+      selectEffectLane(ek.row.fx, ek.row.layerIndex);
+      const selection = { kind: 'effkf', row: ek.row, ms: ek.ms };
+      tlLayerState.selectedKf = selection;
       drawTimelineLayers();
       showContextMenu(clientX, clientY, [
         {
           label: t('tree.edit'),
-          action: () => openEffKeyframeEditor(canvas, ek.row, ek.ms, clientX, clientY, () => {
-            if (typeof onEffectDrag === 'function') onEffectDrag();
-            refreshTimelineTree();
+          action: () => openEffKeyframeEditor(ek.row, ek.ms, clientX, clientY, ms => {
+            if (tlLayerState.selectedKf === selection) selection.ms = ms;
+            onEffectDrag?.();
             drawTimelineLayers();
           }),
         },
         {
           label: t('common.delete'),
           danger: true,
-          action: () => {
-            pushUndo();
-            effTrackDelKf(ek.row.obj, ek.row.target, ek.ms);
-            tlLayerState.selectedKf = null;
-            if (typeof onEffectDrag === 'function') onEffectDrag();
-            refreshTimelineTree();
-            drawTimelineLayers();
-          },
+          action: () => deleteKeyframe(selection),
         },
       ]);
       return;
@@ -854,28 +947,29 @@ export function tlInitLayerEvents() {
       // 效果块右键 → 与左侧标签轨同一套行菜单（重命名/复制/删除/导出）
       const eHit = effectLaneHitAt(clientX, clientY);
       if (eHit) {
-        selectEffect(state, eHit.fx.id);
-        refreshTimelineTree(true);
+        clearKeyframeSelection();
+        selectEffectLane(eHit.fx);
+        drawTimelineLayers();
         showEffectRowMenu(eHit.fx.id, clientX, clientY);
       }
       // 空白处右键不弹菜单：新建入口在视口与左侧标签轨（见 ui/add-menu.js）
       return;
     }
-    tlLayerState.selectedKf = { kind: 'track', id: kfHit.id, pr: kfHit.pr, ms: kfHit.ms };
+    const selection = { kind: 'track', id: kfHit.id, pr: kfHit.pr, ms: kfHit.ms };
+    tlLayerState.selectedKf = selection;
     drawTimelineLayers();
     showContextMenu(clientX, clientY, [
       {
         label: t('tree.edit'),
-        action: () => openKeyframeEditor(canvas, kfHit.id, kfHit.pr, kfHit.ms, clientX, clientY),
+        action: () => openKeyframeEditor(canvas, kfHit.id, kfHit.pr, kfHit.ms, clientX, clientY, ms => {
+          if (tlLayerState.selectedKf === selection) selection.ms = ms;
+          drawTimelineLayers();
+        }),
       },
       {
         label: t('common.delete'),
         danger: true,
-        action: () => {
-          removeKeyframe(kfHit.id, kfHit.pr, kfHit.ms);
-          tlLayerState.selectedKf = null;
-          refreshAllPanelsLight();
-        },
+        action: () => deleteKeyframe(selection),
       },
     ]);
   };

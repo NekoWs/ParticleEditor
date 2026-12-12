@@ -1,0 +1,130 @@
+/* 用合成层过渡界面状态，连续开关时从当前进度反向播放。 */
+.studio-btn, .command-option, .welcome-language, .welcome-search {
+  transition: background-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease),
+    border-color var(--dur-2) var(--ease), opacity var(--dur-2) var(--ease);
+}
+
+.dropdown, .csel-list, .app-tooltip, .pc-color-hex, #shared-color-picker {
+  transition: opacity var(--dur-2) var(--ease), display var(--dur-2) allow-discrete;
+}
+
+.dropdown {
+  opacity: 0;
+  translate: 0 calc(-1 * var(--sp-1));
+  pointer-events: none;
+  interactivity: inert;
+  transition: opacity var(--dur-2) var(--ease), translate var(--dur-2) var(--ease),
+    display var(--dur-2) allow-discrete;
+}
+.menu.open .dropdown {
+  opacity: 1;
+  translate: none;
+  pointer-events: auto;
+  interactivity: auto;
+}
+:is(.csel-list, .app-tooltip)[style*="display: none"],
+:is(.pc-color-hex, #shared-color-picker)[hidden] {
+  opacity: 0;
+  pointer-events: none;
+  interactivity: inert;
+}
+
+:is(.welcome-overlay, .ui-modal-overlay, .tex-resize-pop, .fwin) {
+  opacity: 1;
+  transition: opacity var(--dur-3) var(--ease);
+}
+:is(.welcome-overlay, .ui-modal-overlay, .tex-resize-pop, .fwin)[data-motion-exit] {
+  opacity: 0;
+  pointer-events: none;
+}
+:is(.context-menu, .easing-editor, .kf-editor) {
+  opacity: 1;
+  transition: opacity var(--dur-2) var(--ease);
+}
+:is(.context-menu, .easing-editor, .kf-editor)[data-motion-exit] {
+  opacity: 0;
+  pointer-events: none;
+}
+.ui-modal-overlay .ui-modal { transition: translate var(--dur-3) var(--ease); }
+.ui-modal-overlay[data-motion-exit] .ui-modal { translate: 0 var(--sp-2); }
+
+.command-dialog {
+  opacity: 0;
+  translate: 0 calc(-1 * var(--sp-2));
+  pointer-events: none;
+  transition: opacity var(--dur-2) var(--ease), translate var(--dur-2) var(--ease),
+    display var(--dur-2) allow-discrete, overlay var(--dur-2) allow-discrete;
+}
+.command-dialog[open] {
+  opacity: 1;
+  translate: none;
+  pointer-events: auto;
+}
+.command-dialog::backdrop {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-2) var(--ease), display var(--dur-2) allow-discrete,
+    overlay var(--dur-2) allow-discrete;
+}
+.command-dialog[open]::backdrop {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 标签内容入场时淡入，保留原有显示规则，避免两张面板同时占位。 */
+.tab-pane.active:where(:not(#pane-timeline)) {
+  animation: pane-enter var(--dur-2) var(--ease) backwards;
+}
+@keyframes pane-enter {
+  from { opacity: 0.6; }
+  to { opacity: 1; }
+}
+
+@starting-style {
+  .menu.open .dropdown {
+    opacity: 0;
+    translate: 0 calc(-1 * var(--sp-1));
+  }
+  .csel-list, .app-tooltip, .pc-color-hex, #shared-color-picker,
+  .welcome-overlay, .ui-modal-overlay, .tex-resize-pop, .fwin,
+  .context-menu, .easing-editor, .kf-editor { opacity: 0; }
+  .ui-modal-overlay .ui-modal { translate: 0 var(--sp-2); }
+  .command-dialog[open] {
+    opacity: 0;
+    translate: 0 calc(-1 * var(--sp-2));
+  }
+  .command-dialog[open]::backdrop { opacity: 0; }
+}
+
+/* 低频的全局切换和浮动工具窗。 */
+::view-transition-old(root), ::view-transition-new(root) {
+  animation-duration: var(--dur-2);
+  animation-timing-function: var(--ease);
+}
+.ws-manage-pop, .ws-float {
+  transition: opacity var(--dur-2) var(--ease), translate var(--dur-2) var(--ease);
+}
+:is(.ws-manage-pop, .ws-float)[data-motion-exit] {
+  opacity: 0;
+  translate: 0 var(--sp-1);
+  pointer-events: none;
+}
+.dd-submenu, .viewport-head .studio-btn, .modal-readout, #particle-trail-limit {
+  transition: opacity var(--dur-2) var(--ease), background-color var(--dur-2) var(--ease),
+    display var(--dur-2) allow-discrete;
+}
+.dd-sub:not(:hover) > .dd-submenu:not(.open),
+.viewport-head [hidden] { opacity: 0; pointer-events: none; }
+@starting-style {
+  .ws-manage-pop, .ws-float { opacity: 0; translate: 0 var(--sp-1); }
+  .dd-submenu, .viewport-head .studio-btn, .modal-readout, #particle-trail-limit { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, dialog::backdrop {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+  }
+}

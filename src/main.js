@@ -1,6 +1,8 @@
 // UI 初始化与主循环：绑定菜单/工具栏/面板/时间轴事件，跑渲染主循环，处理工作区缩放、
 // 文件拖放打开与关页未保存提示。本文件最后加载，可直接调用前面脚本定义的全局函数。
 
+import { installNumberWheelGuard } from './ui/number-drag.js';
+import { switchAppearance } from './ui/motion.js';
 import { initStudio } from './ui/studio.js';
 import { playbackTime, previewRange } from './state/preview-range.js';
 import { installCloseGuard } from './app/tauri-bridge.js';
@@ -18,8 +20,8 @@ import { pushUndo, undo, redo } from './state/undo.js';
 import { deleteSelected, selectAll } from './viewport/interaction.js';
 import { createGroup } from './ui/object-tree.js';
 import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, snapTimelineMs, refreshPropPanel } from './ui/fx-panel.js';
-import { drawTimelineLayers, tlInitLayerEvents, setEffectDragHandler } from './ui/timeline-layers.js';
-import { initTimelineTree, refreshTimelineTree, tlTreeState, TL_TREE_ROW_H } from './ui/timeline-tree.js';
+import { clearKeyframeSelection, drawTimelineLayers, tlInitLayerEvents, setEffectDragHandler } from './ui/timeline-layers.js';
+import { initTimelineTree, refreshTimelineTree, syncEffectSelection, tlTreeState, TL_TREE_ROW_H } from './ui/timeline-tree.js';
 import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshLoadedTextures, refreshTexturePanel, refreshUVPanel, renderTexCanvas, refreshTexList } from './ui/texture-editor.js';
 import { initTooltip } from './ui/tooltip.js';
 import { initMobileUI } from './ui/mobile.js';
@@ -34,7 +36,8 @@ import { initGuide, maybeAutoStartTour, refreshGuidePanel } from './ui/guide.js'
 import { initModalHud } from './ui/hud-dom.js';
 import { initToolList, refreshToolButton, toolDef } from './viewport/tool-list.js';
 import { refreshAssetPanel } from './ui/asset-panel.js';
-import { initEffectPanel, refreshEffectPanel, syncScriptConsole, setEffectPanelChangeHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
+import { syncEffectPropTime } from './ui/prop-panel.js';
+import { initEffectPanel, refreshEffectPanel, syncEffectPanelTime, syncEffectTiming, syncScriptConsole, setEffectPanelChangeHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
 import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './effects/effect-pack.js';
 import { updateAngleDialFrame } from './viewport/angle-dial.js';
 import { pointsNeedRebuild, markPointsDrawn } from './viewport/render.js';
@@ -78,8 +81,12 @@ export function refreshUndoViews() {
   refreshLoadedTextures();
   refreshTexturePanel();
   refreshTexList();
+  clearKeyframeSelection();
   refreshProjectPanels();
   refreshEffectPreview();
+  refreshPropPanel();
+  drawTimeline();
+  drawTimelineLayers();
 }
 
 export function updateTimeUI() {
@@ -122,26 +129,7 @@ window.addEventListener('keyup', (e) => { if (e.key === 'Control') { setCtrlHeld
 // 失焦时收不到 keyup，按键状态会「卡住」，必须主动清掉。
 window.addEventListener('blur', () => { setShiftHeld(false); setCtrlHeld(false); document.body.classList.remove('ctrl-held'); });
 
-// 数字输入框滚轮：步进至少 0.1（不再 0.01 微调），按 min/max 限制并触发 input/change 提交。
-window.addEventListener('wheel', (ev) => {
-  const el = ev.target;
-  if (!el || el.tagName !== 'INPUT' || el.type !== 'number') return;
-  if (el.disabled) return;
-  ev.preventDefault();
-  const dir = ev.deltaY < 0 ? 1 : -1;
-  let step = parseFloat(el.step);
-  if (!isFinite(step) || step < 0.1) step = 0.1;
-  const cur = parseFloat(el.value);
-  const base = isFinite(cur) ? cur : 0;
-  let next = base + dir * step;
-  next = Math.round(next * 1000) / 1000;
-  if (el.min !== '' && next < parseFloat(el.min)) next = parseFloat(el.min);
-  if (el.max !== '' && next > parseFloat(el.max)) next = parseFloat(el.max);
-  if (next === base) return;
-  el.value = next;
-  el.dispatchEvent(new Event('input', { bubbles: true }));
-  el.dispatchEvent(new Event('change', { bubbles: true }));
-}, { passive: false });
+installNumberWheelGuard();
 
 // 切换当前工具的唯一入口（工具栏、结构树、快捷键、锁定摄像机都走它）。
 export function selectTool(id) {
@@ -316,18 +304,20 @@ export function initUI() {
     const btn = ev.target.closest('[data-lang]');
     if (!btn) return;
     closeMenus();
-    setLanguage(btn.dataset.lang);
-    syncPlayButton();
-    // 动态面板不依赖 data-i18n，需在语言切换后就地重建/刷新
-    refreshTimelineTree();
-    drawTimelineLayers();
-    refreshCameraTabs();
-    refreshPropPanel();
-    refreshEffectPanel();
-    refreshTexturePanel();
-    refreshTexList();
-    refreshToolButton();
-    refreshAssetPanel();
+    switchAppearance(() => {
+      setLanguage(btn.dataset.lang);
+      syncPlayButton();
+      // 动态面板不依赖 data-i18n，需在语言切换后就地重建/刷新
+      refreshTimelineTree(true);
+      drawTimelineLayers();
+      refreshCameraTabs();
+      refreshPropPanel();
+      refreshEffectPanel();
+      refreshTexturePanel();
+      refreshTexList();
+      refreshToolButton();
+      refreshAssetPanel();
+    });
   });
   applyThemeDom();
   applySceneTheme();
@@ -343,12 +333,14 @@ export function initUI() {
     const btn = ev.target.closest('[data-theme]');
     if (!btn) return;
     closeMenus();
-    setTheme(btn.dataset.theme);
-    applySceneTheme();
-    drawTimeline();
-    drawTimelineLayers();
-    tlEase.innerHTML = easingCurveSVG(state.defaultEasing);
-    updateThemeChecks();
+    switchAppearance(() => {
+      setTheme(btn.dataset.theme);
+      applySceneTheme();
+      drawTimeline();
+      drawTimelineLayers();
+      tlEase.innerHTML = easingCurveSVG(state.defaultEasing);
+      updateThemeChecks();
+    });
   });
   document.getElementById('btn-new').addEventListener('click', async () => { closeMenus(); await newFile(); refreshCameraTabs(); refreshTimelineTree(); });
   document.getElementById('btn-open').addEventListener('click', () => { closeMenus(); void openFile(); });
@@ -474,7 +466,12 @@ export function initUI() {
   });
   tlInitLayerEvents();
   initTimelineTree();
-  setEffectDragHandler(() => { refreshEffectPreview(); updateAnimationDuration(); setDirty(true); });   // 效果块拖动时刷新预览与总时长
+  setEffectDragHandler(() => {
+    refreshEffectPreview();
+    syncEffectTiming();
+    updateAnimationDuration();
+    setDirty(true);
+  }, syncEffectSelection);
 
   document.getElementById('file-import').addEventListener('change', (ev) => {
     const f = ev.target.files[0];
@@ -487,6 +484,7 @@ export function initUI() {
   let tlDrag = null; // { mode: 'scrub' | 'pan', lastX }
   tlCanvas.addEventListener('pointerdown', (ev) => {
     if (ev.button !== 0 && ev.button !== 1) return;
+    if (ev.button === 0) clearKeyframeSelection();
     // 拖动时间轴时，之前聚焦的输入框应取消焦点而非保持/重新聚焦
     if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) {
       document.activeElement.blur();
@@ -567,6 +565,10 @@ export function resize() {
   drawTimeline();
 }
 window.addEventListener('resize', resize);
+// 停靠区展开过程中，视口的实际尺寸会继续变化。
+new ResizeObserver(() => {
+  if (viewport.clientWidth && viewport.clientHeight) resize();
+}).observe(viewport);
 resize();
 
 export let last = performance.now();
@@ -666,6 +668,10 @@ export function animate(now) {
       // 跳过重建：属性内容与上一帧相同，只把「已画」这一状态确认下去
       markPointsDrawn();
     }
+    if (lastRebuildMs !== state.time) {
+      syncEffectPropTime();
+      syncEffectPanelTime();
+    }
     lastRebuildMs = state.time;
     // 只有动画贴图粒子需要每帧按真实时间推进 UV 帧：轻量更新（只改 sx/sy），
     // 避免对数十万粒子每帧完整 rebuildPoints 造成卡顿。
@@ -731,7 +737,6 @@ const updateStudio = initStudio({
     drawTimeline();
     drawTimelineLayers();
   },
-  onEdit: updateAnimationDuration,
 });
 void initTitleBar();
 updateTopbarTitle();
@@ -794,7 +799,7 @@ if (import.meta.env && import.meta.env.DEV && typeof window !== 'undefined') {
             const idx = (state.effects || []).indexOf(fx);
             const rowY = idx * TL_TREE_ROW_H - scroll;
             const mode = hitEffectLane(fx, px, py, timelineViewStart, TL_PX_PER_MS, rowY, TL_TREE_ROW_H);
-            if (mode) return { mode: mode === 'stretch' ? 'stretch' : 'move', id: fx.id };
+            if (mode) return { mode, id: fx.id };
           }
           return null;
         },

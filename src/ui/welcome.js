@@ -11,6 +11,7 @@ import { frameParticles } from '../viewport/frame-view.js';
 import { previewEffect } from '../effects/effect-preview.js';
 import { confirmDiscardChanges, createBlankProject, createProjectFromPreset, openFile, loadFile, promptProjectName } from '../project/io.js';
 import { animateWelcomePreview, WELCOME_FEATURED_TEMPLATE } from './welcome-animation.js';
+import { fadeOutAndRemove } from './motion.js';
 
 const PREVIEW_WIDTH = 256;
 const PREVIEW_HEIGHT = 144;
@@ -151,8 +152,9 @@ function hideWelcome() {
     stopRendering?.();
     stopRendering = null;
     disposePreviewRenderer();
-    welcomeEl.remove();
+    const overlay = welcomeEl;
     welcomeEl = null;
+    void fadeOutAndRemove(overlay);
   }
 }
 
@@ -350,7 +352,7 @@ export function showWelcome() {
 // 上层弹窗（命名/未保存确认）打开时不拦截，保证其 Esc/Enter 正常。
 window.addEventListener('keydown', (ev) => {
   if (!welcomeOpen()) return;
-  if (document.querySelector('.ui-modal-overlay')) return;
+  if (document.querySelector('.ui-modal-overlay:not(.closing)')) return;
   if (ev.ctrlKey || ev.metaKey) {
     const key = ev.key.toLowerCase();
     if (key === 'n' || key === 'o') {

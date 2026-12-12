@@ -23,7 +23,7 @@ function ensureDom() {
   canvas.id = 'shared-color-picker';
   canvas.style.position = 'fixed';
   canvas.style.zIndex = '12000';
-  canvas.style.display = 'none';
+  canvas.hidden = true;
   canvas.style.width = W + 'px';
   canvas.style.height = H + 'px';
   canvas.style.borderRadius = 'var(--r-lg)';
@@ -40,7 +40,7 @@ function ensureDom() {
   hexInput.className = 'pc-color-hex';
   hexInput.style.position = 'fixed';
   hexInput.style.zIndex = '12001';
-  hexInput.style.display = 'none';
+  hexInput.hidden = true;
   document.body.appendChild(hexInput);
 
   canvas.addEventListener('pointerdown', onDown);
@@ -210,8 +210,8 @@ export function openColorPicker({ x, y, rgba, onInput, onClose }) {
   const hsv = rgbToHsv([r, g, b]);
   state = { rgba: [r, g, b, a == null ? 1 : a], h: hsv[0], s: hsv[1], v: hsv[2], left: x, top: y, onInput, onClose };
   drag = null;
-  canvas.style.display = 'block';
-  hexInput.style.display = 'block';
+  canvas.hidden = false;
+  hexInput.hidden = false;
   hexInput.value = hexString();
   position();
   draw();
@@ -222,8 +222,8 @@ export function closeColorPicker() {
   const cb = state.onClose;
   state = null;
   drag = null;
-  if (canvas) canvas.style.display = 'none';
-  if (hexInput) hexInput.style.display = 'none';
+  canvas.hidden = true;
+  hexInput.hidden = true;
   if (cb) cb();
 }
 

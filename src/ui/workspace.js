@@ -3,6 +3,7 @@
 // 双击面板头最大化，底部坞顶边把手调高度；自定义工作区与上次布局存 localStorage。
 
 import { t, applyI18nDom } from '../i18n/i18n.js';
+import { fadeOutAndRemove } from './motion.js';
 import { modalPrompt, modalConfirm } from './ui.js';
 import { GUIDE_ENABLED } from '../state/features.js';
 
@@ -54,8 +55,8 @@ function defaultState() {
   return {
     v: 3,
     strips: {
-      left: { top: [], bottom: ['timeline'] },
-      right: { top: RIGHT_STRIP.slice(), bottom: [] },
+      left: { top: [], bottom: [] },
+      right: { top: RIGHT_STRIP.slice(), bottom: ['timeline'] },
     },
     dock: {
       props: 'right', effects: 'right', texEditor: 'right', uv: 'right', assets: 'right',
@@ -63,7 +64,7 @@ function defaultState() {
     },
     open: {
       left: [],
-      right: [{ tabs: ['props'], active: 'props' }],
+      right: [{ tabs: ['effects', 'props'], active: 'effects' }],
       bottom: [{ tabs: ['timeline'], active: 'timeline' }],
     },
     maximized: Object.assign({}, EMPTY_MAX),
@@ -77,6 +78,7 @@ function defaultState() {
 
 let _state = defaultState();
 let initialized = false;
+let timelineTools;
 let suppressClick = false;
 let insertionSlot = null;
 let tabSlot = null;
@@ -304,6 +306,15 @@ function capturePanes() {
   return map;
 }
 
+function isVisible(id) {
+  if (_state.floats[id]) return true;
+  const section = _state.dock[id];
+  const hit = groupOf(section, id);
+  if (!hit || hit.group.active !== id) return false;
+  const max = _state.maximized[section];
+  return (max < 0 || hit.index === max) && (section === 'bottom' ? _state.timelineVisible : _state.sidebarVisible);
+}
+
 function isOpen(id) {
   if (_state.floats[id]) return true;
   const d = _state.dock[id];
@@ -356,13 +367,14 @@ function buildGroup(section, index, group, panes) {
     bar.appendChild(tab);
   }
   const activeId = group.active;
+  if (group.tabs.includes('timeline') && timelineTools) bar.appendChild(timelineTools);
   const spacer = document.createElement('span');
   spacer.className = 'ws-pane-spacer';
   // 面板头按钮对「当前激活的 tab」生效：最小化 = 收回图标栏（面板本身不会被删除），浮动 = 变成独立窗口。
   bar.append(
     spacer,
-    buildActionBtn('min', 'ws.minimize', ACT_ICONS.minimize, () => collapsePanel(activeId)),
-    buildActionBtn('float', 'ws.float', ACT_ICONS.float, () => floatPanel(activeId)),
+    buildActionBtn('min', 'ws.minimize', ACT_ICONS.minimize, () => collapsePanel(wrap.dataset.active)),
+    buildActionBtn('float', 'ws.float', ACT_ICONS.float, () => floatPanel(wrap.dataset.active)),
   );
   bar.addEventListener('dblclick', (ev) => {
     if (ev.target.closest('button')) return;
@@ -400,7 +412,7 @@ function renderStrips() {
         btn.innerHTML = ICONS[id] || '';
         btn.dataset.i18nTitle = 'tab.' + id;
         btn.title = t('tab.' + id);
-        btn.classList.toggle('active', isOpen(id));
+        btn.classList.toggle('active', isVisible(id));
         btn.addEventListener('click', () => {
           if (suppressClick) return;
           togglePanel(id);
@@ -497,9 +509,10 @@ function createFloat(id, pane) {
 function syncFloats(panes) {
   for (const id of PANELS) {
     const f = _state.floats[id];
-    let win = document.querySelector('.ws-float[data-pane="' + id + '"]');
+    let win = document.querySelector('.ws-float[data-pane="' + id + '"]:not([data-motion-exit])');
     if (f) {
       if (!win) win = createFloat(id, panes[id]);
+      if (id === 'timeline' && timelineTools) win.querySelector('.ws-float-title').after(timelineTools);
       const body = win.querySelector('.ws-float-body');
       const pane = panes[id];
       if (body && pane && pane.parentElement !== body) body.appendChild(pane);
@@ -509,7 +522,7 @@ function syncFloats(panes) {
       win.style.width = f.w + 'px';
       win.style.height = f.h + 'px';
     } else if (win) {
-      win.remove();
+      void fadeOutAndRemove(win);
     }
   }
 }
@@ -551,10 +564,14 @@ function pruneOpen() {
   return changed;
 }
 
+const defaultTimelineHeight = () => Math.round(Math.max(176, Math.min(332, window.innerHeight * 0.29)));
+const defaultInspectorWidth = () => window.innerWidth >= 1280 ? 352 : 308;
+
 function commit(persist = true) {
   pruneOpen();
   ensureSizes();
   const panes = capturePanes();
+  if (timelineTools) el('panes').appendChild(timelineTools);
   renderStrips();
   renderDocks(panes);
 
@@ -565,11 +582,12 @@ function commit(persist = true) {
   l.classList.toggle('area-left-open', showL);
   l.classList.toggle('area-right-open', showR);
   l.style.setProperty('--area-left-w', showL ? (_state.areaLeftW || 300) + 'px' : '0px');
-  l.style.setProperty('--area-right-w', showR ? (_state.areaRightW || 320) + 'px' : '0px');
+  l.style.setProperty('--area-right-w', showR ? (_state.areaRightW || defaultInspectorWidth()) + 'px' : '0px');
   // 底部坞：无面板时整体隐藏（连同顶部高度调整把手），不残留可拖控件。
-  document.body.style.setProperty('--tl-h', showB ? (_state.bottomH || 360) + 'px' : '0px');
+  document.body.style.setProperty('--tl-h', showB ? (_state.bottomH || defaultTimelineHeight()) + 'px' : '0px');
   const db = el('dock-bottom');
-  if (db) db.style.display = showB ? '' : 'none';
+  if (db) db.inert = !showB;
+  l.classList.toggle('bottom-open', showB);
 
   applyI18nDom();
   if (persist) persistActive();
@@ -590,27 +608,11 @@ function togglePanel(id) {
   const d = _state.dock[id];
   if (d === 'float') { dockFloatBack(id); return; }
   if (d !== 'left' && d !== 'right' && d !== 'bottom') return;
-  const hit = groupOf(d, id);
-  // 已经是该区域唯一可见的面板：再点一次图标收起；否则整个区域切到它
-  // （面板开着但藏在别的 tab 后面时，点图标是「切过去」而不是「收起来」）
-  const soleVisible = !!hit && _state.open[d].length === 1 && hit.group.tabs.length === 1;
-  if (soleVisible) {
-    removeFromGroups(id);
-    _state.maximized[d] = -1;
-  } else {
-    setSectionSingle(d, id);
+  if (isVisible(id)) {
+    collapsePanel(id);
+    return;
   }
-  refreshPanelHook(id);
-  commit(true);
-}
-
-// 图标点击的默认行为：整个区域切到这一个面板。上下叠放只在拖拽放下时产生，
-// 否则点图标会悄悄把区域变成上下分隔视图。
-function setSectionSingle(section, id) {
-  removeFromGroups(id);
-  _state.dock[id] = section;
-  _state.open[section] = [{ tabs: [id], active: id }];
-  _state.maximized[section] = -1;
+  ensurePanelOpen(id);
 }
 
 function floatPanel(id) {
@@ -648,6 +650,7 @@ function activateTab(section, index, id) {
     wrap.appendChild(newPane);
   }
   wrap.dataset.active = id;
+  document.querySelectorAll('.ws-icon').forEach(btn => btn.classList.toggle('active', isVisible(btn.dataset.panel)));
   wrap.querySelectorAll('.ws-tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.panel === id));
   const closeTab = wrap.querySelector('.ws-tab-close');
   if (closeTab) closeTab.dataset.panel = id;
@@ -667,21 +670,36 @@ function refreshPanelHook(id) {
 
 // 确保某面板在停靠区打开（已在其他位置打开则不动）；供「选中文字对象自动切到属性页」等路径使用。
 export function ensurePanelOpen(id) {
-  if (isOpen(id)) {
-    // 已经在某个组里：把它切成该组的当前 tab，保证真的看得见
-    for (const sec of SECTIONS) {
-      const hit = groupOf(sec, id);
-      if (hit) hit.group.active = id;
-    }
+  if (!PANELS.includes(id)) return;
+  if (isVisible(id)) {
     refreshPanelHook(id);
-    commit(true);
     return;
   }
-  const d = _state.dock[id];
-  if (d === 'float') { dockFloatBack(id); return; }
-  if (d === 'left' || d === 'right' || d === 'bottom') setSectionSingle(d, id);
-  refreshPanelHook(id);
+  const section = _state.dock[id];
+  if (section === 'float') { dockFloatBack(id); return; }
+  const visible = section === 'bottom' ? _state.timelineVisible : _state.sidebarVisible;
+  if (section === 'bottom') _state.timelineVisible = true;
+  else _state.sidebarVisible = true;
+  const hit = groupOf(section, id);
+  const max = _state.maximized[section];
+  if (hit && visible && (max < 0 || max === hit.index)) {
+    activateTab(section, hit.index, id);
+    return;
+  }
+  if (hit) {
+    hit.group.active = id;
+    if (max >= 0) _state.maximized[section] = hit.index;
+  } else {
+    // 在当前组追加标签，保留用户已有的标签和分栏。
+    const group = _state.open[section][Math.max(0, max)];
+    if (group) {
+      const pos = group.tabs.indexOf(group.active);
+      group.tabs.splice(pos + 1, 0, id);
+      group.active = id;
+    } else _state.open[section].push({ tabs: [id], active: id });
+  }
   commit(true);
+  refreshPanelHook(id);
 }
 
 function dockFloatBack(id) {
@@ -965,7 +983,7 @@ function applyDrop(id, target, ev, tabHit) {
 
 function setupDrag() {
   document.addEventListener('pointerdown', (ev) => {
-    if (ev.button !== 0) return;
+    if (ev.button !== 0 || ev.target.closest('#timeline-tools, .ws-pane-btn, .ws-float-dock')) return;
     let id = null;
     const icon = ev.target.closest('.ws-icon');
     if (icon) id = icon.dataset.panel;
@@ -1099,7 +1117,7 @@ function setupResize() {
     let resizing = false, startX = 0, startW = 0;
     handle.addEventListener('pointerdown', (e) => {
       resizing = true; startX = e.clientX;
-      startW = isLeft ? (_state.areaLeftW || 300) : (_state.areaRightW || 320);
+      startW = isLeft ? (_state.areaLeftW || 300) : (_state.areaRightW || defaultInspectorWidth());
       handle.setPointerCapture(e.pointerId);
       handle.classList.add('dragging');
       e.preventDefault();
@@ -1130,6 +1148,7 @@ function setupResize() {
   if (grip) {
     let resizing = false, lastY = 0;
     grip.addEventListener('pointerdown', (e) => {
+      grip.classList.add('dragging');
       resizing = true; lastY = e.clientY;
       grip.setPointerCapture(e.pointerId);
       e.preventDefault();
@@ -1138,7 +1157,7 @@ function setupResize() {
       if (!resizing) return;
       const dy = e.clientY - lastY;
       lastY = e.clientY;
-      const cur = _state.bottomH || 360;
+      const cur = _state.bottomH || defaultTimelineHeight();
       const nh = Math.min(window.innerHeight * 0.78, Math.max(140, cur - dy));
       _state.bottomH = nh;
       document.body.style.setProperty('--tl-h', nh + 'px');
@@ -1148,6 +1167,7 @@ function setupResize() {
     const stop = () => {
       if (!resizing) return;
       resizing = false;
+      grip.classList.remove('dragging');
       persistActive();
     };
     grip.addEventListener('pointerup', stop);
@@ -1229,7 +1249,7 @@ function onManageDocPointerDown(ev) {
 
 function closeManage() {
   document.removeEventListener('pointerdown', onManageDocPointerDown);
-  document.querySelectorAll('.ws-manage-pop').forEach((p) => p.remove());
+  document.querySelectorAll('.ws-manage-pop:not([data-motion-exit])').forEach(fadeOutAndRemove);
 }
 
 function openManage() {
@@ -1343,6 +1363,7 @@ export function initWorkspace(refresh = {}) {
   if (initialized) return;
   initialized = true;
   panelRefresh = refresh;
+  timelineTools = el('timeline-tools');
 
   injectMenu();
   buildZones();

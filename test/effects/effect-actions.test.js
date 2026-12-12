@@ -87,7 +87,9 @@ describe('效果列表：删除与选中', () => {
     insertEffectFromTemplate(state.effects, 'magic-circle');
     insertEffectFromTemplate(state.effects, 'shield');
     expect(activeEffect(state).id).toBe('fx1');          // 没选中 → 第一条
+    state.selectedLayerIndex = 1;
     selectEffect(state, 'fx2');
+    expect(state.selectedLayerIndex).toBe(-1);
     expect(activeEffect(state).id).toBe('fx2');
     state.selectedEffectId = 'fx被删了';
     expect(activeEffect(state).id).toBe('fx1');          // 退回第一条

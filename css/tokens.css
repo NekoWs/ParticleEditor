@@ -73,6 +73,7 @@
   /* 框架尺寸 */
   --w-command: 36rem;
   --h-command-list: 52dvh;
+  --h-script-console: 160px;
   --h-topbar: 40px;
   --h-toolbar: 36px;
   --h-transport: 34px;
@@ -81,6 +82,9 @@
   --modal-max-height: 90dvh;
   --modal-textarea-height: 8em;
   --w-strip: 44px;
+  --axis-space: 126px;
+  --axis-space-small: 99px;
+  --w-action: 26px;
 
   /* 运行时由 JS 写入的尺寸（拖拽面板宽高、纹理网格步进），这里只给兜底默认 */
   --tl-tree-w: 320px;   /* 时间轴左轨宽 */

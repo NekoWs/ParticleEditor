@@ -6,6 +6,7 @@ import {
   effTrackOf, effTrackExists, effTrackEnsure, effTrackRemove,
   effTrackSetKf, effTrackDelKf, effTrackValueAt, effBaseValue,
   effTrackWrite, effLoopKeys, effTrackLabel,
+  hasEffectKey, toggleEffectKey,
 } from '../../src/effects/effect-kf.js';
 import { defaultEmitterLayer } from '../../src/effects/effect-model.js';
 
@@ -100,6 +101,39 @@ describe('effectTrackTargets', () => {
       { target: 'center.y', labelKey: 'eff.param.y', kind: 'center' },
       { target: 'center.z', labelKey: 'eff.param.z', kind: 'center' },
     ]);
+  });
+});
+
+describe('播放头关键帧', () => {
+  it('无轨道时用基础值在 50ms 边界添加首帧，删除末帧后清除空轨道', () => {
+    const owner = { center: [4, 0, 0] };
+    const target = 'center.x';
+    expect(hasEffectKey(owner, target, 74)).toBe(false);
+    expect(toggleEffectKey(owner, target, 74)).toBe(true);
+    expect(effTrackOf(owner, target)).toEqual([[50, 4]]);
+    expect(hasEffectKey(owner, target, 74)).toBe(true);
+    expect(toggleEffectKey(owner, target, 74)).toBe(false);
+    expect(effTrackOf(owner, target)).toBeNull();
+  });
+
+  it('按打帧时刻采样插值，并保留其它帧及其缓动', () => {
+    const owner = { tracks: { 'center.x': { kf: [[0, 2, 0], [100, 10, 3]] } } };
+    const target = 'center.x';
+    expect(hasEffectKey(owner, target, 75)).toBe(false);
+    expect(toggleEffectKey(owner, target, 75, 20)).toBe(true);
+    expect(effTrackOf(owner, target)).toEqual([[0, 2, 0], [50, 6], [100, 10, 3]]);
+    expect(toggleEffectKey(owner, target, 75)).toBe(false);
+    expect(effTrackOf(owner, target)).toEqual([[0, 2, 0], [100, 10, 3]]);
+  });
+
+  it('优先编辑和删除未对齐的精确帧，编辑保留原缓动', () => {
+    const owner = { tracks: { 'rot.x': { kf: [[50, 1, 2], [74, 3, 4]] } } };
+    const target = 'rot.x';
+    expect(hasEffectKey(owner, target, 74)).toBe(true);
+    expect(effTrackWrite(owner, target, 5, 74)).toBe(true);
+    expect(effTrackOf(owner, target)).toEqual([[50, 1, 2], [74, 5, 4]]);
+    expect(toggleEffectKey(owner, target, 74)).toBe(false);
+    expect(effTrackOf(owner, target)).toEqual([[50, 1, 2]]);
   });
 });
 

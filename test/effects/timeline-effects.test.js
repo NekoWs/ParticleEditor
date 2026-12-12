@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest';
 import {
   FX_MIN_DURATION, FX_EDGE_PX,
   clampEffectStart, clampEffectDuration,
-  effectLaneRect, hitEffectLane,
+  dragEffectRange, effectLaneRect, hitEffectLane,
   tlNiceStep, tlSnapStepMs, snapMsToStep,
 } from '../../src/effects/timeline-effects.js';
 
@@ -51,6 +51,14 @@ describe('时间轴块：lane 矩形与点击判定', () => {
     expect(at(293, 40)).toBe('move');
   });
 
+  it('左缘裁剪，且短块仍有可移动的中段', () => {
+    expect(hitEffectLane(fx, 106, 40, 0, 0.1, rowY, rowH)).toBe('trim-start');
+    expect(hitEffectLane(fx, 107, 40, 0, 0.1, rowY, rowH)).toBe('move');
+    const short = { id: 'short', start: 1000, duration: 200 };
+    expect(hitEffectLane(short, 11, 40, 0, 0.01, rowY, rowH)).toBe('move');
+    expect(hitEffectLane(short, 11.75, 40, 0, 0.01, rowY, rowH)).toBe('stretch');
+  });
+
   it('行带外（上下左右）都不算点中', () => {
     const at = (x, y) => hitEffectLane(fx, x, y, 0, 0.1, rowY, rowH);
     expect(at(150, 25)).toBeNull();   // 行上
@@ -64,6 +72,29 @@ describe('时间轴块：lane 矩形与点击判定', () => {
   it('坏条目不抛', () => {
     expect(hitEffectLane(null, 150, 40, 0, 0.1, rowY, rowH)).toBeNull();
     expect(hitEffectLane({ noId: true }, 150, 40, 0, 0.1, rowY, rowH)).toBeNull();
+  });
+});
+
+describe('效果区间拖动', () => {
+  it('整块两端都能吸附，按住 Alt 可细调到毫秒', () => {
+    expect(dragEffectRange('move', 1000, 700, 302, 0.1, [1306, 2003], false))
+      .toEqual({ start: 1303, duration: 700, snapTime: 2003 });
+    expect(dragEffectRange('move', 1000, 700, 302, 0.1, [1306, 2003], true))
+      .toEqual({ start: 1302, duration: 700, snapTime: null });
+  });
+
+  it('裁剪时固定另一端，忽略会超过区间限制的吸附点', () => {
+    expect(dragEffectRange('trim-start', 1000, 700, 499, 0.1, [1510], false))
+      .toEqual({ start: 1500, duration: 200, snapTime: null });
+    expect(dragEffectRange('stretch', 1000, 700, -490, 0.1, [1205], false))
+      .toEqual({ start: 1000, duration: 205, snapTime: 1205 });
+    expect(dragEffectRange('trim-start', 1000, 700, -1400, 0.1, [], false))
+      .toEqual({ start: 0, duration: 1700, snapTime: null });
+  });
+
+  it('已存在的超短效果允许延长，但不允许继续缩短', () => {
+    expect(dragEffectRange('stretch', 1000, 100, -500, 0.1, [], false).duration).toBe(100);
+    expect(dragEffectRange('stretch', 1000, 100, 500, 0.1, [], false).duration).toBe(600);
   });
 });
 

@@ -89,7 +89,6 @@
   border-radius: var(--r-lg);
   box-shadow: var(--shadow);
   transform-origin: top left;
-  animation: menuPopIn var(--dur-2) var(--ease);
 }
 /* 右对齐弹层：顶栏右侧的按钮靠近窗口边缘，避免菜单溢出 */
 .dropdown-right { left: auto; right: 0; transform-origin: top right; }
@@ -750,7 +749,6 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow);
-  animation: modalPopIn var(--dur-2) var(--ease);
 }
 .tex-resize-pop .trp-title { margin-bottom: var(--sp-4); color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-strong); }
 .tex-resize-pop .trp-row { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-4); }
@@ -1032,11 +1030,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   z-index: -1;
   background: color-mix(in srgb, var(--bg) 82%, transparent);
   backdrop-filter: blur(3px); /* 3px：纯虚化半径，无对应令牌 */
-  animation: modalFadeIn var(--dur-2) var(--ease) both;
 }
-.ui-modal-overlay.closing::before { animation: modalFadeOut var(--dur-3) var(--ease) both; }
-/* 淡出期间不再吞掉点击；ui.js 在动画结束后才移除节点，这段时间可以直接操作后面的界面 */
-.ui-modal-overlay.closing { pointer-events: none; }
 .ui-modal {
   display: flex;
   flex-direction: column;
@@ -1048,11 +1042,7 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-lg);
-  /* both：插入当帧就停在起始态，不会先闪一帧全不透明的弹窗 */
-  animation: modalPopIn var(--dur-3) var(--ease) both;
 }
-/* 收起与展开同用 --dur-3，与 ui.js 里 230ms 的移除延时对齐，收尾不留空档 */
-.ui-modal-overlay.closing .ui-modal { animation: modalPopOut var(--dur-3) var(--ease) both; }
 .ui-modal-title {
   padding-bottom: var(--sp-4);
   border-bottom: 1px solid var(--border-soft);
@@ -1107,11 +1097,6 @@ body.win-titlebar .welcome-header { padding-right: 140px; }
 .ui-modal-btn.danger:hover { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
 .ui-modal-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
-@keyframes menuPopIn { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
-@keyframes modalFadeIn { from { opacity: 0; } to { opacity: 1; } }
-@keyframes modalFadeOut { from { opacity: 1; } to { opacity: 0; } }
-@keyframes modalPopIn { from { opacity: 0; transform: translateY(10px) scale(0.96); } to { opacity: 1; transform: none; } }
-@keyframes modalPopOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(6px) scale(0.97); } }
 
 /* ---- 关于弹窗 ---- */
 .about-body { display: flex; flex-direction: column; gap: var(--sp-4); }

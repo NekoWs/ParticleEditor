@@ -5,6 +5,7 @@ import { palette } from './palette.js';
 import { EASINGS, EASING_NONE } from '../state/constants.js';
 import { easeVal, cubicBezierX, cubicBezierY } from '../script/easing.js';
 import { customSelect } from './select.js';
+import { fadeOutAndRemove } from './motion.js';
 export function easingToBezier(easing) {
   if (easing === EASING_NONE) return null; // 无缓动不是贝塞尔，编辑器以阶跃曲线展示
   if (Array.isArray(easing)) return easing.slice(0, 4);
@@ -46,8 +47,6 @@ function onEasingEsc(e) {
 }
 
 export function openEasingEditor(easing, applyFn, anchor) {
-  // 收起动画期间还留在 DOM 里的旧弹窗一并清掉，避免与新弹窗重叠
-  document.querySelectorAll('#easing-editor').forEach(e => e.remove());
   closeEasingEditor();
   const isNone = easing === EASING_NONE;
   const bezier = easingToBezier(easing) || [0, 0, 0, 0];
@@ -167,9 +166,9 @@ export function closeEasingEditor() {
   const list = document.querySelector('.csel-list'); // 下拉列表只有一份、挂在 body 下，弹窗关了别让它留在屏幕上
   if (list && list.style.display !== 'none') list.style.display = 'none';
   const pop = document.getElementById('easing-editor');
-  if (!pop || pop.classList.contains('closing')) return;
-  pop.classList.add('closing');
-  setTimeout(() => pop.remove(), 160); // 等收起动画播完再移除
+  if (!pop) return;
+  pop.removeAttribute('id');
+  void fadeOutAndRemove(pop);
 }
 
 // 绘制区常量：方框 x∈[0,1]（几乎占满宽度），y∈[0,1] 允许溢出到 [EE_Y_LO, EE_Y_HI]

@@ -24,6 +24,7 @@ import {refreshTexBase64Cache, bitmapPixels} from '../project/io.js';
 import * as tauriBridge from '../app/tauri-bridge.js';
 import {modalAlert, modalConfirm, modalPrompt} from './ui.js';
 import {makeFloatWindow} from './float-window.js';
+import {fadeOutAndRemove} from './motion.js';
 import {openColorPicker} from './color-picker.js';
 import {isNarrowLayout} from '../app/device.js';
 
@@ -640,15 +641,15 @@ export function openTexFullscreen() {
   applyTexView();
 }
 
-export function closeTexFullscreen() {
-  if (!texFwin) return;
+export async function closeTexFullscreen() {
+  if (!texFwin || texFwin.el.inert) return;
+  texFwin.dispose();
+  await fadeOutAndRemove(texFwin.el);
   const pane = document.getElementById('pane-tex-editor');
   if (pane) {
     for (const el of texFwinMoved || []) pane.appendChild(el);
     pane.classList.remove('tex-fullscreen-active');
   }
-  if (texFwin.dispose) texFwin.dispose();
-  texFwin.el.remove();
   texFwin = null;
   texFwinMoved = null;
   const fsBtn = document.getElementById('tex-fullscreen-btn');
@@ -1154,7 +1155,10 @@ export let texResizePop = null;
 let texResizeDismiss = null;
 export function closeTexResizePop() {
   if (texResizeDismiss) { document.removeEventListener('pointerdown', texResizeDismiss); texResizeDismiss = null; }
-  if (texResizePop) { texResizePop.remove(); texResizePop = null; }
+  if (texResizePop) {
+    void fadeOutAndRemove(texResizePop);
+    texResizePop = null;
+  }
 }
 export function openTexResizePop(item, name) {
   closeTexResizePop();

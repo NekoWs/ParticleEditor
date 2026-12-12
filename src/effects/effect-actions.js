@@ -82,6 +82,7 @@ export function templateParamDefaults(templateId) {
 /** 选中一条效果：清掉其它所有选中项；传 null 表示不选中（预览退回列表第一条）。 */
 export function selectEffect(state, id) {
   state.selectedEffectId = id || null;
+  state.selectedLayerIndex = -1;
   state.selected.clear();
   state.selectedGroup = null;
   state.selectedCamera = null;

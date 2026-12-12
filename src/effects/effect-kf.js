@@ -104,6 +104,30 @@ export function effTrackDelKf(owner, target, ms) {
   if (t.length === 0 && owner.tracks && owner.tracks[target]) delete owner.tracks[target];
 }
 
+function effectKeyTime(kf, localMs) {
+  const snapped = quantizePreviewTime(localMs);
+  if (kf?.some(k => k[0] === localMs)) return localMs;
+  if (kf?.some(k => k[0] === snapped)) return snapped;
+  return null;
+}
+
+export function hasEffectKey(owner, target, localMs) {
+  return effectKeyTime(effTrackOf(owner, target), localMs) !== null;
+}
+
+export function toggleEffectKey(owner, target, localMs, base = effBaseValue(owner, target)) {
+  const kf = effTrackOf(owner, target);
+  const existing = effectKeyTime(kf, localMs);
+  if (existing !== null) {
+    effTrackDelKf(owner, target, existing);
+    return false;
+  }
+  const time = quantizePreviewTime(localMs);
+  const value = kf?.length ? effTrackValueAt(owner, target, time) : base;
+  effTrackSetKf(owner, target, time, Array.isArray(value) ? value.slice() : value);
+  return true;
+}
+
 /** 轨道在 ms 处的值；无轨道回退到基础值。 */
 export function effTrackValueAt(owner, target, ms) {
   const kf = effTrackOf(owner, target);
@@ -158,11 +182,11 @@ export function effBaseValue(owner, target) {
   return 0;
 }
 
-/** 有轨道时把值写进当前时间（取整到 50ms）；无轨道时写基础值。 */
+/** 有轨道时更新当前帧或在 50ms 边界打帧；无轨道时写基础值。 */
 export function effTrackWrite(owner, target, value, timeMs) {
   const kf = effTrackOf(owner, target);
   if (kf && kf.length > 0) {
-    effTrackSetKf(owner, target, quantizePreviewTime(timeMs), value);
+    effTrackSetKf(owner, target, effectKeyTime(kf, timeMs) ?? quantizePreviewTime(timeMs), value);
     return true;
   }
   if (target === 'pos.x') owner.pos[0] = value;

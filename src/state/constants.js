@@ -241,13 +241,13 @@ export function clearObjectState() {
 }
 
 // 顶栏标题：工程名 + 未保存标记（setDirty / 打开 / 保存后调用）。
-// 名称超过 10 字符时省略，避免挤压顶栏其他元素；完整名称放在 title 供悬停查看。
+// 根据可用宽度省略长文件名。
 export function updateTopbarTitle() {
-  const el = document.getElementById('topbar-title');
-  if (!el) return;
-  const display = state.name.length > 10 ? state.name.slice(0, 10) + '…' : state.name;
-  el.textContent = display + '.pdraw' + (state.dirty ? ' *' : '');
-  el.title = state.name + '.pdraw';
+  const name = document.getElementById('topbar-name');
+  const mark = document.getElementById('topbar-dirty');
+  const filename = state.name + '.pdraw';
+  if (name && name.textContent !== filename) name.textContent = name.title = filename;
+  if (mark) mark.classList.toggle('dirty', state.dirty);
 }
 
 export function nextId() {

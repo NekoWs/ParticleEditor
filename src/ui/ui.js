@@ -1,6 +1,7 @@
 // UI 弹窗：替代浏览器原生 prompt / alert / confirm，风格跟着主题走。
 
 import { t } from '../i18n/i18n.js';
+import { fadeOutAndRemove } from './motion.js';
 
 export function rgbToHex(r, g, b) {
   const c = v => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0');
@@ -47,18 +48,7 @@ export function closeUIModal() {
   const ov = uiModalOverlay;
   uiModalOverlay = null;
   ov.classList.add('closing');
-  uiModalClosePromise = new Promise((res) => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      ov.remove();
-      res();
-    };
-    // 等遮罩淡出动画结束：只靠定时器时主线程被渲染占满可能一帧都没画就移除（偶发没有关闭动画）。
-    ov.addEventListener('animationend', (ev) => { if (ev.animationName === 'modalFadeOut') finish(); });
-    setTimeout(finish, 300); // 保底：动画被禁用/没触发时也要移除
-  });
+  uiModalClosePromise = fadeOutAndRemove(ov);
   return uiModalClosePromise;
 }
 

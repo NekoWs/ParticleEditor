@@ -1,5 +1,6 @@
 import { t } from '../i18n/i18n.js';
 import { filterActions } from '../state/preview-range.js';
+import { removeAfterFade } from './motion.js';
 
 export function openCommandSearch(actions) {
   const dialog = document.createElement('dialog');
@@ -70,7 +71,12 @@ export function openCommandSearch(actions) {
     e.preventDefault();
   });
   dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
-  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  dialog.addEventListener('close', () => {
+    dialog.inert = true;
+    list.removeAttribute('id');
+    for (const option of list.children) option.removeAttribute('id');
+    void removeAfterFade(dialog);
+  }, { once: true });
   dialog.append(field, list);
   document.body.append(dialog);
   draw();

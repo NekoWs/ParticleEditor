@@ -39,7 +39,7 @@
 /* 下箭头统一放右侧（DOM 顺序：标题在前、箭头在后） */
 .eff-sec-caret { margin-left: auto; width: 1em; flex: none; color: var(--muted); font-size: var(--fs-xs); transition: transform var(--dur-collapse) var(--ease); }
 .eff-sec-caret::before { content: '▾'; }
-.eff-sec.collapsed .eff-sec-caret { transform: rotate(-90deg); }
+.eff-sec.collapsed > .eff-sec-head .eff-sec-caret { transform: rotate(-90deg); }
 .eff-sec-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 展开/收起 0.2s：height 在 auto 与 0 之间过渡（同属性面板 .pp-sec-body，见 text-tool.css） */
 .eff-sec-body {
@@ -52,17 +52,7 @@
   interpolate-size: allow-keywords;
   transition: height var(--dur-collapse) var(--ease), padding var(--dur-collapse) var(--ease);
 }
-.eff-sec.collapsed .eff-sec-body { height: 0; padding-top: 0; padding-bottom: 0; }
-
-.eff-head-name {
-  font-weight: var(--fw-strong);
-  font-size: var(--fs-md);
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 0 var(--sp-1);
-}
+.eff-sec.collapsed > .eff-sec-body { height: 0; padding-top: 0; padding-bottom: 0; }
 
 /* —— 行：三列网格 —— */
 .eff-row {
@@ -534,8 +524,9 @@
   line-height: 1;
   text-align: center;
 }
-.eff-console-caret::before { content: '▸'; }
-.eff-script-console.open .eff-console-caret::before { content: '▾'; }
+.eff-console-caret { transition: rotate var(--dur-collapse) var(--ease); }
+.eff-console-caret::before { content: '▾'; }
+.eff-script-console:not(.open) .eff-console-caret { rotate: -90deg; }
 .eff-console-title { flex: 0 0 auto; }
 .eff-console-badge {
   flex: 0 0 auto;
@@ -554,16 +545,23 @@
   cursor: pointer;
 }
 .eff-console-clear:hover { color: var(--text); border-color: var(--accent); }
-.eff-console-body { display: none; }
-.eff-script-console.open .eff-console-body {
-  display: block;
-  max-height: 160px;
-  overflow: auto;
-  padding: var(--sp-2);
-  border-top: 1px solid var(--border-soft);
+.eff-console-body {
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  padding-inline: var(--sp-2);
+  transition: max-height var(--dur-collapse) var(--ease), opacity var(--dur-2) var(--ease),
+    padding var(--dur-collapse) var(--ease);
   font-family: var(--font-mono), monospace;
   font-size: var(--fs-xs);
   line-height: var(--lh);
+}
+.eff-script-console.open .eff-console-body {
+  max-height: var(--h-script-console);
+  overflow: auto;
+  opacity: 1;
+  padding-block: var(--sp-2);
+  box-shadow: inset 0 1px var(--border-soft);
 }
 .eff-console-line { white-space: pre-wrap; word-break: break-word; color: var(--text); }
 .eff-console-line.err { color: var(--danger); }

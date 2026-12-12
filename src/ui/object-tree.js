@@ -8,7 +8,8 @@ import { baseValue, componentValueAt, particleValueAt, trackValueAt, findTrackBy
 import { removeGroupAndTracks, baseValueFor } from '../objects/edit.js';
 import { cameraValueAt } from '../objects/cameras.js';
 import { pushUndo, popUndo } from '../state/undo.js';
-import { makeEasingBtn, easingCurveSVG } from './easing-editor.js';
+import { openEasingEditor, easingCurveSVG } from './easing-editor.js';
+import { fadeOutAndRemove } from './motion.js';
 import { r3 } from '../project/io.js';
 import { TL_PX_PER_MS, compTimelineViewStart } from './fx-panel.js';
 import { effTrackLabel } from '../effects/effect-kf.js';
@@ -41,14 +42,16 @@ export function deleteGroup(name) {
 
 function closeContextMenu() {
   const m = document.getElementById('context-menu');
-  if (!m || m.classList.contains('closing')) return;
-  m.classList.add('closing');
-  setTimeout(() => m.remove(), 130); // 等收起动画（左上→右下展开的逆过程）播完再移除
+  if (!m) return;
+  m.removeAttribute('id');
+  void fadeOutAndRemove(m);
 }
 
 // 关掉某一层菜单里的浮出子菜单（同一个父菜单同时只开一个，Blender 也是这样）
 function closeSubmenus(level) {
-  level.querySelectorAll(':scope > .cm-sub').forEach(e => e.remove());
+  level.querySelectorAll(':scope > .cm-sub:not([data-motion-exit])').forEach(e => {
+    void fadeOutAndRemove(e);
+  });
   level.querySelectorAll(':scope > .cm-item.has-sub.open').forEach(e => e.classList.remove('open'));
 }
 
@@ -118,7 +121,6 @@ function fillMenu(menu, items) {
       btn.addEventListener('pointerenter', open);
       btn.addEventListener('click', (e) => { e.stopPropagation(); if (btn.classList.contains('open')) closeSubmenus(menu); else open(); });
       // 悬停到同层的普通项上时收起子菜单（否则两个浮层会同时挂着）
-      btn.addEventListener('pointerleave', () => { /* 交给下一项的 pointerenter 收起 */ });
     } else {
       btn.addEventListener('pointerenter', () => closeSubmenus(menu));
       btn.onclick = () => { closeContextMenu(); item.action(); };
@@ -129,8 +131,6 @@ function fillMenu(menu, items) {
 
 export function showContextMenu(x, y, items) {
   closeContextMenu();
-  // 新菜单即将出现：立即清掉仍在播放收起动画的旧菜单，避免重叠
-  document.querySelectorAll('#context-menu.closing').forEach(e => e.remove());
   const menu = document.createElement('div');
   menu.id = 'context-menu';
   menu.className = 'context-menu';
@@ -253,35 +253,58 @@ export function drawDiamond(ctx, x, y, r, color) {
 }
 
 let keyframeEditorBox = null;
-let keyframeEditorInputs = null;
 
-function closeKeyframeEditor(immediate) {
+function closeKeyframeEditor() {
   keyframeEditorBox = null;
-  keyframeEditorInputs = null;
   document.removeEventListener('pointerdown', onKfDocPointerDown);
   const b = document.getElementById('kf-editor-pop');
   if (!b) return;
-  if (immediate || b.classList.contains('closing')) { b.remove(); return; }
-  b.classList.add('closing');
-  b.addEventListener('animationend', () => b.remove(), { once: true });
+  b.removeAttribute('id');
+  void fadeOutAndRemove(b);
 }
 
 function onKfDocPointerDown(e) {
   if (keyframeEditorBox && !e.target.closest('#kf-editor-pop') && !e.target.closest('#easing-editor')) closeKeyframeEditor();
 }
 
-export function openKeyframeEditor(canvas, id, pr, ms, clientX, clientY) {
+function keyframeTimeAvailable(input, frames, frame, time) {
+  const occupied = frames.some(other => other !== frame && other[0] === time);
+  input.setCustomValidity(occupied ? t('tl.flow.keyTimeOccupied') : '');
+  if (occupied) input.reportValidity();
+  return !occupied;
+}
+
+function keyframeEasingDraft(initial) {
+  let value = initial;
+  const button = document.createElement('button');
+  button.className = 'ease-btn';
+  button.title = t('easing.editTitle');
+  button.innerHTML = easingCurveSVG(value);
+  button.onclick = event => {
+    event.stopPropagation();
+    openEasingEditor(value, next => {
+      value = next;
+      button.innerHTML = easingCurveSVG(value);
+    }, button);
+  };
+  return { button, get value() { return value; } };
+}
+
+export function openKeyframeEditor(canvas, id, pr, ms, clientX, clientY, onCommit) {
   const tr = findTrackByPr(pr, id);
   const kf = tr && tr.kf.find(k => k[0] === ms);
   if (!kf) return;
   const [prop, comp] = splitCompPr(pr);
   closeContextMenu();
-  closeKeyframeEditor(true);
-  openKeyframeEditorCommon({
+  closeKeyframeEditor();
+  openScalarKeyframeEditor({
     title: tf('tree.editKf', t('prop.' + prop), COMP_LABELS[comp]),
     prop, kfArr: tr.kf, kf, clientX, clientY,
-    onCommit: () => rebuildPoints(),
-    onCancel: () => rebuildPoints(),
+    stillPresent: () => findTrackByPr(pr, id)?.kf.includes(kf),
+    onCommit: time => {
+      rebuildPoints();
+      onCommit?.(time);
+    },
     positionFallback: (box) => {
       // 悬浮定位：水平对准关键帧菱形，垂直在其下方
       const rect = canvas.getBoundingClientRect();
@@ -293,10 +316,8 @@ export function openKeyframeEditor(canvas, id, pr, ms, clientX, clientY) {
   });
 }
 
-// 关键帧编辑弹窗的共用 DOM 构建（openKeyframeEditor / openEffKeyframeEditor 复用）。
-// 差异点：标题、提交/取消后的动作、无 clientX/clientY 时的悬浮定位（positionFallback，可省略）。
-function openKeyframeEditorCommon({ title, prop, kfArr, kf, clientX, clientY, onCommit, onCancel, positionFallback }) {
-  const orig = [kf[0], kf[1], kf[2]];
+function openScalarKeyframeEditor({ title, prop, kfArr, kf, clientX, clientY, stillPresent, onCommit, positionFallback }) {
+  const easing = keyframeEasingDraft(kf[2]);
 
   const box = document.createElement('div');
   box.id = 'kf-editor-pop';
@@ -313,6 +334,7 @@ function openKeyframeEditorCommon({ title, prop, kfArr, kf, clientX, clientY, on
   tRow.appendChild(mkLabel(t('tree.time')));
   const tIn = document.createElement('input');
   tIn.type = 'number'; tIn.min = '0'; tIn.value = kf[0];
+  tIn.addEventListener('input', () => tIn.setCustomValidity(''));
   tRow.appendChild(tIn);
   box.appendChild(tRow);
 
@@ -328,8 +350,7 @@ function openKeyframeEditorCommon({ title, prop, kfArr, kf, clientX, clientY, on
   const eRow = document.createElement('div');
   eRow.className = 'row';
   eRow.appendChild(mkLabel(t('tree.easingLabel')));
-  const easeBtn = makeEasingBtn(kf[2], (nv) => { kf[2] = nv; easeBtn.innerHTML = easingCurveSVG(nv); });
-  eRow.appendChild(easeBtn);
+  eRow.appendChild(easing.button);
   box.appendChild(eRow);
 
   const btnRow = document.createElement('div');
@@ -337,20 +358,20 @@ function openKeyframeEditorCommon({ title, prop, kfArr, kf, clientX, clientY, on
   const okBtn = document.createElement('button');
   okBtn.textContent = t('common.ok');
   okBtn.onclick = () => {
+    if (!stillPresent()) { closeKeyframeEditor(); return; }
+    const time = Math.max(0, parseInt(tIn.value) || 0);
+    if (!keyframeTimeAvailable(tIn, kfArr, kf, time)) return;
     pushUndo();
-    kf[0] = Math.max(0, parseInt(tIn.value) || 0);
+    kf[0] = time;
     if (vIn.value !== initialValue) kf[1] = trackStoredValue(prop, parseFloat(vIn.value) || 0);
+    kf[2] = easing.value;
     kfArr.sort((a, b) => a[0] - b[0]);
     closeKeyframeEditor();
-    onCommit();
+    onCommit?.(time);
   };
   const cancelBtn = document.createElement('button');
   cancelBtn.textContent = t('common.cancel');
-  cancelBtn.onclick = () => {
-    kf[0] = orig[0]; kf[1] = orig[1]; kf[2] = orig[2];
-    closeKeyframeEditor();
-    onCancel();
-  };
+  cancelBtn.onclick = closeKeyframeEditor;
   btnRow.appendChild(okBtn); btnRow.appendChild(cancelBtn);
   box.appendChild(btnRow);
 
@@ -364,25 +385,23 @@ function openKeyframeEditorCommon({ title, prop, kfArr, kf, clientX, clientY, on
     positionFallback(box);
   }
 
-  keyframeEditorInputs = { tIn, vIn, kf };
   keyframeEditorBox = box;
   setTimeout(() => document.addEventListener('pointerdown', onKfDocPointerDown), 0);
 }
 
 // —— 效果属性关键帧编辑弹窗（时间轴菱形右键「编辑」）——
 // 与普通轨道关键帧同款：时间 / 值 / 缓动曲线；emit.color 的 kf 值是 [r,g,b]，拆成三格。
-// kf 元组第三位缓动缺省（undefined）= 线性，用户在弹窗里选曲线后写进 kf[2]。
-export function openEffKeyframeEditor(canvas, row, ms, clientX, clientY, onCommit) {
+export function openEffKeyframeEditor(row, ms, clientX, clientY, onCommit) {
   const owner = row && row.obj;
   const target = row && row.target;
   const tr = owner && owner.tracks && owner.tracks[target];
   const kf = tr && Array.isArray(tr.kf) && tr.kf.find(k => k[0] === ms);
   if (!kf) return;
   closeContextMenu();
-  closeKeyframeEditor(true);
+  closeKeyframeEditor();
   // 缓动缺省保持 undefined（线性）；不要补 EASING_NONE：那会保持上一帧的值，整段插值停在左端点、
   // 到下一帧才跳变，且缓动弹窗以 none 打开时贝塞尔输入与画布拖拽全被禁用
-  const orig = [kf[0], kf[1], kf[2]];
+  const easing = keyframeEasingDraft(kf[2]);
   const isColor = Array.isArray(kf[1]);
   const colorVal = isColor ? [kf[1][0], kf[1][1], kf[1][2]] : [0, 0, 0];
 
@@ -401,6 +420,7 @@ export function openEffKeyframeEditor(canvas, row, ms, clientX, clientY, onCommi
   tRow.appendChild(mkLabel(t('tree.time')));
   const tIn = document.createElement('input');
   tIn.type = 'number'; tIn.min = '0'; tIn.value = kf[0];
+  tIn.addEventListener('input', () => tIn.setCustomValidity(''));
   tRow.appendChild(tIn);
   box.appendChild(tRow);
 
@@ -430,13 +450,13 @@ export function openEffKeyframeEditor(canvas, row, ms, clientX, clientY, onCommi
     vRow.appendChild(inp);
     vIn.push(inp);
   }
+  const initialValues = vIn.map(input => input.value);
   box.appendChild(vRow);
 
   const eRow = document.createElement('div');
   eRow.className = 'row';
   eRow.appendChild(mkLabel(t('tree.easingLabel')));
-  const easeBtn = makeEasingBtn(kf[2], (nv) => { kf[2] = nv; easeBtn.innerHTML = easingCurveSVG(nv); });
-  eRow.appendChild(easeBtn);
+  eRow.appendChild(easing.button);
   box.appendChild(eRow);
 
   const btnRow = document.createElement('div');
@@ -444,25 +464,30 @@ export function openEffKeyframeEditor(canvas, row, ms, clientX, clientY, onCommi
   const okBtn = document.createElement('button');
   okBtn.textContent = t('common.ok');
   okBtn.onclick = () => {
+    const { fx } = row;
+    if (!state.effects.includes(fx) || (owner !== fx && !fx.layers.includes(owner)) ||
+        !owner.tracks[target]?.kf.includes(kf)) {
+      closeKeyframeEditor();
+      return;
+    }
+    const time = quantizePreviewTime(parseInt(tIn.value) || 0);
+    if (!keyframeTimeAvailable(tIn, tr.kf, kf, time)) return;
     pushUndo();
-    // 时刻与面板/轨道写入同一套 50ms 取整：不取整会留下与拖拽/打帧相差 1–49ms 的帧
-    kf[0] = quantizePreviewTime(parseInt(tIn.value) || 0);
+    kf[0] = time;
     if (isColor) {
-      kf[1] = vIn.map((inp) => Math.min(1, Math.max(0, parseFloat(inp.value) || 0)));
-    } else {
+      kf[1] = vIn.map((input, i) => input.value === initialValues[i] ? kf[1][i] :
+        Math.min(1, Math.max(0, parseFloat(input.value) || 0)));
+    } else if (vIn[0].value !== initialValues[0]) {
       kf[1] = parseFloat(vIn[0].value) || 0;
     }
+    kf[2] = easing.value;
     tr.kf.sort((a, b) => a[0] - b[0]);
     closeKeyframeEditor();
-    if (typeof onCommit === 'function') onCommit();
+    onCommit?.(time);
   };
   const cancelBtn = document.createElement('button');
   cancelBtn.textContent = t('common.cancel');
-  cancelBtn.onclick = () => {
-    kf[0] = orig[0]; kf[1] = orig[1]; kf[2] = orig[2];
-    closeKeyframeEditor();
-    if (typeof onCommit === 'function') onCommit();
-  };
+  cancelBtn.onclick = closeKeyframeEditor;
   btnRow.appendChild(okBtn); btnRow.appendChild(cancelBtn);
   box.appendChild(btnRow);
 
@@ -471,7 +496,6 @@ export function openEffKeyframeEditor(canvas, row, ms, clientX, clientY, onCommi
     box.style.left = Math.min(Math.max(8, clientX + 8), window.innerWidth - box.offsetWidth - 8) + 'px';
     box.style.top = Math.min(Math.max(8, clientY + 8), window.innerHeight - box.offsetHeight - 8) + 'px';
   }
-  keyframeEditorInputs = { tIn, vIn, kf };
   keyframeEditorBox = box;
   setTimeout(() => document.addEventListener('pointerdown', onKfDocPointerDown), 0);
 }

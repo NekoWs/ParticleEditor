@@ -1,0 +1,9 @@
+.number-drag-handle {
+  cursor: ew-resize;
+  user-select: none;
+}
+
+.number-drag-handle:hover,
+.number-drag-handle.is-number-dragging {
+  text-decoration: underline dotted;
+}

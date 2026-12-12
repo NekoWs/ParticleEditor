@@ -16,6 +16,17 @@ export function addEmitterLayer(effect, opts = {}) {
   return { ok: true, layer, index: at };
 }
 
+/** 副本紧邻源层，轨道、贴图设置和拖尾截面都可以独立编辑。 */
+export function duplicateLayer(effect, index, suffix) {
+  const list = effect?.layers;
+  if (!Number.isInteger(index) || !list?.[index] || list.length >= MAX_LAYERS) return null;
+  const copy = structuredClone(list[index]);
+  const tail = ' ' + suffix;
+  copy.name = (copy.name || '').slice(0, Math.max(0, 64 - tail.length)) + tail;
+  list.splice(index + 1, 0, copy);
+  return index + 1;
+}
+
 /** 删一层。只剩一层时拒绝；索引越界拒绝。返回 { ok, removed }。 */
 export function removeLayer(effect, index) {
   if (!effect || !Array.isArray(effect.layers)) return { ok: false, error: '效果不可用' };

@@ -1,9 +1,9 @@
 // 时间轴效果块的几何：块矩形与点击判定、start/duration 钳制取整；以及标尺刻度与拖动吸附步长。
-// 规则：start ≥0 按 50ms 取整；duration ≥200ms 按 100ms 取整；右缘 6px 内点击 = 拉长度，其余 = 拖动整块。
 // 刻度/吸附是纯缩放计算，放在这里（纯函数，可单测）——UI 侧只传当前的每毫秒像素。
 
-export const FX_EDGE_PX = 6;             // 右缘点击区宽度
+export const FX_EDGE_PX = 6;
 export const FX_MIN_DURATION = 200;
+const FX_SNAP_PX = 8;
 
 // 标尺刻度档位（毫秒）：从 50ms 到 20 分钟，足够覆盖所有缩放
 const NICE_STEPS = [50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000];
@@ -47,13 +47,42 @@ export function effectLaneRect(fx, viewStart, pxPerMs, rowY, rowH) {
 }
 
 /**
- * 单块点击：返回 'move' | 'stretch' | null（px/py 是画布 CSS 坐标）。
- * 右缘 FX_EDGE_PX 内点击 = stretch（拉长度），块体 = move（拖动整块）。
+ * 两端调整起止时间。缩小时每端最多占块宽的四分之一，留出可移动的区域。
  */
 export function hitEffectLane(fx, px, py, viewStart, pxPerMs, rowY, rowH) {
   if (!fx || !fx.id) return null;
   const r = effectLaneRect(fx, viewStart, pxPerMs, rowY, rowH);
   if (px < r.x0 || px > r.x1) return null;
   if (py < r.y0 || py > r.y1) return null;
-  return px >= r.x1 - FX_EDGE_PX ? 'stretch' : 'move';
+  const edge = Math.min(FX_EDGE_PX, (r.x1 - r.x0) / 4);
+  if (px <= r.x0 + edge) return 'trim-start';
+  if (px >= r.x1 - edge) return 'stretch';
+  return 'move';
+}
+
+/** 根据按下时的区间和位移求新范围；吸附时整块两端都可以对齐时间点。 */
+export function dragEffectRange(mode, start, duration, delta, pxPerMs, targets, bypass) {
+  const end = start + duration;
+  const minDuration = Math.min(duration, FX_MIN_DURATION);
+  const anchors = mode === 'move' ? [start, end] : [mode === 'trim-start' ? start : end];
+  const minDelta = mode === 'stretch' ? minDuration - duration : -start;
+  const maxDelta = mode === 'trim-start' ? duration - minDuration : Infinity;
+  let snap = null;
+  let distance = FX_SNAP_PX / pxPerMs;
+  if (!bypass) {
+    for (const time of targets) {
+      for (const anchor of anchors) {
+        const toTarget = time - anchor;
+        const gap = Math.abs(toTarget - delta);
+        if (toTarget < minDelta || toTarget > maxDelta || gap >= distance) continue;
+        distance = gap;
+        snap = { time, delta: toTarget };
+      }
+    }
+  }
+  const step = bypass ? 1 : mode === 'stretch' ? 100 : 50;
+  const shift = snap?.delta ?? Math.min(maxDelta, Math.max(minDelta, snapMsToStep(delta, step)));
+  const nextStart = mode === 'stretch' ? start : start + shift;
+  const nextDuration = mode === 'move' ? duration : duration + (mode === 'stretch' ? shift : -shift);
+  return { start: nextStart, duration: nextDuration, snapTime: snap?.time ?? null };
 }
