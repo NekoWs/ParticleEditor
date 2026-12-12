@@ -244,7 +244,7 @@ function makeHeader() {
   brand.setAttribute('data-tauri-drag-region', 'deep');
   const icon = makeElement('img');
   icon.alt = '';
-  icon.src = new URL('../../icon.png', import.meta.url).href;
+  icon.src = import.meta.env.BASE_URL + 'icon.png';
   brand.append(icon, 'ParticleDrawing');
 
   const languages = makeElement('select', 'welcome-language');
