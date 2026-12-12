@@ -57,11 +57,11 @@ export function emitterParticlesChunk(particles, scriptLayer = false) {
     sizes[i * 3 + 1] = (Array.isArray(scale) ? scale[1] : scale) * PARTICLE_SIZE_FACTOR;
     sizes[i * 3 + 2] = p.billboard === false ? 0 : 1;   // 脚本可关广告牌（p.billboard=false），不要写死 1
     // 播放端脚本的广告牌由相机定向；固定朝向粒子才读三轴自转。
-    if (scriptLayer && p.billboard !== false) {
+    const rot = p.rotation;
+    if ((scriptLayer && p.billboard !== false) || !Array.isArray(rot) || !(rot[0] || rot[1] || rot[2])) {
       quats[i * 4 + 3] = 1;
       continue;
     }
-    const rot = Array.isArray(p.rotation) ? p.rotation : [0, 0, 0];
     const q = eulerQuat(Number(rot[0]) || 0, Number(rot[1]) || 0, Number(rot[2]) || 0, p.spinSpace);
     quats[i * 4] = q[0]; quats[i * 4 + 1] = q[1]; quats[i * 4 + 2] = q[2]; quats[i * 4 + 3] = q[3];
   }

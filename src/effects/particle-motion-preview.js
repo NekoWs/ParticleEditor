@@ -1,5 +1,5 @@
 import { PREVIEW_TIME_STEP_MS } from '../script/emitter-preview.js';
-import { DEFAULT_RENDER_OPTIONS, DEFAULT_TRAIL_STYLE, trailLifetimeMs } from '../state/particle-render-options.js';
+import { DEFAULT_RENDER_OPTIONS, DEFAULT_TRAIL_STYLE, DEFAULT_TRAIL_GEOMETRY, trailLifetimeMs } from '../state/particle-render-options.js';
 
 export const MAX_TRAIL_VERTICES = 196608;
 const ZERO_SHIFT = [0, 0, 0];
@@ -19,11 +19,46 @@ const normalize = (v) => {
   const len = Math.hypot(...v);
   return len < 1e-4 ? null : scale(v, 1 / len);
 };
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const axisFor = v => Math.abs(v[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
 
-function makeTrailVertices(rows, shift, length, sides, style, vertexLimit = MAX_TRAIL_VERTICES) {
+const strip = { points: [[-1, 0], [1, 0]], edges: 1, v: [0, 1] };
+const tubes = Array.from({ length: 13 }, (_, sides) => sides < 3 ? null : {
+  points: Array.from({ length: sides }, (_, i) => {
+    const angle = 2 * Math.PI * i / sides;
+    return [Math.cos(angle), Math.sin(angle)];
+  }),
+  edges: sides,
+  v: Array.from({ length: sides + 1 }, (_, i) => i / sides),
+});
+
+function trailProfile(sides, geometry) {
+  if (!geometry.profile) return tubes[sides] || (geometry.twistDegrees ? strip : null);
+  const { points, closed } = geometry.profile;
+  const edges = closed ? points.length : points.length - 1;
+  const v = [0];
+  for (let i = 0; i < edges; i++) {
+    const a = points[i], b = points[(i + 1) % points.length];
+    v.push(v[i] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  const perimeter = v[edges];
+  return { points, edges, v: v.map(length => length / perimeter) };
+}
+
+function pathLength(points, limit) {
+  let length = 0;
+  for (let i = 1; i < points.length; i++) {
+    length += distance(points[i], points[i - 1]);
+    if (limit > 0 && length >= limit) return limit;
+  }
+  return length;
+}
+
+function makeTrailVertices(rows, shift, length, profile, style, geometry, vertexLimit = MAX_TRAIL_VERTICES) {
   const positions = [], tangents = [], widths = [], colors = [], pathUV = [], spans = [];
   const result = { positions, tangents, widths, colors, pathUV, spans, truncated: false };
-  const angles = Array.from({ length: sides }, (_, i) => 2 * Math.PI * i / sides);
+  const cost = 6 * (profile?.edges ?? 1);
   function append(point, tangent, width, color, u, v) {
     positions.push(point[0] + shift[0], point[1] + shift[1], point[2] + shift[2]);
     tangents.push(...tangent);
@@ -32,51 +67,69 @@ function makeTrailVertices(rows, shift, length, sides, style, vertexLimit = MAX_
     pathUV.push(u, v);
   }
   const { tailWidth, headWidth, tailColor, headColor } = style;
-  const byDistance = tailWidth !== 0 || headWidth !== 1 || tailColor != null || headColor != null;
+  const { profile: custom, twistDegrees, maxLength } = geometry;
+  const twist = twistDegrees * Math.PI / 180;
+  const byDistance = tailWidth !== 0 || headWidth !== 1 || tailColor != null || headColor != null || custom || twist !== 0 || maxLength > 0;
   for (const { points, halfWidth, color, uvHost, opacity = 1, partialTick = 1 } of rows) {
     const head = headColor || color, tail = tailColor || [color[0], color[1], color[2], 0];
     if (points.length < 2 || halfWidth <= 0 || !(opacity > 0) || !(head[3] || tail[3]) || !(tailWidth || headWidth)) continue;
-    const distances = byDistance ? [0] : null;
-    if (distances) for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1], b = points[i];
-      distances.push(distances[i - 1] + Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
-    }
-    const pathLength = distances?.at(-1);
+    const total = byDistance ? pathLength(points, maxLength) : 0;
+    let travelled = 0;
+    let previous = points[0];
     let edge = null;
     let normal = null;
     let forward = null;
     const first = widths.length;
     for (let i = 0; i < points.length; i++) {
-      const point = points[i];
-      const before = points[Math.max(0, i - 1)];
-      const after = points[Math.min(points.length - 1, i + 1)];
-      const tangent = [before[0] - after[0], before[1] - after[1], before[2] - after[2]];
-      const progress = pathLength ? 1 - distances[i] / pathLength : 1 - (i === 0 ? 0 : i - 1 + partialTick) / length;
+      let point = points[i];
+      if (total > 0 && i > 0) {
+        const step = distance(previous, point);
+        if (maxLength > 0 && travelled + step > maxLength) {
+          const fraction = (maxLength - travelled) / step;
+          point = Array.from(previous, (v, axis) => v + (point[axis] - v) * fraction);
+          travelled = maxLength;
+        } else travelled += step;
+      }
+      const atLimit = maxLength > 0 && travelled >= maxLength;
+      const older = !atLimit && i + 1 < points.length ? points[i + 1] : point;
+      const tangent = normalize(sub(previous, older));
+      const moved = point.some((value, axis) => value !== previous[axis]);
+      previous = point;
+      const age = i === 0 ? 0 : i - 1 + partialTick;
+      const progress = Math.max(0, Math.min(1, total > 0 ? 1 - travelled / total : 1 - age / length));
       const radius = halfWidth * (tailWidth + (headWidth - tailWidth) * progress);
       const tint = tail.map((v, axis) => v + (head[axis] - v) * progress);
       tint[3] *= opacity;
-      const next = { point, tangent, radius, tint, progress };
-      if (sides > 0) {
-        forward = normalize(tangent) || forward;
-        if (!forward) continue;
-        const projected = normal && normalize(normal.map((v, a) => v - forward[a] * dot(normal, forward)));
-        const up = Math.abs(forward[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-        normal = projected || normalize(cross(forward, up));
+      const next = { point, tangent: tangent || ZERO_SHIFT, radius, tint, progress };
+      if (profile) {
+        forward = tangent || forward;
+        if (!forward) {
+          if (atLimit) break;
+          continue;
+        }
+        const along = normal ? dot(normal, forward) : 0;
+        const projected = normal && normalize(normal.map((v, a) => v - forward[a] * along));
+        normal = projected || normalize(cross(forward, axisFor(forward)));
         const binormal = cross(forward, normal);
-        next.ring = angles.map(angle => point.map((v, a) => v + radius *
-          (normal[a] * Math.cos(angle) + binormal[a] * Math.sin(angle))));
+        const angle = twist * (1 - progress);
+        const c = Math.cos(angle), s = Math.sin(angle);
+        next.ring = profile.points.map(([x, y]) => {
+          const side = (x * c - y * s) * radius;
+          const up = (x * s + y * c) * radius;
+          return point.map((v, a) => v + normal[a] * side + binormal[a] * up);
+        });
       }
-      if (edge && point.some((value, axis) => value !== edge.point[axis])) {
-        if (positions.length / 3 + 6 * Math.max(1, sides) > vertexLimit) {
+      if (edge && moved) {
+        if (widths.length + cost > vertexLimit) {
           if (widths.length > first) spans.push({ first, count: widths.length - first, uvHost });
           result.truncated = true;
           return result;
         }
-        if (sides > 0) {
-          for (let j = 0; j < sides; j++) {
+        if (profile) {
+          for (let j = 0; j < profile.edges; j++) {
             const k = j + 1;
             for (const [section, side] of [[edge, k], [edge, j], [next, j], [edge, k], [next, j], [next, k]]) {
-              append(section.ring[side % sides], section.tangent, 0, section.tint, section.progress, side / sides);
+              append(section.ring[side % profile.points.length], ZERO_SHIFT, 0, section.tint, section.progress, profile.v[side]);
             }
           }
         } else {
@@ -86,6 +139,7 @@ function makeTrailVertices(rows, shift, length, sides, style, vertexLimit = MAX_
         }
       }
       edge = next;
+      if (atLimit) break;
     }
     if (widths.length > first) spans.push({ first, count: widths.length - first, uvHost });
   }
@@ -112,6 +166,8 @@ export function lastTrailSample(end, start) {
 // 普通粒子由轨道直接求历史坐标；离体时用最后一刻的宽色，完全不依赖播放方向。
 export function previewTrackedMotion(options, chunk, i, now, start, positionAt, vertexLimit, frozen = null) {
   const { alignVelocity, stretch, trailTicks, trailSides } = { ...DEFAULT_RENDER_OPTIONS, ...options };
+  const style = { ...DEFAULT_TRAIL_STYLE, ...options.trailStyle };
+  const geometry = { ...DEFAULT_TRAIL_GEOMETRY, ...style.geometry };
   const point = frozen ? positionAt(now) : chunk.positions.subarray(i * 3, i * 3 + 3);
   const points = [point];
   const count = Math.max(trailTicks, alignVelocity ? 1 : 0);
@@ -128,8 +184,9 @@ export function previewTrackedMotion(options, chunk, i, now, start, positionAt, 
     const color = frozen?.color ?? chunk.colors.subarray(i * 4, i * 4 + 4);
     const partialTick = frozen ? 1 : ((now % PREVIEW_TIME_STEP_MS) / PREVIEW_TIME_STEP_MS || 1);
     trail = makeTrailVertices([{ points, halfWidth, color, partialTick, opacity: frozen?.opacity }], ZERO_SHIFT,
-      trailTicks, trailSides, { ...DEFAULT_TRAIL_STYLE, ...options.trailStyle }, vertexLimit);
+      trailTicks, trailProfile(trailSides, geometry), style, geometry, vertexLimit);
   }
+  if (!frozen && trailTicks && geometry.hideHead) chunk.sizes.fill(0, i * 3, i * 3 + 2);
   return { aligned, trail };
 }
 
@@ -139,11 +196,13 @@ export function createMotionPreview(options, captureUvHost) {
   const step = PREVIEW_TIME_STEP_MS, length = options.trailTicks;
   const linger = trailLifetimeMs(options);
   const style = { ...DEFAULT_TRAIL_STYLE, ...options.trailStyle };
+  const geometry = { ...DEFAULT_TRAIL_GEOMETRY, ...style.geometry };
+  const profile = trailProfile(options.trailSides, geometry);
   let sampledAt = -Infinity;
   let live = new Map();
   let detached = [];
   let clippedUntil = -Infinity;
-  const retainedLimit = Math.floor(MAX_TRAIL_VERTICES / (6 * Math.max(1, options.trailSides)));
+  const retainedLimit = Math.floor(MAX_TRAIL_VERTICES / (6 * (profile?.edges ?? 1)));
   const pathMoved = points => points.some(p => p.some((v, a) => v !== points[0][a]));
 
   function record(particles, chunk, time) {
@@ -209,6 +268,10 @@ export function createMotionPreview(options, captureUvHost) {
             color: chunk.colors.subarray(i * 4, i * 4 + 4), partialTick: sampled ? 1 : Math.min(1, (now - sampledAt) / step) });
         }
       }
+      if (length && geometry.hideHead) {
+        // UV 与拖尾宽度仍取原始粒子数据，拾取缓冲也保留原位置。
+        for (let i = 0; i < particles.length; i++) chunk.sizes.fill(0, i * 3, i * 3 + 2);
+      }
       if (linger) {
         const append = (row, end) => {
           const opacity = 1 - (now - end) / linger;
@@ -220,7 +283,7 @@ export function createMotionPreview(options, captureUvHost) {
         }
       }
       if (!rows.length && !(clippedUntil > now)) return null;
-      const result = makeTrailVertices(rows, shift, length, options.trailSides, style, vertexLimit);
+      const result = makeTrailVertices(rows, shift, length, profile, style, geometry, vertexLimit);
       result.truncated ||= clippedUntil > now;
       return result;
     },

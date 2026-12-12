@@ -3,8 +3,10 @@
 // 脚本层参数走暴露变量 vars，可进容器）；additive 已由播放端完整支持。
 
 import { EMITTER_COUNT_MAX } from '../script/emitters.js';
+import { t } from '../i18n/i18n.js';
 import { DRAW_PRESETS } from './draw-presets.js';
 import { mergeEffectTextures } from './effect-textures.js';
+import { SPECTRAL_ORBIT_SOURCE } from './spectral-orbit.js';
 
 const num = (v, d, min, max) => {
   const n = Number(v);
@@ -14,6 +16,16 @@ const num = (v, d, min, max) => {
 
 // 曲线：keys 从 from → to 匀速升（挂在**行为参数**上才有效）
 const ramp = (from, to, ms) => ({ type: 'keys', keys: [[0, from], [Math.max(1, Math.round(ms)), to]] });
+
+const spectralOrbitParams = [
+  { key: 'radius', labelKey: 'tpl.p.radius', def: 4.4, min: 0.5, max: 24, step: 0.1 },
+  { key: 'particleCount', labelKey: 'tpl.p.count', def: 1440, min: 120, max: 6000, step: 40, int: true },
+  { key: 'hue', labelKey: 'tpl.p.hue', def: 0.63, min: 0, max: 1, step: 0.01 },
+  { key: 'wave', labelKey: 'tpl.p.wave', def: 0.23, min: 0, max: 1, step: 0.01 },
+  { key: 'spinSpeed', labelKey: 'tpl.p.spinSpeed', def: 45, min: -360, max: 360, step: 5 },
+  { key: 'pointSize', labelKey: 'tpl.p.size', def: 0.41, min: 0.05, max: 2, step: 0.01 },
+  { key: 'duration', labelKey: 'tpl.p.duration', def: 8000, min: 200, max: 60000, step: 100, int: true },
+];
 
 export const EFFECT_TEMPLATES = [
   {
@@ -44,7 +56,7 @@ export const EFFECT_TEMPLATES = [
       const ringLayer = (name, cnt, r, y, spd) => ({
         kind: 'emitter', name, enabled: true, blend: 'additive',
         placement: { type: 'ring', params: { count: cnt, radius: r, y } },
-        emit: { mode: 'all', count: cnt, scale: size, glow: true, life, seed: 7 },
+        emit: { mode: 'all', count: cnt, scale: size, color: p.color, glow: true, life, seed: 7 },
         uv: { texture: '', mode: 'static', cols: 1, rows: 1, fps: 12 },
         behaviors: [
           { type: 'spin', on: true, params: { axis: 'y', speed: spd } },
@@ -96,7 +108,7 @@ export const EFFECT_TEMPLATES = [
           {
             kind: 'emitter', name: '球壳', enabled: true, blend: 'additive',
             placement: { type: 'sphere', params: { count, radius, place: 'hash', turns: 8 } },
-            emit: { mode: 'all', count, scale: size, glow: true, life: -1, seed: 11 },
+            emit: { mode: 'all', count, scale: size, color: p.color, glow: true, life: -1, seed: 11 },
             uv: { texture: '', mode: 'static', cols: 1, rows: 1, fps: 12 },
             behaviors: [
               { type: 'spin', on: true, params: { axis: 'y', speed: 12 } },
@@ -166,6 +178,25 @@ export const EFFECT_TEMPLATES = [
             ],
           },
         ],
+      };
+    },
+  },
+  {
+    id: 'spectral-orbit',
+    nameKey: 'tpl.spectralOrbit',
+    descKey: 'tpl.spectralOrbit.desc',
+    params: spectralOrbitParams,
+    build(p) {
+      const values = spectralOrbitParams.map(({ key, def, min, max, int }) => {
+        const value = num(p[key], def, min, max);
+        return { name: key, base: int ? Math.round(value) : value };
+      });
+      const duration = values.find(({ name }) => name === 'duration').base;
+      const name = t('tpl.spectralOrbit');
+      return {
+        id: 'fx1', name, start: 0, duration,
+        layers: [{ kind: 'script', name, enabled: true, blend: 'additive', source: SPECTRAL_ORBIT_SOURCE,
+          vars: values.filter(({ name }) => name !== 'duration') }],
       };
     },
   },

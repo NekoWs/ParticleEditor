@@ -21,7 +21,7 @@ import java.util.zip.InflaterInputStream;
 /** 独立验证 Node(WebCrypto) 生成的 .pdrawc：签名验签 + 二进制布局解析。 */
 public class PdrawcInterop {
     private static final byte[] MAGIC = {0x50, 0x44, 0x43, 0x31};
-    private static final int VERSION = 23;
+    private static final int VERSION = 24;
 
     public static void main(String[] args) throws Exception {
         Path bin = Paths.get(args[0]);
@@ -317,7 +317,7 @@ public class PdrawcInterop {
 
     private static String readRenderOptions(ByteReader r, int version) {
         int flags = r.u8();
-        if (flags > (version >= 23 ? 127 : version >= 21 ? 31 : version >= 20 ? 15 : 7)) throw new IllegalArgumentException("invalid render option flags");
+        if (flags > (version >= 24 ? 255 : version >= 23 ? 127 : version >= 21 ? 31 : version >= 20 ? 15 : 7)) throw new IllegalArgumentException("invalid render option flags");
         float stretch = (flags & 1) == 0 ? 0 : r.f32();
         float soft = (flags & 2) == 0 ? 0 : r.f32();
         int trail = (flags & 4) == 0 ? 0 : r.u8();
@@ -345,6 +345,20 @@ public class PdrawcInterop {
                 throw new IllegalArgumentException("invalid model resource identifier");
             }
             result += ":" + model;
+        }
+        if ((flags & 128) != 0) {
+            int geometry = r.u8();
+            if (trail == 0 || geometry > 7 || (geometry & 6) == 4) throw new IllegalArgumentException("invalid trail geometry");
+            float twist = r.f32();
+            if (!Float.isFinite(twist) || Math.abs(twist) > 3600) throw new IllegalArgumentException("invalid trail twist");
+            result += ":" + geometry + ":" + twist + ":" + boundedFloat(r, Float.MAX_VALUE);
+            if ((geometry & 2) != 0) {
+                int size = r.u8();
+                if (size < ((geometry & 4) == 0 ? 2 : 3) || size > 16) throw new IllegalArgumentException("invalid trail profile");
+                float[] points = new float[size * 2];
+                for (int i = 0; i < points.length; i++) points[i] = r.f32();
+                result += ":" + Arrays.toString(points);
+            }
         }
         return result;
     }

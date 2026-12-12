@@ -1,53 +1,26 @@
-// 欢迎面板：未打开项目时全屏覆盖。左选项卡（项目/模板）+ 右内容区，模板页实时预览各预设。
-// 预览按预设真实算出第一帧后离屏渲染成 PNG（内存缓存，不写磁盘、不写本地存储）。
+// 欢迎面板：未打开项目时提供项目入口、实时粒子预览和可搜索的模板库。
 
 import * as THREE from 'three';
-import { t } from '../i18n/i18n.js';
-import { state } from '../state/constants.js';
+import { LANG, setLanguage, t } from '../i18n/i18n.js';
 import { LANGS } from '../i18n/langs.js';
-import { palette, paletteNum, onPaletteChange } from './palette.js';
+import { paletteNum, onPaletteChange } from './palette.js';
 import { pointsMaterial, makeParticleQuadGeometry, camera, controls } from '../viewport/scene.js';
 import { buildFromTemplate, findTemplate, EFFECT_TEMPLATES } from '../effects/effect-templates.js';
 import { normalizeEffect } from '../effects/effect-model.js';
+import { frameParticles } from '../viewport/frame-view.js';
 import { previewEffect } from '../effects/effect-preview.js';
 import { confirmDiscardChanges, createBlankProject, createProjectFromPreset, openFile, loadFile, promptProjectName } from '../project/io.js';
+import { animateWelcomePreview, WELCOME_FEATURED_TEMPLATE } from './welcome-animation.js';
 
-const PREVIEW_SIZE = 256;
+const PREVIEW_WIDTH = 256;
+const PREVIEW_HEIGHT = 144;
 
-// 模板页卡片清单：空白 + 全部效果模板（v19 起函数对象预设 = 效果模板）
-const PRESET_IDS = ['blank', ...EFFECT_TEMPLATES.map(tpl => tpl.id)];
+const FEATURED_TEMPLATE = findTemplate(WELCOME_FEATURED_TEMPLATE);
+const CATALOG_TEMPLATES = [FEATURED_TEMPLATE, ...EFFECT_TEMPLATES.filter(tpl => tpl !== FEATURED_TEMPLATE)];
 
 const previewCache = new Map();
 let welcomeEl = null;
-let activeTabId = 'projects';   // 默认项目页；引导第 2 步切到模板页
-
-// 与主场景地面网格同款：跳过 x=0/z=0 中心线（由彩色轴线承担）。
-function makePreviewGrid() {
-  const group = new THREE.Group();
-  const half = 500, step = 1;
-  const pts = [];
-  for (let i = -half; i <= half; i++) {
-    const v = i * step;
-    if (Math.abs(v) < 1e-6) continue;
-    pts.push(-half, 0, v, half, 0, v);
-    pts.push(v, 0, -half, v, 0, half);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-  const mat = new THREE.LineBasicMaterial({ color: paletteNum('gridColor'), transparent: true, opacity: 0.9 });
-  group.add(new THREE.LineSegments(geo, mat));
-
-  // 离屏场景没有世界轴：补 x=0/z=0 中心线，X 红、Z 蓝与编辑器配色一致。
-  const xGeo = new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(-half, 0, 0), new THREE.Vector3(half, 0, 0),
-  ]);
-  group.add(new THREE.Line(xGeo, new THREE.LineBasicMaterial({ color: paletteNum('axisX') })));
-  const zGeo = new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(0, 0, -half), new THREE.Vector3(0, 0, half),
-  ]);
-  group.add(new THREE.Line(zGeo, new THREE.LineBasicMaterial({ color: paletteNum('axisZ') })));
-  return group;
-}
+let stopRendering = null;
 
 let offRenderer = null, offScene = null, offCamera = null, offMaterial = null;
 function ensureOffscreen() {
@@ -59,14 +32,13 @@ function ensureOffscreen() {
   });
   offRenderer.setClearColor(paletteNum('stageClear'), 1);
   offScene = new THREE.Scene();
-  offScene.add(makePreviewGrid());
-  offCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
+  offCamera = new THREE.PerspectiveCamera(50, PREVIEW_WIDTH / PREVIEW_HEIGHT, 0.1, 1000);
+  offCamera.position.set(0.61, 0.50, 0.62);
+  offCamera.lookAt(0, 0, 0);
   offMaterial = pointsMaterial.clone();
 }
 
-// 主题切换：缓存的预览与离屏场景带着旧配色，整体丢弃，下次预览按新配色重建。
-onPaletteChange(() => {
-  previewCache.clear();
+function disposePreviewRenderer() {
   if (offScene) {
     offScene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
@@ -76,6 +48,11 @@ onPaletteChange(() => {
   if (offMaterial) offMaterial.dispose();
   if (offRenderer) offRenderer.dispose();
   offRenderer = null; offScene = null; offCamera = null; offMaterial = null;
+}
+
+onPaletteChange(() => {
+  previewCache.clear();
+  disposePreviewRenderer();
 });
 
 function setPreviewUV(geo, n, texture) {
@@ -92,12 +69,26 @@ function setPreviewUV(geo, n, texture) {
   geo.setAttribute('aUVMode', new THREE.InstancedBufferAttribute(new Float32Array(n).fill(texture ? 1 : 0), 1));
 }
 
-// 与视口共享尺寸与朝向，把模板画成 256×256 的缩略图。
-function renderParticlesToImage({ positions, colors, sizes, quats, count: n }, pos, fov, texture) {
+// 仅缩略图为小粒子保留可见尺寸，视口和导出保持原值。
+function renderParticlesToImage({ positions, colors, sizes, quats, count: n, blend }, texture) {
   ensureOffscreen();
   const geo = makeParticleQuadGeometry();
   geo.setAttribute('aPosition', new THREE.InstancedBufferAttribute(positions, 3));
   geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(colors, 4));
+  const target = new THREE.Vector3();
+  frameParticles(offCamera, target, include => {
+    for (let i = 0; i < n; i++) include(positions, i);
+  }, 1.4);
+  if (!texture) {
+    const min = offCamera.position.distanceTo(target) * 2 * Math.tan(offCamera.fov * Math.PI / 360) * 2.1 / PREVIEW_HEIGHT;
+    for (let i = 0; i < sizes.length; i += 3) {
+      const size = Math.max(sizes[i], sizes[i + 1]);
+      if (size > 0 && size < min) {
+        sizes[i] *= min / size;
+        sizes[i + 1] *= min / size;
+      }
+    }
+  }
   geo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 3));
   geo.setAttribute('aQuat', new THREE.InstancedBufferAttribute(quats, 4));
   setPreviewUV(geo, n, texture);
@@ -111,60 +102,36 @@ function renderParticlesToImage({ positions, colors, sizes, quats, count: n }, p
   const mesh = new THREE.InstancedMesh(geo, offMaterial, n);
   mesh.frustumCulled = false;
   offScene.add(mesh);
+  offMaterial.blending = blend === 'additive' ? THREE.AdditiveBlending : THREE.NormalBlending;
+  offMaterial.depthWrite = false;
 
-  offCamera.fov = fov;
-  offCamera.aspect = 1;
-  offCamera.position.set(pos[0], pos[1], pos[2]);
-  offCamera.up.set(0, 1, 0);
-  offCamera.lookAt(0, 0, 0);
-  offCamera.updateProjectionMatrix();
-  offRenderer.setSize(PREVIEW_SIZE, PREVIEW_SIZE);
+  offRenderer.setSize(PREVIEW_WIDTH, PREVIEW_HEIGHT);
   offRenderer.render(offScene, offCamera);
   const url = offRenderer.domElement.toDataURL('image/png');
 
   offScene.remove(mesh);
   if (map) { offMaterial.uniforms.uMap.value = previousMap; map.dispose(); }
+  mesh.dispose();
   geo.dispose();
   return url;
 }
 
-function renderBlankPreview() {
-  const c = document.createElement('canvas');
-  c.width = c.height = PREVIEW_SIZE;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = palette('stageClear');
-  ctx.fillRect(0, 0, PREVIEW_SIZE, PREVIEW_SIZE);
-  ctx.fillStyle = palette('muted');
-  ctx.font = '600 20px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(t('fx.preset.blank'), PREVIEW_SIZE / 2, PREVIEW_SIZE / 2);
-  return c.toDataURL('image/png');
-}
-
-// 渲染单个模板的指定帧预览；空白预设返回纯背景占位图。
-// 纯计算：模板 → 编译 → 运行时跑一帧，不碰 state，不污染主工程。
-function renderPresetPreview(presetId, frame = 0) {
-  if (presetId === 'blank') return renderBlankPreview();
-  const pos = [10, 10, 10];
-  const fov = 50;
-  let url = null;
+function renderPresetPreview(presetId) {
   try {
     const textures = {};
-    const built = buildFromTemplate(presetId, {}, textures);
-    if (!built) return renderBlankPreview();
-    const fx = normalizeEffect(built);
+    const fx = normalizeEffect(buildFromTemplate(presetId, {}, textures));
     const tex = fx.layers.length === 1 ? textures[fx.layers[0].uv?.texture] : null;
-    url = renderParticlesToImage(previewEffect(fx, { timeMs: frame }), pos, fov, tex);
-  } catch (e) {
-    url = null;
+    const timeMs = presetId === 'converge-cast' || presetId === WELCOME_FEATURED_TEMPLATE ? 1200 : 0;
+    const particles = previewEffect(fx, { timeMs });
+    return particles.count ? renderParticlesToImage(particles, tex) : null;
+  } catch {
+    return null;
   }
-  return url || renderBlankPreview();
 }
 
 // 预设英文名 → 全小写下划线项目名（如 my_animation）。
 function autoProjectName(id) {
-  const en = (LANGS.en && LANGS.en['fx.preset.' + id]) || id;
+  const en = LANGS.en[findTemplate(id)?.nameKey] || id;
   const slug = en.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
   return slug || id;
 }
@@ -181,6 +148,9 @@ export function welcomeOpen() { return !!welcomeEl && welcomeEl.isConnected; }
 
 function hideWelcome() {
   if (welcomeEl) {
+    stopRendering?.();
+    stopRendering = null;
+    disposePreviewRenderer();
     welcomeEl.remove();
     welcomeEl = null;
   }
@@ -206,145 +176,174 @@ async function onPresetClick(id) {
   finishCreate();
 }
 
-// 模板显示名：效果模板用 nameKey（tpl.*），旧形状预设用 fx.preset.*，都没有就用 id。
-function templateName(id) {
-  const tpl = findTemplate(id);
-  return tpl && tpl.nameKey ? t(tpl.nameKey) : t('fx.preset.' + id);
+function observePreviews(cards, root) {
+  const pending = [];
+  let frame = 0;
+  function renderNext() {
+    frame = 0;
+    const card = pending.shift();
+    const id = card.dataset.guidePreset;
+    if (!previewCache.has(id)) previewCache.set(id, renderPresetPreview(id));
+    const url = previewCache.get(id);
+    if (url) card.firstElementChild.style.backgroundImage = `url(${url})`;
+    if (pending.length) frame = requestAnimationFrame(renderNext);
+  }
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      pending.push(entry.target);
+    }
+    if (pending.length && !frame) frame = requestAnimationFrame(renderNext);
+  }, { root, rootMargin: '180px' });
+  for (const card of cards) observer.observe(card);
+  return () => {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+  };
 }
 
-async function startPreviewCompute(cards) {
-  for (const id of PRESET_IDS) {
-    if (!welcomeEl) return;
-    let url = previewCache.get(id);
-    if (!url) {
-      url = renderPresetPreview(id);
-      previewCache.set(id, url);
-    }
-    if (cards[id] && cards[id].isConnected) cards[id].style.backgroundImage = 'url(' + url + ')';
-    await new Promise(r => setTimeout(r, 0));
+/** 引导在高亮模板前滚动到模板库。 */
+export function welcomeSelectTab(id) {
+  if (!welcomeOpen()) return;
+  if (id === 'templates') {
+    const search = welcomeEl.querySelector('.welcome-search');
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+    welcomeEl.querySelector('.welcome-catalog').scrollIntoView({ block: 'nearest' });
+  } else if (id === 'projects') {
+    welcomeEl.scrollTop = 0;
   }
 }
 
-/** 切换欢迎面板选项卡（引导第 2 步高亮预设卡前调用）。 */
-export function welcomeSelectTab(id) {
-  activeTabId = id;
-  if (!welcomeEl || !welcomeEl.isConnected) return;
-  welcomeEl.querySelectorAll('.welcome-tab').forEach(b => {
-    const on = b.dataset.tab === id;
-    b.classList.toggle('active', on);
-    b.setAttribute('aria-selected', on ? 'true' : 'false');
+function makeElement(tag, className, key) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (key) {
+    el.dataset.i18n = key;
+    el.textContent = t(key);
+  }
+  return el;
+}
+
+function makeButton(className, key, click) {
+  const btn = makeElement('button', className, key);
+  btn.type = 'button';
+  btn.addEventListener('click', click);
+  return btn;
+}
+
+async function openProject() {
+  if (await openFile()) finishCreate();
+}
+
+function makeHeader() {
+  const header = makeElement('header', 'welcome-header');
+  header.setAttribute('data-tauri-drag-region', '');
+  const brand = makeElement('div', 'welcome-brand');
+  brand.setAttribute('data-tauri-drag-region', 'deep');
+  const icon = makeElement('img');
+  icon.alt = '';
+  icon.src = new URL('../../icon.png', import.meta.url).href;
+  brand.append(icon, 'ParticleDrawing');
+
+  const languages = makeElement('select', 'welcome-language');
+  languages.append(new Option('简体中文', 'zh'), new Option('English', 'en'));
+  languages.value = LANG;
+  languages.setAttribute('aria-label', t('welcome.language'));
+  languages.addEventListener('change', () => {
+    setLanguage(languages.value);
+    languages.setAttribute('aria-label', t('welcome.language'));
+    welcomeEl.querySelector('.welcome-search').setAttribute('aria-label', t('welcome.search'));
   });
-  welcomeEl.querySelectorAll('.welcome-pane').forEach(p => {
-    p.classList.toggle('active', p.dataset.pane === id);
+  header.append(brand, languages);
+  return header;
+}
+
+function makeHero() {
+  const hero = makeElement('section', 'welcome-hero');
+  const text = makeElement('div', 'welcome-intro');
+  const title = makeElement('h1', 'welcome-title', 'welcome.title');
+  const subtitle = makeElement('p', 'welcome-subtitle', 'welcome.subtitle');
+  const actions = makeElement('div', 'welcome-actions');
+  actions.append(
+    makeButton('ui-modal-btn primary welcome-new-project', 'welcome.projects.new', () => onPresetClick('blank')),
+    makeButton('ui-modal-btn welcome-open-project', 'welcome.open', openProject),
+  );
+  text.append(title, subtitle, actions);
+
+  const art = makeElement('div', 'welcome-feature');
+  const canvas = makeElement('canvas', 'welcome-feature-canvas');
+  canvas.setAttribute('aria-hidden', 'true');
+  const caption = makeElement('div', 'welcome-feature-caption');
+  const captionText = makeElement('div', 'welcome-feature-info');
+  captionText.append(makeElement('h2', '', FEATURED_TEMPLATE.nameKey), makeElement('p', '', FEATURED_TEMPLATE.descKey));
+  const useTemplate = makeButton('ui-modal-btn primary', 'welcome.useTemplate', () => onPresetClick(WELCOME_FEATURED_TEMPLATE));
+  caption.append(captionText, useTemplate);
+  art.append(canvas, caption);
+  hero.append(text, art);
+  return { hero, canvas };
+}
+
+function makeCatalog() {
+  const catalog = makeElement('section', 'welcome-catalog');
+  const heading = makeElement('div', 'welcome-catalog-heading');
+  const title = makeElement('h2', '', 'welcome.templates.title');
+  const search = makeElement('input', 'welcome-search');
+  search.type = 'search';
+  search.placeholder = t('welcome.search');
+  search.setAttribute('aria-label', t('welcome.search'));
+  search.dataset.i18nPlaceholder = 'welcome.search';
+  heading.append(title, search);
+
+  const grid = makeElement('div', 'welcome-grid');
+  const empty = makeElement('p', 'welcome-no-results', 'welcome.noResults');
+  empty.setAttribute('role', 'status');
+  empty.hidden = true;
+  const entries = CATALOG_TEMPLATES.map(tpl => {
+    const card = makeButton('welcome-card', null, () => onPresetClick(tpl.id));
+    card.dataset.guidePreset = tpl.id;
+    card.append(makeElement('span', 'welcome-card-preview'), makeElement('span', 'welcome-card-name', tpl.nameKey));
+    const terms = [tpl.id, LANGS.zh[tpl.nameKey], LANGS.en[tpl.nameKey], LANGS.zh[tpl.descKey], LANGS.en[tpl.descKey]];
+    return { card, keywords: terms.join(' ').toLowerCase() };
   });
+  const cards = entries.map(({ card }) => card);
+  grid.append(...cards);
+  search.addEventListener('input', () => {
+    const query = search.value.trim().toLowerCase();
+    for (const { card, keywords } of entries) card.hidden = !keywords.includes(query);
+    empty.hidden = cards.some(card => !card.hidden);
+  });
+  catalog.append(heading, grid, empty);
+  return { catalog, cards };
 }
 
 export function showWelcome() {
-  if (welcomeEl && welcomeEl.isConnected) return;
-  welcomeEl = document.createElement('div');
-  welcomeEl.className = 'welcome-overlay';
-
-  // 顶栏：标题 + 打开项目（拖动区只放头部，避免整页拖动）
-  const header = document.createElement('div');
-  header.className = 'welcome-header';
-  header.setAttribute('data-tauri-drag-region', 'deep');
-  const titleBox = document.createElement('div');
-  const title = document.createElement('div');
-  title.className = 'welcome-title';
-  title.textContent = t('welcome.title');
-  const subtitle = document.createElement('div');
-  subtitle.className = 'welcome-subtitle';
-  subtitle.textContent = t('welcome.subtitle');
-  titleBox.appendChild(title);
-  titleBox.appendChild(subtitle);
-  const openBtn = document.createElement('button');
-  openBtn.type = 'button';
-  openBtn.className = 'ui-modal-btn primary';
-  openBtn.textContent = t('welcome.open');
-  openBtn.addEventListener('click', async () => {
-    if (await openFile()) finishCreate();
+  if (welcomeOpen()) return;
+  welcomeEl = makeElement('div', 'welcome-overlay');
+  const page = makeElement('main', 'welcome-content');
+  const { hero, canvas } = makeHero();
+  const { catalog, cards } = makeCatalog();
+  page.append(hero, catalog);
+  welcomeEl.append(makeHeader(), page);
+  welcomeEl.addEventListener('keydown', ev => {
+    ev.stopPropagation();
+    if (ev.key !== 'Tab') return;
+    const focusable = welcomeEl.querySelectorAll('button:not([hidden]), select, input');
+    const first = focusable[0], last = focusable[focusable.length - 1];
+    if (ev.shiftKey && ev.target === first) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && ev.target === last) {
+      ev.preventDefault();
+      first.focus();
+    }
   });
-  header.appendChild(titleBox);
-  header.appendChild(openBtn);
-  welcomeEl.appendChild(header);
-
-  const body = document.createElement('div');
-  body.className = 'welcome-body';
-
-  const rail = document.createElement('nav');
-  rail.className = 'welcome-tabs';
-  const mkTab = (id, labelKey) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'welcome-tab';
-    btn.dataset.tab = id;
-    btn.textContent = t(labelKey);
-    btn.addEventListener('click', () => welcomeSelectTab(id));
-    rail.appendChild(btn);
-    return btn;
-  };
-  mkTab('projects', 'welcome.tab.projects');
-  mkTab('templates', 'welcome.tab.templates');
-  body.appendChild(rail);
-
-  const content = document.createElement('div');
-  content.className = 'welcome-content';
-
-  const projectsPane = document.createElement('div');
-  projectsPane.className = 'welcome-pane';
-  projectsPane.dataset.pane = 'projects';
-  const pHead = document.createElement('div');
-  pHead.className = 'welcome-pane-title';
-  pHead.textContent = t('welcome.projects.title');
-  projectsPane.appendChild(pHead);
-  const pHint = document.createElement('div');
-  pHint.className = 'welcome-pane-hint';
-  pHint.textContent = t('welcome.projects.hint');
-  projectsPane.appendChild(pHint);
-  const newBtn = document.createElement('button');
-  newBtn.type = 'button';
-  newBtn.className = 'ui-modal-btn primary welcome-new-project';
-  newBtn.textContent = t('welcome.projects.new');
-  newBtn.addEventListener('click', () => onPresetClick('blank'));
-  projectsPane.appendChild(newBtn);
-  content.appendChild(projectsPane);
-
-  const templatesPane = document.createElement('div');
-  templatesPane.className = 'welcome-pane';
-  templatesPane.dataset.pane = 'templates';
-  const tHead = document.createElement('div');
-  tHead.className = 'welcome-pane-title';
-  tHead.textContent = t('welcome.templates.title');
-  templatesPane.appendChild(tHead);
-  const grid = document.createElement('div');
-  grid.className = 'welcome-grid';
-  const cards = {};
-  for (const id of PRESET_IDS) {
-    const card = document.createElement('button');
-    card.type = 'button';
-    card.className = 'welcome-card';
-    card.dataset.guidePreset = id;   // 引导靠这个锚点高亮某张预设卡
-    const preview = document.createElement('div');
-    preview.className = 'welcome-card-preview';
-    preview.setAttribute('role', 'img');
-    preview.setAttribute('aria-label', templateName(id));
-    const name = document.createElement('div');
-    name.className = 'welcome-card-name';
-    name.textContent = templateName(id);
-    card.appendChild(preview);
-    card.appendChild(name);
-    card.addEventListener('click', () => onPresetClick(id));
-    grid.appendChild(card);
-    cards[id] = preview;
-  }
-  templatesPane.appendChild(grid);
-  content.appendChild(templatesPane);
-
-  body.appendChild(content);
-  welcomeEl.appendChild(body);
-  document.body.appendChild(welcomeEl);
-  welcomeSelectTab(activeTabId);
-  void startPreviewCompute(cards);
+  document.body.append(welcomeEl);
+  welcomeEl.querySelector('.welcome-new-project').focus({ preventScroll: true });
+  const stopAnimation = animateWelcomePreview(canvas);
+  const stopPreviews = observePreviews(cards, welcomeEl);
+  stopRendering = () => { stopAnimation(); stopPreviews(); };
 }
 
 // 欢迎面板打开时：屏蔽全局快捷键与文件拖放，避免绕过模态进入编辑态。
@@ -352,7 +351,16 @@ export function showWelcome() {
 window.addEventListener('keydown', (ev) => {
   if (!welcomeOpen()) return;
   if (document.querySelector('.ui-modal-overlay')) return;
-  ev.stopPropagation();
+  if (ev.ctrlKey || ev.metaKey) {
+    const key = ev.key.toLowerCase();
+    if (key === 'n' || key === 'o') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!ev.repeat) void (key === 'n' ? onPresetClick('blank') : openProject());
+      return;
+    }
+  }
+  if (!(ev.target instanceof Node) || !welcomeEl.contains(ev.target)) ev.stopPropagation();
 }, true);
 
 window.addEventListener('dragover', (ev) => {

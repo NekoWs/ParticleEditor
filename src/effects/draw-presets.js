@@ -176,8 +176,8 @@ export const DRAW_PRESETS = {
     ...preset('渐隐光束', { ...segmentSpan, thickness: 0.1 },
       pointsProgram(sampleSetup('1', 'p.billboard = false\n    p.spinSpace = "local"'),
         `let direction = vec3(spanX, spanY, spanZ)
-    let distance = direction.len()
-    if (distance < 0.0001) { p.scale = 0; continue }
+    let beamLength = direction.len()
+    if (beamLength < 0.0001) { p.scale = 0; continue }
     let axis = direction.normalize()
     let up = abs(axis.y) > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0)
     let normal = axis.cross(up).normalize()
@@ -187,7 +187,7 @@ export const DRAW_PRESETS = {
     let ry = asin(clamp(normal.x, -1, 1))
     let rz = gimbal ? 0 : atan2(-side.x, axis.x)
     p.rotation = [rx * RAD2DEG, ry * RAD2DEG, rz * RAD2DEG]
-    p.scale = [distance / ${PARTICLE_SIZE_FACTOR}, thickness / ${PARTICLE_SIZE_FACTOR}]`)),
+    p.scale = [beamLength / ${PARTICLE_SIZE_FACTOR}, thickness / ${PARTICLE_SIZE_FACTOR}]`)),
   },
   expr: preset('参数曲线', { count: 48, radius: 1.5, height: 1, size: 1 },
     pointsProgram(sampleSetup('count', normalizedIndex), 'p.pos = curvePoint(p.u)\n    p.scale = size',

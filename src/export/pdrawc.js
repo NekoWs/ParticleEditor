@@ -1,4 +1,4 @@
-import { DEFAULT_RENDER_OPTIONS, DEFAULT_TRAIL_STYLE, enabledRenderOptions, SCENE_MATERIAL_KEYS } from '../state/particle-render-options.js';
+import { TRAIL_GEOMETRY_LIMITS, DEFAULT_RENDER_OPTIONS, DEFAULT_TRAIL_STYLE, enabledRenderOptions, SCENE_MATERIAL_KEYS } from '../state/particle-render-options.js';
 // .pdrawc 二进制播放格式：编码/解码/签名/验签（纯逻辑）。规范见 docs/pdrawc-format.md。
 // body 用 raw DEFLATE 压缩，签名覆盖压缩后的完整字节。
 // noinspection JSBitwiseOperatorUsage  （二进制位标志解析，按位运算是有意为之）
@@ -9,7 +9,7 @@ import { audioPropBase } from '../objects/audio-props.js';
 import { tf } from '../i18n/i18n.js';
 
 export const PDRAWC_MAGIC = new Uint8Array([0x50, 0x44, 0x43, 0x31]); // "PDC1"
-export const PDRAWC_VERSION = 23;
+export const PDRAWC_VERSION = 24;
 
 // v18 起共用主体布局；v19 起按版本读取条目末尾的运动外观。
 export const PDRAWC_MIN_VERSION = 18;
@@ -226,6 +226,7 @@ function writeRenderOptions(w, raw) {
   const options = enabledRenderOptions(raw);
   if (!options) { w.u8(0); return; }
   const style = options.trailStyle;
+  const geometry = style?.geometry;
   const styleBits = style && options.trailTicks > 0
     ? (style.lingerTicks !== DEFAULT_TRAIL_STYLE.lingerTicks ? 1 : 0)
       | (style.tailWidth !== DEFAULT_TRAIL_STYLE.tailWidth ? 2 : 0)
@@ -233,7 +234,8 @@ function writeRenderOptions(w, raw) {
       | (style.tailColor != null ? 8 : 0) | (style.headColor != null ? 16 : 0)
     : 0;
   const bits = (options.alignVelocity ? 1 : 0) | (options.softFade > 0 ? 2 : 0) | (options.trailTicks > 0 ? 4 : 0)
-    | (options.trailSides > 0 ? 8 : 0) | (styleBits ? 16 : 0) | (options.sceneMaterial ? 32 : 0) | (options.model ? 64 : 0);
+    | (options.trailSides > 0 ? 8 : 0) | (styleBits ? 16 : 0) | (options.sceneMaterial ? 32 : 0) | (options.model ? 64 : 0)
+    | (geometry ? 128 : 0);
   w.u8(bits);
   if (bits & 1) w.f32(options.stretch);
   if (bits & 2) w.f32(options.softFade);
@@ -249,11 +251,21 @@ function writeRenderOptions(w, raw) {
   }
   if (bits & 32) for (const key of SCENE_MATERIAL_KEYS) w.f32(options.sceneMaterial[key]);
   if (bits & 64) w.str(options.model);
+  if (geometry) {
+    const { hideHead, profile, twistDegrees, maxLength } = geometry;
+    w.u8((hideHead ? 1 : 0) | (profile ? 2 : 0) | (profile?.closed ? 4 : 0));
+    w.f32(twistDegrees);
+    w.f32(maxLength);
+    if (profile) {
+      w.u8(profile.points.length);
+      for (const [x, y] of profile.points) { w.f32(x); w.f32(y); }
+    }
+  }
 }
 
 function readRenderOptions(r, version) {
   const bits = r.u8();
-  if (bits > (version >= 23 ? 127 : version >= 21 ? 31 : version >= 20 ? 15 : 7)) throw new Error('pdrawc: invalid particle render option flags');
+  if (bits > (version >= 24 ? 255 : version >= 23 ? 127 : version >= 21 ? 31 : version >= 20 ? 15 : 7)) throw new Error('pdrawc: invalid particle render option flags');
   if (bits === 0) return undefined;
   const options = {
     alignVelocity: !!(bits & 1),
@@ -275,6 +287,17 @@ function readRenderOptions(r, version) {
   }
   if (bits & 32) options.sceneMaterial = Object.fromEntries(SCENE_MATERIAL_KEYS.map(key => [key, r.f32()]));
   if (bits & 64) options.model = r.str();
+  if (bits & 128) {
+    const flags = r.u8();
+    if (!options.trailTicks || flags > 7 || ((flags & 4) && !(flags & 2))) throw new Error('pdrawc: invalid trail geometry flags');
+    const geometry = { hideHead: !!(flags & 1), twistDegrees: r.f32(), maxLength: r.f32(), profile: null };
+    if (flags & 2) {
+      const closed = !!(flags & 4), length = r.u8();
+      if (length < (closed ? 3 : 2) || length > TRAIL_GEOMETRY_LIMITS.maxPoints) throw new Error('pdrawc: invalid profile size');
+      geometry.profile = { closed, points: Array.from({ length }, () => [r.f32(), r.f32()]) };
+    }
+    (options.trailStyle ??= {}).geometry = geometry;
+  }
   return enabledRenderOptions(options);
 }
 

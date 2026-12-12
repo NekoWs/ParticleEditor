@@ -21,7 +21,7 @@ import { indentWithTab, insertNewlineAndIndent, history, historyKeymap, defaultK
 import { linter } from '@codemirror/lint';
 import { highlightSelectionMatches } from '@codemirror/search';
 import { parseProgram, parseExpression, ARRAY_METHOD_NAMES } from '../script/script-lang.js';
-import { CONSTANTS } from '../script/lexical.js';
+import { BUILTIN_FUNCTION_NAMES, BUILTIN_VARIABLE_NAMES, CONSTANTS, FORMULA_MATH_FUNCTIONS } from '../script/lexical.js';
 import { localizeScriptError } from '../script/script-error-i18n.js';
 
 // .pdraw 脚本语言（func setup/tick/process + 自定义函数）的 CodeMirror 编辑器封装：
@@ -47,17 +47,22 @@ const PARTICLE_FIELD_TYPES = {
 const PARTICLE_FIELD_SET = new Set(Object.keys(PARTICLE_FIELD_TYPES));
 const PARTICLE_METHODS = ['kill', 'apply'];
 
-export const SCRIPT_BUILTINS = [
-  'vec2', 'vec3', 'vec4', 'mat3', 'mat4',
-  'norm', 'hash', 'phases', 'repeat',
-  'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2',
-  'sqrt', 'abs', 'sign', 'exp', 'log', 'ln', 'floor', 'ceil', 'round', 'fract', 'pow',
-  'min', 'max', 'clamp', 'step', 'smoothstep', 'mod', 'map_range', 'remap', 'int', 'float', 'bool',
-  'noise', 'fbm', 'rand', 'random',
-  'ease_linear', 'ease_in_out', 'ease_out_back', 'ease_in_elastic',
-  'color',
-  'unique', 'reverse', 'sort', 'morph', 'print', 'assert',
-];
+export const SCRIPT_BUILTINS = BUILTIN_FUNCTION_NAMES;
+const BUILTIN_SIGNATURES = {
+  polar: '(r, theta [, y])',
+  spherical: '(r, theta, elevation)',
+  rgb: '(r, g, b)',
+  hsv: '(h, s, v)',
+  mix: '(a, b, t)',
+  hypot: '(x, y [, z])',
+  length: '(v)',
+  distance: '(a, b)',
+  bezier: '(p0, p1, p2 [, p3], t)',
+};
+
+function builtinCompletion(name) {
+  return { label: name, type: 'function', detail: BUILTIN_SIGNATURES[name] || 'builtin' };
+}
 
 const KEYWORD_SET = new Set(SCRIPT_KEYWORDS);
 const BUILTIN_SET = new Set(SCRIPT_BUILTINS);
@@ -173,7 +178,7 @@ export const scriptLanguage = StreamLanguage.define({
       if (word === 'it') return 'itParam';
       if (KEYWORD_SET.has(word)) return 'keyword';
       if (word === 'PI' || word === 'E' || word === 'true' || word === 'false' || word === 'undefined') return 'atom';
-      if (BUILTIN_SET.has(word)) return 'function';
+      if (BUILTIN_SET.has(word) && (!BUILTIN_VARIABLE_NAMES.has(word) || stream.match(/^\s*\(/, false))) return 'function';
       return 'variableName';
     }
 
@@ -328,8 +333,10 @@ const VEC3_EXTRA_METHODS = ['cross', 'rotateX', 'rotateY', 'rotateZ'];
 
 const BUILTIN_RETURN_TYPES = {
   vec2: 'vec2', vec3: 'vec3', vec4: 'vec4', vec: 'vec3',
+  polar: 'vec3', spherical: 'vec3', rgb: 'vec3', hsv: 'vec3',
   mat3: 'mat3', mat4: 'mat4',
   norm: 'num', hash: 'num',
+  hypot: 'num', length: 'num', distance: 'num',
   color: 'color',
   sin: 'num', cos: 'num', tan: 'num', asin: 'num', acos: 'num', atan: 'num', atan2: 'num',
   sqrt: 'num', abs: 'num', sign: 'num', exp: 'num', log: 'num', ln: 'num',
@@ -368,7 +375,7 @@ function inferCallType(node, env) {
   if (!callee || callee.type !== 'var') return 'unknown';
   const name = callee.name;
 
-  if (name === 'clamp') {
+  if (name === 'clamp' || name === 'mix' || name === 'bezier') {
     return node.args.length ? inferExprType(node.args[0], env) : 'unknown';
   }
   if (name === 'int' || name === 'float') {
@@ -965,6 +972,11 @@ export function scriptCompletionSource(fx) {
       }
 
       const options = memberOptionsForType(resolveReceiverType(receiverText, fx, context.pos));
+      if (receiverText === 'math') {
+        const formulas = [...FORMULA_MATH_FUNCTIONS].map(builtinCompletion);
+        const other = options?.filter(({ label }) => !FORMULA_MATH_FUNCTIONS.has(label)) || [];
+        return { from: context.pos - partial.length, options: [...formulas, ...other], validFor: /^\w*$/ };
+      }
       if (!options) return null;
       return { from: context.pos - partial.length, options, validFor: /^\w*$/ };
     }
@@ -983,7 +995,7 @@ export function scriptCompletionSource(fx) {
       }
     }
     for (const kw of SCRIPT_KEYWORDS) if (!seen.has(kw)) { seen.add(kw); options.push({ label: kw, type: 'keyword' }); }
-    for (const fn of SCRIPT_BUILTINS) if (!seen.has(fn)) { seen.add(fn); options.push({ label: fn, type: 'function', detail: 'builtin' }); }
+    for (const fn of SCRIPT_BUILTINS) if (!seen.has(fn)) { seen.add(fn); options.push(builtinCompletion(fn)); }
     for (const name of Object.keys(fx?.vars || {})) if (!seen.has(name)) { seen.add(name); options.push({ label: name, type: 'variable', detail: 'var' }); }
 
     const doc = context.state.doc.toString();

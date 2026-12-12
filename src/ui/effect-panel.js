@@ -62,7 +62,7 @@ function changed() {
 /** 新建一条空白效果并选中（新建菜单入口；模板已从效果面板移除） */
 export function createBlankEffect() {
   pushUndo();
-  return finishInsert(insertBlankEffect(state.effects).effect);
+  return finishInsert(insertBlankEffect(state.effects).effect, state.time);
 }
 
 export function insertTemplateAtPlayhead(id, name) {
@@ -87,6 +87,7 @@ function finishInsert(effect, start = 0) {
   effect.start = Math.max(0, Math.round(start));
   selectEffect(state, effect.id);
   state.selectedLayerIndex = -1;
+  ensureExpanded('eff:' + effect.id);
   refreshEffectPanel();
   // 新建后时间轴行已选中，属性面板也要立刻显示该效果的属性（否则要再点一次）
   refreshPropPanel();
@@ -402,7 +403,8 @@ function renderLayerFields(box, layer) {
     { value: 'additive', label: t('eff.blend.additive') },
   ], layer.blend || 'normal', (v) => { layer.blend = v; }));
 
-  addRenderOptionControls((label, input) => box.appendChild(effRow(label, input, null)), () => [layer], changed, 'eff-num');
+  const appearance = effSection(box, 'appearance', 'studio.appearance', { open: false });
+  addRenderOptionControls((label, input) => appearance.appendChild(effRow(label, input, null)), () => [layer], changed, 'eff-num');
 }
 
 // —— 效果块字段：起始/时长（位置/旋转已统一到属性面板） ——
@@ -586,6 +588,7 @@ function saveConsoleOpen(open) {
 }
 
 function renderScriptEditor(box, fx, layer, layerIndex) {
+  if (layer.vars?.length) renderScriptVariables(box, fx, layer);
   const srcBody = effSection(box, 'script', 'eff.layer.source', { open: true });
   // 补全/诊断闭包按需读 fx.source / fx.vars：给一个随层同步的包装对象
   const editorFx = { source: layer.source || '', vars: {} };
@@ -678,7 +681,10 @@ function renderScriptEditor(box, fx, layer, layerIndex) {
     syncScriptConsole();
   });
   srcBody.appendChild(con);
+  if (!layer.vars?.length) renderScriptVariables(box, fx, layer);
+}
 
+function renderScriptVariables(box, fx, layer) {
   const varsBody = effSection(box, 'vars', 'eff.layer.vars', { open: true });
   const varsBox = document.createElement('div');
   varsBox.className = 'eff-var-list';
@@ -1233,7 +1239,8 @@ export function refreshEffectPanel() {
     const head = effSection(wrap, 'effect', 'eff.panel.effect', { open: true });
     const nameRow = document.createElement('div');
     nameRow.className = 'eff-head-name';
-    nameRow.textContent = fx.name;
+    const layerName = fx.layers[layerSel]?.name;
+    nameRow.textContent = layerName && layerName !== fx.name ? fx.name + '  /  ' + layerName : fx.name;
     head.appendChild(nameRow);
     renderEffectTiming(head, fx);
     renderParams(wrap, fx, layerSel);

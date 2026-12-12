@@ -1,6 +1,7 @@
 // 底部时间轴左侧标签轨（与 #tl-layers-canvas 的 lane 行一一对应）。HTML 只渲染标签/三角形/输入/加帧按钮，
 // 菱形/播放头/刻度由 timeline-layers.js 画在 canvas；tlTreeState.expanded 是展开状态唯一来源，tlTreeFlatRows() 给 canvas 输出一致的扁平行。
 
+import '../../css/layer-commands.css';
 import { drawTimelineLayers, refreshAllPanelsLight } from './timeline-layers.js';
 import { refreshUVPanel } from './texture-editor.js';
 import { ensurePanelOpen } from './workspace.js';
@@ -21,6 +22,7 @@ import {
 import { targetComponentValue, startRename, showContextMenu, deleteGroup } from './object-tree.js';
 import { showAddMenu } from './add-menu.js';
 import { pushUndo, beginContinuous, endContinuous } from '../state/undo.js';
+import { getSoloLayer, setSoloLayer } from '../state/solo-layer.js';
 import { modalAlert, modalConfirm } from './ui.js';
 import { rebuildPoints } from '../objects/animation.js';
 import { refreshPropPanel } from './fx-panel.js';
@@ -143,7 +145,7 @@ function structureSignature() {
     let trH = 0;
     let layerH = 0;
     (fx.layers || []).forEach((ly, li) => {
-      layerH = hashStr(li + ':' + (ly.name || '') + ':' + (ly.kind || '') + ':' + (ly.enabled !== false ? '1' : '0'), layerH);
+      layerH = hashStr(li + ':' + (ly.name || '') + ':' + (ly.kind || ''), layerH);
       for (const target of Object.keys(ly.tracks || {})) {
         const tr = ly.tracks[target];
         if (!tr || !Array.isArray(tr.kf) || tr.kf.length === 0) continue;
@@ -308,6 +310,14 @@ export function tlTreeFlatRows() {
 
 // —— HTML 行渲染 ——
 
+function layerCommand(name, label) {
+  const button = el('button', 'tt-layer-command tt-layer-' + name);
+  button.type = 'button';
+  button.dataset.layerCommand = name;
+  button.setAttribute('aria-label', label);
+  return button;
+}
+
 function renderFlatRow(row) {
   const div = el('div', 'tt-row tt-' + row.kind);
   div.style.height = TL_TREE_ROW_H + 'px';
@@ -341,6 +351,15 @@ function renderFlatRow(row) {
       label.textContent = row.layer.name || ('层 ' + (row.layerIndex + 1));
       label.title = row.layer.name || label.textContent;
       div.appendChild(label);
+      const commands = el('div', 'tt-layer-commands');
+      const visibility = layerCommand('visibility', t('eff.layer.enable'));
+      const solo = layerCommand('solo', t('eff.layer.solo'));
+      const mark = el('span');
+      mark.textContent = '◎';
+      mark.setAttribute('aria-hidden', 'true');
+      solo.appendChild(mark);
+      commands.append(visibility, solo);
+      div.appendChild(commands);
       break;
     }
     case 'group': {
@@ -555,6 +574,30 @@ function renderFlatRow(row) {
 
 // —— 刷新 / 初始化 ——
 
+// 独显退出和层开关只同步按钮状态，保留焦点和正在改名的行。
+export function syncLayerCommands() {
+  const root = document.getElementById('tl-tree');
+  if (!root) return;
+  const soloLayer = getSoloLayer(state);
+  const rows = root.querySelectorAll('.tt-layer');
+  if (rows.length === 0) return;
+  const effectsById = new Map(state.effects.map(fx => [fx.id, fx]));
+  for (const row of rows) {
+    const layer = effectsById.get(row.dataset.effectId)?.layers[Number(row.dataset.layerIndex)];
+    if (!layer) continue;
+    const visibility = row.querySelector('.tt-layer-visibility');
+    const solo = row.querySelector('.tt-layer-solo');
+    const enabled = layer.enabled !== false;
+    const soloed = layer === soloLayer;
+    row.classList.toggle('tt-layer-disabled', !enabled);
+    visibility.setAttribute('aria-pressed', String(enabled));
+    visibility.title = enabled ? t('eff.layer.disable') : t('eff.layer.enable');
+    solo.setAttribute('aria-pressed', String(soloed));
+    solo.title = soloed ? t('eff.layer.exitSolo') : t('eff.layer.solo');
+    solo.disabled = !enabled;
+  }
+}
+
 // 轻刷新：仅更新数值输入框（不重建 DOM、不画 canvas）
 export function drawTimelineTree() {
   const root = document.getElementById('tl-tree');
@@ -589,6 +632,7 @@ export function refreshTimelineTree(force = false) {
     }
     root.scrollTop = prevScroll;
   }
+  syncLayerCommands();
   drawTimelineTree();
 }
 
@@ -599,6 +643,10 @@ export function initTimelineTree() {
     eventsBound = true;
     root.addEventListener('click', onTreeClick);
     root.addEventListener('dblclick', onTreeDblClick);
+    root.addEventListener('keydown', (ev) => {
+      // 按钮聚焦时，空格激活按钮，交给浏览器处理。
+      if ((ev.key === ' ' || ev.key === 'Enter') && ev.target.closest('.tt-layer-command')) ev.stopPropagation();
+    });
     root.addEventListener('change', onTreeChange);
     // 行内数值输入与属性面板保持一致：输入即时生效（连续编辑只产生一个撤销点），
     // 否则改完不按回车 / 不失焦就一直不生效，看起来像「改了没反应」。
@@ -610,6 +658,7 @@ export function initTimelineTree() {
       let lastTap = null;
       root.addEventListener('pointerup', (ev) => {
         if (ev.pointerType !== 'touch') return;
+        if (ev.target.closest('.tt-layer-command')) { lastTap = null; return; }
         const now = Date.now();
         if (lastTap && now - lastTap.t <= 360 && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) <= 14) {
           lastTap = null;
@@ -622,7 +671,7 @@ export function initTimelineTree() {
       // 触屏长按行 = 右键菜单（与右侧 lane 画布同一套识别；鼠标按住左键不触发）；
       // 空白处长按 = 新建菜单，与桌面右键同一套判定
       addLongPress(root, (ev) => {
-        if (ev.pointerType === 'mouse') return;
+        if (ev.pointerType === 'mouse' || ev.target.closest('.tt-layer-command')) return;
         const rowEl = ev.target.closest && ev.target.closest('.tt-row');
         if (!rowEl || !openRowContextMenu(rowEl, ev.clientX, ev.clientY)) {
           showAddMenu(ev.clientX, ev.clientY);
@@ -662,6 +711,23 @@ function selectTextRow(txtid) {
 }
 
 function onTreeClick(ev) {
+  const layerCommandButton = ev.target.closest('.tt-layer-command');
+  if (layerCommandButton) {
+    ev.stopPropagation();
+    const row = layerCommandButton.closest('.tt-layer');
+    const fx = state.effects.find(effect => effect.id === row.dataset.effectId);
+    const li = Number(row.dataset.layerIndex);
+    const layer = fx?.layers[li];
+    if (!layer) return;
+    if (layerCommandButton.dataset.layerCommand === 'visibility') {
+      flipLayerEnabled(fx, li);
+    } else if (layer.enabled !== false) {
+      setSoloLayer(getSoloLayer(state) === layer ? null : layer);
+      syncLayerCommands();
+      refreshEffectPreview();
+    }
+    return;
+  }
   const arrow = ev.target.closest('.tt-arrow');
   if (arrow && arrow.dataset.key) {
     ev.stopPropagation();
@@ -897,15 +963,23 @@ function refreshAfterDelete() {
 }
 
 // 层增删/排序/开关后刷新：预览、时长、左轨、lane 与两个面板都要更新
-function refreshAfterLayerChange() {
+function refreshAfterLayerChange(forceTreeRefresh = true) {
   setDirty(true);
   rebuildPoints();
-  refreshTimelineTree(true);
+  refreshTimelineTree(forceTreeRefresh);
   refreshEffectPanel();
   refreshPropPanel();
   refreshEffectPreview();
   updateAnimationDuration();
   drawTimelineLayers();
+}
+
+function flipLayerEnabled(effect, index) {
+  const layer = effect.layers[index];
+  if (!layer) return;
+  pushUndo();
+  toggleLayer(effect, index, layer.enabled === false);
+  refreshAfterLayerChange(false);
 }
 
 // 删除类菜单项统一先确认（撤销由各自的删除实现或调用方记录）
@@ -1096,11 +1170,7 @@ function buildRowMenu(rowEl) {
       null,
       {
         label: layer.enabled === false ? t('eff.layer.enable') : t('eff.layer.disable'),
-        action: () => {
-          pushUndo();
-          toggleLayer(fx, li, layer.enabled === false);
-          refreshAfterLayerChange();
-        },
+        action: () => flipLayerEnabled(fx, li),
       },
       {
         label: t('eff.layer.up'),

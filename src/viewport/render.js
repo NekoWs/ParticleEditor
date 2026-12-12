@@ -6,7 +6,7 @@ import { MAX_TRAIL_VERTICES, previewTrackedMotion, lastTrailSample } from '../ef
 import { uvSceneCountAt } from '../effects/effect-preview.js';
 import { trailLifetimeMs } from '../state/particle-render-options.js';
 import { PARTICLE_SIZE_FACTOR, DEG2RAD, state } from '../state/constants.js';
-import { points, selectedPoints, previewPoints, previewAdditivePoints, previewRibbon, previewAdditiveRibbon, particleRibbon, previewAdditiveMaterial, previewNormalMaterial, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
+import { points, selectedPoints, previewRibbon, previewAdditiveRibbon, particleRibbon, pointsPick, makeParticleQuadGeometry, texAtlasMap, camera, cameraWidgetMap, buildCameraWidget, removeCameraWidget } from './scene.js';
 import { cameraPoseAt } from '../objects/cameras.js';
 import { resolveUV, refreshUVPanel } from '../ui/texture-editor.js';
 import { updateGizmo } from './gizmo.js';
@@ -214,6 +214,8 @@ export let hasAnimatedTex = false;
 /** 每帧只推进动画贴图粒子的 sx/sy（很轻，不重建位置/颜色/整段缓冲区）。 */
 export function updateAnimatedUV() {
   advanceRibbonTextures(particleRibbon);
+  advanceRibbonTextures(previewRibbon);
+  advanceRibbonTextures(previewAdditiveRibbon);
   if (!hasAnimatedTex) return;
   if (typeof resolveUV !== 'function') return;
   const attr = points.geometry.getAttribute('aUVScale');
@@ -606,91 +608,11 @@ export function rebuildPoints(full) {
 export function rebuildPointsTime(full) {
   writePointBuffers(full);
   _pointsFresh = true;
-    }
-
-export function setPreview(positions) {
-  const n = positions.length;
-  const pos = new Float32Array(n * 3), col = new Float32Array(n * 4), siz = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    pos[i * 3] = positions[i][0]; pos[i * 3 + 1] = positions[i][1]; pos[i * 3 + 2] = positions[i][2];
-    col[i * 4] = 1; col[i * 4 + 1] = 1; col[i * 4 + 2] = 1; col[i * 4 + 3] = 0.6;
-    siz[i * 3] = PARTICLE_SIZE_FACTOR; siz[i * 3 + 1] = PARTICLE_SIZE_FACTOR; siz[i * 3 + 2] = 1;
-  }
-  setPointsGeometry(previewPoints, pos, col, siz);
-  // 预览点复用 pointsMaterial（shader 声明了 UV attributes）：补齐全 0 的 UV 数据，
-  // 避免 attribute 缺失时被 shader 读到垃圾值而随机采样贴图（表现为透明/花屏）
-  setPointUVAttributes(previewPoints.geometry, {
-    uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
-    uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),
-  });
 }
 
 // 近景淡出（近似）：粒子靠近相机时按距离降低透明度。**不是软粒子**——没有深度缓冲，
 // 这里只是「离相机越近越透明」的距离近似（做不到真软粒子就如实命名，别写成软粒子）。
 export const NEAR_FADE_RANGE = [0.35, 1.2];   // [开始衰减的距离, 完全透明的距离]，世界单位
-
-export function clearPreview() {
-  updatePreviewRibbon(previewRibbon);
-  updatePreviewRibbon(previewAdditiveRibbon);
-  setPointsGeometry(previewPoints, new Float32Array(0), new Float32Array(0), new Float32Array(0));
-  setPointsGeometry(previewAdditivePoints, new Float32Array(0), new Float32Array(0), new Float32Array(0));
-  // 预览没了就把材质与淡出恢复成默认（uCamFade [0,0] = 关闭；关闭时必须明确跳过乘法，
-  // 写成 [0,1e9] 会让 smoothstep 数值上 ≈0，把所有粒子 alpha 压没）
-  previewPoints.material = previewNormalMaterial;
-  previewAdditivePoints.material = previewAdditiveMaterial;
-  previewNormalMaterial.uniforms.uCamFade.value = [0.0, 0.0];
-  previewAdditiveMaterial.uniforms.uCamFade.value = [0.0, 0.0];
-}
-
-// 效果预览：直接收 Float32Array 缓冲区（positions 3/点、colors 4/点、sizes 3/点、quats 4/点），
-// 和 `../effects/effect-preview.js` 的输出格式一样——省掉「数组套数组」那一层转换，
-// 预览点数上千时那一层转换本身就够慢。colors/sizes 缺省时给中性值（白色、尺寸 1）。
-// quats 是粒子自转朝向（缺省 = 单位四元数）：着色器的 billboard 分支拿它转相机平面，
-// 于是「自转」在广告牌上也看得见。
-export function setPreviewBuffers(positions, colors, sizes, blend, quats) {
-  const n = Math.floor((positions ? positions.length : 0) / 3);
-  if (n <= 0) { clearPreview(); return; }
-  // 混合模式跟随效果层（additive 用加法材质）：预览不能比游戏「更朴素」或「更亮」，那是骗人
-  previewPoints.material = blend === 'additive' ? previewAdditiveMaterial : previewNormalMaterial;
-  // 近景淡出只在预览上开（材质有自己的 uniforms，不会影响旧粒子）
-  previewPoints.material.uniforms.uCamFade.value = NEAR_FADE_RANGE.slice();
-  const pos = positions instanceof Float32Array && positions.length === n * 3 ? positions : new Float32Array(positions || []);
-  const col = (colors && colors.length >= n * 4) ? colors : new Float32Array(n * 4).fill(1);
-  const siz = (sizes && sizes.length >= n * 3) ? sizes : new Float32Array(n * 3).fill(1);
-  const q = (quats && quats.length >= n * 4) ? quats : null;
-  setPointsGeometry(previewPoints, pos, col, siz, q);
-  setPointUVAttributes(previewPoints.geometry, {
-    uv: new Float32Array(n * 4), uvScale: new Float32Array(n * 4), uvAnim: new Float32Array(n * 4),
-    uvTex: new Float32Array(n * 2), uvMode: new Float32Array(n),
-  });
-}
-
-// 多效果共存预览：普通/加法两组缓冲各画一个 InstancedMesh（加法混合与顺序无关，
-// 普通组按时间轴顺序画在其后）。{normal, additive} 都是 {positions, colors, sizes, quats, uv, uvScale, uvAnim, uvTex, uvMode, count}。
-export function setPreviewGrouped(groups) {
-  const write = (mesh, material, g) => {
-    const n = Math.floor((g && g.positions ? g.positions.length : 0) / 3);
-    if (n <= 0) {
-      setPointsGeometry(mesh, new Float32Array(0), new Float32Array(0), new Float32Array(0));
-      material.uniforms.uCamFade.value = [0.0, 0.0];
-      return;
-    }
-    mesh.material = material;
-    material.uniforms.uCamFade.value = NEAR_FADE_RANGE.slice();
-    setPointsGeometry(mesh, g.positions, g.colors, g.sizes, g.quats);
-    setPointUVAttributes(mesh.geometry, {
-      uv: (g.uv && g.uv.length >= n * 4) ? g.uv : new Float32Array(n * 4),
-      uvScale: (g.uvScale && g.uvScale.length >= n * 4) ? g.uvScale : new Float32Array(n * 4),
-      uvAnim: (g.uvAnim && g.uvAnim.length >= n * 4) ? g.uvAnim : new Float32Array(n * 4),
-      uvTex: (g.uvTex && g.uvTex.length >= n * 2) ? g.uvTex : new Float32Array(n * 2),
-      uvMode: (g.uvMode && g.uvMode.length >= n) ? g.uvMode : new Float32Array(n),
-    });
-  };
-  write(previewPoints, previewNormalMaterial, groups.normal);
-  write(previewAdditivePoints, previewAdditiveMaterial, groups.additive);
-  updatePreviewRibbon(previewRibbon, groups.normal?.ribbonChunks);
-  updatePreviewRibbon(previewAdditiveRibbon, groups.additive?.ribbonChunks);
-}
 
 // —— 摄像机可视化更新（每帧） ——
 // 同步 widget 增删：新建摄像机建 widget，删除的销毁，所以新建/删除/导入/清空都不用

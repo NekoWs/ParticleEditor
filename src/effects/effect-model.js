@@ -1,11 +1,11 @@
 // 效果创作模型（v19）：工程 = effects[]；效果 = layers[]；层 = 参数化发射器或脚本层。
-// 纯数据层：缺省值/规整/校验，不碰 DOM/state/编译；旧版工程（<19）一律拒绝，不做迁移。
+// 纯数据层：缺省值/规整/校验，不碰 DOM/state/编译。
 
 import { validRenderOptions } from '../state/particle-render-options.js';
 import { EMITTER_PARAMS, PLACEMENTS as BASE_PLACEMENTS, PLACEMENT_PARAMS } from '../script/emitters.js';
 
-// 工程格式版本：19 起使用 effects/layers 模型。读旧版（<19）一律拒绝，不做迁移。
-export const PROJECT_VERSION = 20;
+// 工程格式版本：保存为 v21，读取兼容性由 project-format.js 检查。
+export const PROJECT_VERSION = 21;
 
 export const LAYER_KINDS = ['emitter', 'script'];
 

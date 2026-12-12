@@ -14,12 +14,15 @@ export function makePreviewRibbon(blending, atlas = { value: null }) {
       varying vec4 vColor;
       varying vec2 vAtlasUV;
       void main() {
-        vec3 side = cross(aTangent, cameraPosition - position);
-        if (dot(side, side) < 1e-12) {
-          side = cross(aTangent, abs(aTangent.y) > abs(aTangent.x) ? vec3(1,0,0) : vec3(0,1,0));
+        vec3 offset = vec3(0);
+        if (aWidth != 0.0) {
+          vec3 side = cross(aTangent, cameraPosition - position);
+          if (dot(side, side) < 1e-8) {
+            side = cross(aTangent, abs(aTangent.y) < 0.9 ? vec3(0,1,0) : vec3(1,0,0));
+          }
+          float len = length(side);
+          if (len > 1e-6) offset = side * (aWidth / len);
         }
-        float len = length(side);
-        vec3 offset = len > 1e-6 ? side * (aWidth / len) : vec3(0);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position + offset, 1.0);
         vColor = aColor;
         vAtlasUV = uv;

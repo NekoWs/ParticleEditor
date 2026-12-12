@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { state, getParticle, getCamera, RAD2DEG, DEG2RAD, nextGroupName, DEFAULT_CAMERA_ID } from '../state/constants.js';
 import { shiftHeld } from './input-state.js';
 import { camera, renderer, controls, raycaster, pointer, gizmoGroup, gizmoRotateGroup, gizmoRingSegs, gizmoRingSegDirs, gizmoViewRing, gizmoFaces, gizmoArrows, gizmoScaleHandles, gizmoScalePlanes, GIZMO_SCALE_PLANE_DEFS, AXIS_RING_COLORS, GIZMO_FACE_DEFS, RING_NORMALS, RING_SEGMENTS, RING_SEG_ARC, resetWorldAxisState, focalLengthPx, setMatColor, effectPickData, colorPointPickEntries, setColorPointSelectedKeys } from './scene.js';
-import { currentVisual, componentValueAt, rebuildPoints, clearPreview, rotVectorAt, spinVectorAt, orbitCenterAt, trackValueAt, findTrackByPr, groupScaleAt, spinMatrix, mat3VecArray, applyLocalSpinRotation, applyLocalSpinRotationVec, applyLocalOrbitRotation, applyLocalOrbitRotationVec, eulerNearPrevDeg, ownerSpinSpace, ownerRotSpace } from '../objects/animation.js';
+import { currentVisual, componentValueAt, rebuildPoints, rotVectorAt, spinVectorAt, orbitCenterAt, trackValueAt, findTrackByPr, groupScaleAt, spinMatrix, mat3VecArray, applyLocalSpinRotation, applyLocalSpinRotationVec, applyLocalOrbitRotation, applyLocalOrbitRotationVec, eulerNearPrevDeg, ownerSpinSpace, ownerRotSpace } from '../objects/animation.js';
 import { screenToNdc, viewToWorld, pickParticleAt, particleAt, projectToScreen, distToSegment, selectionCentroid, updateGizmo, updateGizmoFrame, pickPointInCloud } from './gizmo.js';
 import { ARROW_HIT_LEN, AXIS_HIT_PX, RING_HIT_PX, RING_RADIUS, VIEW_RING_RADIUS, SCALE_PLANE_AXES } from './gizmo-layout.js';
 import { ownerCurrentCentroid, deleteGroup, createGroup } from '../ui/object-tree.js';
@@ -1655,7 +1655,6 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     } else {
       setGizmoHover(null, null, null, false, null);
     }
-    clearPreview();
   }
 });
 
@@ -1673,7 +1672,6 @@ renderer.domElement.addEventListener('pointerup', (ev) => {
   if (!drag) return;
   drag = null;
   controls.enabled = true;
-  clearPreview();
   rebuildPoints();
 });
 
@@ -1700,7 +1698,7 @@ renderer.domElement.addEventListener('pointercancel', () => {
   }
   // 触屏拖动被系统打断：清理残留，避免 controls 一直禁用、下一次按下被强制收尾
   if (modal) confirmModal();
-  if (drag) { drag = null; controls.enabled = true; clearPreview(); }
+  if (drag) { drag = null; controls.enabled = true; }
 });
 window.addEventListener('pointerup', () => { renderer.domElement.style.cursor = ''; });
 

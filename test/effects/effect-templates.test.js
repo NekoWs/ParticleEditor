@@ -4,14 +4,16 @@ import { describe, it, expect } from 'vitest';
 import { EFFECT_TEMPLATES, findTemplate, templateDefaults, buildFromTemplate } from '../../src/effects/effect-templates.js';
 import { normalizeEffect, validateProject, blockingIssues } from '../../src/effects/effect-model.js';
 import { compileEffectLayers } from '../../src/effects/effect-export.js';
+import { previewEffect } from '../../src/effects/effect-preview.js';
+import { parseProgram, vmUnsupported } from '../../src/script/script-lang.js';
 import { LANGS } from '../../src/i18n/langs.js';
 
-const TPL_IDS = ['magic-circle', 'shield', 'converge-cast'];
+const TPL_IDS = ['spectral-orbit', 'magic-circle', 'shield', 'converge-cast'];
 // 形状预设（旧函数对象预设合并进来）：单脚本层、参数少、名字走 fx.preset.* 文案键
 const SHAPE_IDS = EFFECT_TEMPLATES.map(t => t.id).filter(id => !TPL_IDS.includes(id));
 
 describe('模板：注册表', () => {
-  it('三大模板与形状预设都在，且 id 唯一', () => {
+  it('完整模板与形状预设都在，且 id 唯一', () => {
     for (const id of TPL_IDS) expect(findTemplate(id), id).toBeTruthy();
     expect(SHAPE_IDS.length).toBeGreaterThan(0);
     expect(new Set(EFFECT_TEMPLATES.map(t => t.id)).size).toBe(EFFECT_TEMPLATES.length);
@@ -65,6 +67,21 @@ describe('模板：注册表', () => {
 });
 
 describe('模板：产物就是普通效果', () => {
+  it('光谱星环预览和导出使用同一份动态公式与参数', () => {
+    const fx = normalizeEffect(buildFromTemplate('spectral-orbit', { particleCount: 240, wave: 0.4 }));
+    const first = previewEffect(fx, { timeMs: 0 });
+    const next = previewEffect(fx, { timeMs: 1200 });
+    expect(first.errors).toEqual([]);
+    expect(next.errors).toEqual([]);
+    expect(first.count).toBe(240);
+    expect(next.positions).not.toEqual(first.positions);
+    const { functions, issues } = compileEffectLayers(fx);
+    expect(issues).toEqual([]);
+    expect(functions[0].source).toBe(fx.layers[0].source);
+    expect(functions[0].vars.wave.base).toBe(0.4);
+    expect(vmUnsupported(parseProgram(functions[0].source))).toBe(false);
+  });
+
   it('每个模板（含形状预设）造出来的效果都能被补成合法结构且校验无 error', () => {
     for (const t of EFFECT_TEMPLATES) {
       const fx = normalizeEffect(buildFromTemplate(t.id));

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { PDRAWC_MAGIC, PDRAWC_MIN_VERSION, PDRAWC_VERSION } from '../../src/export/pdrawc.js';
+import { FORMULA_MATH_FUNCTIONS } from '../../src/script/lexical.js';
 import { SCRIPT_FUNCTION_NAMES } from '../../src/script/script-lang.js';
 import { playerRepoPath, playerFile, editorRoot } from './player-path.js';
 
@@ -12,8 +13,10 @@ const ROOT = editorRoot();
 const PLAYER = playerRepoPath();
 const READER = playerFile('src', 'main', 'kotlin', 'work', 'nekow', 'particledrawing', 'animation', 'PdrawcReader.kt');
 const RUNTIME = playerFile('src', 'main', 'kotlin', 'work', 'nekow', 'particledrawing', 'animation', 'script', 'ScriptRuntime.kt');
+const FORMULA_MATH = playerFile('src', 'main', 'kotlin', 'work', 'nekow', 'particledrawing', 'animation', 'script', 'FormulaMath.kt');
 const LANG = path.join(ROOT, 'src', 'script', 'script-lang.js');
 const havePlayer = !!(READER && fs.existsSync(READER) && RUNTIME && fs.existsSync(RUNTIME));
+const lang = fs.readFileSync(LANG, 'utf8');
 
 describe('formats.md 里记着播放端路径', () => {
   it('能解析出路径（路径以文档为准，改动它要同步测试）', () => {
@@ -21,12 +24,16 @@ describe('formats.md 里记着播放端路径', () => {
   });
 });
 
+it('编辑器解析器和运行时使用相同的内建函数名单', () => {
+  const entries = [...lang.matchAll(/\bbuiltin\('([^']+)'/g)].map(match => match[1]);
+  expect(entries.sort()).toEqual([...SCRIPT_FUNCTION_NAMES].sort());
+});
+
 describe.skipIf(!havePlayer)('与播放端保持一致', () => {
   const reader = havePlayer ? fs.readFileSync(READER, 'utf8') : '';
   const runtime = havePlayer ? fs.readFileSync(RUNTIME, 'utf8') : '';
   // 编辑器侧按源码读，而不是从 script-lang.js import CTX_FIELD_NAMES：
   // 解析源码才能同时盯住「声明」和 ctxRead 里真正实现的读取分支，两者脱节（加了名单却没实现）也会红。
-  const lang = fs.readFileSync(LANG, 'utf8');
 
   it('魔数一致（PDC1）', () => {
     const m = reader.match(/MAGIC\s*=\s*byteArrayOf\(([^)]*)\)/);
@@ -48,11 +55,16 @@ describe.skipIf(!havePlayer)('与播放端保持一致', () => {
   });
 
   it('内建函数名单逐个相同（「只用现有内建」这条硬约束的真凭据）', () => {
-    const m = runtime.match(/object BuiltinRegistry\s*\{\s*val names:\s*Set<String>\s*=\s*setOf\(([\s\S]*?)\r?\n\s*\)/);
-    expect(m, '播放端应当有 BuiltinRegistry.names 名单').toBeTruthy();
+    const registry = runtime.match(/object BuiltinRegistry\s*\{\s*val names:\s*Set<String>\s*=\s*setOf\(([\s\S]*?)\)\s*\+\s*FormulaMath\.names\s*\}/);
+    expect(registry, '播放端应当合并 BuiltinRegistry 与 FormulaMath 两份名单').toBeTruthy();
     expect(runtime, '运行时必须消费同一份内建名单').toMatch(/BUILTINS\s*=\s*BuiltinRegistry\.names/);
-    const names = [...m[1].matchAll(/"([^"]+)"/g)].map(x => x[1]);
-    expect(names.length).toBeGreaterThan(0);
+    expect(fs.existsSync(FORMULA_MATH), '播放端应当有 FormulaMath.kt').toBe(true);
+    const formulas = fs.readFileSync(FORMULA_MATH, 'utf8').match(/object FormulaMath\s*\{\s*val names\s*=\s*setOf\(([^)]+)\)/);
+    expect(formulas, '播放端应当有 FormulaMath.names 名单').toBeTruthy();
+    const readNames = list => [...list.matchAll(/"([^"]+)"/g)].map(x => x[1]);
+    const formulaNames = readNames(formulas[1]);
+    expect([...FORMULA_MATH_FUNCTIONS].sort()).toEqual([...formulaNames].sort());
+    const names = [...readNames(registry[1]), ...formulaNames];
     const editor = [...SCRIPT_FUNCTION_NAMES];
     const missingInPlayer = editor.filter(n => !names.includes(n));
     const missingInEditor = names.filter(n => !editor.includes(n));

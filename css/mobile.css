@@ -98,3 +98,29 @@
   .fx-code { overflow: visible; resize: none; }
   .fx-code .cm-tooltip { z-index: 30; }
 }
+
+/* 竖屏将属性区放到视口下方，左右停靠配置保留给宽屏。 */
+@media (max-width: 700px) {
+  .layout {
+    --inspector-row: 0px;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) var(--inspector-row) min(var(--tl-h), 23dvh);
+  }
+  .layout:is(.area-right-open, .area-left-open) { --inspector-row: 29dvh; }
+  #strip-left { grid-column: 1; grid-row: 1 / 4; }
+  #strip-right { grid-column: 4; grid-row: 1 / 4; }
+  #view-col { grid-column: 2 / 4; grid-row: 1; }
+  #area-left, #area-right { grid-column: 2 / 4; grid-row: 2; border-block: 1px solid var(--border); }
+  .layout.area-left-open.area-right-open #area-left { grid-column: 2; }
+  .layout.area-left-open.area-right-open #area-right { grid-column: 3; }
+  .layout:not(.area-left-open) #area-left, .layout:not(.area-right-open) #area-right,
+  #resize-handle-l, #resize-handle-r { display: none; }
+  #dock-bottom { grid-column: 2 / 4; grid-row: 3; }
+  #transport { flex-wrap: nowrap; overflow-x: auto; }
+  .topbar-actions > .icon-btn, .topbar-actions .menu-btn { flex: none; }
+  .topbar-actions { gap: 0; }
+  #studio-export { padding-inline: var(--sp-3); }
+  #studio-stats { font-size: var(--fs-2xs); }
+  #studio-target { max-width: 42%; }
+  #studio-solo { max-width: 36%; overflow: hidden; }
+}

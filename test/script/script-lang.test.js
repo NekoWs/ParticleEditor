@@ -627,6 +627,32 @@ describe('循环里的 return（VM 编译 + AST 一致性）', () => {
       expect(vm.frames).toEqual(ast.frames);
     });
   }
+
+  it('for-of 遍历进入循环时的数组和粒子列表，保留随机调用顺序', () => {
+    const source = `
+let out = 0
+func setup() { this.spawn(); this.spawn(); this.spawn(); }
+func process() {
+  const values = [2, 4]
+  for (let value of values) {
+    values.push(6)
+    value = value + 1
+    out = out + value
+  }
+  for (const particle of this.particles) {
+    const next = this.spawn()
+    next.pos = [particle.index, rand(), out]
+    particle.kill()
+  }
+}
+`;
+    const vm = framesOf(source, false);
+    expect(vm.vmUnsupported).toBe(false);
+    expect(vm.frames).toEqual(framesOf(source, true).frames);
+    const lastFrame = JSON.parse(vm.frames.at(-1));
+    expect(lastFrame.globals.out).toBe(24);
+    expect(lastFrame.particles.map(p => p[0])).toEqual([6, 7, 8]);
+  });
 });
 
 /* 面板那条「未走字节码」提示的取值来源：vmUnsupported(program) 必须与真跑一帧后

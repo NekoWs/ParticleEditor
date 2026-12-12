@@ -1,7 +1,15 @@
 // 脚本语言解析器：tokenizer + 递归下降 parser → AST。纯逻辑，无 DOM/THREE 依赖。
 // 词法常量从 ./lexical.js 引入。
 
-import { KEYWORDS, CTX_NAME, LIFECYCLE_FUNCS, CONSTANTS, COMP_NAMES, BUILTIN_FUNCTIONS, parseError } from './lexical.js';
+import {
+  KEYWORDS, CTX_NAME, LIFECYCLE_FUNCS, CONSTANTS, COMP_NAMES, BUILTIN_FUNCTIONS, BUILTIN_VARIABLE_NAMES,
+  FORMULA_MATH_FUNCTIONS, parseError,
+} from './lexical.js';
+
+const RESERVED_VARIABLE_NAMES = new Set([
+  ...KEYWORDS, CTX_NAME, ...CONSTANTS.keys(),
+  ...[...BUILTIN_FUNCTIONS].filter(name => !BUILTIN_VARIABLE_NAMES.has(name)),
+]);
 
 // 复合赋值运算符 → 对应的二元运算符。
 const COMPOUND_ASSIGN = { '+=': '+', '-=': '-', '*=': '*', '/=': '/', '%=': '%', '^=': '^' };
@@ -357,7 +365,7 @@ class Parser {
 
   validateParamName(tok) {
     const name = tok.value;
-    if (KEYWORDS.has(name) || name === CTX_NAME || CONSTANTS.has(name) || BUILTIN_FUNCTIONS.has(name)) {
+    if (RESERVED_VARIABLE_NAMES.has(name)) {
       this.errorAt(tok, `reserved name cannot be used as parameter: '${name}'`);
     }
   }
@@ -572,9 +580,7 @@ class Parser {
 
   validateDeclName(tok) {
     const name = tok.value;
-    // 内建名也不能声明：调用点永远优先解析成内建（AST 与 VM 两条路都是），
-    // `let sin = …` 读得到、调不到，与其允许一个半成品声明，不如在解析时就拒绝。
-    if (KEYWORDS.has(name) || name === CTX_NAME || CONSTANTS.has(name) || BUILTIN_FUNCTIONS.has(name)) {
+    if (RESERVED_VARIABLE_NAMES.has(name)) {
       this.errorAt(tok, `reserved name cannot be declared: '${name}'`);
     }
   }
@@ -751,7 +757,13 @@ class Parser {
         const nameTok = this.expectIdent();
         if (this.match('(')) {
           const args = this.parseArgs();
-          expr = { type: 'method', object: expr, method: nameTok.value, args, line: expr.line, col: expr.col };
+          const { line, col } = expr;
+          if (expr.type === 'var' && expr.name === 'math' && FORMULA_MATH_FUNCTIONS.has(nameTok.value)) {
+            const callee = { type: 'var', name: nameTok.value, line, col };
+            expr = { type: 'call', callee, args, line, col };
+          } else {
+            expr = { type: 'method', object: expr, method: nameTok.value, args, line, col };
+          }
           if (!this.nlBefore() && this.check('{')) {
             const open = this.next();
             expr.args.push(this.parseLambdaAfterOpen(open));

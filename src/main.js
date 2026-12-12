@@ -1,6 +1,8 @@
 // UI 初始化与主循环：绑定菜单/工具栏/面板/时间轴事件，跑渲染主循环，处理工作区缩放、
 // 文件拖放打开与关页未保存提示。本文件最后加载，可直接调用前面脚本定义的全局函数。
 
+import { initStudio } from './ui/studio.js';
+import { playbackTime, previewRange } from './state/preview-range.js';
 import { installCloseGuard } from './app/tauri-bridge.js';
 import { t, tf, applyI18nDom, setLanguage } from './i18n/i18n.js';
 import { setTheme, getTheme, applyThemeDom } from './ui/theme.js';
@@ -10,7 +12,7 @@ import { setShiftHeld, setCtrlHeld } from './viewport/input-state.js';
 import { showAboutModal, modalAlert } from './ui/ui.js';
 import { easeInOut } from './script/easing.js';
 import { openEasingEditor, easingCurveSVG } from './ui/easing-editor.js';
-import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, texAtlasMap, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme, selectedLightGuide, setColorPointMarkers, setEffectPickPoints, setColorPointPickEntries } from './viewport/scene.js';
+import { viewport, renderer, camera, controls, scene, pointsMaterial, selectedMaterial, previewNormalMaterial, previewAdditiveMaterial, camTransition, setCamTransition, planePulse, setPlanePulse, updateRenderScale, applySceneTheme } from './viewport/scene.js';
 import { rebuildPoints, rebuildPointsTime, maxMs, invalidateMaxMsCache, updateAnimatedUV, updateCameraWidgets } from './objects/animation.js';
 import { pushUndo, undo, redo } from './state/undo.js';
 import { deleteSelected, selectAll } from './viewport/interaction.js';
@@ -18,7 +20,7 @@ import { createGroup } from './ui/object-tree.js';
 import { drawTimeline, updateLoopIndicator, TL_PX_PER_MS, setTLPxPerMs, timelineViewStart, setTimelineViewStart, scrubAutoPan, timelineXToMs, snapTimelineMs, refreshPropPanel } from './ui/fx-panel.js';
 import { drawTimelineLayers, tlInitLayerEvents, setEffectDragHandler } from './ui/timeline-layers.js';
 import { initTimelineTree, refreshTimelineTree, tlTreeState, TL_TREE_ROW_H } from './ui/timeline-tree.js';
-import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshLoadedTextures, refreshTexturePanel, refreshUVPanel, renderTexCanvas, refreshTexList, normalizeUV } from './ui/texture-editor.js';
+import { initTextureEditor, syncTextureSelection, updateTexOverlay, texAnimOverlayActive, refreshLoadedTextures, refreshTexturePanel, refreshUVPanel, renderTexCanvas, refreshTexList } from './ui/texture-editor.js';
 import { initTooltip } from './ui/tooltip.js';
 import { initMobileUI } from './ui/mobile.js';
 import { initRowScale } from './ui/row-scale.js';
@@ -35,9 +37,9 @@ import { refreshAssetPanel } from './ui/asset-panel.js';
 import { initEffectPanel, refreshEffectPanel, syncScriptConsole, setEffectPanelChangeHandler, setEffectPanelPackHandlers } from './ui/effect-panel.js';
 import { buildEffectPack, parseEffectPack, importEffectPack, _tamperEffectJson } from './effects/effect-pack.js';
 import { updateAngleDialFrame } from './viewport/angle-dial.js';
-import { setPreviewGrouped, clearPreview, pointsNeedRebuild, markPointsDrawn, computeParticleUVFrom, ribbonTextureSampler, UV_EVAL, UVOUT } from './viewport/render.js';
-import { evalUVInto } from './objects/uv-eval.js';
-import { previewEffectGroupedCached, clearEffectPreviewCache, uvSceneCountAt } from './effects/effect-preview.js';
+import { pointsNeedRebuild, markPointsDrawn } from './viewport/render.js';
+import { refreshEffectPreview } from './viewport/effect-stage.js';
+export { refreshEffectPreview };
 import { insertEffectFromTemplate, activeEffect, selectEffect } from './effects/effect-actions.js';
 import { effectLaneRect, hitEffectLane } from './effects/timeline-effects.js';
 import { newFile, openFile, saveFile, saveFileAs, exportAnimation, exportEffectPackFile, importEffectPackFile, loadFile, confirmDiscardChanges, ensureProjectKey, exportLibraryFile, importLibraryFile } from './project/io.js';
@@ -78,150 +80,6 @@ export function refreshUndoViews() {
   refreshTexList();
   refreshProjectPanels();
   refreshEffectPreview();
-}
-
-// 效果预览：与导出用同一套代码，按混合模式分普通/加法两组缓冲各画一个 InstancedMesh；无效果时清空，不留残影。
-// 全部效果一起预览（游戏里本就共存）；缓存按「层数据+取整时刻+效果」命中，每帧调用不重跑解析。
-let previewProjectFile;
-export function refreshEffectPreview() {
-  if (state.projectFile !== previewProjectFile) {
-    clearEffectPreviewCache();
-    previewProjectFile = state.projectFile;
-  }
-  const groups = {
-    normal: { positions: null, colors: null, sizes: null, quats: null, uv: null, uvScale: null, uvAnim: null, uvTex: null, uvMode: null, count: 0 },
-    additive: { positions: null, colors: null, sizes: null, quats: null, uv: null, uvScale: null, uvAnim: null, uvTex: null, uvMode: null, count: 0 },
-  };
-  const errors = [];
-  const cps = [];
-  const cpsPick = [];
-  const pickChunks = { normal: [], additive: [] };   // 视口点选用：每个效果的点段与所属效果 id
-  let total = 0;
-  let layers = 0;
-  let selectedLight = null;
-  for (const fx of state.effects || []) {
-    if (!fx || !Array.isArray(fx.layers)) continue;
-    const r = previewEffectGroupedCached(fx, state.time);
-    if (!r || r.gated) continue;
-    if (fx.id === state.selectedEffectId) selectedLight = r.layerLights[state.selectedLayerIndex];
-    for (const bucket of ['normal', 'additive']) {
-      const src = r[bucket];
-      if (!src || (!src.count && !src.ribbonChunks?.length)) continue;
-      const start = groups[bucket].count;
-      groups[bucket] = concatPreviewGroup(groups[bucket], src);
-      if (src.count) pickChunks[bucket].push({ id: fx.id, start, count: src.count });
-    }
-    errors.push(...(r.errors || []));
-    layers += r.layers || 0;
-    total += r.count || 0;
-    // 场景上色点标记：跟随效果层数据（点是效果局部坐标 → 提前平移到各自效果中心）
-    const center = Array.isArray(fx.center) ? fx.center : [0, 0, 0];
-    for (const layer of fx.layers) {
-      if (!layer || layer.enabled === false || !Array.isArray(layer.colorPoints)) continue;
-      const li = (fx.layers || []).indexOf(layer);
-      for (let ci = 0; ci < layer.colorPoints.length; ci++) {
-        const cp = layer.colorPoints[ci];
-        const world = [cp.pos[0] + center[0], cp.pos[1] + center[1], cp.pos[2] + center[2]];
-        cps.push({ ...cp, pos: world });
-        // 视口拖拽用条目：带归属信息（layerIndex 对应 fx.layers 原始下标）
-        cpsPick.push({ effectId: fx.id, layerIndex: li, cpIndex: ci, world, pos: cp.pos });
-      }
-    }
-  }
-  if (!total && !groups.normal.ribbonChunks?.length && !groups.additive.ribbonChunks?.length) clearPreview();
-  else {
-    for (const bucket of ['normal', 'additive']) groups[bucket] = effectUVArrays(groups[bucket], total + state.particles.length);
-    setPreviewGrouped(groups);
-  }
-  setColorPointMarkers(cps, [0, 0, 0]);
-  selectedLightGuide.update(selectedLight);
-  // 点选数据：普通组在前、加法组在后（与两个 mesh 的绘制顺序一致），逐点记录所属效果
-  {
-    const pos = new Float32Array(total * 3);
-    const ids = new Array(total).fill(null);
-    let off = 0;
-    for (const bucket of ['normal', 'additive']) {
-      for (const ch of pickChunks[bucket]) {
-        const src = groups[bucket].positions.subarray(ch.start * 3, (ch.start + ch.count) * 3);
-        pos.set(src, off * 3);
-        for (let i = 0; i < ch.count; i++) ids[off + i] = ch.id;
-        off += ch.count;
-      }
-    }
-    setEffectPickPoints(pos, ids);
-    setColorPointPickEntries(cpsPick);
-  }
-  return { count: total, errors, layers, normal: groups.normal, additive: groups.additive };
-}
-
-// 每个效果层的预览点贴图采样参数：没贴图/没 atlas 条目时全 0（mode 0 = 无贴图）。
-function effectUVArrays(group, particleCount) {
-  const n = group.count || 0;
-  const uv = new Float32Array(n * 4);
-  const uvScale = new Float32Array(n * 4);
-  const uvAnim = new Float32Array(n * 4);
-  const uvTex = new Float32Array(n * 2);
-  const uvMode = new Float32Array(n);
-  let off = 0;
-  for (const ch of group.uvChunks || []) {
-    const raw = ch.uv ? normalizeUV(ch.uv) : null;
-    const tex = raw && raw.texture ? texAtlasMap[raw.texture] : null;
-    if (tex) {
-      for (let i = 0; i < ch.count; i++) {
-        const j = off + i, j4 = j * 4;
-        const host = ch.particles?.[i];
-        const ctx = host && {
-          i: host.index, n: particleCount, t: state.time, dt: 0, duration: maxMs(), life: host.life,
-          out: { pos: Array.from(group.positions.subarray(j * 3, j * 3 + 3)), color: host.color,
-            vel: host.vel, scale: Array.isArray(host.scale) ? host.scale[0] : host.scale, glow: host.glow, light: host.light, life: host.life },
-        };
-        evalUVInto(raw, ctx, UV_EVAL);
-        computeParticleUVFrom(raw, tex, UV_EVAL, UVOUT);
-        uv[j4] = UVOUT.au0; uv[j4 + 1] = UVOUT.av0; uv[j4 + 2] = UVOUT.au1; uv[j4 + 3] = UVOUT.av1;
-        uvScale[j4] = UVOUT.sx; uvScale[j4 + 1] = UVOUT.sy; uvScale[j4 + 2] = UVOUT.sw; uvScale[j4 + 3] = UVOUT.sh;
-        uvAnim[j4] = UVOUT.stepx; uvAnim[j4 + 1] = UVOUT.stepy; uvAnim[j4 + 2] = UVOUT.fps; uvAnim[j4 + 3] = UVOUT.maxFrame;
-        uvTex[j * 2] = UVOUT.tw; uvTex[j * 2 + 1] = UVOUT.th;
-        uvMode[j] = UVOUT.mode;
-      }
-    }
-    off += ch.count;
-  }
-  const counts = new Map([[state.time, particleCount]]);
-  const ribbonChunks = (group.ribbonChunks || []).map(chunk => {
-    if (!chunk.uv?.texture) return chunk;
-    const raw = normalizeUV(chunk.uv), tex = texAtlasMap[raw.texture];
-    if (!tex) return chunk;
-    let shared;
-    return { ...chunk, textureFor({ uvHost }) {
-      if (!uvHost) return shared ??= ribbonTextureSampler(raw, tex, null);
-      return ribbonTextureSampler(raw, tex, { ...uvHost, dt: 0, duration: maxMs(), get n() {
-        if (!counts.has(uvHost.t)) counts.set(uvHost.t, uvSceneCountAt(state, uvHost.t));
-        return counts.get(uvHost.t);
-      } });
-    } };
-  });
-  return { ...group, uv, uvScale, uvAnim, uvTex, uvMode, ribbonChunks };
-}
-
-// 预览组缓冲拼接（普通/加法各一份；组为空时传 null 缓冲，由 setPreviewGrouped 清空对应 mesh）
-function concatPreviewGroup(dst, src) {
-  const n0 = dst.count || 0;
-  const n1 = src.count || 0;
-  const positions = new Float32Array((n0 + n1) * 3);
-  const colors = new Float32Array((n0 + n1) * 4);
-  const sizes = new Float32Array((n0 + n1) * 3);
-  const quats = new Float32Array((n0 + n1) * 4);
-  if (dst.positions) positions.set(dst.positions, 0);
-  if (dst.colors) colors.set(dst.colors, 0);
-  if (dst.sizes) sizes.set(dst.sizes, 0);
-  if (dst.quats) quats.set(dst.quats, 0);
-  positions.set(src.positions, n0 * 3);
-  colors.set(src.colors, n0 * 4);
-  sizes.set(src.sizes, n0 * 3);
-  quats.set(src.quats, n0 * 4);
-  const uvChunks = [...(dst.uvChunks || []), ...(src.uvChunks || [])];
-  const ribbonChunks = [...(dst.ribbonChunks || []), ...(src.ribbonChunks || [])];
-  return { positions, colors, sizes, quats, uvChunks, ribbonChunks, count: n0 + n1 };
 }
 
 export function updateTimeUI() {
@@ -459,6 +317,7 @@ export function initUI() {
     if (!btn) return;
     closeMenus();
     setLanguage(btn.dataset.lang);
+    syncPlayButton();
     // 动态面板不依赖 data-i18n，需在语言切换后就地重建/刷新
     refreshTimelineTree();
     drawTimelineLayers();
@@ -601,10 +460,18 @@ export function initUI() {
   // 属性面板：动态渲染与事件绑定由 prop-panel.js 承担，内容随选中对象重建。
 
   document.getElementById('btn-play').addEventListener('click', togglePlay);
-  document.getElementById('tl-speed').addEventListener('change', (ev) => { state.playSpeed = Math.max(0.1, parseFloat(ev.target.value) || 1); });
-  document.getElementById('tl-time').addEventListener('input', (ev) => { state.time = (parseFloat(ev.target.value) || 0) * 1000; state.scrubbing = true; applyTimeChange(); drawTimelineLayers(); });
+  document.getElementById('tl-speed').addEventListener('change', (ev) => {
+    state.playSpeed = Math.max(0.1, parseFloat(ev.target.value) || 1);
+    ev.target.value = String(state.playSpeed);
+  });
+  document.getElementById('tl-time').addEventListener('input', (ev) => { state.time = Math.max(0, parseFloat(ev.target.value) || 0) * 1000; state.scrubbing = true; applyTimeChange(); drawTimelineLayers(); });
   document.getElementById('tl-time').addEventListener('change', () => { state.scrubbing = false; });
-  document.getElementById('tl-loop').addEventListener('change', (ev) => { state.loop = ev.target.checked; updateLoopIndicator(); });
+  document.getElementById('tl-loop').addEventListener('change', (ev) => {
+    pushUndo();
+    state.loop = ev.target.checked;
+    setDirty(true);
+    updateLoopIndicator();
+  });
   tlInitLayerEvents();
   initTimelineTree();
   setEffectDragHandler(() => { refreshEffectPreview(); updateAnimationDuration(); setDirty(true); });   // 效果块拖动时刷新预览与总时长
@@ -695,7 +562,7 @@ export function resize() {
   const w = viewport.clientWidth, h = viewport.clientHeight;
   updateRenderScale();
   renderer.setSize(w, h);
-  camera.aspect = w / h;
+  camera.aspect = Math.max(1, w) / Math.max(1, h);
   camera.updateProjectionMatrix();
   drawTimeline();
 }
@@ -736,11 +603,11 @@ export function animate(now) {
 
   const sorted = [...fpsFrameSamples].sort((a, b) => a - b);
   const middleFrame = Math.max(1, sorted[Math.max(0, Math.floor(sorted.length * 0.5))]);
-  let fps = Math.round(1000 / middleFrame);
+  const fps = Math.round(1000 / middleFrame);
 
   const refresh = snapToDisplayRefresh(fps);
   const fpsEl = document.getElementById('fps-counter');
-  if (fpsEl) fpsEl.textContent = refresh + 'FPS';
+  if (fpsEl && fpsEl.textContent !== fps + ' FPS') fpsEl.textContent = fps + ' FPS';
 
   // 相机过渡 / 时间轴脉冲动画期间场景在动，别走空闲跳过。
   if (camTransition || planePulse) lastRebuildMs = null;
@@ -782,12 +649,11 @@ export function animate(now) {
     const needBuild = busy || timeChanged || pointsNeedRebuild();
     if (state.playing && !state.scrubbing) {
       // 拖动播放头期间由指针决定位置（播放器不抢着往前推），松手后从这里继续播
-      state.time += dt * 1000 * state.playSpeed;
-      const mx = maxMs();
-      if (state.time >= mx && mx > 0) {
-        if (state.loop) { state.time = 0; }
-        else { state.time = mx; state.playing = false; syncPlayButton(); }
-      }
+      const duration = maxMs();
+      const next = playbackTime(state.time, dt * 1000 * state.playSpeed, duration, state.loop,
+        previewRange(state.projectFile, duration));
+      state.time = next.time;
+      if (!next.playing) { state.playing = false; syncPlayButton(); }
       updateTimeUI();
       rebuildPointsTime(false);
     } else if (scrubbing && scrubTimeDirty) {
@@ -804,8 +670,8 @@ export function animate(now) {
     // 只有动画贴图粒子需要每帧按真实时间推进 UV 帧：轻量更新（只改 sx/sy），
     // 避免对数十万粒子每帧完整 rebuildPoints 造成卡顿。
     updateAnimatedUV();
-    // 效果预览每帧刷新：内部按「层数据 + 取整时刻」命中缓存，播放头没跨过 50ms 就不会重新解析
-    refreshEffectPreview();
+    // 动态效果按当前毫秒求值，静态效果复用已上传的缓冲。
+    updateStudio(refreshEffectPreview());
     controls.update();
     updateGizmoFrame();
     // 模态角度盘每帧按相机距离缩放（屏幕尺寸恒定），必须在相机更新之后
@@ -856,6 +722,17 @@ initWorkspace({
   texEditor: refreshTexturePanel, uv: () => { refreshUVPanel(); renderTexCanvas(); }, guide: refreshGuidePanel,
 });
 initUI();
+const updateStudio = initStudio({
+  seek(ms) {
+    state.playing = false;
+    state.time = ms;
+    syncPlayButton();
+    applyTimeChange();
+    drawTimeline();
+    drawTimelineLayers();
+  },
+  onEdit: updateAnimationDuration,
+});
 void initTitleBar();
 updateTopbarTitle();
 if (!state.hasProject) showWelcome();

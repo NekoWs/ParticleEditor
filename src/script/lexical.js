@@ -29,9 +29,15 @@ export const COMP_ALIAS = { x: 'x', y: 'y', z: 'z', w: 'w', r: 'x', g: 'y', b: '
 export const COMP_NAMES = new Set(['x', 'y', 'z', 'w', 'r', 'g', 'b', 'a', 'alpha']);
 
 // 内建函数名（与 BUILTIN_TABLE 的声明一一对应，parser 用于保留名校验）。
+export const FORMULA_MATH_FUNCTIONS = new Set(['rgb', 'hsv', 'mix', 'hypot', 'length', 'distance', 'bezier']);
+const COORDINATE_FUNCTION_NAMES = ['polar', 'spherical'];
+// 这些名称新增为内建前已可用于变量和参数。
+export const BUILTIN_VARIABLE_NAMES = new Set([...COORDINATE_FUNCTION_NAMES, ...FORMULA_MATH_FUNCTIONS]);
+
 export const BUILTIN_FUNCTION_NAMES = [
   'print', 'assert',
   'vec2', 'vec3', 'vec4', 'vec', 'mat3', 'mat4',
+  ...COORDINATE_FUNCTION_NAMES,
   'norm',
   'clamp', 'map_range', 'remap',
   'int', 'float', 'bool',
@@ -44,6 +50,7 @@ export const BUILTIN_FUNCTION_NAMES = [
   'hash', 'phases', 'repeat',
   'color',
   'unique', 'reverse', 'sort', 'morph',
+  ...FORMULA_MATH_FUNCTIONS,
 ];
 export const BUILTIN_FUNCTIONS = new Set(BUILTIN_FUNCTION_NAMES);
 

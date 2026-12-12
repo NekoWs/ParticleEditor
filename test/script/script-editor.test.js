@@ -131,9 +131,27 @@ describe('script-editor completion', () => {
     const labels = completionLabels(completionContext(doc, doc.length));
     for (const field of SCRIPT_THIS_FIELDS) expect(labels).toContain(field);
   });
+
+  it('全部新内建可补全，math. 列出播放端支持的别名', () => {
+    const labels = completionLabels(completionContext('hsv', 3));
+    const formulas = ['rgb', 'hsv', 'mix', 'hypot', 'length', 'distance', 'bezier'];
+    expect(labels).toEqual(expect.arrayContaining([...formulas, 'polar', 'spherical']));
+    expect(completionLabels(completionContext('math.', 5)).sort()).toEqual(formulas.sort());
+  });
 });
 
 describe('script-editor typed dot completion', () => {
+  it.each([
+    ['spherical(2,1,0)', 'x'],
+    ['math.hsv(0,1,1)', 'r'],
+    ['mix(color(0,0,0,1),color(1,0,0,1),0.5)', 'hue'],
+    ['bezier(vec2(0,0),vec2(1,1),vec2(2,0),0.5)', 'normalize'],
+  ])('%s 的返回值可按类型补全', (source, member) => {
+    const doc = 'let result = ' + source + '\nfunc setup() {\nresult.\n}';
+    const labels = completionLabels(completionContext(doc, doc.indexOf('result.') + 7), { source: doc });
+    expect(labels).toContain(member);
+  });
+
   it('顶层 let arr = [] 后 arr. 补全数组方法', () => {
     const doc = 'let arr = []\nlet num = 1\nfunc setup() {\narr.\n}';
     const fx = { source: doc };
@@ -370,6 +388,11 @@ describe('script-editor lint 自定义函数', () => {
   it('真正未声明的变量仍报 unknown variable', () => {
     const code = 'func setup() {\n  return nope\n}';
     expect(diagMessages(code).some((m) => m.includes('nope'))).toBe(true);
+  });
+
+  it('math. 公式别名通过作用域检查，但仍校验入参', () => {
+    expect(diagMessages('func setup() { math.hsv(0,1,1) }')).toEqual([]);
+    expect(diagMessages('func setup() { math.hsv(unknown,1,1) }')).toEqual(["unknown variable 'unknown'"]);
   });
 });
 

@@ -1,22 +1,21 @@
-// 工程文件格式检查与写出（v20）。保存与另存为走 io.exportProject()，这里另提供最小工程序列化。
-// 硬规则：v<20 报 version-too-old、v>20 报 version-too-new（一律拒绝，不做迁移，UI 如实显示版本号）；写出的结果要稳定（键序固定、数组顺序保留）。
+// v21 增加拖尾几何，旧 v20 未指定几何时沿用丝带或规则管面。
 
 import { PROJECT_VERSION, normalizeProject } from '../effects/effect-model.js';
 import { readPointSets } from './point-sets.js';
 
 export { PROJECT_VERSION };
 
-// 判定一个已 JSON.parse 的对象能不能当 v20 工程读。
+// 判定一个已 JSON.parse 的对象是否属于支持的工程版本。
 // 返回 { ok:true, version } 或 { ok:false, code, version?, required, reason }
 export function checkProjectVersion(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, code: 'not-a-project', required: PROJECT_VERSION, reason: '顶层不是对象' };
   }
   const v = Number(raw.v);
-  if (!Number.isFinite(v)) {
+  if (!Number.isInteger(v)) {
     return { ok: false, code: 'no-version', required: PROJECT_VERSION, reason: '缺少版本号字段 v' };
   }
-  if (v < PROJECT_VERSION) {
+  if (v < 20) {
     return { ok: false, code: 'version-too-old', version: v, required: PROJECT_VERSION, reason: '工程版本过旧' };
   }
   if (v > PROJECT_VERSION) {

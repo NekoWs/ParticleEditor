@@ -191,7 +191,7 @@ function buildLayerEntry(fx, layer, cap, layerIndex) {
   }
 }
 
-function buildSlot(fx, layerCap) {
+function buildSlot(fx, layerCap, key = structKey(fx)) {
   const cap = Math.max(1, layerCap == null ? PREVIEW_LAYER_CAP : layerCap | 0);
   const entries = [];
   let layers = 0;
@@ -200,7 +200,10 @@ function buildSlot(fx, layerCap) {
     layers++;
     entries.push({ ...buildLayerEntry(fx, layer, cap, li), layerIndex: li, textureScale: layerTextureScale(layer) });
   });
-  return { key: structKey(fx), layers, entries, time: -1, value: null, merged: null, mergedTime: -1 };
+  const isStatic = !Object.keys(fx.tracks || {}).length && entries.every(e =>
+    e.runner?.isStatic && !e.motion && !hasUvExpressions(e.uv) &&
+    (e.kind !== 'script' || !Object.keys(e.layer.tracks || {}).length));
+  return { key, isStatic, layers, entries, time: -1, value: null, merged: null, mergedTime: -1 };
 }
 
 // 与播放器 reconcileFxStates 顺序相同：视图变换、绕函数中心自转、位置增量。静态中心在合并时加。
@@ -235,7 +238,7 @@ function sampleLayer(entry, runner, fx, local) {
 }
 
 /** 把槽推进到精确时刻并组装结果（时间开关与播放端同一套规则）。 */
-function evalSlotAt(slot, fx, timeMs) {
+function evalSlotAt(slot, fx, timeMs, solo = null) {
   const time = Math.max(0, Number(timeMs) || 0);
   // 效果块的时间开关：播放端按函数对象的 st/duration 决定可见性（局部时间 = t − st），
   // 预览必须用同一套规则——否则「把起始拖到 1500ms」在预览里毫无变化，而游戏里前 1.5 秒是空的。
@@ -252,8 +255,9 @@ function evalSlotAt(slot, fx, timeMs) {
   const ribbonChunks = { normal: [], additive: [] };
   const out = emptyAt(time);
   let remainingVertices = MAX_TRAIL_VERTICES;
-  out.layers = slot.layers;
+  out.layers = solo ? 1 : slot.layers;
   for (const entry of slot.entries) {
+    if (solo && fx.layers[entry.layerIndex] !== solo) continue;
     if (ended && !(entry.motion?.linger > local - duration)) continue;
     if (entry.error) { out.errors.push(entry.error); continue; }
     let r, chunk;
@@ -308,7 +312,17 @@ function evalSlotAt(slot, fx, timeMs) {
     g.count = total;
     g.uvChunks = uvChunks[bucket];
     g.ribbonChunks = ribbonChunks[bucket];
-    if (total > 0) {
+    if (list.length === 1) {
+      const c = list[0];
+      if (center[0] || center[1] || center[2]) {
+        for (let i = 0; i < c.positions.length; i += 3) {
+          c.positions[i] += center[0];
+          c.positions[i + 1] += center[1];
+          c.positions[i + 2] += center[2];
+        }
+      }
+      Object.assign(g, c);
+    } else if (total > 0) {
       g.positions = new Float32Array(total * 3);
       g.colors = new Float32Array(total * 4);
       g.sizes = new Float32Array(total * 3);
@@ -338,17 +352,15 @@ function evalSlotAt(slot, fx, timeMs) {
   return out;
 }
 
-// 每个效果一条常驻槽（多个效果共存时各存各的），上限 24 条防一直涨。
-const liveMap = new Map();
+// 用效果对象做弱键，避免大工程超过固定槽数后每帧逐个淘汰再编译。
+let liveMap = new WeakMap();
 
 function previewSlot(effect) {
   const key = structKey(effect);
-  let slot = liveMap.get(effect.id);
-  if (!slot || slot.effect !== effect || slot.key !== key) {
-    slot = buildSlot(effect);
-    slot.effect = effect;
-    liveMap.set(effect.id, slot);
-    if (liveMap.size > 24) liveMap.delete(liveMap.keys().next().value);
+  let slot = liveMap.get(effect);
+  if (!slot || slot.key !== key) {
+    slot = buildSlot(effect, undefined, key);
+    liveMap.set(effect, slot);
   }
   return slot;
 }
@@ -360,7 +372,7 @@ export function uvSceneCountAt(project, time) {
     const local = time - (fx.start || 0);
     if (local < 0 || (fx.duration > 0 && local >= fx.duration)) continue;
     const slot = previewSlot(fx);
-    if (slot.time === time && slot.value) { total += slot.value.count; continue; }
+    if (slot.time === time && slot.value && !slot.solo) { total += slot.value.count; continue; }
     for (const entry of slot.entries) {
       if (entry.countAt) total += entry.countAt(local);
     }
@@ -369,13 +381,22 @@ export function uvSceneCountAt(project, time) {
 }
 
 /** 带缓存的精确时刻分组预览（多效果共存路径用；播放时一帧一帧推进，跑满帧）。 */
-export function previewEffectGroupedCached(effect, timeMs) {
+export function previewEffectGroupedCached(effect, timeMs, solo = null) {
   if (!effect) return null;
   const t = Math.max(0, Number(timeMs) || 0);
   const slot = previewSlot(effect);
   // 同一时刻（暂停/未动）→ 同一个对象（调用方可比引用，不重复跑）
+  if (slot.solo !== solo) {
+    slot.value = slot.staticValue = slot.merged = null;
+    slot.mergedTime = -1;
+    slot.solo = solo;
+  }
   if (slot.time === t && slot.value) return slot.value;
-  const value = evalSlotAt(slot, effect, t);
+  const local = t - (effect.start || 0);
+  const visible = local >= 0 && (!(effect.duration > 0) || local < effect.duration);
+  const value = slot.isStatic && visible && slot.staticValue
+    ? { ...slot.staticValue, time: t } : evalSlotAt(slot, effect, t, solo);
+  if (slot.isStatic && visible) slot.staticValue = value;
   slot.value = value;
   slot.time = t;
   return value;
@@ -386,7 +407,7 @@ export function previewEffectCached(effect, timeMs) {
   if (!effect) return null;
   const g = previewEffectGroupedCached(effect, timeMs);
   if (!g) return null;
-  const slot = liveMap.get(effect.id);
+  const slot = liveMap.get(effect);
   if (slot && slot.mergedTime === slot.time) return slot.merged;
   const merged = mergeGrouped(g);
   if (slot) { slot.merged = merged; slot.mergedTime = slot.time; }
@@ -401,5 +422,5 @@ export function previewEffectKey(effect, timeMs) {
 
 /** 测速/调试用：清掉常驻槽（改了预览上限之类的全局量之后调用） */
 export function clearEffectPreviewCache() {
-  liveMap.clear();
+  liveMap = new WeakMap();
 }

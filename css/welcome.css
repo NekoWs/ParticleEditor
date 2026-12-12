@@ -1,12 +1,7 @@
-/* 欢迎面板：未打开项目时的全屏起始页，像 IDE 欢迎屏一样大留白、少强调色。
-   层级走 --z-welcome（低于 --z-modal，项目命名/未保存确认可叠在其上）。
-   顶部给 Windows 自定义标题栏让位的规则在 css/layout.css（body.win-titlebar）。 */
 .welcome-overlay {
   position: fixed;
   inset: 0;
   z-index: var(--z-welcome);
-  display: flex;
-  flex-direction: column;
   overflow: auto;
   background: var(--bg);
   color: var(--text);
@@ -14,126 +9,185 @@
 
 .welcome-header {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: var(--sp-6);
-  flex-wrap: wrap;
-  padding: var(--sp-7) var(--sp-8) var(--sp-6);
-}
-
-.welcome-title { font-size: var(--fs-xl); font-weight: var(--fw-strong); }
-.welcome-subtitle { margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-md); }
-
-/* 预设预览卡片：256×256 预览图 + 名称。
-   列宽 274px = 预览 256 + 卡片内边距与边框，保证预览按 1:1 渲染且不缩水。 */
-.welcome-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(274px, 1fr));
-  gap: var(--sp-6);
-  width: 100%;
-  max-width: 1120px;
-  /* 顶部 8px 与头部留白相接，底部留出滚动余量 */
-  padding: var(--sp-4) var(--sp-8) var(--sp-8);
-  margin: 0 auto;
-}
-
-.welcome-card {
-  display: flex;
-  flex-direction: column;
   align-items: center;
-  padding: var(--sp-3); /* 8px 内边距只是留白，预览图本身固定 256×256 */
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  color: var(--text);
-  font-family: inherit;
-  text-align: center;
-  cursor: pointer;
-  transition: border-color var(--dur-2) var(--ease), transform var(--dur-2) var(--ease),
-    box-shadow var(--dur-2) var(--ease);
+  gap: var(--sp-4);
+  border-bottom: 1px solid var(--border-soft);
+  padding: var(--sp-5) clamp(var(--sp-6), 4vw, 4rem);
 }
 
-.welcome-card:hover,
-.welcome-card:focus-visible {
-  border-color: var(--accent);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow);
-  outline: none;
-}
-
-/* 预览图：由 ui/welcome.js 求值预设后写入 data URL；未出图时露出底色 */
-.welcome-card-preview {
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  border-radius: var(--r-md);
-  background-color: var(--stage-clear);
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: cover;
-}
-
-.welcome-card-name { margin-top: var(--sp-4); font-size: var(--fs-md); }
-
-/* —— IDEA 式选项卡布局：左竖向选项卡栏 + 右内容区 —— */
-.welcome-body {
-  display: flex;
-  align-items: stretch;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-.welcome-tabs {
-  flex: 0 0 208px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  padding: var(--sp-4) var(--sp-3);
-  border-right: 1px solid var(--border);
-}
-
-.welcome-tab {
+.welcome-brand {
   display: flex;
   align-items: center;
-  padding: var(--sp-3) var(--sp-4);
-  border: 0;
-  border-left: 3px solid transparent;
-  border-radius: var(--r-md);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--fs-md);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
-}
-
-.welcome-tab:hover { background: var(--panel); }
-
-.welcome-tab.active {
-  background: var(--panel);
-  border-left-color: var(--accent);
-  color: var(--accent);
+  gap: var(--sp-4);
+  font-size: var(--fs-lg);
   font-weight: var(--fw-strong);
 }
 
-.welcome-content {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: auto;
-  padding: var(--sp-6) var(--sp-8) var(--sp-8);
+.welcome-brand img { width: var(--h-input); height: var(--h-input); }
+
+.welcome-language,
+.welcome-search {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  padding: var(--sp-4) var(--sp-5);
+  color: inherit;
+  font: inherit;
 }
 
-.welcome-pane { display: none; }
-.welcome-pane.active { display: block; }
+.welcome-language:focus-visible,
+.welcome-search:focus-visible {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
 
-.welcome-pane-title { font-size: var(--fs-lg); font-weight: var(--fw-strong); }
-.welcome-pane-hint { margin: var(--sp-2) 0 var(--sp-5); color: var(--muted); font-size: var(--fs-md); }
+.welcome-content {
+  width: min(100%, 91rem);
+  margin-inline: auto;
+  padding: clamp(var(--sp-6), 4vw, 3rem) clamp(var(--sp-6), 4vw, 3rem) 4rem;
+}
 
-.welcome-new-project { padding: var(--sp-3) var(--sp-6); font-size: var(--fs-md); }
+.welcome-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: clamp(var(--sp-6), 4vw, 3rem);
+}
 
-/* 模板页里网格贴着内容区排，不再居中限宽 */
-.welcome-pane .welcome-grid {
-  padding: 0;
+.welcome-title {
+  max-width: 13ch;
   margin: 0;
-  max-width: none;
+  font-size: clamp(2rem, 4.3vw, 3.5rem);
+  font-weight: var(--fw-strong);
+  line-height: 1.06;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.welcome-subtitle {
+  max-width: 32ch;
+  margin: var(--sp-6) 0 var(--sp-8);
+  font-size: var(--fs-lg);
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.welcome-actions {
+  display: flex;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+}
+
+.welcome-actions .ui-modal-btn {
+  min-height: calc(var(--h-btn) + var(--sp-4));
+  height: auto;
+  padding: var(--sp-5) var(--sp-7);
+  font-size: var(--fs-md);
+}
+
+.welcome-feature {
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--text-on-accent);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  background: radial-gradient(ellipse at 51% 37%, color-mix(in oklab, var(--accent) 22%, var(--ink)), var(--ink) 70%);
+  box-shadow: var(--shadow);
+}
+
+.welcome-feature-canvas {
+  display: block;
+  width: 100%;
+  height: clamp(16rem, 29vw, 24rem);
+}
+
+.welcome-feature-caption {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: end;
+  gap: var(--sp-6);
+  justify-content: space-between;
+  padding: var(--sp-8) var(--sp-6) var(--sp-6);
+  background: linear-gradient(transparent, var(--ink));
+}
+
+.welcome-feature-info h2,
+.welcome-catalog-heading h2 { margin: 0; font-size: var(--fs-xl); font-weight: var(--fw-strong); }
+
+.welcome-feature-info p {
+  margin: var(--sp-2) 0 0;
+  max-width: 45ch;
+  color: color-mix(in oklab, var(--text-on-accent) 74%, var(--ink));
+  font-size: var(--fs-sm);
+  line-height: var(--lh);
+}
+
+.welcome-feature-caption button { flex: none; }
+
+.welcome-catalog { margin-top: clamp(var(--sp-8), 4vw, 3rem); }
+
+.welcome-catalog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-5);
+}
+
+.welcome-search { width: min(100%, 17rem); min-width: 0; text-align: left; }
+.welcome-search::placeholder { color: var(--muted); }
+.welcome-no-results { margin: var(--sp-8) 0; color: var(--muted); }
+
+.welcome-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+  gap: var(--sp-5);
+}
+
+.welcome-card {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-4);
+  min-width: 0;
+  text-align: left;
+  padding: var(--sp-3);
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-lg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease);
+}
+
+.welcome-card[hidden] { display: none; }
+.welcome-card:hover { border-color: var(--accent); background: var(--panel-2); }
+.welcome-card:focus-visible { border-color: var(--accent); box-shadow: var(--focus-ring); outline: none; }
+
+.welcome-card-preview {
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-md);
+  background: var(--stage-clear) center / cover no-repeat;
+}
+
+.welcome-card-name { padding: 0 var(--sp-2) var(--sp-2); font-weight: var(--fw-medium); }
+
+@media (max-width: 44rem) {
+  .welcome-hero { grid-template-columns: minmax(0, 1fr); }
+  .welcome-title { max-width: 19ch; text-wrap: wrap; }
+  .welcome-subtitle { margin-bottom: var(--sp-5); }
+  .welcome-feature-canvas { height: clamp(13.5rem, 59vw, 18rem); }
+  .welcome-feature-caption {
+    background: linear-gradient(transparent, color-mix(in oklab, var(--ink) 92%, transparent) 24%, var(--ink) 55%);
+  }
+  .welcome-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 22rem) {
+  .welcome-feature-caption { gap: var(--sp-4); padding-inline: var(--sp-5); }
+  .welcome-feature-info h2 { font-size: var(--fs-lg); }
 }

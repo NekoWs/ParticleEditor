@@ -254,11 +254,15 @@ export function createPreviewRunner(source, opts = {}) {
     nextProcess = program.process ? start + stepMs : Infinity;
   };
   reset();
+  // 只有 setup，且没有寿命倒计时、形变或后续回调，整段可见期的粒子才完全不变。
+  const isStatic = !program.tick && !program.process && !objState.morph && particles.every(p => p.life < 0);
   return {
+    isStatic,
     /** 按局部时间推进，倒退时使用同一初始状态重算。 */
     advanceTo(timeMs) {
       const local = Number(timeMs);
       const target = start + (Number.isFinite(local) ? Math.max(0, local) : 0);
+      if (isStatic) return { particles, truncated, view: env.view };
       if (target < now) reset();
       while (Math.min(nextTick, nextProcess) <= target) {
         if (nextTick <= nextProcess) {

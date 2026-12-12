@@ -71,6 +71,8 @@
   --r-pill: 999px;
 
   /* 框架尺寸 */
+  --w-command: 36rem;
+  --h-command-list: 52dvh;
   --h-topbar: 40px;
   --h-toolbar: 36px;
   --h-transport: 34px;

@@ -1,4 +1,4 @@
-// 工程格式（v20）单测：版本闸门 + 序列化结果稳定 + 存盘再读回结果完全相同。
+// 工程格式（v21）单测：版本闸门 + 序列化结果稳定 + 存盘再读回结果完全相同。
 import { describe, it, expect } from 'vitest';
 import { checkProjectVersion, parseProjectDoc, serializeProjectDoc, stableStringify, PROJECT_VERSION } from '../../src/project/project-format.js';
 import { normalizeProject, defaultEmitterLayer, defaultScriptLayer } from '../../src/effects/effect-model.js';
@@ -40,11 +40,11 @@ describe('工程格式：版本闸门', () => {
     }
   });
 
-  it('更新版本（v21+）被拒绝且原因与「过旧」区分开', () => {
-    const r = checkProjectVersion({ v: 21 });
+  it('更新版本（v22+）被拒绝且原因与「过旧」区分开', () => {
+    const r = checkProjectVersion({ v: 22 });
     expect(r.ok).toBe(false);
     expect(r.code).toBe('version-too-new');
-    expect(r.version).toBe(21);
+    expect(r.version).toBe(22);
     // 不能把「太新」当成「太旧」报给用户——用户该做的是升级编辑器，不是重建工程
     expect(r.reason).not.toBe(checkProjectVersion({ v: 18 }).reason);
   });
@@ -82,17 +82,17 @@ describe('工程格式：解析', () => {
 });
 
 describe('工程格式：序列化', () => {
-  it('写出 v20 与四段结构', () => {
+  it('写出 v21 与四段结构', () => {
     const doc = serializeProjectDoc(sampleProject());
-    expect(doc.v).toBe(20);
+    expect(doc.v).toBe(21);
     expect(Object.keys(doc).sort()).toEqual(['effects', 'meshes', 'textures', 'timeline', 'v']);
     expect(doc.effects[0].name).toBe('魔法阵');
     expect(doc.effects[1].layers[0].kind).toBe('script');
   });
 
-  it('明确拒绝旧格式的字面量：写出来的东西一定是 v20', () => {
+  it('明确拒绝旧格式的字面量：写出来的东西一定是 v21', () => {
     // 防止有人把 v18 的文档再写回去（历史上 v18 与 v20 只差一个数字，最容易搞混）
-    expect(serializeProjectDoc({ v: 18, effects: [] }).v).toBe(20);
+    expect(serializeProjectDoc({ v: 18, effects: [] }).v).toBe(21);
   });
 });
 

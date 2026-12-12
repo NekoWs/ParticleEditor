@@ -67,3 +67,38 @@ describe('v21 拖尾样式', () => {
     }
   });
 });
+
+describe('v24 拖尾几何', () => {
+  it('几何可独立于端点样式，关闭拖尾不丢工程参数', async () => {
+    const geometry = { twistDegrees: -3600, maxLength: 12, hideHead: true,
+      profile: { closed: false, points: [[-4, 0], [4, 0]] } };
+    const layer = { trailTicks: 9, trailStyle: { geometry } };
+    const project = { key: await generateKeyPair(), textures: {}, tracks: [], groups: {},
+      particles: [{ id: 'p', pos: [0, 0, 0], renderOptions: { ...layer, trailTicks: 0 } }],
+      functions: [{ id: 'fx', source: 'func setup() {}', renderOptions: layer }] };
+    const decoded = await decodePdrawc(await buildPdrawc(project));
+    expect(decoded.particles[0].renderOptions).toBeUndefined();
+    expect(decoded.functions[0].renderOptions.trailStyle).toEqual({ ...DEFAULT_TRAIL_STYLE, geometry });
+    expect(project.particles[0].renderOptions.trailStyle.geometry).toEqual(geometry);
+    for (const patch of [{ twistDegrees: 3601 }, { maxLength: 1e100 }, { maxLength: 1e-100 },
+      { hideHead: 1 }, { profile: { closed: false, points: [[1, 2], [1 + 1e-9, 2]] } },
+      { profile: { closed: true, points: [[1, 2], [3, 2], [1, 2]] } }]) {
+      layer.trailStyle.geometry = { ...geometry, ...patch };
+      await expect(buildPdrawc(project)).rejects.toThrow(/render options/);
+    }
+  });
+
+  it('旧版不接受新标记，新版拒绝保留位、无轨迹几何、退化或截断的截面', async () => {
+    const empty = Array(8).fill(0);
+    for (const version of [22, 23]) {
+      expect((await decodePdrawc(sample(version, [4, 10]))).particles[0].renderOptions.trailTicks).toBe(10);
+      await expect(decodePdrawc(sample(version, [132, 10, 0, ...empty]))).rejects.toThrow();
+    }
+    for (const bytes of [[128, 1, ...empty], [132, 0, 1, ...empty], [132, 1, 4, ...empty],
+      [132, 1, 8, ...empty], [132, 1, 2, ...empty, 17], [132, 1, 6, ...empty, 2, ...empty, ...empty],
+      [132, 1, 2, ...empty, 2, ...empty, ...empty], [132, 1, 0, ...floatBytes(NaN), ...floatBytes(0)]]) {
+      await expect(decodePdrawc(sample(24, bytes))).rejects.toThrow();
+    }
+    await expect(decodePdrawc(sample(24, [132, 1, 2, ...empty, 2, ...empty], []))).rejects.toThrow(/truncated/);
+  });
+});

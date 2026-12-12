@@ -13,7 +13,7 @@
 
 帧调度（`evaluateFxFrame`）：`T < st` 只保证 setup 已执行；超过 `duration` 不再跑 tick/process。正常帧先按经过毫秒连续递减粒子寿命，再补跑 `(cursorMs, T]` 内每个 50ms 边界的 `tick()`（边界为绝对毫秒的 50 倍数且 ≥ `fx.st`），最后跑一次 `process()`。向后 seek 重建运行时（清空粒子、重跑 setup）。
 
-编辑器保存 `.pdraw v20` 并导出 `.pdrawc v22`。动画源码和 UV 公式使用 v22 语法。
+编辑器保存 `.pdraw v21`，兼读 `.pdraw v20`，并导出 `.pdrawc v24`。动画源码和 UV 公式共用本文语法。
 
 ## 2. `this` 上下文
 
@@ -347,15 +347,21 @@ color(1, 0, 0, 1).red(0.25).alpha(0.5)
 - `v.translate(...)`：按维数平移（vec2 两参、vec3 三参、vec4 四参）。
 - `v.scale(s)` / `v.scale(w)`：标量或同维向量缩放。
 
-旧的全局 `dot`/`cross`/`len`/`len2`/`norm(v)`/`lerp`/`mix`/`distance`/`angle_between`/`project`/`reflect` 已删除，改用上述实例方法；`norm` 现为标量函数（§8）。
+全局 `length`、`distance` 与 `mix` 也接受向量，定义见 §8。
 
 ## 8. 内建函数
 
 按包分组，默认全部可见：
 
+兼容旧脚本，`polar`、`spherical`、`rgb`、`hsv`、`mix`、`hypot`、`length`、`distance`、`bezier`
+仍可用作变量和参数名。裸名读取变量值，同名调用由内建函数处理。自定义 `func` 名不能与内建名相同。
+
 ### vec
 
 - `vec2(x,y)`、`vec3(x,y,z)`、`vec4(x,y,z,w)`、`vec(x,y,z)`（等价 vec3）
+- `polar(r,theta [, y])` 返回 `vec3(r*cos(theta), y, r*sin(theta))`，默认 `y=0`。
+- `spherical(r,theta,elevation)` 返回 `vec3(r*cos(elevation)*cos(theta), r*sin(elevation), r*cos(elevation)*sin(theta))`。
+  `theta` 是从 +X 朝 +Z 的方位角，`elevation` 是相对 XZ 平面朝 +Y 的仰角。两个构造函数的角度都用弧度。
 - `mat3(r0,r1,r2)`：三个 vec3 行向量；`mat4(r0,r1,r2,r3)`：四个 vec4 行向量
 - 矩阵乘法 `mat * mat`、`mat * vec`（§7）；旋转/平移/缩放用 vec 实例方法（§7）
 
@@ -370,6 +376,12 @@ color(1, 0, 0, 1).red(0.25).alpha(0.5)
 - `int(v)`（截断取整，对向量/矩阵逐分量）、`float(v)`、`bool(v)`（非零为 true）
 - `norm(a,b)` = `a / max(b-1, 1)`；a、b 为非负整数
 - `hash(seed, salt)`：MurmurHash3 终结器，返回 [0,1)；seed/salt 为 32 位整数
+- `hypot(x,y [, z])`：两个或三个数的平方和开根号。
+- `length(v)`：vec2、vec3 或 vec4 的长度。`distance(a,b)`：两个同维向量间的距离。
+- `mix(a,b,t)`：按 `a + (b-a)*t` 逐分量插值。`a`、`b` 同为数、同维向量或 color，结果保持类型。
+- `bezier(p0,p1,p2,t)` 和 `bezier(p0,p1,p2,p3,t)`：二次和三次贝塞尔求值。控制点同为数或同维向量，结果保持类型。
+  `mix` 和 `bezier` 的 `t` 为标量，可超出 0..1。
+- `hypot`、`length`、`distance`、`mix`、`bezier`、`rgb`、`hsv` 支持 `math.` 前缀，例如 `math.length(v)`。
 
 ### noise
 
@@ -425,6 +437,8 @@ func setup() {
 ### color
 
 - `color(r,g,b,a)`
+- `rgb(r,g,b)` 返回 `vec3(r,g,b)`，保留各分量的原值。
+- `hsv(h,s,v)` 返回 RGB `vec3`，色相每 1 圈循环，饱和度和明度钳制到 0..1。`rgb` 与 `hsv` 的结果可直接赋给 `p.color`。
 - `c.toRGB()` → `{ r, g, b, a }`；`c.toHSV()` → `{ h, s, v }`
 - 分量方法无参=读、带参=写（返回新 color，钳制 0..1）：`c.red()` / `c.red(v)`、`c.green()`、`c.blue()`、`c.alpha()`
 - HSV 方法：`c.hue()` / `c.hue(h)`、`c.saturation()` / `c.saturation(s)`、`c.value()` / `c.value(v)`、`c.shift_hue(d)`（色相偏移并循环）

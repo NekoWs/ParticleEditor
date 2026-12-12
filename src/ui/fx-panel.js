@@ -2,6 +2,7 @@
 // 底部播放进度标尺与 scrub 自动平移、函数对象属性面板与变量关键帧编辑。
 
 import { palette, paletteRgba } from './palette.js';
+import { previewRange } from '../state/preview-range.js';
 import { state } from '../state/constants.js';
 import { rgbToHex, hexToRgb } from './ui.js';
 import { fitCanvasDpr } from './canvas-fit.js';
@@ -39,6 +40,18 @@ export function drawTimeline() {
   const pxPerMs = TL_PX_PER_MS;
   const viewEnd = timelineViewStart + w / pxPerMs;
   ctx.fillStyle = palette('panel2'); ctx.fillRect(0, 0, w, h);
+
+  const range = previewRange(state.projectFile, Infinity);
+  if (range) {
+    const x = (range.start - timelineViewStart) * pxPerMs;
+    const width = (range.end - range.start) * pxPerMs;
+    ctx.fillStyle = paletteRgba('accent', 0.22);
+    ctx.fillRect(x, 0, width, h);
+    ctx.fillStyle = palette('accent');
+    ctx.fillRect(x, h - 3, width, 3);
+    ctx.fillRect(x, 0, 2, h);
+    ctx.fillRect(x + width - 2, 0, 2, h);
+  }
 
   // 缩放自适应的刻度：主刻度带数字；主刻度 ≥ 100ms 时按秒显示，更细（50ms 档）时按毫秒显示。
   const major = tlNiceStep(pxPerMs, 40);

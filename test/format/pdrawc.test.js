@@ -240,7 +240,7 @@ describe('.pdraw v5 密钥', () => {
     }
   });
 
-  it('exportProject 输出 v20 + key', () => {
+  it('exportProject 输出 v21 + key', () => {
     state.key = { alg: 'Ed25519', private: 'p', public: 'u' };
     state.particles = [];
     state.tracks = [];
@@ -251,12 +251,12 @@ describe('.pdraw v5 密钥', () => {
     state.cameras = [];
     state.loop = true;
     const out = exportProject();
-    expect(out.v).toBe(20);
+    expect(out.v).toBe(21);
     expect(out.key).toEqual({ alg: 'Ed25519', private: 'p', public: 'u' });
 
     state.key = null;
     const out2 = exportProject();
-    expect(out2.v).toBe(20);
+    expect(out2.v).toBe(21);
     expect(out2.key).toBeUndefined();
   });
 });

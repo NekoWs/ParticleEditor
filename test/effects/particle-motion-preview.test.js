@@ -69,9 +69,72 @@ it('透明粒子的独立拖尾按实际路径长度混合两端宽色，离体�
   expect(Math.hypot(...tube.positions.slice(-2))).toBeCloseTo(0.5);
 });
 
+it('自定义闭合截面覆盖规则管面，按边长分配 V，并在路径长度上限处截断和扭转', () => {
+  const chunk = { positions: Float32Array.of(4, 0, 0), sizes: Float32Array.of(2, 2, 1), colors: Float32Array.of(1, 1, 1, 1) };
+  const opts = { trailTicks: 4, trailSides: 12, trailStyle: { tailWidth: 1, geometry: {
+    maxLength: 1.5, twistDegrees: 90, profile: { closed: true, points: [[-1, 0], [1, 0], [1, 1]] },
+  } } };
+  const draw = budget => previewTrackedMotion(opts, chunk, 0, 100, 0, positionAt, budget).trail;
+  const clipped = draw(18);
+  expect(clipped.truncated).toBe(false);
+  expect(clipped.widths).toEqual(Array(18).fill(0));
+  expect(clipped.positions.slice(0, 6)).toEqual([4, 0, 1, 4, 0, -1]);
+  expect(clipped.positions.slice(6, 8)).toEqual([2.5, 1]);
+  expect(clipped.positions[8]).toBeCloseTo(0);
+  expect(clipped.pathUV.slice(0, 6)).toEqual([1, 2 / (3 + Math.sqrt(5)), 1, 0, 0, 0]);
+  expect(clipped.pathUV.at(-1)).toBe(1);
+  expect(draw(17)).toMatchObject({ widths: [], spans: [], truncated: true });
+});
+
+it('扭转会把默认平面丝带转为固定开口截面，进度改用世界路径长度', () => {
+  const chunk = { positions: Float32Array.of(9, 0, 0), sizes: Float32Array.of(2, 2, 1), colors: Float32Array.of(1, 1, 1, 1) };
+  const opts = { trailTicks: 4, trailStyle: { geometry: { twistDegrees: 90 } } };
+  const { trail } = previewTrackedMotion(opts, chunk, 0, 150, 0, positionAt, 128);
+  const progress = 4 / 9;
+  const angle = Math.PI / 2 * (1 - progress);
+  expect(trail.widths).toEqual(Array(18).fill(0));
+  expect(trail.pathUV.slice(0, 6)).toEqual([1, 1, 1, 0, progress, 0]);
+  expect(trail.positions[7]).toBeCloseTo(Math.sin(angle) * progress);
+  expect(trail.positions[8]).toBeCloseTo(-Math.cos(angle) * progress);
+});
+
+it('独立粒子只有启用拖尾时才隐藏头部，首帧也不显示头部', () => {
+  const chunk = { positions: Float32Array.of(1, 0, 0), sizes: Float32Array.of(2, 2, 1), colors: Float32Array.of(1, 1, 1, 1) };
+  const opts = { trailTicks: 0, trailStyle: { geometry: { hideHead: true } } };
+  expect(previewTrackedMotion(opts, chunk, 0, 0, 0, positionAt, 100).trail).toBeNull();
+  expect([...chunk.sizes]).toEqual([2, 2, 1]);
+  opts.trailTicks = 3;
+  expect(previewTrackedMotion(opts, chunk, 0, 0, 0, positionAt, 100).trail).toBeNull();
+  expect([...chunk.sizes]).toEqual([0, 0, 1]);
+});
+
 const scriptEffect = (spawn, process = '') => ({
   id: 'trail-life', start: 0, duration: 400, layers: [{ kind: 'script', blend: 'additive', renderOptions: options,
     source: 'func setup() { this.spawn(' + spawn + ') } func process() { for (const p of this.particles) { p.pos=[this.time/50, 0, 0]; ' + process + ' } }' }],
+});
+
+it('脚本层隐藏头部时仍用原宽绘制开口截面，保留贴图分段与离体路径', () => {
+  const fx = scriptEffect('{life: 125}');
+  const layer = fx.layers[0];
+  layer.renderOptions = { ...options, trailStyle: { ...style, geometry: {
+    hideHead: true, maxLength: 1.5, profile: { closed: false, points: [[-1, 0], [0, 0], [0, 2]] },
+  } } };
+  layer.uv = { texture: 'atlas', uvStartExpr: ['this.time / 50', null] };
+  const at = time => previewEffectGroupedCached(fx, time);
+  expect([...at(0).additive.sizes.slice(0, 2)]).toEqual([0, 0]);
+  const live = at(100);
+  expect(live.errors).toEqual([]);
+  expect([...live.additive.sizes.slice(0, 2)]).toEqual([0, 0]);
+  const trail = live.additive.ribbonChunks[0];
+  expect(trail.widths).toHaveLength(24);
+  expect(trail.pathUV.slice(0, 6)).toEqual([1, 1 / 3, 1, 0, expect.closeTo(1 / 3), 0]);
+  expect(trail.positions[5]).toBeLessThan(0);
+  expect(Math.min(...trail.positions.filter((_, i) => i % 3 === 0))).toBe(0.5);
+  const dead = at(225).additive.ribbonChunks[0];
+  expect(dead.positions).toEqual(trail.positions);
+  expect(dead.pathUV).toEqual(trail.pathUV);
+  expect(dead.spans[0].uvHost.t).toBe(100);
+  expect(dead.colors[3]).toBe(trail.colors[3] / 2);
 });
 
 it.each([

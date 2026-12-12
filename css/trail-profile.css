@@ -1,0 +1,45 @@
+.ui-modal-field-row:has(.trail-profile-editor) {
+  align-items: stretch;
+  flex-direction: column;
+}
+
+.trail-profile-editor,
+.trail-profile-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.trail-profile-workspace[hidden] { display: none; }
+
+.trail-profile-workspace canvas {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  touch-action: none;
+  cursor: grab;
+}
+
+.trail-profile-workspace canvas:active { cursor: grabbing; }
+
+.trail-profile-coordinates,
+.trail-profile-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+.trail-profile-coordinates label,
+.trail-profile-closed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text);
+  font-size: var(--fs-md);
+}
+
+.ui-modal-field-row .trail-profile-editor > select { width: 100%; }
+.ui-modal-field-row .trail-profile-coordinates .ui-modal-input { width: var(--w-field-num); }

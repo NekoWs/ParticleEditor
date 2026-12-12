@@ -31,7 +31,6 @@ const FLOAT_SIZES = {
 const ICONS = {
   effects: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5l1.7 3.6 3.6 1.7-3.6 1.7L9 13.1 7.3 9.5 3.7 7.8l3.6-1.7z"/><path d="M14.2 2.6v2.2M13.1 3.7h2.2M4.8 13.4v1.8M3.9 14.3h1.8"/></svg>',
   props: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.75 5.5h12.5M2.75 12.5h12.5"/><circle cx="6.5" cy="5.5" r="1.75"/><circle cx="11.5" cy="12.5" r="1.75"/></svg>',
-  fx: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 15c0-6 .5-9 2-9s2 3.5 3.5 3.5S11.5 6 13.5 6"/><path d="M11.25 3.25h4.5"/></svg>',
   texEditor: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.75" y="3.75" width="12.5" height="10.5" rx="1.25"/><circle cx="6.5" cy="7.5" r="1.1"/><path d="M3.25 12.25l3.5-3 3 2.5 2.25-2 3 3"/></svg>',
   uv: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.75" y="2.75" width="12.5" height="12.5" rx="1.25"/><path d="M2.75 9h12.5M9 2.75v12.5"/></svg>',
   assets: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.75 5.5h12.5v2.4H2.75zM3.5 7.9h10.9v6.9H3.5z"/><path d="M7.1 10.7h3.8"/></svg>',
@@ -59,7 +58,7 @@ function defaultState() {
       right: { top: RIGHT_STRIP.slice(), bottom: [] },
     },
     dock: {
-      props: 'right', fx: 'right', texEditor: 'right', uv: 'right', assets: 'right',
+      props: 'right', effects: 'right', texEditor: 'right', uv: 'right', assets: 'right',
       timeline: 'bottom', guide: 'right',
     },
     open: {

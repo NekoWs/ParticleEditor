@@ -1,11 +1,18 @@
 import { t, tf } from '../i18n/i18n.js';
-import { DEFAULT_RENDER_OPTIONS, RENDER_OPTION_LIMITS, DEFAULT_TRAIL_STYLE, TRAIL_STYLE_LIMITS, validTrailStyle, SCENE_MATERIAL_LIMITS, MODEL_ID_PATTERN } from '../state/particle-render-options.js';
+import {
+  DEFAULT_RENDER_OPTIONS, RENDER_OPTION_LIMITS, DEFAULT_TRAIL_STYLE, TRAIL_STYLE_LIMITS, validTrailStyle,
+  DEFAULT_TRAIL_GEOMETRY, TRAIL_GEOMETRY_LIMITS, validTrailGeometry, SCENE_MATERIAL_LIMITS, MODEL_ID_PATTERN,
+} from '../state/particle-render-options.js';
 import { pushUndo } from '../state/undo.js';
 import { buildModal, hexToRgba, rgbaToHex, rgbaGradientCss } from './ui.js';
 import { openColorPicker, closeColorPicker, colorPickerOpen } from './color-picker.js';
+import { createTrailProfileEditor, trailProfileOptions } from './trail-profile-editor.js';
 
 const sameValue = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]));
 const styleValue = (target, key) => target.renderOptions?.trailStyle?.[key] ?? DEFAULT_TRAIL_STYLE[key];
+const geometryValue = (target, key) => target.renderOptions?.trailStyle?.geometry?.[key] ?? DEFAULT_TRAIL_GEOMETRY[key];
+const sameProfile = (a, b) => a === b || (a && b && a.closed === b.closed && a.points.length === b.points.length &&
+  a.points.every((point, i) => sameValue(point, b.points[i])));
 
 function trailColorField(input, key, touched) {
   const wrap = document.createElement('div');
@@ -50,7 +57,7 @@ function trailColorField(input, key, touched) {
 async function editTrailStyle(targets, changed) {
   if (!targets.length) return;
   const touched = new Set();
-  const fields = Object.keys(DEFAULT_TRAIL_STYLE).map(key => {
+  const fields = Object.keys(DEFAULT_TRAIL_STYLE).filter(key => key !== 'geometry').map(key => {
     const first = styleValue(targets[0], key);
     const mixed = !targets.every(target => sameValue(styleValue(target, key), first));
     const base = { id: key, label: t('trail.' + key), placeholder: mixed ? '—' : '' };
@@ -85,6 +92,64 @@ async function editTrailStyle(targets, changed) {
   for (const target of targets) {
     const options = target.renderOptions;
     target.renderOptions = { ...options, trailStyle: { ...options?.trailStyle, ...structuredClone(patch) } };
+  }
+  changed();
+}
+
+async function editTrailGeometry(targets, changed) {
+  if (!targets.length) return;
+  const first = targets[0];
+  const shared = (key, equal = sameValue) => targets.every(target => equal(geometryValue(first, key), geometryValue(target, key)));
+  const profileMixed = !shared('profile', sameProfile);
+  const profile = profileMixed ? null : geometryValue(first, 'profile');
+  const editor = createTrailProfileEditor(profile, first.renderOptions?.trailSides);
+  const { maxTwist } = TRAIL_GEOMETRY_LIMITS;
+  const numberInputs = new Map();
+  const numbers = [
+    { id: 'twistDegrees', label: t('trail.twistDegrees'), min: -maxTwist, max: maxTwist },
+    { id: 'maxLength', label: t('trail.maxLength'), min: 0 },
+  ].map(field => {
+    const mixed = !shared(field.id);
+    const unlimited = field.id === 'maxLength' && !mixed;
+    const current = geometryValue(first, field.id);
+    return { ...field, type: 'number', step: 'any', value: mixed || (unlimited && current === 0) ? '' : String(current),
+      placeholder: mixed ? '—' : unlimited ? t('trail.unlimited') : '', unlimited,
+      decorate(input) { numberInputs.set(field.id, input); return input; } };
+  });
+  const initialHideHead = shared('hideHead') ? String(geometryValue(first, 'hideHead')) : '';
+  const fields = [
+    ...numbers,
+    { id: 'hideHead', label: t('trail.hideHead'), value: initialHideHead,
+      options: [{ value: '', label: '—' }, { value: 'false', label: t('eff.panel.alignVelocity.off') },
+        { value: 'true', label: t('eff.panel.alignVelocity.on') }], decorate(select) { select.options[0].disabled = true; return select; } },
+    { id: 'profile', label: t('trail.profile'), value: profileMixed ? '' : profile ? 'custom' : 'default',
+      options: trailProfileOptions(), decorate: editor.decorate },
+  ];
+  const patch = await buildModal({ title: t('trail.geometry'), fields,
+    buttons: [{ label: t('common.cancel') }, { label: t('common.ok'), primary: true, inputValue: true }],
+    submitFields(values) {
+      const out = {};
+      for (const { id, label, value, unlimited } of numbers) {
+        if (!numberInputs.get(id).validity.valid) throw new Error(tf('points.invalidNumber', label));
+        const raw = values[id];
+        if (raw === value) continue;
+        const number = Number(raw);
+        if ((!raw && !unlimited) || !validTrailGeometry({ [id]: number })) throw new Error(tf('points.invalidNumber', label));
+        out[id] = number;
+      }
+      if (values.hideHead && values.hideHead !== initialHideHead) out.hideHead = values.hideHead === 'true';
+      const custom = editor.read();
+      if (custom !== undefined && (profileMixed || !sameProfile(profile, custom))) out.profile = custom;
+      return out;
+    },
+  });
+  if (!patch || !targets.some(target => Object.entries(patch).some(([key, value]) =>
+    !(key === 'profile' ? sameProfile : sameValue)(geometryValue(target, key), value)))) return;
+  pushUndo();
+  for (const target of targets) {
+    const options = target.renderOptions;
+    target.renderOptions = { ...options, trailStyle: { ...options?.trailStyle,
+      geometry: { ...options?.trailStyle?.geometry, ...structuredClone(patch) } } };
   }
   changed();
 }
@@ -158,9 +223,16 @@ export function addRenderOptionControls(addRow, getTargets, changed, numberClass
   styleButton.textContent = t('trail.edit');
   styleButton.onclick = () => editTrailStyle(getTargets(), changed);
   addRow(t('trail.style'), styleButton);
+  const geometryButton = document.createElement('button');
+  geometryButton.type = 'button';
+  geometryButton.className = 'pp-mini';
+  geometryButton.dataset.renderOption = 'trailGeometry';
+  geometryButton.textContent = t('trail.editGeometry');
+  geometryButton.onclick = () => editTrailGeometry(getTargets(), changed);
+  addRow(t('trail.geometry'), geometryButton);
 
   function refresh(targets = getTargets(), keepFocused = false) {
-    styleButton.disabled = !targets.length;
+    geometryButton.disabled = styleButton.disabled = !targets.length;
     for (const [input, valueOf] of controls) {
       if (keepFocused && document.activeElement === input) continue;
       const first = valueOf(targets[0]);

@@ -4,6 +4,7 @@
 import { createScriptMorph } from './morph.js';
 import { parseLightShape, parseLightIntensity } from './particle-light.js';
 import { FAST_MATH } from './fastmath.js';
+import * as formula from './formula-math.js';
 import { CTX_NAME, CONSTANTS, COMP_ALIAS, BUILTIN_FUNCTIONS, parseError } from './lexical.js';
 import { parseProgram, parseExpression } from './parser.js';
 import {
@@ -967,7 +968,9 @@ class Runtime {
     if (callee.type === 'var') {
       const name = callee.name;
       if (BUILTIN_FUNCTIONS.has(name)) {
-        return callBuiltin(name, args, this, node);
+        const entry = BUILTIN_TABLE.get(name);
+        if (!entry) throw runtimeError(`unknown builtin '${name}'`, node);
+        return callBuiltin(entry, args, this, node);
       }
       if (this.program.functions.has(name)) {
         return this.callUserFunc(this.program.functions.get(name), args, node);
@@ -1430,12 +1433,19 @@ function particleGetField(pv, field) {
   }
 }
 
-// 写三分量字段：vec3 直接取分量写进去（vecFieldValues 会经 vecComps 建一个中间数组，
-// 逐粒子热路径上每秒几十万次这种小数组，是 GC 尖峰的主要来源）；数组/非法值仍走校验路径。
+// 逐粒子写入时，vec3 和三个数的数组都可直接拷贝分量。
+// 其他输入交给 vecFieldValues，保留原校验和错误位置。
 function writeVec3Field(dst, value, what, node) {
   if (value != null && value.t === 'vec3') {
     dst[0] = value.x; dst[1] = value.y; dst[2] = value.z;
     return;
+  }
+  if (Array.isArray(value) && value.length === 3) {
+    const x = value[0], y = value[1], z = value[2];
+    if (isNum(x) && isNum(y) && isNum(z)) {
+      dst[0] = x; dst[1] = y; dst[2] = z;
+      return;
+    }
   }
   const c = vecFieldValues(value, 3, what, node);
   dst[0] = c[0]; dst[1] = c[1]; dst[2] = c[2];
@@ -1722,6 +1732,7 @@ function binaryOp(op, a, b, node) {
       throw runtimeError(`operator '-' not supported for ${typeName(a)} and ${typeName(b)}`, node);
     }
     case '*': {
+      if (isNum(a) && isNum(b)) return a * b;
       if (isMat(a)) {
         if (isMat(b)) return matMul(a, b, node);
         if (isVec(b)) return matVecMul(a, b, node);
@@ -1739,7 +1750,6 @@ function binaryOp(op, a, b, node) {
         }
       }
       if (isNum(a)) {
-        if (isNum(b)) return a * b;
         if (isVec(b)) {
           const c = vecComps(b).map((x) => a * x);
           return mkVec(vecDim(b), c);
@@ -1990,7 +2000,7 @@ function clampImpl(v, lo, hi, node) {
 // —— 内建函数表 ——
 
 function builtin(name, minArgs, maxArgs, impl) {
-  return [name, { min: minArgs, max: maxArgs, impl }];
+  return [name, { name, min: minArgs, max: maxArgs, impl, fast: FAST_MATH[name] }];
 }
 
 function checkArity(name, args, min, max, node) {
@@ -2031,6 +2041,13 @@ const BUILTIN_TABLE = new Map([
   builtin('vec3', 3, 3, (args, rt, node) => vec3(expectNum(args[0], 'vec3', node), expectNum(args[1], 'vec3', node), expectNum(args[2], 'vec3', node))),
   builtin('vec4', 4, 4, (args, rt, node) => vec4(expectNum(args[0], 'vec4', node), expectNum(args[1], 'vec4', node), expectNum(args[2], 'vec4', node), expectNum(args[3], 'vec4', node))),
   builtin('vec', 3, 3, (args, rt, node) => vec3(expectNum(args[0], 'vec', node), expectNum(args[1], 'vec', node), expectNum(args[2], 'vec', node))),
+  builtin('polar', 2, 3, (args, rt, node) => formula.polar(
+    expectNum(args[0], 'polar', node), expectNum(args[1], 'polar', node),
+    args.length === 3 ? expectNum(args[2], 'polar', node) : 0,
+  )),
+  builtin('spherical', 3, 3, (args, rt, node) => formula.spherical(
+    expectNum(args[0], 'spherical', node), expectNum(args[1], 'spherical', node), expectNum(args[2], 'spherical', node),
+  )),
   builtin('mat3', 3, 3, (args, rt, node) => {
     const r0 = expectVec(args[0], 'mat3', node);
     const r1 = expectVec(args[1], 'mat3', node);
@@ -2056,6 +2073,15 @@ const BUILTIN_TABLE = new Map([
     if (a < 0 || b < 0) throw runtimeError('norm requires non-negative integers', node);
     return a / Math.max(b - 1, 1);
   }),
+
+  builtin('hypot', 2, 3, (args, rt, node) => formula.hypot(
+    expectNum(args[0], 'hypot', node), expectNum(args[1], 'hypot', node),
+    args.length === 3 ? expectNum(args[2], 'hypot', node) : undefined,
+  )),
+  builtin('length', 1, 1, (args, rt, node) => formula.length(args[0], node)),
+  builtin('distance', 2, 2, (args, rt, node) => formula.distance(args[0], args[1], node)),
+  builtin('mix', 3, 3, (args, rt, node) => formula.mix(args[0], args[1], expectNum(args[2], 'mix', node), node)),
+  builtin('bezier', 4, 5, (args, rt, node) => formula.bezier(args, expectNum(args[args.length - 1], 'bezier', node), node)),
 
   // —— 数学与钳制 ——
   builtin('clamp', 3, 3, (args, rt, node) => clampImpl(args[0], args[1], args[2], node)),
@@ -2213,6 +2239,12 @@ const BUILTIN_TABLE = new Map([
   }),
 
   // —— 颜色 ——
+  builtin('rgb', 3, 3, (args, rt, node) => vec3(
+    expectNum(args[0], 'rgb', node), expectNum(args[1], 'rgb', node), expectNum(args[2], 'rgb', node),
+  )),
+  builtin('hsv', 3, 3, (args, rt, node) => formula.hsv(
+    expectNum(args[0], 'hsv', node), expectNum(args[1], 'hsv', node), expectNum(args[2], 'hsv', node),
+  )),
   builtin('color', 4, 4, (args, rt, node) => color(
     expectNum(args[0], 'color', node),
     expectNum(args[1], 'color', node),
@@ -2265,14 +2297,12 @@ const BUILTIN_TABLE = new Map([
   }),
 ]);
 
-function callBuiltin(name, args, rt, node) {
-  const entry = BUILTIN_TABLE.get(name);
-  if (!entry) throw runtimeError(`unknown builtin '${name}'`, node);
-  checkArity(name, args, entry.min, entry.max, node);
+function callBuiltin(entry, args, rt, node) {
+  checkArity(entry.name, args, entry.min, entry.max, node);
   // 快速标量数学：仅 process 且 fx.fastMath 开启时替换（类型校验与精确路径一致）。
-  if (rt.phase === 'process' && rt.ctx && rt.ctx.fastMath && FAST_MATH[name]) {
-    for (let i = 0; i < args.length; i++) expectNum(args[i], name, node);
-    return FAST_MATH[name](...args);
+  if (entry.fast && rt.phase === 'process' && rt.ctx?.fastMath) {
+    for (let i = 0; i < args.length; i++) expectNum(args[i], entry.name, node);
+    return entry.fast(...args);
   }
   return entry.impl(args, rt, node);
 }
@@ -2363,9 +2393,9 @@ const BIN_OPS = ['+', '-', '*', '/', '%', '^', '==', '!=', '<', '<=', '>', '>=']
 
 const BUILTIN_CODE = new Map();
 const BUILTIN_BY_CODE = [];
-for (const name of BUILTIN_TABLE.keys()) {
+for (const [name, entry] of BUILTIN_TABLE) {
   BUILTIN_CODE.set(name, BUILTIN_BY_CODE.length);
-  BUILTIN_BY_CODE.push(name);
+  BUILTIN_BY_CODE.push(entry);
 }
 
 const METHOD_NAMES = ['push', 'insert', 'remove', 'slice', 'size', 'find', 'includes', 'sort', 'unique', 'reverse'];
@@ -2378,14 +2408,6 @@ METHOD_NAMES.forEach((n, i) => { METHOD_CODE[n] = i; });
 // 向量运算用 COMP_ALIAS 统一成 x/y/z/w；particle 上的分量回退为自定义字段时按原始别名存取。
 const COMP_CODE = { x: 0, y: 1, z: 2, w: 3, r: 4, g: 5, b: 6, a: 7, alpha: 8 };
 const COMP_BY_CODE = ['x', 'y', 'z', 'w', 'r', 'g', 'b', 'a', 'alpha'];
-
-// 可安全提升为 uniform 的纯内建（无 PRNG/随机、无数组变异、无回调）。
-const PURE_BUILTINS = new Set();
-for (const name of BUILTIN_TABLE.keys()) {
-  if (!['rand', 'random', 'print', 'assert', 'unique', 'reverse', 'sort', 'repeat', 'morph'].includes(name)) {
-    PURE_BUILTINS.add(name);
-  }
-}
 
 class Compiler {
   constructor(program, varNames, globalNames) {
@@ -2444,9 +2466,9 @@ class Compiler {
     return idx;
   }
 
-  emit1(op, node) { const i = this.code.length; this.code.push(op); this.locs[i] = node ? [node.line, node.col] : null; return i; }
-  emit2(op, a, node) { const i = this.code.length; this.code.push(op, a); this.locs[i] = node ? [node.line, node.col] : null; return i; }
-  emit3(op, a, b, node) { const i = this.code.length; this.code.push(op, a, b); this.locs[i] = node ? [node.line, node.col] : null; return i; }
+  emit1(op, node) { const i = this.code.length; this.code.push(op); this.locs[i] = node; return i; }
+  emit2(op, a, node) { const i = this.code.length; this.code.push(op, a); this.locs[i] = node; return i; }
+  emit3(op, a, b, node) { const i = this.code.length; this.code.push(op, a, b); this.locs[i] = node; return i; }
 
   patchJump(instrIdx, target) { this.code[instrIdx + 1] = target; }
   pc() { return this.code.length; }
@@ -2869,22 +2891,21 @@ class Compiler {
         this.compileExpr(st.iter);
         this.emit1(OP.ITER_BEGIN, st);
         const itSlot = this.declareLocal(this.synthName());
-        this.emit2(OP.STORE_LOCAL, itSlot, st);
+        this.emit2(OP.STORE_LOCAL_FORCE, itSlot, st);
         const varSlot = this.declareLocal(st.name);
         if (st.kind === 'const') this.constSlots.set(varSlot, st.name);
         const start = this.pc();
-        this.emit2(OP.LOAD_LOCAL, itSlot, st);
-        this.emit1(OP.ITER_NEXT, st);
-        this.emit2(OP.STORE_LOCAL, itSlot, st);
-        const jf = this.emit2(OP.JUMP_IF_FALSE, 0, st);
-        this.emit2(st.kind === 'const' ? OP.STORE_LOCAL_FORCE : OP.STORE_LOCAL, varSlot, st);
+        // 直接更新迭代变量槽位，遍历完跳到循环末尾。
+        this.emit3(OP.ITER_NEXT, itSlot, varSlot, st);
+        const exitTarget = this.pc();
+        this.code.push(0);
         this.emit2(OP.LOOP_GUARD, this.allocLoopCounter(), st);
         this.compileStmt(st.body);
         const contTarget = this.pc();
         for (const p of loop.continues) this.patchJump(p, contTarget);
         this.emit2(OP.JUMP, start, st);
         const end = this.pc();
-        this.patchJump(jf, end);
+        this.code[exitTarget] = end;
         for (const p of loop.breaks) this.patchJump(p, end);
         this.emit1(OP.EXIT_SCOPE, st);
         this.popScopeFrame();
@@ -3119,6 +3140,8 @@ class Vm {
     this.ctx = ctx;
     this.uniforms = uniforms;
     this.stack = [];
+    // 按参数个数复用数组，避免每条内建指令收集参数时分配。
+    this.builtinArgsByCount = [];
     this.callStack = [];
     this.inFunctionStack = [];
     this.scopeDepthStack = [];
@@ -3131,11 +3154,9 @@ class Vm {
     this.rt = new Runtime('process', compiled.program, objState, statics, null, ctx);
     this.topScope = new Map();
     this.rt.pushScope(this.topScope);
-    // 复用的行号对象：process 热路径逐指令调用 nodeAt，避免每指令分配 {line,col}。
-    this._locObj = { line: 0, col: 0 };
   }
 
-  // 复用一个 VM 实例执行多个粒子：重置栈/调用栈/作用域/循环计数，并切换 statics/ctx/uniforms。
+  // 执行主代码之前，清空前导指令的求值状态。
   resetForRun(statics, ctx, uniforms, startPc) {
     this.statics = statics;
     this.ctx = ctx;
@@ -3162,25 +3183,17 @@ class Vm {
     rt.pushScope(this.topScope);
   }
 
-  nodeAt(opPc) {
-    const loc = this.locs[opPc];
-    if (!loc) return null;
-    this._locObj.line = loc[0];
-    this._locObj.col = loc[1];
-    return this._locObj;
-  }
-
   run() {
     const code = this.code;
+    const locs = this.locs;
     const stack = this.stack;
     this.pc = this.startPc;
     for (;;) {
       const pc = this.pc;
       if (pc >= code.length) break;
-      const opPc = pc;
       const op = code[pc];
       this.pc = pc + 1;
-      const node = this.nodeAt(opPc);
+      const node = locs[pc];
       switch (op) {
         case OP.CONST: stack.push(this.consts[code[this.pc++]]); break;
         case OP.POP: stack.pop(); break;
@@ -3433,9 +3446,10 @@ class Vm {
         case OP.CALL_BUILTIN: {
           const bidx = code[this.pc++];
           const argCount = code[this.pc++];
-          const args = [];
-          for (let i = 0; i < argCount; i++) args.push(stack.pop());
-          args.reverse();
+          const args = this.builtinArgsByCount[argCount] ??= new Array(argCount);
+          const base = stack.length - argCount;
+          for (let i = 0; i < argCount; i++) args[i] = stack[base + i];
+          stack.length = base;
           stack.push(callBuiltin(BUILTIN_BY_CODE[bidx], args, this.rt, node));
           break;
         }
@@ -3579,17 +3593,15 @@ class Vm {
           break;
         }
         case OP.ITER_NEXT: {
-          const it = stack.pop();
+          const it = this.locals[code[this.pc++]];
+          const varSlot = code[this.pc++];
+          const exit = code[this.pc++];
           if (!it || !Array.isArray(it.arr)) throw runtimeError('invalid iterator state', node);
           if (it.i >= it.arr.length) {
-            stack.push(0);
-            stack.push(it);
+            this.pc = exit;
           } else {
-            const raw = it.arr[it.i];
-            it.i++;
-            stack.push(it.wrap ? particleValue(raw) : raw);
-            stack.push(1);
-            stack.push(it);
+            const raw = it.arr[it.i++];
+            this.locals[varSlot] = it.wrap ? particleValue(raw) : raw;
           }
           break;
         }
@@ -3614,7 +3626,7 @@ class Vm {
           stack.push(fx.get(name));
           break;
         }
-        case OP.ENTER_SCOPE: this.rt.pushScope(new Map()); break;
+        case OP.ENTER_SCOPE: this.rt.pushScope(); break;
         case OP.EXIT_SCOPE: {
           // 正常路径：弹一层作用域。
           this.rt.popScope();
@@ -3768,9 +3780,13 @@ function runProcessAst(program, objState, ctx) {
 }
 
 // 字节码 VM 执行 process：先跑 uniform prelude（提升出来的顶层固定值），再跑主代码。
-function runProcessVm(compiled, program, objState, ctx) {
+function runProcessVm(compiled, objState, ctx) {
   const statics = new Map(); // v12 无 static 语句，空表即可
   const uniforms = new Array(compiled.uniformCount);
+  if (compiled.prelude.length === 0) {
+    new Vm(compiled, objState, statics, ctx || null, uniforms, compiled.code, compiled.locs, compiled.mainStart).run();
+    return;
+  }
   const vm = new Vm(compiled, objState, statics, ctx || null, uniforms, compiled.prelude, compiled.preludeLocs, 0);
   vm.run(); // prelude → 填充 uniforms
   vm.code = compiled.code;
@@ -3809,7 +3825,7 @@ export function runProcessFrame(program, objState, ctx) {
     runProcessAst(program, objState, ctx);
     return;
   }
-  runProcessVm(compiled, program, objState, ctx);
+  runProcessVm(compiled, objState, ctx);
 }
 
 // —— 单表达式求值（UV 字段 / 预设 countExpr 等标量表达式）——

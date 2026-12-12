@@ -10,4 +10,5 @@
 @import './css/text-tool.css';
 @import './css/guide.css';
 /* 断点与触屏覆盖放最后，窄屏下优先于桌面规则 */
+@import './css/studio.css';
 @import './css/mobile.css';
