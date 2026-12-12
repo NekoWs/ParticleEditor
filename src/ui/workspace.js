@@ -48,7 +48,7 @@ const ACT_ICONS = {
 
 const EMPTY_MAX = { left: -1, right: -1, bottom: -1 };
 
-// 右栏图标默认顺序（左栏放时间轴，底部坞也是它）
+// 时间轴图标放在右栏末尾，面板默认停靠在底部。
 const RIGHT_STRIP = ['effects', 'props', 'texEditor', 'uv', 'assets', 'guide'].filter((id) => PANELS.includes(id));
 
 function defaultState() {
@@ -79,6 +79,7 @@ function defaultState() {
 let _state = defaultState();
 let initialized = false;
 let timelineTools;
+let tabObserver;
 let suppressClick = false;
 let insertionSlot = null;
 let tabSlot = null;
@@ -336,7 +337,18 @@ function buildActionBtn(act, title, icon, onClick) {
   return b;
 }
 
-/** 构建面板组：标签条 + 当前激活面板。只挂载激活面板，其余留在 #panes 容器，切 tab 时交换 */
+// 标签一多，优先让当前页签留在可见范围内，只滚动标签栏。
+function revealTab(wrap) {
+  const list = wrap.querySelector('.ws-tab-list');
+  const tab = list?.querySelector('.ws-tab.active');
+  if (!tab || list.scrollWidth <= list.clientWidth) return;
+  const bounds = list.getBoundingClientRect();
+  const active = tab.getBoundingClientRect();
+  if (active.left < bounds.left) list.scrollLeft -= bounds.left - active.left;
+  else if (active.right > bounds.right) list.scrollLeft += active.right - bounds.right;
+}
+
+/** 只挂载激活面板，其余留在 #panes 容器，切换标签时交换。 */
 function buildGroup(section, index, group, panes) {
   const wrap = document.createElement('div');
   wrap.className = 'ws-group';
@@ -348,6 +360,15 @@ function buildGroup(section, index, group, panes) {
   bar.className = 'ws-tabs ws-pane-head';
   bar.dataset.section = section;
   bar.dataset.index = String(index);
+  const tabList = document.createElement('div');
+  tabList.className = 'ws-tab-list';
+  bar.appendChild(tabList);
+  tabObserver?.observe(tabList);
+  tabList.addEventListener('wheel', event => {
+    if (!event.deltaY || event.ctrlKey || tabList.scrollWidth <= tabList.clientWidth) return;
+    event.preventDefault();
+    tabList.scrollLeft += event.deltaY;
+  }, { passive: false });
   for (const id of group.tabs) {
     const tab = document.createElement('button');
     tab.type = 'button';
@@ -364,7 +385,7 @@ function buildGroup(section, index, group, panes) {
       if (suppressClick) return;
       activateTab(section, index, id);
     });
-    bar.appendChild(tab);
+    tabList.appendChild(tab);
   }
   const activeId = group.active;
   if (group.tabs.includes('timeline') && timelineTools) bar.appendChild(timelineTools);
@@ -460,7 +481,7 @@ function renderSection(section, panes) {
   groups.forEach((g, i) => {
     const wrap = buildGroup(section, i, g, panes);
     if (maxIdx >= 0 && i !== maxIdx) wrap.style.display = 'none';
-    else if (maxIdx < 0) wrap.style.flex = '0 0 ' + (_state.sizes[section][i] != null ? _state.sizes[section][i] : 100) + '%';
+    else if (maxIdx < 0) wrap.style.flex = (_state.sizes[section][i] ?? 100) + ' 1 0';
     else wrap.style.flex = '1 1 auto';
     area.appendChild(wrap);
     if (maxIdx < 0 && i < groups.length - 1) area.appendChild(buildSplit(section, dir, i));
@@ -517,10 +538,12 @@ function syncFloats(panes) {
       const pane = panes[id];
       if (body && pane && pane.parentElement !== body) body.appendChild(pane);
       if (pane) pane.classList.add('active');
-      win.style.left = f.x + 'px';
-      win.style.top = f.y + 'px';
-      win.style.width = f.w + 'px';
-      win.style.height = f.h + 'px';
+      win.style.setProperty('--float-x', f.x + 'px');
+      win.style.setProperty('--float-y', f.y + 'px');
+      win.style.setProperty('--float-w', f.w + 'px');
+      win.style.width = 'var(--float-w)';
+      win.style.setProperty('--float-h', f.h + 'px');
+      win.style.height = 'var(--float-h)';
     } else if (win) {
       void fadeOutAndRemove(win);
     }
@@ -564,14 +587,12 @@ function pruneOpen() {
   return changed;
 }
 
-const defaultTimelineHeight = () => Math.round(Math.max(176, Math.min(332, window.innerHeight * 0.29)));
-const defaultInspectorWidth = () => window.innerWidth >= 1280 ? 352 : 308;
-
 function commit(persist = true) {
   pruneOpen();
   ensureSizes();
   const panes = capturePanes();
   if (timelineTools) el('panes').appendChild(timelineTools);
+  tabObserver?.disconnect();
   renderStrips();
   renderDocks(panes);
 
@@ -581,10 +602,10 @@ function commit(persist = true) {
   const showB = _state.timelineVisible && _state.open.bottom.length > 0;
   l.classList.toggle('area-left-open', showL);
   l.classList.toggle('area-right-open', showR);
-  l.style.setProperty('--area-left-w', showL ? (_state.areaLeftW || 300) + 'px' : '0px');
-  l.style.setProperty('--area-right-w', showR ? (_state.areaRightW || defaultInspectorWidth()) + 'px' : '0px');
+  l.style.setProperty('--area-left-w', showL ? (_state.areaLeftW ? _state.areaLeftW + 'px' : 'var(--w-side-default)') : '0px');
+  l.style.setProperty('--area-right-w', showR ? (_state.areaRightW ? _state.areaRightW + 'px' : 'var(--w-side-default)') : '0px');
   // 底部坞：无面板时整体隐藏（连同顶部高度调整把手），不残留可拖控件。
-  document.body.style.setProperty('--tl-h', showB ? (_state.bottomH || defaultTimelineHeight()) + 'px' : '0px');
+  document.body.style.setProperty('--tl-h', showB ? (_state.bottomH ? _state.bottomH + 'px' : 'var(--h-timeline)') : '0px');
   const db = el('dock-bottom');
   if (db) db.inert = !showB;
   l.classList.toggle('bottom-open', showB);
@@ -652,8 +673,7 @@ function activateTab(section, index, id) {
   wrap.dataset.active = id;
   document.querySelectorAll('.ws-icon').forEach(btn => btn.classList.toggle('active', isVisible(btn.dataset.panel)));
   wrap.querySelectorAll('.ws-tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.panel === id));
-  const closeTab = wrap.querySelector('.ws-tab-close');
-  if (closeTab) closeTab.dataset.panel = id;
+  revealTab(wrap);
   applyI18nDom();
   refreshPanelHook(id);
   persistActive();
@@ -784,11 +804,11 @@ function hideTabSlot() {
   if (tabSlot) { tabSlot.remove(); tabSlot = null; }
 }
 
-function showInsertionSlot(id, strip, half, clientY) {
+function showInsertionSlot(id, strip, half, ev) {
   hideInsertionSlot();
   const box = el('strip-' + strip + '-' + half);
   if (!box) return;
-  const idx = insertionIndex(id, strip, half, clientY);
+  const idx = insertionIndex(id, strip, half, ev);
   const icons = [...box.querySelectorAll('.ws-icon')].filter((b) => b.dataset.panel !== id);
   const slot = document.createElement('div');
   slot.className = 'ws-insert-slot';
@@ -803,7 +823,7 @@ function showTabSlot(target, id) {
   const tabs = [...bar.querySelectorAll('.ws-tab')].filter((tb) => tb.dataset.panel !== id);
   const slot = document.createElement('div');
   slot.className = 'ws-tab-insert';
-  bar.insertBefore(slot, tabs[target.tabIndex] || bar.querySelector('.ws-pane-spacer'));
+  bar.querySelector('.ws-tab-list').insertBefore(slot, tabs[target.tabIndex] || null);
   tabSlot = slot;
 }
 
@@ -821,7 +841,7 @@ function updateZones(id, ev) {
   const target = resolveDrop(ev);
   if (!target) return;
   if (target.kind === 'strip') {
-    showInsertionSlot(id, target.strip, target.half, ev.clientY);
+    showInsertionSlot(id, target.strip, target.half, ev);
     return;
   }
   const node = el(ZONE_NODE[target.zoneKey] || target.zoneKey);
@@ -897,13 +917,14 @@ function dropGroupInto(section, ev, id) {
   insertGroupAt(section, index, id);
 }
 
-function insertionIndex(id, strip, half, clientY) {
+function insertionIndex(id, strip, half, ev) {
   const box = el('strip-' + strip + '-' + half);
   const icons = [...box.querySelectorAll('.ws-icon')].filter((b) => b.dataset.panel !== id);
+  const horizontal = getComputedStyle(box).flexDirection === 'row';
   let idx = icons.length;
   for (let i = 0; i < icons.length; i++) {
     const r = icons[i].getBoundingClientRect();
-    if (clientY < r.top + r.height / 2) { idx = i; break; }
+    if (horizontal ? ev.clientX < r.left + r.width / 2 : ev.clientY < r.top + r.height / 2) { idx = i; break; }
   }
   return idx;
 }
@@ -941,7 +962,7 @@ function applyDrop(id, target, ev, tabHit) {
   }
 
   if (target.kind === 'strip') {
-    movePanelIcon(id, target.strip, target.half, insertionIndex(id, target.strip, target.half, ev.clientY));
+    movePanelIcon(id, target.strip, target.half, insertionIndex(id, target.strip, target.half, ev));
     // 图标换到另一个半区后归属必须跟着走，否则重载时会被 normalize 按半区改回底部坞。
     const section = target.half === 'bottom' ? 'bottom' : target.strip;
     if (groupOf(section, id)) {
@@ -1009,8 +1030,8 @@ function setupDrag() {
     const startX = ev.clientX, startY = ev.clientY;
     const wasFloat = _state.dock[id] === 'float';
     const win = wasFloat ? document.querySelector('.ws-float[data-pane="' + id + '"]') : null;
-    const origL = win ? (parseInt(win.style.left, 10) || 60) : 0;
-    const origT = win ? (parseInt(win.style.top, 10) || 80) : 0;
+    const origL = win?.offsetLeft ?? 0;
+    const origT = win?.offsetTop ?? 0;
     let started = false;
     let hiddenIcon = null;
     let hiddenTab = null;
@@ -1027,8 +1048,8 @@ function setupDrag() {
         if (hiddenTab) hiddenTab.style.display = 'none';
       }
       if (wasFloat && win) {
-        win.style.left = (origL + ev2.clientX - startX) + 'px';
-        win.style.top = (origT + ev2.clientY - startY) + 'px';
+        win.style.setProperty('--float-x', (origL + ev2.clientX - startX) + 'px');
+        win.style.setProperty('--float-y', (origT + ev2.clientY - startY) + 'px');
       }
       updateZones(id, ev2);
     };
@@ -1052,7 +1073,7 @@ function setupDrag() {
           delete _state.floats[id];
           applyDrop(id, target, ev2, tabHit);
         } else {
-          _state.floats[id] = { x: parseInt(win.style.left, 10) || 60, y: parseInt(win.style.top, 10) || 80, w: win.offsetWidth, h: win.offsetHeight };
+          _state.floats[id] = { ..._state.floats[id], x: win.offsetLeft, y: win.offsetTop };
           commit(true);
         }
       } else if (tabHit || target) {
@@ -1094,8 +1115,8 @@ function setupSplitDrag() {
       const nb = startA + startB - na;
       sizes[index] = Math.round(na);
       sizes[index + 1] = Math.round(nb);
-      a.style.flexBasis = sizes[index] + '%';
-      b.style.flexBasis = sizes[index + 1] + '%';
+      a.style.flexGrow = String(sizes[index]);
+      b.style.flexGrow = String(sizes[index + 1]);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -1117,7 +1138,7 @@ function setupResize() {
     let resizing = false, startX = 0, startW = 0;
     handle.addEventListener('pointerdown', (e) => {
       resizing = true; startX = e.clientX;
-      startW = isLeft ? (_state.areaLeftW || 300) : (_state.areaRightW || defaultInspectorWidth());
+      startW = handle.parentElement.getBoundingClientRect().width;
       handle.setPointerCapture(e.pointerId);
       handle.classList.add('dragging');
       e.preventDefault();
@@ -1146,19 +1167,17 @@ function setupResize() {
   // 底部坞高度（顶边把手）
   const grip = el('tl-module-resize');
   if (grip) {
-    let resizing = false, lastY = 0;
+    let resizing = false, startY = 0, startHeight = 0;
     grip.addEventListener('pointerdown', (e) => {
       grip.classList.add('dragging');
-      resizing = true; lastY = e.clientY;
+      resizing = true; startY = e.clientY;
+      startHeight = grip.parentElement.getBoundingClientRect().height;
       grip.setPointerCapture(e.pointerId);
       e.preventDefault();
     });
     grip.addEventListener('pointermove', (e) => {
       if (!resizing) return;
-      const dy = e.clientY - lastY;
-      lastY = e.clientY;
-      const cur = _state.bottomH || defaultTimelineHeight();
-      const nh = Math.min(window.innerHeight * 0.78, Math.max(140, cur - dy));
+      const nh = Math.min(window.innerHeight * 0.78, Math.max(116, startHeight + startY - e.clientY));
       _state.bottomH = nh;
       document.body.style.setProperty('--tl-h', nh + 'px');
       window.dispatchEvent(new Event('resize'));
@@ -1364,6 +1383,12 @@ export function initWorkspace(refresh = {}) {
   initialized = true;
   panelRefresh = refresh;
   timelineTools = el('timeline-tools');
+  tabObserver = new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const group = entry.target.closest('.ws-group');
+      if (group) revealTab(group);
+    }
+  });
 
   injectMenu();
   buildZones();

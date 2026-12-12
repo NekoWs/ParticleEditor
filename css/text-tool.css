@@ -13,54 +13,45 @@
 .tt-text .tt-label { color: var(--bar-text); }
 .tt-audio .tt-label { color: var(--bar-audio); }
 
-/* —— 文字样式区（属性面板）——
-   文本 / 字体 / 字号 / 粗细 / 斜体 / 颜色 / 描边 / 对齐 / 行距 / 字间距。
-   行外壳用 layout.css 的 .row / #prop-panel .row，这里补齐 section 与专用控件。 */
+/* —— 属性面板 —— */
+#pane-props.tab-pane {
+  padding: 0 var(--sp-4) var(--sp-5);
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
 #prop-panel {
-  display: flex; flex-direction: column; gap: var(--sp-1);
-  padding: var(--sp-1) 0;
+  --pp-actions-w: var(--h-btn-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding-block-start: var(--sp-4);
 }
 #prop-panel .hint { padding: var(--sp-4); color: var(--muted); font-size: var(--fs-md); }
 
-/* —— Blender 式的行排布：`[标签右对齐] [控件] [图标…]` ——
-   为什么要三列而不是「标签左、控件右」：Blender 的标签是**右对齐**的，于是同一列里
-   「位置 X」和「Y」的数值框起点对齐；图标（关键帧菱形 / 上下移 / 删除）统一在最右边，
-   不再混在标签里（早先菱形就在最左，看起来像标签的一部分）。
-
-   第一列是**固定宽度**（`--pp-label-w`）：早先写成 `minmax(56px, 1fr)`（标签列吃掉剩余空间），
-   于是「名称」这种宽控件那一行标签列被压窄、「宽」这种窄控件那一行标签列被放宽——
-   同一个面板里每行的分界线都不一样，截图一看就是「乱」（用户直接说太丑）。
-   固定之后：标签右对齐在同一条竖线上、控件也从同一条竖线开始，整片成为一张规整的表。 */
-#prop-panel .prow {
+/* 同一区的标签、控件、动作各占一列，长标签在列内换行。 */
+#prop-panel .prow,
+#prop-panel .row:not(.chk) {
   display: grid;
-  grid-template-columns: var(--pp-label-w) minmax(0, 1fr) auto;
+  grid-template-columns: min(26%, var(--pp-label-w)) minmax(0, 1fr) var(--pp-actions-w);
   align-items: center;
   gap: var(--sp-2);
   min-height: var(--row-h);
-  padding: 1px 0;
+  padding: var(--sp-1) 0;
 }
-#prop-panel .prow-alt-span { grid-column: 1 / -1; }   /* 需要整行宽的控件（如滑条组） */
-/* 面板顶部那几样（ID 块 / 名称行 / 统计提示）**不在分区里**，而分区自己有 1px 边框 + 4px 内边距：
-   不补同样的内缩，它们就比分区里的行多出 5px——实测「名称」的标签右边缘 819、分区里的行 824，
-   一列里只差这一行，看着就是没对齐。 */
-#prop-panel > .pp-id,
-#prop-panel > .prow,
-#prop-panel > .hint { margin-left: calc(var(--sp-2) + 1px); margin-right: calc(var(--sp-2) + 1px); }
-#prop-panel .prow .prow-head { justify-content: flex-end; }
-#prop-panel .prow-label {
-  text-align: right;
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+#prop-panel .pp-sec-body:has(.pp-space) {
+  --pp-actions-w: calc(var(--h-input-xs) + var(--sp-1) + var(--sp-6));
 }
-/* 「列表项标题行」（行为 / 修改器 / 资产条目 / 实例链接）：标签占满整行、图标贴右——
-   它们不是「标签 + 值」的属性行，而是 Blender 那种条目头，所以不吃固定标签列。 */
-#prop-panel .prow.pp-bhv,
-#prop-panel .prow.pp-row-head { grid-template-columns: minmax(0, 1fr) auto; }
-#prop-panel .prow.pp-bhv .prow-label,
-#prop-panel .prow.pp-row-head .prow-label { text-align: left; }
-.prow-icons { display: flex; align-items: center; gap: var(--sp-1); grid-column: 3; }
-/* 两列的条目头行里，图标是第 2 列而不是第 3 列 */
-#prop-panel .prow.pp-bhv .prow-icons,
-#prop-panel .prow.pp-row-head .prow-icons { grid-column: 2; }
+#prop-panel .prow-label,
+#prop-panel .row > span:first-child {
+  text-align: start;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: var(--lh-tight);
+}
+#prop-panel .row > span:first-child + * { margin-inline-start: 0; }
+#prop-panel .row.chk { padding-inline: 0; white-space: normal; }
+.prow-icons { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); grid-column: 3; }
 .prow-icons:empty { display: none; }
 
 /* —— 行内控件：统一尺寸与外观 ——
@@ -70,7 +61,7 @@
 #prop-panel .prow > input,
 #prop-panel .prow > select {
   width: 100%; min-width: 0;
-  height: calc(var(--row-h) - 8px);
+  height: calc(var(--row-h) - var(--sp-2));
   padding: 0 var(--sp-3);
   /* 输入框比面板更**暗**（Blender 的字段就是凹进去的）：分区体是 `--panel-2`、
      标题条是 `--panel-3`，字段用 `--panel` 才有一层看得出来的层级——
@@ -109,15 +100,8 @@
 .pp-mini:disabled { opacity: 0.4; cursor: default; }
 .pp-mini:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-/* 颜色行：十六进制框固定字符宽（默认的 20 字符宽会把标签挤没） */
-#prop-panel .prow-color input.pp-color { width: 9ch; min-width: 0; }
-
-/* 普通行（.row，非动画属性）：标签固定一列并右对齐，控件贴右 */
-#prop-panel .row > span:first-child {
-  flex: 0 0 42%;
-  text-align: right;
-  padding-right: var(--sp-2);
-}
+#prop-panel .prow-color { width: 100%; margin-inline-start: 0; gap: var(--sp-2); }
+#prop-panel .prow-color input.pp-color { width: 100%; }
 
 .pp-section {
   display: flex; flex-direction: column; gap: var(--sp-2);
@@ -133,13 +117,11 @@
 .pp-sec {
   display: flex;
   flex-direction: column;
-  margin-top: var(--sp-2);
   background: var(--panel-2, var(--panel));
   border: 1px solid var(--border-soft);
   border-radius: var(--r-sm);
   overflow: hidden;
 }
-.pp-sec:first-of-type { margin-top: 0; }
 .pp-sec-head {
   display: flex;
   align-items: center;
@@ -180,13 +162,14 @@
 .pp-sec-body {
   display: flex;
   flex-direction: column;
-  padding: 0 var(--sp-2) var(--sp-1);
+  padding: 0 var(--sp-3) var(--sp-2);
   height: auto;
   overflow: hidden;
   interpolate-size: allow-keywords;
   transition: height var(--dur-collapse) var(--ease), padding var(--dur-collapse) var(--ease);
 }
 .pp-sec.collapsed .pp-sec-body { height: 0; padding-bottom: 0; }
+.pp-sec-body > .pp-textarea { margin-block: var(--sp-3) var(--sp-2); }
 /* 分区内的子块标题（如「行为」在「发射器」里）：比分区分区轻一档 */
 .pp-sub-head {
   margin-top: var(--sp-3);
@@ -241,11 +224,12 @@
   background: var(--panel);
   border: 1px solid var(--border-soft);
 }
-#prop-panel .prow .vec3-seg { justify-content: flex-end; padding: 0 var(--sp-2); }
+#prop-panel .prow .vec3-seg { justify-content: flex-end; gap: var(--sp-1); padding: 0 var(--sp-1); }
 #prop-panel .prow .vec3-seg input {
-  width: 100%; min-width: 0; height: 100%; padding: 0;
+  width: 100%; min-width: 0; max-width: none; height: 100%; padding: 0;
+  field-sizing: fixed;
   background: transparent; border: none; box-shadow: none;
-  color: var(--text); font-size: var(--row-fs);
+  color: var(--text); font-size: calc(var(--row-fs) - var(--sp-1));
 }
 #prop-panel .prow .vec3-seg input:focus { outline: none; color: var(--accent); }
 #prop-panel .prow .vec3-seg input:disabled { opacity: 0.4; }
@@ -283,24 +267,39 @@
 }
 .pp-space:hover { border-color: var(--accent); }
 
-/* #prop-panel 内的 .row 由 layout.css 排布，这里只管行内控件的尺寸 */
-#prop-panel .row input.pp-num,
-#prop-panel .row select {
-  min-width: 0; height: calc(var(--row-h) - 8px); padding: 0 var(--sp-3);
+/* 普通行中的控件宽度由网格分配。 */
+#prop-panel .row > input:is([type="number"], [type="text"]),
+#prop-panel .row > select {
+  width: 100%; min-width: 0; max-width: none;
+  height: calc(var(--row-h) - 8px); padding: 0 var(--sp-3);
   background: var(--panel-3); border: 1px solid var(--border); border-radius: var(--r-sm);
   color: var(--text); font-size: var(--row-fs);
 }
 #prop-panel .row input[type="checkbox"] { flex: none; width: 15px; height: 15px; accent-color: var(--accent); }
-#prop-panel .row input[type="range"] { flex: 1 1 auto; }
+#prop-panel .row input[type="range"] { width: 100%; margin: 0; }
+.eff-ctrl > .pp-mini,
+#prop-panel .row > .pp-mini {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--h-input-xs);
+  height: auto;
+  padding-block: var(--sp-1);
+  line-height: var(--lh-tight);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* 只读信息行（音频对象的文件/长度/BPM 等）：数值等宽右对齐，与可编辑行区分 */
 #prop-panel .row .info-val {
-  margin-left: auto;
+  min-width: 0;
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--text); font-family: var(--font-mono), monospace;
   font-variant-numeric: tabular-nums; font-size: var(--fs-2xs);
 }
 /* 色块统一 24×24 点击目标（覆盖 layout.css 里按行高缩放的 .color-swatch） */
 #prop-panel .color-swatch {
-  flex: none; width: 24px; height: 24px; padding: 0;
+  flex: none; width: var(--h-btn-sm); height: var(--h-btn-sm); padding: 0;
   border: 1px solid var(--border); border-radius: var(--r-sm); cursor: pointer;
 }
 #prop-panel .color-swatch:hover { border-color: var(--accent); }

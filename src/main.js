@@ -265,15 +265,20 @@ export function initUI() {
     const rect = btn.getBoundingClientRect();
     // 小屏 menubar 可能横向滚动，absolute 下拉会被截掉；统一按 fixed 相对视口定位。
     dd.style.position = 'fixed';
-    dd.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - 200 - 4)) + 'px';
+    const left = dd.classList.contains('dropdown-right') ? rect.right - dd.offsetWidth : rect.left;
+    dd.style.left = Math.max(4, Math.min(left, window.innerWidth - dd.offsetWidth - 4)) + 'px';
     // 与按钮底部齐平，避免按钮和下拉之间的空隙导致悬停移动时菜单闪关
     dd.style.top = rect.bottom + 'px';
   };
   const openMenu = (menu) => {
     document.querySelectorAll('.menu').forEach(m => m.classList.remove('open'));
-    positionMenuDropdown(menu);
     menu.classList.add('open');
+    positionMenuDropdown(menu);
   };
+  window.addEventListener('resize', () => {
+    const menu = document.querySelector('.topbar .menu.open');
+    if (menu) positionMenuDropdown(menu);
+  });
   document.querySelectorAll('.menu').forEach(menu => {
     if (hasCoarsePointer()) {
       // 触屏：点击切换，避免合成 mouseenter 与 click 互相打架导致菜单闪开即关。

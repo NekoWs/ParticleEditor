@@ -14,8 +14,6 @@ export const GIZMO_SIZE = 112;
 const GIZMO_DPR = Math.min(3, Math.max(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1));
 gizmoCanvas.width = Math.round(GIZMO_SIZE * GIZMO_DPR);
 gizmoCanvas.height = Math.round(GIZMO_SIZE * GIZMO_DPR);
-gizmoCanvas.style.width = GIZMO_SIZE + 'px';
-gizmoCanvas.style.height = GIZMO_SIZE + 'px';
 export const GIZMO_CENTER = GIZMO_SIZE / 2;
 export const SPHERE_R = 33;        // 球面半径（轴球中心到球心）
 export const BALL_R = 10;          // 轴球半径

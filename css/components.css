@@ -32,40 +32,75 @@
 .context-menu.cm-sub { position: absolute; min-width: 150px; }
 
 /* ---- 时间轴：左侧标签轨 + 右侧 lane 画布 ---- */
-/* 左轨固定宽度（JS 写入 --tl-tree-w），右侧画布吃满剩余宽度 */
-.tl-body { flex: 1 1 auto; min-height: 0; display: flex; margin-top: var(--sp-3); }
-.tl-tree {
-  flex: 0 0 var(--tl-tree-w, 320px); min-width: 140px; max-width: 900px;
-  height: 100%; overflow-y: auto; overflow-x: hidden;
-  background: var(--panel-2); border: none;
-  border-radius: var(--r-lg) 0 0 var(--r-lg);
-  /* 上方空出 #timeline 标尺高度 + 间距，让第一行与 lane 画布第一行对齐 */
-  padding-top: 34px;
+/* 左右标题固定，滚动只发生在轨道内容区，画布与文字用同一条起线。 */
+.tl-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
 }
-.tl-tree::-webkit-scrollbar { width: 8px; }
+.tl-index {
+  container: tracks / inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 clamp(var(--w-track-min), var(--tl-tree-w), min(48%, 100% - var(--w-lane-min)));
+  min-width: 0;
+  background: var(--panel-2);
+}
+.tl-heading {
+  display: flex;
+  align-items: center;
+  flex: 0 0 var(--h-ruler);
+  gap: var(--sp-3);
+  padding-inline: var(--sp-5);
+  background: var(--panel);
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+.tl-heading svg {
+  width: var(--size-track-glyph);
+  height: var(--size-track-glyph);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.tl-tree { flex: 1 1 auto; min-height: 0; overflow: hidden auto; }
+.tl-tree::-webkit-scrollbar { width: var(--sp-4); }
 .tl-tree-resize {
-  flex: 0 0 5px; cursor: col-resize; background: transparent;
+  flex: 0 0 var(--w-grip);
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--border);
   transition: background var(--dur-2) var(--ease);
 }
 .tl-tree-resize:hover, .tl-tree-resize.dragging { background: var(--accent); }
 .tl-main {
-  flex: 1 1 auto; min-width: 0;
-  height: 100%; display: flex; flex-direction: column;
-  border-radius: 0 var(--r-lg) var(--r-lg) 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
 }
-/* 标尺：高度与画布绘制逻辑一致，改动需同步 timeline-layers.js */
-#timeline { flex: 0 0 28px; width: 100%; height: 28px; margin-top: var(--sp-3); cursor: default; border-radius: 0; }
-.tl-main #timeline { margin: 0 0 var(--sp-3); }
-#tl-module-resize {
-  position: absolute; top: 0; left: 0; right: 0; height: 6px;
-  cursor: ns-resize; z-index: 6;
-}
-#tl-module-resize:hover { background: var(--hover); }
+#timeline { flex: none; width: 100%; height: var(--h-ruler); cursor: default; }
 #tl-layers-canvas {
-  flex: 1 1 auto; min-height: 60px;
-  width: 100%; display: block; border-radius: 0;
-  background: var(--lane-bg); cursor: default;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  display: block;
+  background: var(--lane-bg);
+  cursor: default;
+}
+@container pane (width < 560px) {
+  .tl-index { --tl-tree-w: 38%; }
+  .tl-heading { padding-inline: var(--sp-3); font-size: var(--fs-xs); }
+}
+@container pane (width < 296px) {
+  .tl-index { flex-basis: 42%; }
+  .tl-heading svg { display: none; }
 }
 
 /* ---- 左轨行：对象名 / 属性名 / 数值三档层次 ---- */
@@ -93,7 +128,7 @@
 
 /* 对象名（最亮）；层级缩进由 JS 写行内 padding-left */
 .tt-label {
-  flex: 0 1 auto; min-width: 0; max-width: 110px;
+  flex: 0 1 auto; min-width: 0; max-width: 100%;
   color: var(--text); font-size: var(--row-fs); font-weight: var(--fw-medium);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -109,6 +144,7 @@
 }
 .tt-empty { padding: var(--sp-3) var(--sp-4); color: var(--muted); font-size: var(--fs-sm); }
 
+.tt-effkf .tt-plabel { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tt-plabel { flex: 0 0 52px; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .tt-clabel { flex: 0 0 16px; color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-strong); text-align: center; }
 .tt-vname {

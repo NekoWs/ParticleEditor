@@ -550,16 +550,16 @@ function textStyleApply(tx, patch) {
 function textStyleEnd() {
   endTextStyleEdit();
 }
-function buildTextSection(body, tx) {
+function buildTextSection(panel, tx) {
   // 文字内容本身是大输入框，不做折叠，只借 .pp-sec 的边框/间距保持视觉一致
   const sec = el('div', 'pp-sec pp-sec-plain');
   const head = el('div', 'pp-sec-head static');
   const title = el('span', 'pp-sec-title');
   title.textContent = t('textObj.createTitle');
   head.appendChild(title);
-  sec.appendChild(head);
-  body.appendChild(sec);
-  body = sec;
+  const body = el('div', 'pp-sec-body');
+  sec.append(head, body);
+  panel.appendChild(sec);
 
   const ta = el('textarea', 'pp-textarea');
   ta.id = 'pp-text-text';
@@ -568,7 +568,7 @@ function buildTextSection(body, tx) {
   ta.maxLength = 2000;
   ta.addEventListener('input', () => textStyleApply(tx, { text: ta.value }));
   ta.addEventListener('change', textStyleEnd);
-  sec.appendChild(ta);
+  body.appendChild(ta);
 
   const fontSel = el('select', '');
   fontSel.id = 'pp-text-font';
@@ -598,8 +598,8 @@ function buildTextSection(body, tx) {
   fontSel.addEventListener('change', fontApply);
   customInp.addEventListener('input', fontApply);
   customInp.addEventListener('change', textStyleEnd);
-  plainRow(sec, t('textObj.font'), fontSel);
-  const customRow = plainRow(sec, t('textObj.fontCustom'), customInp);
+  plainRow(body, t('textObj.font'), fontSel);
+  const customRow = plainRow(body, t('textObj.fontCustom'), customInp);
   customRow.id = 'pp-text-font-row';
   customRow.style.display = isCustom ? '' : 'none';
 
@@ -609,7 +609,7 @@ function buildTextSection(body, tx) {
   sizeInp.value = tx.fontSize;
   sizeInp.addEventListener('input', () => textStyleApply(tx, { fontSize: parseFloat(sizeInp.value) }));
   sizeInp.addEventListener('change', textStyleEnd);
-  plainRow(sec, t('textObj.fontSize'), sizeInp);
+  plainRow(body, t('textObj.fontSize'), sizeInp);
 
   const weightSel = el('select', '');
   weightSel.id = 'pp-text-weight';
@@ -622,7 +622,7 @@ function buildTextSection(body, tx) {
   }
   weightSel.addEventListener('change', () => textStyleApply(tx, { weight: weightSel.value }));
   weightSel.addEventListener('change', textStyleEnd);
-  plainRow(sec, t('textObj.weight'), weightSel);
+  plainRow(body, t('textObj.weight'), weightSel);
 
   const italicChk = el('input', '');
   italicChk.id = 'pp-text-italic';
@@ -630,7 +630,7 @@ function buildTextSection(body, tx) {
   italicChk.checked = !!tx.italic;
   italicChk.addEventListener('change', () => textStyleApply(tx, { italic: italicChk.checked }));
   italicChk.addEventListener('change', textStyleEnd);
-  plainRow(sec, t('textObj.italic'), italicChk);
+  plainRow(body, t('textObj.italic'), italicChk);
 
   const colRow = el('div', 'row');
   const colLab = el('span', '');
@@ -671,7 +671,7 @@ function buildTextSection(body, tx) {
   updColSw();
   colRow.appendChild(colInp);
   colRow.appendChild(colSw);
-  sec.appendChild(colRow);
+  body.appendChild(colRow);
 
   const strokeChk = el('input', '');
   strokeChk.id = 'pp-text-stroke';
@@ -681,7 +681,7 @@ function buildTextSection(body, tx) {
     textStyleApply(tx, strokeChk.checked ? { strokeColor: tx.strokeColor || [1, 1, 1, 1], strokeWidth: tx.strokeWidth > 0 ? tx.strokeWidth : 2 } : { strokeColor: null, strokeWidth: 0 });
   });
   strokeChk.addEventListener('change', textStyleEnd);
-  plainRow(sec, t('textObj.stroke'), strokeChk);
+  plainRow(body, t('textObj.stroke'), strokeChk);
 
   const swInp = el('input', 'pp-num');
   swInp.id = 'pp-text-sw';
@@ -691,7 +691,7 @@ function buildTextSection(body, tx) {
   swInp.addEventListener('input', () => textStyleApply(tx, { strokeWidth: parseFloat(swInp.value) }));
   swInp.addEventListener('change', textStyleEnd);
   strokeChk.addEventListener('change', () => { swInp.disabled = !strokeChk.checked; });
-  plainRow(sec, t('textObj.strokeWidth'), swInp);
+  plainRow(body, t('textObj.strokeWidth'), swInp);
 
   const scInp = el('input', 'pp-color');
   scInp.id = 'pp-text-sc';
@@ -703,7 +703,7 @@ function buildTextSection(body, tx) {
   scInp.addEventListener('input', () => { const rgba = hexToRgba(scInp.value); if (rgba) textStyleApply(tx, { strokeColor: rgba }); });
   scInp.addEventListener('change', textStyleEnd);
   strokeChk.addEventListener('change', () => { scInp.disabled = !strokeChk.checked; });
-  plainRow(sec, t('textObj.strokeColor'), scInp);
+  plainRow(body, t('textObj.strokeColor'), scInp);
 
   const alignSel = el('select', '');
   alignSel.id = 'pp-text-align';
@@ -716,7 +716,7 @@ function buildTextSection(body, tx) {
   }
   alignSel.addEventListener('change', () => textStyleApply(tx, { align: alignSel.value }));
   alignSel.addEventListener('change', textStyleEnd);
-  plainRow(sec, t('textObj.align'), alignSel);
+  plainRow(body, t('textObj.align'), alignSel);
 
   const lhInp = el('input', 'pp-num');
   lhInp.id = 'pp-text-lh';
@@ -724,7 +724,7 @@ function buildTextSection(body, tx) {
   lhInp.value = tx.lineHeight;
   lhInp.addEventListener('input', () => textStyleApply(tx, { lineHeight: parseFloat(lhInp.value) }));
   lhInp.addEventListener('change', textStyleEnd);
-  plainRow(sec, t('textObj.lineHeight'), lhInp);
+  plainRow(body, t('textObj.lineHeight'), lhInp);
 
   const lsInp = el('input', 'pp-num');
   lsInp.id = 'pp-text-ls';
@@ -732,9 +732,7 @@ function buildTextSection(body, tx) {
   lsInp.value = tx.letterSpacing;
   lsInp.addEventListener('input', () => textStyleApply(tx, { letterSpacing: parseFloat(lsInp.value) }));
   lsInp.addEventListener('change', textStyleEnd);
-  plainRow(sec, t('textObj.letterSpacing'), lsInp);
-
-  body.appendChild(sec);
+  plainRow(body, t('textObj.letterSpacing'), lsInp);
 }
 
 function syncEffectKeyButton(button, localMs) {

@@ -478,7 +478,7 @@ export function tlInitLayerEvents() {
 
   // 粒子列表（标签轨）与时间轴 lane 之间的左右宽度分隔条。
   const treeResize = document.getElementById('tl-tree-resize');
-  const tlTreeEl = document.getElementById('tl-tree');
+  const tlTreeEl = document.getElementById('tl-index');
   if (tlTreeEl) {
     try {
       const w = parseInt(localStorage.getItem('pdraw-tl-tree-width'), 10);

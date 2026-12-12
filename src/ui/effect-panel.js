@@ -474,7 +474,7 @@ function choiceButton(name, title, choices) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'inspector-choice';
-  button.title = title;
+  button.title = name ? title + ' · ' + name : title;
   if (choices) button.setAttribute('aria-haspopup', 'menu');
   const text = document.createElement('span');
   text.textContent = name;
@@ -493,12 +493,14 @@ function inspectorHeading(box, fx, li) {
   const name = choiceButton(fx.name, t('eff.panel.effect'), () => state.effects.map(effect => ({
     label: effect.name, action: () => focusEffect(effect),
   })));
+  name.dataset.label = t('eff.panel.effect');
   head.append(name);
   const layer = fx.layers[li];
   if (layer) {
     const pick = choiceButton(layer.name, t('flow.inspect'), () => fx.layers.map((entry, index) => ({
       label: (index + 1) + '  ' + entry.name, action: () => focusEffect(fx, index),
     })));
+    pick.dataset.label = t('flow.inspectorLayer');
     pick.classList.toggle('chosen', state.selectedLayerIndex === li);
     head.append(pick);
   }
@@ -696,12 +698,17 @@ function renderScriptEditor(box, fx, layer, layerIndex) {
   const host = document.createElement('div');
   host.className = 'eff-script-editor';
   host.style.height = scriptEditorHeight() + 'px';
+  host.style.minHeight = SCRIPT_ED_H_MIN + 'px';
+  host.style.maxHeight = SCRIPT_ED_H_MAX + 'px';
+  const mount = document.createElement('div');
+  mount.className = 'eff-script-mount';
+  host.appendChild(mount);
   srcBody.appendChild(host);
   // 只有打开脚本层才加载 CodeMirror；等待期间选中层可能已经换过。
   host.setAttribute('aria-busy', 'true');
   void import('./script-editor.js').then(({ createScriptEditor }) => {
     if (!host.isConnected) return;
-    const view = createScriptEditor(host, {
+    const view = createScriptEditor(mount, {
       fx: editorFx,
       rows: 8,
       height: scriptEditorHeight(),
@@ -742,9 +749,12 @@ function renderScriptEditor(box, fx, layer, layerIndex) {
   const con = document.createElement('div');
   con.className = 'eff-script-console' + (consoleOpenDefault() ? ' open' : '');
   con.dataset.consoleKey = conKey;
-  const conHead = document.createElement('button');
-  conHead.type = 'button';
+  const conHead = document.createElement('div');
   conHead.className = 'eff-console-head';
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'eff-console-toggle';
+  toggle.setAttribute('aria-expanded', String(con.classList.contains('open')));
   const caret = document.createElement('span');
   caret.className = 'eff-console-caret';
   const conTitle = document.createElement('span');
@@ -756,19 +766,20 @@ function renderScriptEditor(box, fx, layer, layerIndex) {
   clearBtn.type = 'button';
   clearBtn.className = 'eff-console-clear';
   clearBtn.textContent = t('eff.layer.consoleClear');
-  clearBtn.addEventListener('click', (ev) => {
-    ev.stopPropagation();
+  clearBtn.addEventListener('click', () => {
     consoleClear(conKey);
     con._rev = -1;          // 强制重画
     syncScriptConsole();
   });
-  conHead.append(caret, conTitle, badge, clearBtn);
+  toggle.append(caret, conTitle, badge);
+  conHead.append(toggle, clearBtn);
   const conBody = document.createElement('div');
   conBody.className = 'eff-console-body';
   con.append(conHead, conBody);
-  conHead.addEventListener('click', () => {
+  toggle.addEventListener('click', () => {
     const open = !con.classList.contains('open');
     con.classList.toggle('open', open);
+    toggle.setAttribute('aria-expanded', String(open));
     saveConsoleOpen(open);
     if (open) conBody.scrollTop = conBody.scrollHeight;
     con._rev = -1;          // 展开后立刻把最新的行画出来
@@ -792,6 +803,8 @@ function renderScriptVariables(box, fx, layer) {
     name.type = 'text';
     name.className = 'eff-var-name';
     name.placeholder = t('eff.layer.varName');
+    name.setAttribute('aria-label', name.placeholder);
+    name.spellcheck = false;
     name.value = v.name || '';
     name.addEventListener('change', () => {
       const before = v.name || '';
@@ -834,6 +847,7 @@ function renderScriptVariables(box, fx, layer) {
     del.type = 'button';
     del.className = 'eff-layer-btn';
     del.textContent = '×';
+    del.title = t('eff.action.delete');
     del.addEventListener('click', () => {
       pushUndo();
       vars.splice(i, 1);
@@ -1116,6 +1130,7 @@ function renderTrackSection(box, fx, layer) {
       inp.step = '0.1';
       inp.value = String(defVal);
       inp.placeholder = t(phKey);
+      inp.title = inp.placeholder;
       return inp;
     };
     const periodSec = Math.max(0.1, Math.round((fx.duration || 2000) / 100) / 10);   // 默认周期 = 效果时长 / 4
@@ -1166,8 +1181,6 @@ function renderColorPoints(box, layer) {
 
     // 颜色：hex 文本 + 取色器（与参数行同一套控件）
     const cwrap = colorControl(cp.color, (v) => { cp.color = v; });
-    cwrap.querySelector('.pp-color').classList.add('eff-cp-color');
-    row.appendChild(/** @type {Node} */ (cwrap));
 
     const nums = document.createElement('div');
     nums.className = 'eff-cp-nums';
@@ -1203,8 +1216,6 @@ function renderColorPoints(box, layer) {
     }
     blend.title = t('eff.cp.blend');
     blend.addEventListener('change', () => { pushUndo(); cp.blend = blend.value; changed(); });
-    nums.appendChild(blend);
-    row.appendChild(nums);
 
     const del = document.createElement('button');
     del.type = 'button';
@@ -1217,7 +1228,7 @@ function renderColorPoints(box, layer) {
       changed();
       refreshEffectPanel();
     });
-    row.appendChild(del);
+    row.append(cwrap, blend, del, nums);
     list.appendChild(row);
   });
   if (points.length === 0) {

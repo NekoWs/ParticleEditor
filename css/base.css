@@ -44,7 +44,8 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 body {
   display: grid;
   /* 第一行 = 合并后的顶栏；第二行 = 主工作区（图标栏/侧边槽位/视口/底部坞） */
-  grid-template-rows: var(--h-topbar) 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--h-topbar) minmax(0, 1fr);
   overflow: hidden;
 }
 

@@ -71,23 +71,72 @@
   --r-pill: 999px;
 
   /* 框架尺寸 */
+  --welcome-subtitle-w: 42ch;
+  --welcome-feature-desc-w: 45ch;
+  --welcome-max-w: 1280px;
+  --welcome-gutter: clamp(var(--sp-6), 4vw, 56px);
+  --welcome-section-gap: clamp(var(--sp-8), min(4vw, 4.5vh), 44px);
+  --welcome-hero-gap: clamp(var(--sp-8), 4vw, 56px);
+  --welcome-title-fs: clamp(34px, 4vw, 52px);
+  --welcome-feature-h: clamp(248px, min(26vw, 40vh), 332px);
+  --welcome-feature-h-compact: clamp(192px, 50vw, 260px);
+  --welcome-card-min-w: 176px;
+  --welcome-search-w: 256px;
+  --welcome-control-h: 36px;
+  --welcome-action-h: 40px;
+  --welcome-touch-target: 44px;
+  --welcome-window-space: 140px;
   --w-command: 36rem;
   --h-command-list: 52dvh;
   --h-script-console: 160px;
-  --h-topbar: 40px;
-  --h-toolbar: 36px;
-  --h-transport: 34px;
-  --h-pane-head: 32px;
+  --h-topbar: 44px;
+  --h-toolbar: 42px;
+  --h-transport: 42px;
+  --h-pane-head: var(--h-toolbar);
   --h-statusbar: 24px;
   --modal-max-height: 90dvh;
   --modal-textarea-height: 8em;
   --w-strip: 44px;
-  --axis-space: 126px;
-  --axis-space-small: 99px;
-  --w-action: 26px;
+  --axis-size: 112px;
+  --w-action: 28px;
+  --w-menu: 190px;
+  --w-menu-max: 304px;
+  --w-icon-compact: 22px;
+  --h-timeline-phone: 22dvh;
+  --h-timeline-phone-max: 28dvh;
+  --h-pane-compact: 36px;
+  --h-ruler: 30px;
+  --h-compact: 38px;
+  --h-rail: 42px;
+  --size-tool: 32px;
+  --size-tool-small: 30px;
+  --size-tool-touch: 36px;
+  --size-axis-compact: 74px;
+  --size-axis-tiny: 56px;
+  --w-strip-tablet: 40px;
+  --w-strip-touch: 46px;
+  --w-side-default: clamp(300px, 27vw, 438px);
+  --w-view-min: clamp(320px, 50vw, 360px);
+  --w-track-min: 124px;
+  --w-lane-min: 156px;
+  --h-timeline: clamp(136px, 26dvh, 320px);
+  --h-timeline-short: min(122px, 33dvh);
+  --h-view-min: 268px;
+  --h-view-phone-min: 214px;
+  --h-dock-min: 116px;
+  --w-grip: 5px;
+  --w-play: 80px;
+  --w-play-compact: 68px;
+  --w-play-small: 56px;
+  --w-speed: 4ch;
+  --h-short-ruler: 24px;
+  --w-clock: 8ch;
+  --w-range: 17ch;
+  --w-tab-max: 164px;
+  --size-track-glyph: 14px;
 
   /* 运行时由 JS 写入的尺寸（拖拽面板宽高、纹理网格步进），这里只给兜底默认 */
-  --tl-tree-w: 320px;   /* 时间轴左轨宽 */
+  --tl-tree-w: clamp(208px, 18vw, 312px);   /* 时间轴左轨宽 */
   --tl-h: 0px;          /* 底部坞高 */
   --area-left-w: 0px;   /* 左侧槽位宽 */
   --area-right-w: 0px;  /* 右侧槽位宽 */
@@ -112,8 +161,8 @@
   /* 属性面板的**固定标签列宽**：所有行的标签右对齐在同一条竖线上、控件同一条竖线起。
      早先标签列是弹性的，于是每行分界线都不一样，整片看着不齐（§13.1.8）。 */
   --pp-label-w: 92px;
-  /* 效果面板的标签列宽：它的标签普遍更短，沿用 92px 会留下一大截空白，单独收紧 */
-  --eff-label-w: 64px;
+  /* 效果参数标签最大宽度，窄面板按可用宽度收缩 */
+  --eff-label-w: 108px;
 
   --dur-1: 0.08s;
   --dur-2: 0.14s;

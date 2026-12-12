@@ -5,6 +5,17 @@
 
 .tl-tree .tt-layer .tt-arrow { flex-basis: var(--h-btn-xs); }
 
+.tt-layer-kind {
+  flex: 0 0 var(--h-btn-xs);
+  color: var(--muted);
+  font: var(--fw-medium) var(--fs-2xs) var(--font-mono);
+  text-align: center;
+  margin-inline-end: var(--sp-1);
+}
+@container tracks (width < 180px) {
+  .tt-layer-kind { display: none; }
+}
+
 .tt-layer .tt-label {
   flex: 1 1 auto;
   max-width: none;

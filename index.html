@@ -80,7 +80,10 @@
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m12 12 5 5"/></svg>
         <span data-i18n="studio.actions"></span><kbd>Ctrl K</kbd>
       </button>
-      <button class="studio-btn studio-primary" id="studio-export" data-i18n="studio.export" data-i18n-title="menu.exportAnim"></button>
+      <button class="studio-btn studio-primary" id="studio-export" data-i18n-title="menu.exportAnim">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 12v5h14v-5"/></svg>
+        <span data-i18n="studio.export"></span>
+      </button>
       <div class="menu">
         <button class="menu-btn icon-btn" data-menu="theme" aria-label="theme">
           <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="6.25"/><path d="M9 2.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor" stroke="none"/></svg>
@@ -129,14 +132,10 @@
     <!-- 视口列：工具条 → 场景选项卡 → 视口 → 播放控制条 -->
     <section class="view-col" id="view-col">
       <div class="toolbar" id="tools">
-        <!-- 五个视口工具**平铺**在工具条上（框选/移动/旋转/缩放/变换），由 tool-list.js 在运行时装配，
-             所以新增工具只改注册表，不用动这里。
-             早先是「一个按钮 + 长按展开一列」，但工具只有五项、又都是高频动作，
-             藏起来每次都要长按找一遍（用户明确要求列出来）。 -->
         <div class="tool-row" id="tool-row"></div>
-        <button class="studio-btn studio-add" id="studio-add"><span>＋</span><span data-i18n="studio.insertFx"></span></button>
-        <button class="studio-btn" id="studio-grid" aria-pressed="true"><svg viewBox="0 0 20 20"><path d="M2 5h16M2 10h16M2 15h16M5 2v16M10 2v16M15 2v16"/></svg><span data-i18n="studio.grid"></span></button>
-        <button class="studio-btn" id="studio-fit"><svg viewBox="0 0 20 20"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/><circle cx="10" cy="10" r="2"/></svg><span data-i18n="studio.fit"></span><kbd>F</kbd></button>
+        <button class="studio-btn studio-add" id="studio-add" data-i18n-title="studio.insertFx"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14"/></svg><span data-i18n="studio.insertFx"></span></button>
+        <button class="studio-btn" id="studio-grid" data-i18n-title="studio.grid" aria-pressed="true"><svg viewBox="0 0 20 20"><path d="M2 5h16M2 10h16M2 15h16M5 2v16M10 2v16M15 2v16"/></svg><span data-i18n="studio.grid"></span></button>
+        <button class="studio-btn" id="studio-fit" data-i18n-title="studio.fit"><svg viewBox="0 0 20 20"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/><circle cx="10" cy="10" r="2"/></svg><span data-i18n="studio.fit"></span><kbd>F</kbd></button>
         <button type="button" class="studio-btn" id="studio-focus" data-i18n-title="flow.fullView" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg></button>
       </div>
       <div class="cam-tabs" id="camera-tabs"></div>
@@ -145,33 +144,37 @@
           <button class="studio-btn" id="studio-target" data-i18n-title="studio.edit"></button>
           <button class="studio-btn" id="studio-solo" data-i18n="eff.layer.exitSolo" hidden></button>
           <button class="studio-btn" id="studio-errors" hidden></button>
-          <span id="studio-stats"></span>
           <span id="particle-trail-limit" role="status" data-i18n="eff.preview.ribbonLimit" hidden></span>
           <span class="modal-readout" id="modal-readout" hidden></span>
         </div>
         <canvas id="axis-gizmo"></canvas>
         <div id="box-overlay"></div>
+        <span id="studio-stats"></span>
         <div id="fps-counter" class="fps-counter">60FPS</div>
       </section>
       <div class="transport" id="transport">
-        <div class="studio-transport">
-          <button class="studio-btn" id="studio-prev-key" data-i18n-title="studio.prevKey"><svg viewBox="0 0 20 20"><path d="M3 4v12m3-6 6-6 6 6-6 6z"/></svg></button>
-          <button class="studio-btn" id="studio-prev" data-i18n-title="studio.prevTick"><svg viewBox="0 0 20 20"><path d="M5 4v12m10-12-8 6 8 6z"/></svg></button>
-          <button id="btn-play" class="btn" data-i18n-title="flow.play">▶ 播放</button>
-          <button class="studio-btn" id="studio-next" data-i18n-title="studio.nextTick"><svg viewBox="0 0 20 20"><path d="M15 4v12M5 4l8 6-8 6z"/></svg></button>
-          <button class="studio-btn" id="studio-next-key" data-i18n-title="studio.nextKey"><svg viewBox="0 0 20 20"><path d="M17 4v12M2 10l6-6 6 6-6 6z"/></svg></button>
+        <div class="playback-main">
+          <div class="studio-transport">
+            <button class="studio-btn" id="studio-prev-key" data-i18n-title="studio.prevKey"><svg viewBox="0 0 20 20"><path d="M3 4v12m3-6 6-6 6 6-6 6z"/></svg></button>
+            <button class="studio-btn" id="studio-prev" data-i18n-title="studio.prevTick"><svg viewBox="0 0 20 20"><path d="M5 4v12m10-12-8 6 8 6z"/></svg></button>
+            <button id="btn-play" class="btn" data-i18n-title="flow.play">▶ 播放</button>
+            <button class="studio-btn" id="studio-next" data-i18n-title="studio.nextTick"><svg viewBox="0 0 20 20"><path d="M15 4v12M5 4l8 6-8 6z"/></svg></button>
+            <button class="studio-btn" id="studio-next-key" data-i18n-title="studio.nextKey"><svg viewBox="0 0 20 20"><path d="M17 4v12M2 10l6-6 6 6-6 6z"/></svg></button>
+          </div>
+          <span class="tl-time-group">
+            <input id="tl-time" data-i18n-title="flow.position" type="number" min="0" step="0.001" value="0" />
+            <span class="ticks">s / <span id="tl-max">0</span></span>
+          </span>
         </div>
-        <span class="tl-speed-group"><input id="tl-speed" type="number" min="0.1" step="0.1" value="1" /><span class="ticks">x</span></span>
-        <label class="chk tl-loop"><input id="tl-loop" type="checkbox" /><span data-i18n="timeline.loop">循环</span></label>
-        <button id="tl-easing" class="ease-btn" data-i18n-title="timeline.easing" title="缓动函数"></button>
-        <span class="tl-time-group">
-          <input id="tl-time" type="number" min="0" step="0.001" value="0" />
-          <span class="ticks">s / <span id="tl-max">0</span></span>
-        </span>
-        <div class="studio-transport studio-range">
-          <button class="studio-btn" id="studio-in" data-i18n-title="studio.in">[ I</button>
-          <button class="studio-btn" id="studio-range" data-i18n-title="studio.loopEffect"></button>
-          <button class="studio-btn" id="studio-out" data-i18n-title="studio.out">O ]</button>
+        <div class="playback-options">
+          <span class="tl-speed-group"><input id="tl-speed" data-i18n-title="flow.speed" type="number" min="0.1" step="0.1" value="1" /><span class="ticks">x</span></span>
+          <label class="chk tl-loop"><input id="tl-loop" type="checkbox" /><span data-i18n="timeline.loop">循环</span></label>
+          <button id="tl-easing" class="ease-btn" data-i18n-title="timeline.easing" title="缓动函数"></button>
+          <div class="studio-transport studio-range">
+            <button class="studio-btn" id="studio-in" data-i18n-title="studio.in">[ I</button>
+            <button class="studio-btn" id="studio-range" data-i18n-title="studio.loopEffect"></button>
+            <button class="studio-btn" id="studio-out" data-i18n-title="studio.out">O ]</button>
+          </div>
         </div>
       </div>
     </section>
@@ -255,7 +258,13 @@
 
     <div class="tab-pane" id="pane-timeline">
       <div class="tl-body">
-        <div id="tl-tree" class="tl-tree"></div>
+        <div class="tl-index" id="tl-index">
+          <div class="tl-heading">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14M3 10h14M3 16h14M7 2v4m6 2v4m-5 2v4"/></svg>
+            <span data-i18n="flow.tracks"></span>
+          </div>
+          <div id="tl-tree" class="tl-tree"></div>
+        </div>
         <div class="tl-tree-resize" id="tl-tree-resize"></div>
         <div class="tl-main">
           <canvas id="timeline"></canvas>

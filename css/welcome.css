@@ -1,4 +1,5 @@
 .welcome-overlay {
+  --welcome-edge: max(var(--welcome-gutter), calc((100% - var(--welcome-max-w)) / 2));
   position: fixed;
   inset: 0;
   z-index: var(--z-welcome);
@@ -13,7 +14,8 @@
   align-items: center;
   gap: var(--sp-4);
   border-bottom: 1px solid var(--border-soft);
-  padding: var(--sp-5) clamp(var(--sp-6), 4vw, 4rem);
+  padding-block: var(--sp-5);
+  padding-inline: var(--welcome-edge) max(var(--welcome-edge), var(--welcome-titlebar-space, 0px));
 }
 
 .welcome-brand {
@@ -28,10 +30,11 @@
 
 .welcome-language,
 .welcome-search {
+  min-height: var(--welcome-control-h);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--panel);
-  padding: var(--sp-4) var(--sp-5);
+  padding-inline: var(--sp-5);
   color: inherit;
   font: inherit;
 }
@@ -44,22 +47,20 @@
 }
 
 .welcome-content {
-  width: min(100%, 91rem);
-  margin-inline: auto;
-  padding: clamp(var(--sp-6), 4vw, 3rem) clamp(var(--sp-6), 4vw, 3rem) 4rem;
+  padding-block: var(--welcome-section-gap);
+  padding-inline: var(--welcome-edge);
 }
 
 .welcome-hero {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   align-items: center;
-  gap: clamp(var(--sp-6), 4vw, 3rem);
+  gap: var(--welcome-hero-gap);
 }
 
 .welcome-title {
-  max-width: 13ch;
   margin: 0;
-  font-size: clamp(2rem, 4.3vw, 3.5rem);
+  font-size: var(--welcome-title-fs);
   font-weight: var(--fw-strong);
   line-height: 1.06;
   letter-spacing: -0.035em;
@@ -67,24 +68,25 @@
 }
 
 .welcome-subtitle {
-  max-width: 32ch;
+  max-width: var(--welcome-subtitle-w);
   margin: var(--sp-6) 0 var(--sp-8);
   font-size: var(--fs-lg);
   line-height: 1.55;
   color: var(--muted);
+  text-wrap: pretty;
 }
 
 .welcome-actions {
   display: flex;
-  gap: var(--sp-4);
+  gap: var(--sp-5);
   flex-wrap: wrap;
 }
 
 .welcome-actions .ui-modal-btn {
-  min-height: calc(var(--h-btn) + var(--sp-4));
+  min-height: var(--welcome-action-h);
   height: auto;
-  padding: var(--sp-5) var(--sp-7);
-  font-size: var(--fs-md);
+  padding: var(--sp-3) var(--sp-7);
+  border-radius: var(--r-md);
 }
 
 .welcome-feature {
@@ -101,17 +103,17 @@
 .welcome-feature-canvas {
   display: block;
   width: 100%;
-  height: clamp(16rem, 29vw, 24rem);
+  height: var(--welcome-feature-h);
 }
 
 .welcome-feature-caption {
   position: absolute;
   inset: auto 0 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: var(--sp-6);
-  justify-content: space-between;
-  padding: var(--sp-8) var(--sp-6) var(--sp-6);
+  padding: var(--sp-8) var(--sp-7) var(--sp-6);
   background: linear-gradient(transparent, var(--ink));
 }
 
@@ -120,32 +122,37 @@
 
 .welcome-feature-info p {
   margin: var(--sp-2) 0 0;
-  max-width: 45ch;
+  max-width: var(--welcome-feature-desc-w);
   color: color-mix(in oklab, var(--text-on-accent) 74%, var(--ink));
   font-size: var(--fs-sm);
   line-height: var(--lh);
 }
 
-.welcome-feature-caption button { flex: none; }
+.welcome-feature-caption .ui-modal-btn {
+  min-height: var(--welcome-control-h);
+  height: auto;
+  padding: var(--sp-3) var(--sp-5);
+  border-radius: var(--r-md);
+}
 
-.welcome-catalog { margin-top: clamp(var(--sp-8), 4vw, 3rem); }
+.welcome-catalog { margin-top: var(--welcome-section-gap); }
 
 .welcome-catalog-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-4);
-  margin-bottom: var(--sp-5);
+  margin-bottom: var(--sp-6);
 }
 
-.welcome-search { width: min(100%, 17rem); min-width: 0; text-align: left; }
+.welcome-search { width: min(100%, var(--welcome-search-w)); min-width: 0; text-align: left; }
 .welcome-search::placeholder { color: var(--muted); }
 .welcome-no-results { margin: var(--sp-8) 0; color: var(--muted); }
 
 .welcome-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
-  gap: var(--sp-5);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--welcome-card-min-w)), 1fr));
+  gap: var(--sp-6);
 }
 
 .welcome-card {
@@ -154,7 +161,7 @@
   gap: var(--sp-4);
   min-width: 0;
   text-align: left;
-  padding: var(--sp-3);
+  padding: var(--sp-4);
   background: var(--panel);
   border: 1px solid var(--border-soft);
   border-radius: var(--r-lg);
@@ -174,20 +181,33 @@
   background: var(--stage-clear) center / cover no-repeat;
 }
 
-.welcome-card-name { padding: 0 var(--sp-2) var(--sp-2); font-weight: var(--fw-medium); }
-
-@media (max-width: 44rem) {
-  .welcome-hero { grid-template-columns: minmax(0, 1fr); }
-  .welcome-title { max-width: 19ch; text-wrap: wrap; }
-  .welcome-subtitle { margin-bottom: var(--sp-5); }
-  .welcome-feature-canvas { height: clamp(13.5rem, 59vw, 18rem); }
-  .welcome-feature-caption {
-    background: linear-gradient(transparent, color-mix(in oklab, var(--ink) 92%, transparent) 24%, var(--ink) 55%);
-  }
-  .welcome-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.welcome-card-name {
+  padding: 0 var(--sp-2) var(--sp-2);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-tight);
+  overflow-wrap: anywhere;
 }
 
-@media (max-width: 22rem) {
-  .welcome-feature-caption { gap: var(--sp-4); padding-inline: var(--sp-5); }
-  .welcome-feature-info h2 { font-size: var(--fs-lg); }
+@media (max-width: 48rem) {
+  .welcome-hero { grid-template-columns: minmax(0, 1fr); }
+  .welcome-subtitle { margin-block: var(--sp-5) var(--sp-6); }
+  .welcome-feature-canvas { height: var(--welcome-feature-h-compact); }
+  .welcome-feature-caption {
+    position: relative;
+    inset: auto;
+    margin-top: calc(-1 * var(--sp-8));
+    padding-block-start: var(--sp-4);
+  }
+}
+
+@media (max-width: 32rem) {
+  .welcome-content { padding-block-start: var(--sp-7); }
+  .welcome-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .welcome-feature-caption { gap: var(--sp-5); padding-inline: var(--sp-5); }
+  .welcome-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); }
+}
+
+@media (pointer: coarse) {
+  .welcome-language, .welcome-search,
+  .welcome-actions .ui-modal-btn, .welcome-feature-caption .ui-modal-btn { min-height: var(--welcome-touch-target); }
 }

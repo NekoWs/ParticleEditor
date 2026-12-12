@@ -353,12 +353,13 @@ function renderFlatRow(row) {
       div.dataset.layerIndex = String(row.layerIndex);
       if (state.selectedEffectId === row.fx.id && state.selectedLayerIndex === row.layerIndex) div.classList.add('selected');
       div.appendChild(makeArrow(row.key, expanded));
-      const icon = el('span', 'tt-sub-label');
-      icon.textContent = row.layer.kind === 'script' ? 'S' : '•';
-      icon.title = row.layer.kind === 'script' ? t('eff.layer.addScript') : t('eff.layer.add');
+      const script = row.layer.kind === 'script';
+      const icon = el('span', 'tt-layer-kind');
+      icon.textContent = script ? '</>' : '✦';
+      icon.title = script ? t('eff.layer.addScript') : t('eff.layer.add');
       div.appendChild(icon);
       const label = el('span', 'tt-label');
-      label.textContent = row.layer.name || ('层 ' + (row.layerIndex + 1));
+      label.textContent = row.layer.name || (t('flow.inspectorLayer') + ' ' + (row.layerIndex + 1));
       label.title = row.layer.name || label.textContent;
       div.appendChild(label);
       const commands = el('div', 'tt-layer-commands');

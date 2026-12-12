@@ -1,6 +1,6 @@
 /* 效果面板：配色与尺度全部走主题/设计令牌，风格对齐属性面板（prop-panel）。
    分区 = .eff-sec/.eff-sec-head（可折叠标题条）；行 = .eff-row 三列网格
-   [标签右对齐 | 控件 minmax(0,1fr) | 图标]，标签宽 --eff-label-w、行高 --row-h。 */
+   [标签左对齐 | 控件 | 图标]，行高跟随 --row-h。 */
 
 .eff-panel {
   height: 100%;
@@ -57,19 +57,20 @@
 /* —— 行：三列网格 —— */
 .eff-row {
   display: grid;
-  grid-template-columns: var(--eff-label-w) minmax(0, 1fr) auto;
+  grid-template-columns: min(32%, var(--eff-label-w)) minmax(0, 1fr) minmax(var(--h-btn-sm), auto);
   align-items: center;
   gap: var(--sp-2);
   min-height: var(--row-h);
   margin: 0;
 }
 .eff-label {
-  text-align: right;
+  min-width: 0;
+  text-align: start;
+  padding-inline-start: var(--sp-1);
   color: var(--muted);
-  font-size: var(--fs-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-tight);
+  overflow-wrap: anywhere;
 }
 .eff-ctrl {
   min-width: 0;
@@ -80,18 +81,18 @@
 .eff-icons {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--sp-1);
 }
 
-/* 编辑框与属性面板同款观感（面板色、边框、内边距、字号对齐 .pp-num）；
-   .eff-num 在 .eff-range 里（非 .eff-ctrl 直子），单独点名 */
+/* 编辑框与属性面板同款观感；数字框同时用于滑块和单值。 */
 .eff-row > .eff-ctrl > input[type='text'],
 .eff-row > .eff-ctrl > input[type='number'],
 .eff-row > .eff-ctrl > select,
-.eff-row > .eff-ctrl .pp-color,
+.eff-color .pp-color,
 .eff-row > .eff-ctrl .eff-num {
   min-width: 0;
-  height: calc(var(--row-h) - 8px);
+  height: calc(var(--row-h) - var(--sp-2));
   background: var(--panel-3);
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
@@ -99,8 +100,13 @@
   font-size: var(--row-fs);
   padding: 0 var(--sp-3);
 }
-.eff-row > .eff-ctrl > select { max-width: 100%; }
-.eff-row input[type='number'] { font-variant-numeric: tabular-nums; text-align: center; }
+.eff-ctrl > input[type='text'], .eff-ctrl > select { width: 100%; }
+.eff-row input[type='number'] {
+  font-family: var(--font-mono), monospace;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.eff-ctrl > input[type='checkbox'] { margin: 0; accent-color: var(--accent); }
 .eff-row input:focus, .eff-row select:focus { outline: var(--focus-ring); border-color: var(--accent); }
 
 /* 滑块 + 数字框：数字框固定宽 */
@@ -111,10 +117,24 @@
   min-width: 0;
   flex: 1;
 }
-.eff-range input[type='range'] { flex: 1; min-width: 0; }
-.eff-num { width: var(--w-field-num); flex: none; }
+.eff-range input[type='range'] { flex: 1; min-width: 0; margin: 0; }
+.eff-num { width: min(var(--w-field-num), 100%); flex: none; }
+.eff-ctrl > .eff-num { margin-inline-start: auto; }
+.eff-row[data-param='seed'] .eff-num { width: min(100%, calc(10ch + 2 * var(--sp-3) + 2px)); }
 
-/* 颜色：hex 文本（9ch）+ 取色器色块，与属性面板 colorRow 同款 */
+/* 两侧都停靠或小屏横向显示时，给滑块留出可拖动的行程。 */
+@container pane (width < 260px) {
+  .eff-row:has(> .eff-ctrl > .eff-range) {
+    grid-template-columns: minmax(0, 1fr) var(--h-btn-sm);
+    row-gap: 0;
+  }
+  .eff-row:has(> .eff-ctrl > .eff-range) .eff-label {
+    grid-column: 1 / -1;
+    padding-block-start: var(--sp-2);
+  }
+}
+
+/* 颜色：十六进制输入与色块同排。 */
 .eff-color {
   display: flex;
   align-items: center;
@@ -122,10 +142,15 @@
   min-width: 0;
   flex: 1;
 }
-.eff-color .pp-color { width: 9ch; flex: none; }
-.eff-row .color-swatch {
+.eff-color .pp-color {
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+  font-family: var(--font-mono), monospace;
+}
+.eff-color .color-swatch {
   width: var(--row-h);
-  height: calc(var(--row-h) - 8px);
+  height: calc(var(--row-h) - var(--sp-2));
   flex: none;
   border: 1px solid var(--border-soft);
   border-radius: var(--r-sm);
@@ -153,6 +178,7 @@
   color: var(--muted);
   font-size: var(--fs-xs);
   line-height: 1.5;
+  overflow-wrap: anywhere;
   padding: 0 var(--sp-1);
 }
 
@@ -282,7 +308,14 @@
   padding: 0 var(--sp-1);
   background: var(--panel-3);
 }
-.eff-bhv-label { flex: 1; color: var(--text); font-size: var(--fs-xs); font-weight: var(--fw-strong); }
+.eff-bhv-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-strong);
+}
 .eff-bhv-chk { margin: 0; }
 .eff-bhv-del, .eff-bhv-caret {
   width: 22px;
@@ -349,13 +382,15 @@
 }
 .eff-track-label { flex: 1; min-width: 0; color: var(--text); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .eff-loop-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, max-content);
   align-items: center;
   gap: var(--sp-1);
   padding: 2px var(--sp-1) var(--sp-1);
 }
 .eff-loop-inp {
-  width: var(--w-field-num);
+  width: 100%;
+  min-width: 0;
   height: var(--h-input-sm);
   background: var(--panel);
   border: 1px solid var(--border-soft);
@@ -373,8 +408,8 @@
 }
 .eff-cp-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: 'color nums del';
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-areas: 'color blend del' 'nums nums nums';
   align-items: center;
   gap: var(--sp-1);
   padding: var(--sp-1);
@@ -383,11 +418,11 @@
   background: var(--panel);
 }
 .eff-cp-row .eff-color { grid-area: color; flex: none; }
-.eff-cp-row .eff-color .pp-color { width: 8ch; }
+.eff-cp-row .eff-color .pp-color { font-size: var(--fs-2xs); padding-inline: var(--sp-1); }
 .eff-cp-nums {
   grid-area: nums;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--sp-1);
   min-width: 0;
 }
@@ -404,7 +439,7 @@
   font-variant-numeric: tabular-nums;
 }
 .eff-cp-row .eff-cp-blend {
-  grid-area: nums;
+  grid-area: blend;
   min-width: 0;
   width: 100%;
   height: var(--h-input-sm);
@@ -430,48 +465,52 @@
   padding: var(--sp-2);
   box-sizing: border-box;
 }
-.eff-script-err { color: var(--danger); font-size: var(--fs-2xs); min-height: 1em; }
+.eff-script-err {
+  color: var(--danger);
+  font-size: var(--fs-xs);
+  line-height: var(--lh);
+  overflow-wrap: anywhere;
+  padding: var(--sp-1) var(--sp-2);
+}
+.eff-script-err:empty { display: none; }
 .eff-var-list {
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
 }
 .eff-var-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(var(--w-field-num), 0.75fr) repeat(2, var(--h-btn-sm));
   align-items: center;
   gap: var(--sp-1);
 }
-.eff-var-name {
-  flex: 0 1 34%;
+.eff-var-name, .eff-var-base {
+  width: 100%;
   min-width: 0;
   height: var(--h-input-sm);
   background: var(--panel);
   border: 1px solid var(--border-soft);
   border-radius: var(--r-sm);
   color: var(--text);
-  font-size: var(--fs-xs);
-  padding: 0 var(--sp-1);
+  font: var(--fs-xs) var(--font-mono), monospace;
+  padding: 0 var(--sp-2);
 }
 .eff-var-base {
-  flex: 1;
-  min-width: 64px;
-  height: var(--h-input-sm);
-  background: var(--panel);
-  border: 1px solid var(--border-soft);
-  border-radius: var(--r-sm);
-  color: var(--text);
-  font-size: var(--fs-xs);
-  padding: 0 var(--sp-1);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
+.eff-var-row input:focus { outline: var(--focus-ring); border-color: var(--accent); }
+.eff-var-row .eff-layer-btn { width: var(--h-btn-sm); height: var(--h-btn-sm); }
+.eff-kf-btn:disabled { cursor: default; opacity: 0.35; }
 /* CodeMirror 脚本编辑器：固定高度，下沿可拖拽调整；内容超出在框内滚动，面板不被源码撑长 */
 .eff-script-editor {
-  margin-bottom: var(--sp-1);
+  min-width: 0;
   overflow: hidden;          /* resize 生效要求非 visible */
   resize: vertical;
   border: 1px solid var(--border-soft);
   border-radius: var(--r-sm);
-  min-height: 120px;
 }
+.eff-script-mount,
 .eff-script-editor .cm-editor {
   width: 100%;
   height: 100%;
@@ -495,17 +534,23 @@
 
 /* —— 脚本层控制台（代码块底部，可展开收起） —— */
 .eff-script-console {
-  margin-bottom: var(--sp-1);
   border: 1px solid var(--border-soft);
   border-radius: var(--r-sm);
   background: var(--terminal-bg);
   overflow: hidden;
 }
 .eff-console-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-inline-end: var(--sp-2);
+}
+.eff-console-toggle {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  width: 100%;
+  min-width: 0;
   padding: 0 var(--sp-2);
   height: var(--h-input-sm);
   background: none;
@@ -515,7 +560,8 @@
   cursor: pointer;
   text-align: left;
 }
-.eff-console-head:hover { color: var(--text); }
+.eff-console-toggle:hover { color: var(--text); }
+.eff-console-toggle:focus-visible, .eff-console-clear:focus-visible { outline-offset: -2px; }
 .eff-console-head.has-error .eff-console-title { color: var(--danger); }
 .eff-console-caret {
   flex: 0 0 auto;
@@ -527,7 +573,7 @@
 .eff-console-caret { transition: rotate var(--dur-collapse) var(--ease); }
 .eff-console-caret::before { content: '▾'; }
 .eff-script-console:not(.open) .eff-console-caret { rotate: -90deg; }
-.eff-console-title { flex: 0 0 auto; }
+.eff-console-title { min-width: 0; overflow-wrap: anywhere; }
 .eff-console-badge {
   flex: 0 0 auto;
   min-width: 1.2em;
@@ -535,7 +581,6 @@
   font-variant-numeric: tabular-nums;
 }
 .eff-console-clear {
-  margin-left: auto;
   padding: 0 var(--sp-1);
   background: none;
   border: 1px solid var(--border-soft);

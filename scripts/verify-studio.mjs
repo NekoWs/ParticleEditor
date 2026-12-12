@@ -75,12 +75,78 @@ try {
   assert.ok(await width() > original);
   await click('#studio-focus');
   assert.equal(await width(), original);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForFunction(() => matchMedia('(max-width: 700px)').matches);
-  for (const selector of ['.topbar', '#tools', '#transport', '#timeline-tools', '.eff-panel']) {
-    const overflow = await page.locator(selector).evaluate(node => node.scrollWidth - node.clientWidth);
-    assert.ok(overflow <= 1, selector + ' overflow ' + overflow);
+  // 直接拖分隔条，再压窄窗口，桌面上选定的尺寸应能在还原窗口后恢复。
+  async function drag(selector, dx, dy) {
+    const { x, y, width, height } = await page.locator(selector).boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2 + dx, y + height / 2 + dy, { steps: 4 });
+    await page.mouse.up();
   }
+  async function checkLayout(target, width, height, minPreview) {
+    await target.setViewportSize({ width, height });
+    await target.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
+    const metrics = await target.evaluate(() => {
+      const get = selector => document.querySelector(selector);
+      const rect = selector => get(selector).getBoundingClientRect();
+      const scroll = get('#tl-tree').scrollTop;
+      const bars = ['.topbar', '.menubar', '#tools', '#transport', '#timeline-tools', '.eff-panel', '.layout'];
+      return {
+        overflow: bars.filter(s => get(s).scrollWidth > get(s).clientWidth + 1),
+        offset: rect('.tt-row').top + scroll - rect('#tl-layers-canvas').top,
+        preview: rect('#viewport').height,
+        axisClear: rect('#axis-gizmo').bottom <= rect('#fps-counter').top || rect('#axis-gizmo').left >= rect('#fps-counter').right,
+        slider: rect('.eff-range input[type="range"]').width,
+        lane: rect('#timeline').width,
+        inspector: rect('#area-right').width,
+        dock: rect('#dock-bottom').height,
+      };
+    });
+    const message = width + '×' + height + ' ' + JSON.stringify(metrics);
+    assert.deepEqual(metrics.overflow, [], message);
+    assert.ok(Math.abs(metrics.offset) < 1 && metrics.lane >= 150, message);
+    assert.ok(metrics.preview >= minPreview && metrics.axisClear && metrics.slider >= 40, message);
+    return metrics;
+  }
+  const initial = await checkLayout(page, 1366, 768, 380);
+  await drag('#resize-handle-r', -145, 0);
+  await drag('#tl-module-resize', 0, -140);
+  await drag('#tl-tree-resize', 180, 0);
+  const custom = await checkLayout(page, 1366, 768, 220);
+  assert.ok(custom.inspector > initial.inspector + 120 && custom.dock > initial.dock + 120);
+  assert.ok(custom.lane < initial.lane - 180);
+  await checkLayout(page, 844, 390, 110);
+  await checkLayout(page, 390, 844, 140);
+  assert.deepEqual(await checkLayout(page, 1366, 768, 220), custom);
+  await click('#dock-bottom [data-act="float"]');
+  await page.setViewportSize({ width: 680, height: 420 });
+  const floating = await page.locator('.ws-float').boundingBox();
+  assert.ok(floating.x >= 0 && floating.y >= 0 && floating.x + floating.width <= 680 && floating.y + floating.height <= 420);
+  await click('.ws-float-dock');
+  await click('#dock-bottom [data-act="min"]');
+  await click('.ws-icon[data-panel="timeline"]');
+  assert.deepEqual(await checkLayout(page, 1366, 768, 220), custom);
+
+  // 触屏的按钮更大，用英文检查真实的可用宽度和横屏菜单。
+  const touch = await browser.newPage({
+    viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce',
+  });
+  touch.on('pageerror', error => errors.push(error.message));
+  await touch.addInitScript(() => localStorage.setItem('pdraw-lang', 'en'));
+  await touch.goto(server.resolvedUrls.local[0]);
+  await touch.locator('[data-guide-preset="magic-circle"]').tap();
+  await touch.locator('.ui-modal-overlay input').first().press('Enter');
+  await touch.waitForSelector('.welcome-overlay', { state: 'detached' });
+  for (const size of [[390, 844, 200], [360, 740, 155], [320, 568, 100], [844, 390, 110], [568, 320, 60], [640, 360, 85]]) {
+    await checkLayout(touch, ...size);
+  }
+  await touch.locator('.menubar .menu-btn').first().tap();
+  const menu = await touch.locator('#menu-file').boundingBox();
+  assert.ok(menu.y + menu.height <= 360);
+  await touch.locator('[data-menu="window"]').tap();
+  await touch.locator('#ws-custom-sub').tap();
+  await touch.locator('#ws-manage').scrollIntoViewIfNeeded();
+  await touch.locator('#ws-manage').tap({ trial: true });
   assert.deepEqual(errors, []);
   console.log('Studio interactions OK');
 } finally {

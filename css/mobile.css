@@ -19,28 +19,14 @@
   .tex-fwin-fullscreen { max-width: none; max-height: none; border-radius: 0; }
 
   /* 视口列：工具条与场景选项卡横向滚动，播放控制条允许换行 */
-  .toolbar { gap: var(--sp-1); padding: 0 var(--sp-3); overflow-x: auto; scrollbar-width: none; }
-  .toolbar::-webkit-scrollbar { display: none; }
-  .tool { width: 30px; height: 30px; }
-  #axis-gizmo { width: 92px; height: 92px; }
   .cam-tabs { overflow-x: auto; scrollbar-width: none; }
   .cam-tabs::-webkit-scrollbar { display: none; }
   .cam-tab { max-width: 120px; }
 
-  .transport {
-    flex-wrap: wrap;
-    height: auto;
-    min-height: var(--h-transport);
-    gap: var(--sp-3);
-    padding: var(--sp-2) var(--sp-4);
-  }
-  .transport .btn,
-  .transport .tl-speed-group,
-  .transport .tl-loop,
-  .transport .ease-btn,
-  .transport .tl-time-group { height: 30px; }
-
-  .tl-tree { flex: 0 0 40vw; min-width: 104px; max-width: 46vw; }
+  .topbar-actions { gap: var(--sp-1); }
+  #studio-find span, .studio-btn kbd { display: none; }
+  #studio-export { padding-inline: var(--sp-3); }
+  .topbar .menu-btn { padding-block: 0; }
 }
 
 /* 触屏：加大主要交互目标并抑制原生触摸行为 */
@@ -59,9 +45,8 @@
   /* 悬浮窗标题栏拖动 / 八向缩放 / 缓动曲线点拖动：禁止浏览器滚动接管手势 */
   .fwin-titlebar, .fwin-rsz, .ee-canvas { touch-action: none; }
 
-  .menu-btn { padding: var(--sp-5) var(--sp-4); }
+  .menu-btn { height: var(--size-tool); padding-block: 0; }
   .dd-item { min-height: 40px; }
-  .tool { width: 38px; height: 38px; }
   .tool svg { width: 20px; height: 20px; }
   .mini { height: 30px; }
   .ease-btn { width: 38px; height: 38px; }
@@ -92,35 +77,99 @@
 
   /* 时间轴左侧标签轨：允许横向滚动，vec3 等宽行不再被裁剪 */
   .tl-tree { overflow-x: auto; }
-  .tt-row { min-width: max-content; }
+  .tt-row:is(.tt-comp, .tt-prop) { min-width: max-content; }
 
   /* 代码编辑器：触屏下允许补全弹层溢出编辑框，否则会被 .fx-code 的 overflow:hidden 裁掉 */
   .fx-code { overflow: visible; resize: none; }
   .fx-code .cm-tooltip { z-index: 30; }
 }
 
-/* 竖屏将属性区放到视口下方，左右停靠配置保留给宽屏。 */
 @media (max-width: 700px) {
-  .layout {
-    --inspector-row: 0px;
-    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
-    grid-template-rows: minmax(0, 1fr) var(--inspector-row) min(var(--tl-h), 23dvh);
-  }
-  .layout:is(.area-right-open, .area-left-open) { --inspector-row: 29dvh; }
-  #strip-left { grid-column: 1; grid-row: 1 / 4; }
-  #strip-right { grid-column: 4; grid-row: 1 / 4; }
-  #view-col { grid-column: 2 / 4; grid-row: 1; }
-  #area-left, #area-right { grid-column: 2 / 4; grid-row: 2; border-block: 1px solid var(--border); }
-  .layout.area-left-open.area-right-open #area-left { grid-column: 2; }
-  .layout.area-left-open.area-right-open #area-right { grid-column: 3; }
-  .layout:not(.area-left-open) #area-left, .layout:not(.area-right-open) #area-right,
-  #resize-handle-l, #resize-handle-r { display: none; }
-  #dock-bottom { grid-column: 2 / 4; grid-row: 3; }
-  #transport { flex-wrap: nowrap; overflow-x: auto; }
+  .topbar .app-mark, .topbar .quick-file { display: none; }
+  .topbar { padding-inline: var(--sp-3); }
+  .menubar { gap: 0; }
+  .menubar .menu-btn { padding-inline: var(--sp-3); }
+  .topbar-actions { gap: var(--sp-1); }
   .topbar-actions > .icon-btn, .topbar-actions .menu-btn { flex: none; }
+  #studio-find { padding-inline: var(--sp-2); }
+}
+@media (max-width: 380px) {
+  .topbar { padding-inline: var(--sp-2); }
+  .menubar .menu-btn { padding-inline: var(--sp-2); font-size: var(--fs-sm); }
   .topbar-actions { gap: 0; }
-  #studio-export { padding-inline: var(--sp-3); }
-  #studio-stats { font-size: var(--fs-2xs); }
-  #studio-target { max-width: 42%; }
-  #studio-solo { max-width: 36%; overflow: hidden; }
+}
+
+/* 竖屏把图标栏转到底部，视口、检查器与时间轴都可以用到整行。 */
+@media (max-width: 700px) and (orientation: portrait), (max-width: 559px) {
+  :root {
+    --h-topbar: var(--h-compact);
+    --h-toolbar: var(--h-compact);
+    --h-timeline: var(--h-timeline-phone);
+    --axis-size: var(--size-axis-compact);
+  }
+  .layout {
+    --left-row: 0px;
+    --right-row: 0px;
+    grid-template-columns: auto minmax(0, 1fr);
+    --dock-room: calc(100% - var(--left-row) - var(--right-row) - var(--h-rail) - var(--h-view-min));
+    --dock-limit: min(var(--h-timeline-phone-max), max(var(--h-dock-min), var(--dock-room)));
+    grid-template-rows: minmax(var(--h-view-phone-min), 1fr) var(--left-row) var(--right-row)
+                        min(var(--tl-h), var(--dock-limit)) var(--h-rail);
+    overflow: hidden auto;
+  }
+  .layout.area-left-open { --left-row: 29dvh; }
+  .layout.area-right-open { --right-row: 29dvh; }
+  .layout.area-left-open.area-right-open { --left-row: 17dvh; --right-row: 17dvh; }
+  #view-col { grid-column: 1 / -1; grid-row: 1; }
+  #area-left, #area-right {
+    grid-column: 1 / -1;
+    border: 0;
+    border-top: 1px solid var(--border);
+  }
+  #area-left { grid-row: 2; }
+  #area-right { grid-row: 3; }
+  #resize-handle-l, #resize-handle-r { display: none; }
+  #dock-bottom { grid-column: 1 / -1; grid-row: 4; }
+  #strip-left, #strip-right {
+    grid-row: 5;
+    position: sticky;
+    bottom: 0;
+    z-index: var(--z-view);
+    width: auto;
+    min-width: 0;
+    flex-direction: row;
+    border: 0;
+    border-top: 1px solid var(--border);
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  #strip-left { grid-column: 1; }
+  #strip-right { grid-column: 2; }
+  .strip-half {
+    flex-flow: row nowrap;
+    align-items: center;
+    padding: 0 var(--sp-2);
+    overflow: visible;
+    gap: var(--sp-2);
+  }
+  .strip-half:empty { padding: 0; }
+  .strip-half:first-child { justify-content: space-around; }
+  .strip-half:last-child { flex: none; }
+  .strip-half:last-child:not(:empty) { border-inline-start: 1px solid var(--border); padding-inline: var(--sp-4); }
+  .strip-half .ws-icon, .strip-half .ws-insert-slot { width: var(--size-tool-touch); height: var(--size-tool-touch); }
+}
+@media (max-height: 480px) {
+  :root {
+    --h-topbar: var(--h-compact);
+    --h-toolbar: var(--h-pane-compact);
+    --h-transport: var(--h-pane-compact);
+    --h-ruler: var(--h-short-ruler);
+    --axis-size: var(--size-axis-compact);
+  }
+}
+@media (max-width: 559px) and (max-height: 630px) {
+  .layout { --h-view-min: 40dvh; }
+  .layout.area-left-open { --left-row: 24dvh; }
+  .layout.area-right-open { --right-row: 24dvh; }
+  .layout.area-left-open.area-right-open { --left-row: 13dvh; --right-row: 13dvh; }
 }

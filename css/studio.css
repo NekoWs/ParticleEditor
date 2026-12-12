@@ -38,8 +38,7 @@
 }
 .studio-btn.studio-primary { background: var(--accent); color: var(--text-on-accent); padding-inline: var(--sp-5); }
 .studio-btn.studio-primary:hover { background: var(--accent-hover); }
-.studio-add { background: var(--panel-3); margin-inline-start: var(--sp-4); }
-#studio-grid, .studio-range { margin-inline-start: auto; }
+#studio-grid { margin-inline-start: auto; }
 #studio-target {
   display: block;
   max-width: 48%;
@@ -57,11 +56,10 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.viewport-head:has(#modal-readout:not([hidden])) #studio-stats { display: none; }
 .transport { overflow-x: auto; scrollbar-width: none; }
 .studio-transport { gap: var(--sp-1); }
 .studio-transport .studio-btn { font-family: var(--font-mono); padding-inline: var(--sp-2); }
-.studio-range .studio-btn { background: var(--panel-2); height: var(--h-btn-sm); }
+.studio-range .studio-btn { height: var(--h-btn); }
 #studio-range { font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
 .command-dialog {
   width: min(var(--w-command), 94vw);
@@ -107,7 +105,3 @@
 .command-option small { margin-left: auto; flex: none; }
 .command-option em { color: var(--muted); font-size: var(--fs-xs); font-style: normal; flex: none; }
 .command-options p { padding: var(--sp-5); color: var(--muted); }
-@media (max-width: 1024px) {
-  #studio-find span, .studio-btn kbd { display: none; }
-  .studio-range { margin-inline-start: 0; }
-}
